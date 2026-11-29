@@ -59,6 +59,7 @@ func TestProcArgsKeepsArgumentsWholeAndSplitsTheEnvironment(t *testing.T) {
 }
 
 func TestTheProfileConfinesWritesAndHidesSecrets(t *testing.T) {
+	unixHostOnly(t)
 	in := &Infra{Home: "/Users/u"}
 	p := in.Profile("/Users/u/projects/shop")
 	for _, want := range []string{
@@ -84,6 +85,7 @@ func TestTheProfileConfinesWritesAndHidesSecrets(t *testing.T) {
 }
 
 func TestAnEntryStartsCleanAndSandboxed(t *testing.T) {
+	unixHostOnly(t)
 	home := t.TempDir()
 	proj := filepath.Join(home, "shop")
 	os.MkdirAll(filepath.Join(proj, "node_modules", ".bin"), 0o755)
@@ -160,6 +162,7 @@ func TestRunRefusesWhatTheSandboxCannotContain(t *testing.T) {
 }
 
 func TestAJobWhoseProgramIsGoneIsBrokenAndOnlyThatCanBeRemoved(t *testing.T) {
+	unixHostOnly(t)
 	in, f := newFake(t)
 	in.statFile = func(p string) (os.FileInfo, error) {
 		if p == "/bin/job" {

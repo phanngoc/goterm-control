@@ -39,6 +39,16 @@ func previewProject(t *testing.T, files map[string]string) (*PreviewManager, *co
 	return m, p
 }
 
+// serveScript is a static file server on $HOST:$PORT. Not `python3 -m
+// http.server`: its HTTPServer.server_bind does a reverse DNS lookup
+// (socket.getfqdn) before listening, which on macOS CI runners can stall past
+// the test's deadline — a dev server that never comes up, for a reason that
+// has nothing to do with previews.
+const serveScript = `import http.server, os, socketserver
+socketserver.TCPServer.allow_reuse_address = True
+socketserver.TCPServer((os.environ["HOST"], int(os.environ["PORT"])), http.server.SimpleHTTPRequestHandler).serve_forever()
+`
+
 func waitRunning(t *testing.T, m *PreviewManager, ch string) PreviewStatus {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -81,7 +91,7 @@ func TestAProjectWithoutAManifestDeclaresNothing(t *testing.T) {
 
 func TestABadManifestSaysWhatIsWrong(t *testing.T) {
 	for body, want := range map[string]string{
-		`{"preview": {}}`:                               "command or a static",
+		`{"preview": {}}`: "command or a static",
 		`{"preview": {"command":"x","base":"sideways"}}`: "keep",
 		`{nope`: PreviewManifest,
 	} {
@@ -103,7 +113,8 @@ func TestAStaticPreviewPointsAtTheProjectsOwnFiles(t *testing.T) {
 func TestAServerPreviewStripsItsPrefix(t *testing.T) {
 	needPython(t)
 	m, p := previewProject(t, map[string]string{
-		PreviewManifest: `{"preview":{"command":"exec python3 -m http.server $PORT --bind $HOST","base":"strip"}}`,
+		PreviewManifest: `{"preview":{"command":"exec python3 serve.py","base":"strip"}}`,
+		"serve.py":      serveScript,
 		"index.html":    "<h1>radar board</h1>",
 	})
 	if _, err := m.Start(p.ID); err != nil {
@@ -123,7 +134,8 @@ func TestAServerPreviewStripsItsPrefix(t *testing.T) {
 func TestAServerPreviewKeepsItsPrefixByDefault(t *testing.T) {
 	needPython(t)
 	m, p := previewProject(t, map[string]string{
-		PreviewManifest: `{"preview":{"command":"exec python3 -m http.server $PORT --bind $HOST"}}`,
+		PreviewManifest: `{"preview":{"command":"exec python3 serve.py"}}`,
+		"serve.py":      serveScript,
 	})
 	// A server told its base serves under it; python serves the folder tree,
 	// so put the page where the kept prefix points.
@@ -163,7 +175,8 @@ func TestStoppingAPreviewEndsWhatItStarted(t *testing.T) {
 	// The shell starts python as a child rather than exec'ing it — the shape
 	// of npm starting node — so only a group kill reaches it.
 	m, p := previewProject(t, map[string]string{
-		PreviewManifest: `{"preview":{"command":"python3 -m http.server $PORT --bind $HOST; echo after"}}`,
+		PreviewManifest: `{"preview":{"command":"python3 serve.py; echo after"}}`,
+		"serve.py":      serveScript,
 	})
 	if _, err := m.Start(p.ID); err != nil {
 		t.Fatal(err)

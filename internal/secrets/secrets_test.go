@@ -3,6 +3,7 @@ package secrets
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,10 @@ func TestTheStoreKeepsSecretsPrivateAndNeverShowsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits (Go reports 0666 for any writable
+	// file); access there is the user profile's ACL, so only the read side of
+	// this test applies.
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 	if got := s.Lookup("CLOUDFLARE_API_TOKEN"); got != "cf-token-abcdefghijklmnop" {

@@ -616,6 +616,16 @@ func (c *conn) close(code int, reason string) {
 func closeWith(ws *websocket.Conn, code int, reason string) {
 	msg := websocket.FormatCloseMessage(code, reason)
 	_ = ws.WriteControl(websocket.CloseMessage, msg, time.Now().Add(time.Second))
+	// Finish the closing handshake before dropping the socket: closing with
+	// the peer's frames still unread (a hello already in flight) makes the
+	// OS send a reset — on Windows always — and the extension then sees a
+	// broken connection instead of the code that says why.
+	_ = ws.SetReadDeadline(time.Now().Add(time.Second))
+	for {
+		if _, _, err := ws.NextReader(); err != nil {
+			break
+		}
+	}
 	_ = ws.Close()
 }
 
