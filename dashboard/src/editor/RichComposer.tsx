@@ -1,0 +1,255 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Extension } from '@tiptap/core'
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { filesFrom } from '../components/attachments'
+import { chatExtensions } from './extensions'
+import { toMarkdown } from './markdownIO'
+import { mentionExtensions } from './mentions'
+import { I, Sep, ToolButton } from './ui'
+
+// The chat composer: Slack's message box.
+//
+// A rich text editor over markdown storage. What is typed is formatted as it
+// is typed (**bold**, _italic_, `code`, "> ", "- ", "1. " and ``` all work as
+// shortcuts, and the toolbar does the same for the mouse), and what is sent is
+// plain markdown — the same text an agent would have written.
+//
+//   Enter           send
+//   Shift+Enter     new line
+//   Ctrl/⌘+Enter    send from inside a list or a code block, where Enter keeps
+//                   its ordinary job (next bullet, next line)
+//   @               pick an agent or a person
+//
+// It takes the props ChatInput takes, so a chat surface swaps one for the
+// other. Enter during IME composition (Vietnamese Telex, Japanese, Korean)
+// commits the candidate and is never a send.
+
+export interface RichComposerHandle { focus: () => void }
+
+interface Props {
+  value: string
+  onChange: (s: string) => void
+  onSend: () => void
+  placeholder?: string
+  canSend?: boolean
+  disabled?: boolean
+  /** Left of the footer row: who it is for, "give as a task"… */
+  tools?: ReactNode
+  autoFocus?: boolean
+  className?: string
+  /** Files dropped on the box or pasted into it. */
+  onFiles?: (files: File[]) => void
+  /** Chips for what is waiting to go with the text, above the box. */
+  attachments?: ReactNode
+  /** The draft has files, so it may be sent with no text. */
+  hasFiles?: boolean
+}
+
+const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer({
+  value, onChange, onSend, placeholder = '', canSend = true, disabled, tools, autoFocus, className = '',
+  onFiles, attachments, hasFiles,
+}, ref) {
+  // The editor is built once; what it calls lives in refs so it never goes stale.
+  const live = useRef({ onSend, onChange, onFiles, ready: false })
+  const menuOpen = useRef(false)
+  const lastMd = useRef(value)
+  const [dragging, setDragging] = useState(false)
+  const depth = useRef(0)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkText, setLinkText] = useState('')
+
+  const sendKeys = useMemo(() => Extension.create({
+    name: 'sendKeys',
+    priority: 1000,
+    addKeyboardShortcuts() {
+      const send = () => { if (live.current.ready) live.current.onSend(); return true }
+      return {
+        Enter: ({ editor }) => {
+          if (menuOpen.current || editor.view.composing) return false
+          // Inside a list or a code block Enter keeps its own job.
+          if (editor.isActive('codeBlock') || editor.isActive('listItem') || editor.isActive('taskItem')) return false
+          return send()
+        },
+        'Mod-Enter': () => send(),
+        'Shift-Enter': ({ editor }) => editor.commands.setHardBreak(),
+        'Mod-k': () => { setLinkText(''); setLinkOpen(true); return true },
+      }
+    },
+  }), [])
+
+  const editor = useEditor({
+    extensions: [
+      ...chatExtensions(placeholder),
+      ...mentionExtensions(open => { menuOpen.current = open }),
+      sendKeys,
+    ],
+    content: value,
+    contentType: 'markdown',
+    editable: !disabled,
+    autofocus: autoFocus ? 'end' : false,
+    editorProps: {
+      attributes: {
+        class: 'md-body composer-body min-h-[2.75rem] max-h-[40vh] overflow-y-auto px-3.5 py-2.5 outline-none chat-scroll',
+        role: 'textbox', 'aria-multiline': 'true', 'aria-label': placeholder || 'Soạn tin nhắn',
+        spellcheck: 'true',
+      },
+      // A screenshot on the clipboard arrives as a file, not text.
+      handlePaste: (_v, e) => {
+        const cb = e.clipboardData
+        if (!cb || !live.current.onFiles) return false
+        if (cb.getData('text/plain').trim()) return false
+        const files = filesFrom(cb)
+        if (!files.length) return false
+        e.preventDefault()
+        live.current.onFiles(files)
+        return true
+      },
+    },
+    onUpdate: ({ editor }) => {
+      const md = toMarkdown(editor)
+      lastMd.current = md
+      live.current.onChange(md)
+    },
+  })
+
+  // The draft belongs to the parent: it clears after a send, fills when
+  // something composes a line for you ("review this file"), and differs per
+  // room. Anything other than what this editor last said is pushed in.
+  useEffect(() => {
+    if (!editor || value === lastMd.current) return
+    lastMd.current = value
+    editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false })
+    if (value) editor.commands.focus('end')
+  }, [editor, value])
+
+  useEffect(() => { editor?.setEditable(!disabled) }, [editor, disabled])
+  useImperativeHandle(ref, () => ({ focus: () => editor?.commands.focus('end') }), [editor])
+
+  const empty = useEditorState({ editor, selector: s => s.editor?.isEmpty ?? true })
+  live.current.onSend = () => { onSend(); requestAnimationFrame(() => editor?.commands.focus()) }
+  live.current.onFiles = onFiles
+  live.current.ready = canSend && !disabled && (!empty || !!hasFiles)
+
+  const st = useEditorState({
+    editor,
+    selector: s => {
+      const e = s.editor
+      if (!e) return null
+      return {
+        bold: e.isActive('bold'), italic: e.isActive('italic'), strike: e.isActive('strike'), code: e.isActive('code'),
+        link: e.isActive('link'), bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'),
+        quote: e.isActive('blockquote'), codeBlock: e.isActive('codeBlock'),
+        inBlock: e.isActive('codeBlock') || e.isActive('listItem') || e.isActive('taskItem'),
+      }
+    },
+  })
+
+  const applyLink = useCallback(() => {
+    if (!editor) return
+    const url = linkText.trim()
+    const chain = editor.chain().focus().extendMarkRange('link')
+    if (!url) chain.unsetLink().run()
+    else chain.setLink({ href: /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}` }).run()
+    setLinkOpen(false)
+  }, [editor, linkText])
+
+  const openLink = () => {
+    if (!editor) return
+    setLinkText(editor.getAttributes('link').href ?? '')
+    setLinkOpen(o => !o)
+  }
+
+  const ready = live.current.ready
+  // A fresh chain per click: a chain is spent once it has run.
+  const cmd = (f: (c: any) => any) => () => { if (editor) f(editor.chain().focus()).run() }
+
+  return (
+    <div
+      onDragEnter={onFiles && (e => {
+        if (!Array.from(e.dataTransfer.types).includes('Files')) return
+        e.preventDefault(); depth.current++; setDragging(true)
+      })}
+      onDragOver={onFiles && (e => {
+        if (!Array.from(e.dataTransfer.types).includes('Files')) return
+        e.preventDefault(); e.dataTransfer.dropEffect = 'copy'
+      })}
+      onDragLeave={onFiles && (() => {
+        depth.current = Math.max(0, depth.current - 1)
+        if (depth.current === 0) setDragging(false)
+      })}
+      onDrop={onFiles && (e => {
+        depth.current = 0; setDragging(false)
+        const files = filesFrom(e.dataTransfer)
+        if (!files.length) return
+        e.preventDefault()
+        onFiles(files)
+        editor?.commands.focus()
+      })}
+      className={`relative rounded-xl border bg-surface-raised transition-colors ${
+        dragging ? 'border-accent-fg bg-accent-soft' : 'border-line-strong focus-within:border-accent-fg'
+      } ${className}`}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl text-sm text-accent-fg">
+          Thả ảnh / tệp vào đây
+        </div>
+      )}
+
+      {/* Formatting row, on top as in Slack. */}
+      <div role="toolbar" aria-label="Định dạng" className="flex items-center gap-0.5 overflow-x-auto border-b border-line px-1.5 py-1 sm:flex-wrap sm:overflow-visible">
+        <ToolButton title="Đậm (Ctrl+B)" active={st?.bold} onClick={cmd(c => c.toggleBold())}>{I.bold}</ToolButton>
+        <ToolButton title="Nghiêng (Ctrl+I)" active={st?.italic} onClick={cmd(c => c.toggleItalic())}>{I.italic}</ToolButton>
+        <ToolButton title="Gạch ngang (Ctrl+Shift+S)" active={st?.strike} onClick={cmd(c => c.toggleStrike())}>{I.strike}</ToolButton>
+        <ToolButton title="Mã trong dòng (Ctrl+E)" active={st?.code} onClick={cmd(c => c.toggleCode())}>{I.code}</ToolButton>
+        <Sep />
+        <ToolButton title="Liên kết (Ctrl+K)" active={st?.link || linkOpen} onClick={openLink}>{I.link}</ToolButton>
+        <Sep />
+        <ToolButton title="Danh sách chấm" active={st?.bullet} onClick={cmd(c => c.toggleBulletList())}>{I.bullets}</ToolButton>
+        <ToolButton title="Danh sách số" active={st?.ordered} onClick={cmd(c => c.toggleOrderedList())}>{I.numbers}</ToolButton>
+        <Sep />
+        <ToolButton title="Trích dẫn" active={st?.quote} onClick={cmd(c => c.toggleBlockquote())}>{I.quote}</ToolButton>
+        <ToolButton title="Khối mã" active={st?.codeBlock} onClick={cmd(c => c.toggleCodeBlock())}>{I.codeBlock}</ToolButton>
+        <ToolButton title="Nhắc đến ai đó (@)" onClick={cmd(c => c.insertContent('@'))}>
+          <span className="font-semibold">@</span>
+        </ToolButton>
+      </div>
+
+      {linkOpen && (
+        <form
+          onSubmit={e => { e.preventDefault(); applyLink() }}
+          className="flex items-center gap-2 border-b border-line px-2.5 py-1.5"
+        >
+          <label className="text-xs text-fg-subtle" htmlFor="composer-link">Liên kết</label>
+          <input
+            id="composer-link" autoFocus value={linkText} onChange={e => setLinkText(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setLinkOpen(false); editor?.commands.focus() } }}
+            placeholder="https://…" inputMode="url"
+            className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-1 text-base text-fg outline-none placeholder:text-fg-subtle focus:border-accent-fg sm:text-sm"
+          />
+          <button type="submit" className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:brightness-110">Áp dụng</button>
+        </form>
+      )}
+
+      {attachments}
+      <EditorContent editor={editor} className="text-fg [--md-size:16px] sm:[--md-size:15px]" />
+
+      <div className="flex items-center gap-2 px-2 pb-2 pt-0.5">
+        <div className="flex min-w-0 shrink items-center gap-2 text-xs">{tools}</div>
+        <span className="hidden min-w-0 flex-1 truncate text-right text-[11px] text-fg-subtle select-none sm:block">
+          {st?.inBlock ? 'Ctrl/⌘+Enter để gửi' : 'Enter gửi · Shift+Enter xuống dòng'}
+        </span>
+        <span className="flex-1 sm:hidden" />
+        <button
+          type="button" onClick={() => live.current.onSend()} disabled={!ready} title="Gửi (Enter)" aria-label="Gửi"
+          className="grid h-8 w-9 shrink-0 cursor-pointer place-items-center rounded-lg bg-accent text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-surface-hover disabled:text-fg-subtle"
+        >
+          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
+            <path d="M10 3.5a.75.75 0 0 1 .53.22l5 5a.75.75 0 1 1-1.06 1.06l-3.72-3.72V16a.75.75 0 0 1-1.5 0V6.06L5.53 9.78a.75.75 0 0 1-1.06-1.06l5-5A.75.75 0 0 1 10 3.5Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
+})
+
+export default RichComposer

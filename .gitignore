@@ -9,3 +9,4 @@ config.local.yaml
 /bomtray
 /bdscrawler
 __pycache__/
+dashboard/.rt
