@@ -1,0 +1,107 @@
+# Business Object Platform (BOP)
+
+Status: in progress, built phase by phase. Epic and child issues track each
+engine; this file is the architecture they are reviewed against.
+
+## Why
+
+CRM, Ticket, HRM and Support are, underneath, the same four things repeated:
+**objects** that hold data, **relationships** between them, **workflows** that
+govern how they change, and **knowledge** that explains them. Hardcoding each
+module rewrites those four every time. BOP builds them once as engines and
+lets an admin define each application as metadata.
+
+| Philosophy | Learned from | In BOP |
+|---|---|---|
+| Flexible data model: objects and attributes are data, not code | Attio | Universal Object Engine, Relationship Engine |
+| A record has a context-specific life in a process | Attio Lists | Process Context Engine |
+| Controlled change: states, transitions, guards | Jira | State Machine Engine |
+| Accumulated organisational knowledge | Confluence | Knowledge Engine |
+| Many ways to see the same data | Attio + Jira | View & Query Engine |
+| Actors that execute work | — | AI Agent Engine (MCP) |
+
+> Object is the entity, Workflow is the behaviour, Knowledge is the context,
+> AI Agent is the actor.
+
+## Non-goal
+
+A generic CRUD engine does not replace Jira or Attio. BOP gives every app the
+same substrate, but leaves room for **domain logic**: transitions run guards
+and actions in one transaction, attribute validation is typed, and every write
+passes an authorization check. Where an app needs code (invoice numbering,
+payroll rules) it plugs a Go hook into the transition/validation points rather
+than forking the engine.
+
+## Layers
+
+```
+ Human + AI agents        dashboard UI · gateway RPC · MCP tools · CLI
+ ─────────────────────────────────────────────────────────────────────────
+ Apps (metadata)          CRM · Project · HRM · Support   (templates/*.json)
+ ─────────────────────────────────────────────────────────────────────────
+ View & Query Engine      filter/sort/group DSL → SQL; saved views
+                          (table · board · timeline)
+ State Machine Engine     workflows, transitions, guards, actions, events
+ Process Context Engine   lists: a record's membership + stage in a process
+ Knowledge Engine         notes/docs on records, activity timeline, FTS search
+ Relationship Engine      typed, bidirectional record references
+ Universal Object Engine  object types · attributes · records · validation
+ ─────────────────────────────────────────────────────────────────────────
+ Storage & Search         SQLite (bop.db, WAL) + FTS5
+```
+
+Every layer only calls the ones below it. The AI Agent Engine is not a layer:
+it is the same API exposed as MCP tools, so an agent can do exactly what a
+member can — through the same validation, workflow and permission checks —
+and every change it makes is recorded with `actor = agent:<id>`.
+
+## Decisions (open for review)
+
+1. **Lives in bomclaw, package `internal/bop`.** It reuses workspaces,
+   accounts, `gateway.Authorize`, the MCP server and the three agents instead
+   of rebuilding them. It can be split out later; the package imports nothing
+   from gateway.
+2. **Own SQLite file, `bop.db`, beside coord.db.** Business data has its own
+   volume and migration cadence; keeping it out of coord.db means a BOP
+   migration never blocks the agents' coordination. Workspace ids are coord's.
+   PostgreSQL (as in the reference diagram) is reachable later because all SQL
+   is in one package; no storage interface is introduced before it is needed.
+3. **Records store values as one JSON document** (`records.data`), validated
+   in Go against the attribute definitions, queried with SQLite JSON functions.
+   Chosen over EAV: one row per record reads and writes in one statement, and
+   the query engine compiles filters to `json_extract`. Relationship values are
+   *also* written to a `relations` table so both directions are indexable.
+4. **Slugs are the API, ids are the storage.** Objects and attributes have a
+   stable slug (`customer`, `email`) that metadata, queries and agents use.
+5. **Status attributes owned by a workflow change only through transitions.**
+   A plain `update` that touches them is rejected — this is the Jira lesson.
+6. **Every write appends an event** (`events` table: who, what, before/after).
+   The activity timeline, automation triggers and audit all read it.
+7. **Apps are installable metadata bundles** (JSON): objects, attributes,
+   workflows, lists, views. Installing is idempotent (upsert by slug).
+
+## Engines
+
+Each is a child issue of the epic; details live in the issue and in code docs.
+
+- **Universal Object Engine** — `objects`, `attributes`, `records`. Attribute
+  types: text, long_text, number, currency, checkbox, date, datetime, email,
+  url, phone, select, multi_select, status, user, record (reference), rating.
+  Options: required, unique, multi, default.
+- **Relationship Engine** — `record` attributes with an optional inverse
+  attribute on the target object; writes keep both sides in `relations`.
+- **State Machine Engine** — `workflows` bound to an object's status
+  attribute: states (with category todo/in_progress/done), transitions with
+  guards (required fields, allowed roles) and actions (set attribute, create
+  related record, add note).
+- **Process Context Engine** — `lists` over one object, `list_entries` with
+  their own attribute values and stage (a customer is a lead in "Sales 2026"
+  and a renewal in "Q3 renewals" at once).
+- **Knowledge Engine** — `notes` attached to records, `@record` mentions as
+  backlinks, the activity timeline from `events`, FTS5 search across records
+  and notes.
+- **View & Query Engine** — a JSON filter DSL (and/or, eq, neq, contains,
+  gt/lt, in, is_empty, relation path) compiled to parameterised SQL; `views`
+  save filter + sort + group + layout.
+- **AI Agent Engine** — MCP tools (`bop_schema`, `bop_query`, `bop_create`,
+  `bop_update`, `bop_transition`, `bop_note`, `bop_search`).
