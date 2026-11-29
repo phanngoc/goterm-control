@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react'
+import { postJSON, type AuthConfig, type Me } from '../lib/session'
+
+export interface InvitePreview {
+  workspace: string
+  slug: string
+  role: string
+  email?: string
+  invited_by: string
+  expires_at: string
+  signup_open: boolean
+  already_in?: boolean
+  workspace_id: string
+}
+
+/** slugify mirrors coord.WorkspaceSlug closely enough to preview an address. */
+export function slugify(s: string): string {
+  return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+}
+
+const input = 'w-full px-3 py-2 bg-gray-800 rounded-md border border-gray-700 focus:border-gray-500 focus:outline-none text-sm'
+
+// Sign in, or create an account — Slack's front door.
+//
+// Three ways in:
+//  - bootstrap: nobody has an account yet, so this one becomes the operator
+//    and names the workspace the machine already has;
+//  - an invite link: the account joins the workspace that sent it;
+//  - open signup: the account starts a workspace of its own.
+export default function AuthView({ config, invite, inviteToken, onDone }: {
+  config: AuthConfig
+  invite?: InvitePreview | null
+  inviteToken?: string
+  onDone: (me: Me) => void
+}) {
+  const canSignup = config.accounts && (config.bootstrap || (inviteToken ? config.signup !== 'closed' : config.signup === 'open'))
+  const [mode, setMode] = useState<'signin' | 'signup'>(config.bootstrap || (inviteToken && canSignup) ? 'signup' : 'signin')
+  const [login, setLogin] = useState('')
+  const [password, setPassword] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState(invite?.email ?? '')
+  const [wsName, setWsName] = useState('')
+  const [wsSlug, setWsSlug] = useState('')
+  const [slugTouched, setSlugTouched] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => { if (invite?.email) setEmail(invite.email) }, [invite?.email])
+  useEffect(() => { if (!slugTouched) setWsSlug(slugify(wsName)) }, [wsName, slugTouched])
+  // A username suggested from the name, until the person types their own.
+  const [userTouched, setUserTouched] = useState(false)
+  useEffect(() => {
+    if (!userTouched) setUsername(slugify(displayName).replace(/-/g, '').slice(0, 32))
+  }, [displayName, userTouched])
+
+  const needsWorkspace = mode === 'signup' && !inviteToken
+  const acceptInvite = async (me: Me) => {
+    if (!inviteToken) return me
+    // Signing in with an invite in hand means "and join it".
+    return postJSON<Me>('/api/invite/accept', { token: inviteToken })
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      if (mode === 'signin') {
+        let me = await postJSON<Me>('/api/login', { login, password })
+        me = await acceptInvite(me)
+        onDone(me)
+      } else {
+        const me = await postJSON<Me>('/api/signup', {
+          username, email, password, display_name: displayName,
+          ...(inviteToken ? { invite: inviteToken } : { workspace_name: wsName, workspace_slug: wsSlug }),
+        })
+        onDone(me)
+      }
+    } catch (err: any) {
+      setError(String(err?.message ?? err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const title = config.bootstrap
+    ? 'Thiết lập BomClaw'
+    : invite ? `Tham gia ${invite.workspace}`
+    : mode === 'signin' ? 'Đăng nhập' : 'Tạo tài khoản'
+  const subtitle = config.bootstrap
+    ? 'Chưa có tài khoản nào. Tài khoản này sẽ là người vận hành máy (operator).'
+    : invite ? `${invite.invited_by || 'Một quản trị viên'} mời bạn vào workspace với vai trò ${invite.role}.`
+    : mode === 'signin' ? 'Đăng nhập vào workspace của bạn' : 'Tạo workspace cho công ty của bạn'
+
+  return (
+    <div className="h-full overflow-y-auto flex items-center justify-center bg-gray-950 text-gray-100 p-4">
+      <form onSubmit={submit} className="w-full max-w-sm p-8 bg-gray-900 rounded-xl border border-gray-800 space-y-4">
+        <div className="text-center space-y-1">
+          <div className="text-xs uppercase tracking-widest text-gray-500">BomClaw</div>
+          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+          <p className="text-sm text-gray-400">{subtitle}</p>
+        </div>
+
+        {canSignup && !config.bootstrap && (
+          <div className="grid grid-cols-2 gap-1 p-1 bg-gray-800/60 rounded-lg text-sm" role="tablist">
+            {(['signin', 'signup'] as const).map(m => (
+              <button key={m} type="button" role="tab" aria-selected={mode === m}
+                onClick={() => { setMode(m); setError('') }}
+                className={`py-1.5 rounded-md ${mode === m ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
+                {m === 'signin' ? 'Đăng nhập' : 'Tạo tài khoản'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {mode === 'signin' ? (
+          <>
+            <input autoFocus value={login} onChange={e => setLogin(e.target.value)}
+              placeholder="Username hoặc email" autoComplete="username" className={input} />
+            <input type="password" value={password} onChange={e => setPassword(e.target.value)}
+              placeholder="Mật khẩu" autoComplete="current-password" className={input} />
+          </>
+        ) : (
+          <>
+            <input autoFocus value={displayName} onChange={e => setDisplayName(e.target.value)}
+              placeholder="Tên hiển thị (vd. Nguyễn An)" autoComplete="name" className={input} />
+            <div>
+              <input value={username} onChange={e => { setUserTouched(true); setUsername(e.target.value.toLowerCase()) }}
+                placeholder="username" autoComplete="username" className={input} />
+              <p className="mt-1 text-[11px] text-gray-500">Mọi người @{username || 'username'} để gọi bạn trong phòng.</p>
+            </div>
+            <input type="email" value={email} onChange={e => setEmail(e.target.value)} readOnly={!!invite?.email}
+              placeholder="Email công việc" autoComplete="email" className={input} />
+            <input type="password" value={password} onChange={e => setPassword(e.target.value)}
+              placeholder="Mật khẩu (ít nhất 8 ký tự)" autoComplete="new-password" className={input} />
+            {needsWorkspace && (
+              <div className="space-y-2 pt-2 border-t border-gray-800">
+                <input value={wsName} onChange={e => setWsName(e.target.value)}
+                  placeholder={config.bootstrap ? 'Tên workspace (vd. Sun Asterisk)' : 'Tên công ty / workspace'} className={input} />
+                {!config.bootstrap && (
+                  <div className="flex items-center gap-1 text-sm">
+                    <span className="text-gray-500">địa chỉ:</span>
+                    <input value={wsSlug} onChange={e => { setSlugTouched(true); setWsSlug(slugify(e.target.value)) }}
+                      placeholder="ten-cong-ty" className={`${input} py-1 font-mono text-xs`} />
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+
+        <button type="submit"
+          disabled={busy || !password || (mode === 'signin' ? !login : !username || (needsWorkspace && !config.bootstrap && !wsName.trim()))}
+          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm font-medium transition-colors">
+          {busy ? 'Đang xử lý…'
+            : mode === 'signin' ? (inviteToken ? 'Đăng nhập và tham gia' : 'Đăng nhập')
+            : inviteToken ? 'Tạo tài khoản và tham gia'
+            : config.bootstrap ? 'Bắt đầu' : 'Tạo workspace'}
+        </button>
+
+        {!canSignup && config.accounts && !config.bootstrap && (
+          <p className="text-center text-xs text-gray-500">
+            {config.signup === 'closed'
+              ? 'Tài khoản do người vận hành tạo.'
+              : 'Chưa có tài khoản? Nhờ quản trị viên workspace gửi link mời.'}
+          </p>
+        )}
+      </form>
+    </div>
+  )
+}

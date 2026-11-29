@@ -1,0 +1,305 @@
+import { useCallback, useEffect, useState } from 'react'
+import { AgentAvatar } from './AgentAvatar'
+import { isOperator, postJSON, usePeople, type Me, type Role, type WorkspaceMember } from '../lib/session'
+
+type Call = (method: string, params?: any) => Promise<any>
+
+interface WorkspaceView {
+  id: string; slug: string; name: string; role?: Role
+  members: WorkspaceMember[]
+  available_agents?: { id: string; display_name: string; provider: string; online: boolean }[]
+  can_manage: boolean
+  can_manage_bots: boolean
+}
+
+interface Invite {
+  id: string; email?: string; role: Role; created_by: string
+  created_at: string; expires_at: string; max_uses: number; uses: number; revoked?: boolean
+}
+
+const btn = 'px-2.5 py-1 rounded-md text-xs ring-1 ring-gray-700 hover:bg-gray-800 disabled:opacity-50'
+const field = 'px-2.5 py-1.5 bg-gray-800 rounded-md border border-gray-700 focus:border-gray-500 focus:outline-none text-sm'
+
+// The workspace: who is in it — people and bots — and how more get in.
+//
+// Slack's "People" page and "Invite people" dialog in one pane. A person sees
+// the members; an owner or admin also invites, re-roles and removes; the
+// operator also decides which of this machine's bots the workspace has,
+// because a bot is a process here with a shell.
+export default function WorkspacePane({ call, me }: { call: Call; me: Me }) {
+  const [ws, setWs] = useState<WorkspaceView | null>(null)
+  const [invites, setInvites] = useState<Invite[]>([])
+  const [err, setErr] = useState('')
+  const setMembers = usePeople(s => s.setMembers)
+  const meID = me.account?.id ?? 'owner'
+
+  const load = useCallback(async () => {
+    try {
+      const w: WorkspaceView = await call('workspace.get')
+      setWs(w)
+      setMembers(w.members)
+      if (w.can_manage) setInvites((await call('workspace.invites')) || [])
+      setErr('')
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    }
+  }, [call, setMembers])
+  useEffect(() => { load() }, [load])
+
+  const act = async (fn: () => Promise<any>) => {
+    try { await fn(); await load() } catch (e: any) { setErr(String(e?.message ?? e)) }
+  }
+
+  if (!ws) {
+    return <div className="p-6 text-sm text-gray-500">{err || 'Đang tải workspace…'}</div>
+  }
+  const people = ws.members.filter(m => m.kind === 'user')
+  const bots = ws.members.filter(m => m.kind === 'agent')
+  const isOwner = isOperator(me) || ws.role === 'owner'
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="max-w-3xl mx-auto p-6 space-y-8">
+        <Header ws={ws} canRename={isOwner} onRename={name => act(() => call('workspace.update', { name }))} />
+        {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
+
+        {ws.can_manage && <InviteBox call={call} onCreated={load} />}
+
+        <section>
+          <h2 className="text-sm font-semibold text-gray-300 mb-2">Thành viên · {people.length}</h2>
+          <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
+            {people.map(p => (
+              <li key={p.id} className="flex items-center gap-3 px-3 py-2">
+                <AgentAvatar id={p.id} person />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm text-gray-100 truncate">
+                    {p.display_name}{p.id === meID && <span className="text-gray-500"> (bạn)</span>}
+                  </div>
+                  <div className="text-xs text-gray-500 truncate">@{p.username}{p.email ? ` · ${p.email}` : ''}</div>
+                </div>
+                {ws.can_manage && p.id !== meID ? (
+                  <select value={p.role} aria-label={`Vai trò của ${p.display_name}`}
+                    disabled={!isOwner && p.role === 'owner'}
+                    onChange={e => act(() => call('workspace.set_role', { account_id: p.id, role: e.target.value }))}
+                    className="h-7 rounded-md bg-gray-900 px-2 text-xs ring-1 ring-gray-700">
+                    {isOwner && <option value="owner">owner</option>}
+                    {!isOwner && p.role === 'owner' && <option value="owner">owner</option>}
+                    <option value="admin">admin</option>
+                    <option value="member">member</option>
+                  </select>
+                ) : (
+                  <span className="text-xs text-gray-400">{p.role}</span>
+                )}
+                {ws.can_manage && p.id !== meID && (isOwner || p.role !== 'owner') && (
+                  <button className={`${btn} text-red-300`}
+                    onClick={() => confirm(`Gỡ ${p.display_name} khỏi ${ws.name}?`) && act(() => call('workspace.remove_member', { account_id: p.id }))}>
+                    Gỡ
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section>
+          <h2 className="text-sm font-semibold text-gray-300 mb-1">Bot · {bots.length}</h2>
+          <p className="text-xs text-gray-500 mb-2">
+            Bot là agent chạy trên máy này. @tên-bot trong một phòng để giao việc; chỉ người vận hành mới thêm hoặc gỡ bot khỏi workspace.
+          </p>
+          <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
+            {bots.length === 0 && <li className="px-3 py-2 text-sm text-gray-500">Workspace này chưa có bot nào.</li>}
+            {bots.map(b => (
+              <li key={b.id} className="flex items-center gap-3 px-3 py-2">
+                <AgentAvatar id={b.id} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm text-gray-100">@{b.id}</div>
+                  <div className="text-xs text-gray-500">{b.display_name !== b.id ? b.display_name + ' · ' : ''}{b.online ? 'online' : 'offline'}</div>
+                </div>
+                {ws.can_manage_bots && (
+                  <button className={`${btn} text-red-300`}
+                    onClick={() => confirm(`Gỡ bot ${b.id} khỏi ${ws.name}?`) && act(() => call('workspace.remove_agent', { agent_id: b.id, workspace_id: ws.id }))}>
+                    Gỡ
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {ws.can_manage_bots && (ws.available_agents?.length ?? 0) > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {ws.available_agents!.map(a => (
+                <button key={a.id} className={btn}
+                  onClick={() => act(() => call('workspace.add_agent', { agent_id: a.id, workspace_id: ws.id }))}>
+                  + thêm @{a.id}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {ws.can_manage && invites.length > 0 && (
+          <section>
+            <h2 className="text-sm font-semibold text-gray-300 mb-2">Lời mời</h2>
+            <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
+              {invites.map(i => {
+                const expired = new Date(i.expires_at) < new Date()
+                const used = i.max_uses > 0 && i.uses >= i.max_uses
+                const state = i.revoked ? 'đã thu hồi' : expired ? 'hết hạn' : used ? 'đã dùng' : 'còn hiệu lực'
+                return (
+                  <li key={i.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-gray-200 truncate">{i.email || 'Bất kỳ ai có link'} · {i.role}</div>
+                      <div className="text-xs text-gray-500">
+                        {i.uses}/{i.max_uses || '∞'} lượt · hết hạn {new Date(i.expires_at).toLocaleString()} · {state}
+                      </div>
+                    </div>
+                    {state === 'còn hiệu lực' && (
+                      <button className={btn} onClick={() => act(() => call('workspace.revoke_invite', { id: i.id }))}>Thu hồi</button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
+
+        <AccountBox me={me} />
+
+        {me.enabled && !isOperator(me) && (
+          <section className="pt-2">
+            <button className={`${btn} text-red-300`}
+              onClick={() => confirm(`Rời khỏi ${ws.name}? Bạn sẽ cần một link mời mới để quay lại.`) &&
+                act(async () => { await call('workspace.remove_member', { account_id: meID }); location.href = '/' })}>
+              Rời workspace
+            </button>
+          </section>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Header({ ws, canRename, onRename }: { ws: WorkspaceView; canRename: boolean; onRename: (n: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(ws.name)
+  useEffect(() => setName(ws.name), [ws.name])
+  return (
+    <div className="flex items-end gap-3">
+      <div className="grid place-items-center w-12 h-12 rounded-xl bg-indigo-500 text-white text-xl font-bold">
+        {ws.name.slice(0, 1).toUpperCase()}
+      </div>
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <form className="flex gap-2" onSubmit={e => { e.preventDefault(); onRename(name); setEditing(false) }}>
+            <input autoFocus value={name} onChange={e => setName(e.target.value)} className={field} />
+            <button className={btn} type="submit">Lưu</button>
+            <button className={btn} type="button" onClick={() => setEditing(false)}>Huỷ</button>
+          </form>
+        ) : (
+          <h1 className="text-xl font-semibold text-gray-100 truncate">
+            {ws.name}
+            {canRename && <button onClick={() => setEditing(true)} className="ml-2 text-xs text-gray-500 hover:text-gray-300">đổi tên</button>}
+          </h1>
+        )}
+        <div className="text-xs text-gray-500 font-mono">{ws.slug} · vai trò của bạn: {ws.role || 'operator'}</div>
+      </div>
+    </div>
+  )
+}
+
+function InviteBox({ call, onCreated }: { call: Call; onCreated: () => void }) {
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<Role>('member')
+  const [multi, setMulti] = useState(false)
+  const [link, setLink] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setErr(''); setCopied(false)
+    try {
+      const r = await call('workspace.invite', { email: email.trim(), role, max_uses: multi ? 0 : 1 })
+      setLink(location.origin + r.path)
+      setEmail('')
+      onCreated()
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied(true) } catch { /* the link is on screen to copy by hand */ }
+  }
+
+  return (
+    <section className="rounded-lg ring-1 ring-gray-800 p-4 space-y-3 bg-gray-900/40">
+      <h2 className="text-sm font-semibold text-gray-200">Mời người vào workspace</h2>
+      <form onSubmit={create} className="flex flex-wrap items-center gap-2">
+        <input value={email} onChange={e => setEmail(e.target.value)} type="email"
+          placeholder="email (để trống: ai có link cũng dùng được)" className={`${field} flex-1 min-w-[14rem]`} />
+        <select value={role} onChange={e => setRole(e.target.value as Role)} aria-label="Vai trò"
+          className="h-8 rounded-md bg-gray-900 px-2 text-xs ring-1 ring-gray-700">
+          <option value="member">member</option>
+          <option value="admin">admin</option>
+        </select>
+        <label className="flex items-center gap-1 text-xs text-gray-400">
+          <input type="checkbox" checked={multi} onChange={e => setMulti(e.target.checked)} /> dùng nhiều lần
+        </label>
+        <button type="submit" disabled={busy} className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-sm disabled:opacity-50">
+          {busy ? 'Đang tạo…' : 'Tạo link mời'}
+        </button>
+      </form>
+      {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+      {link && (
+        <div className="flex items-center gap-2">
+          <input readOnly value={link} onFocus={e => e.target.select()} className={`${field} flex-1 font-mono text-xs`} />
+          <button className={btn} onClick={copy}>{copied ? 'Đã chép' : 'Chép'}</button>
+        </div>
+      )}
+      {link && <p className="text-xs text-gray-500">Link hết hạn sau 7 ngày. Nó chỉ hiện một lần — chép ngay.</p>}
+    </section>
+  )
+}
+
+function AccountBox({ me }: { me: Me }) {
+  const [name, setName] = useState(me.account?.display_name ?? '')
+  const [cur, setCur] = useState('')
+  const [next, setNext] = useState('')
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  if (!me.enabled || !me.account) return null
+
+  const saveName = async (e: React.FormEvent) => {
+    e.preventDefault(); setMsg(''); setErr('')
+    try { await postJSON('/api/profile', { display_name: name }); setMsg('Đã lưu tên hiển thị.') }
+    catch (e: any) { setErr(String(e?.message ?? e)) }
+  }
+  const savePw = async (e: React.FormEvent) => {
+    e.preventDefault(); setMsg(''); setErr('')
+    try {
+      await postJSON('/api/password', { current: cur, new: next })
+      location.href = '/' // every session ended, this one too
+    } catch (e: any) { setErr(String(e?.message ?? e)) }
+  }
+
+  return (
+    <section className="rounded-lg ring-1 ring-gray-800 p-4 space-y-3">
+      <h2 className="text-sm font-semibold text-gray-200">Tài khoản của bạn · @{me.account.username}</h2>
+      <form onSubmit={saveName} className="flex gap-2">
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Tên hiển thị" className={`${field} flex-1`} />
+        <button className={btn} type="submit">Lưu tên</button>
+      </form>
+      <form onSubmit={savePw} className="flex flex-wrap gap-2">
+        <input type="password" value={cur} onChange={e => setCur(e.target.value)} placeholder="Mật khẩu hiện tại"
+          autoComplete="current-password" className={`${field} flex-1 min-w-[10rem]`} />
+        <input type="password" value={next} onChange={e => setNext(e.target.value)} placeholder="Mật khẩu mới (≥ 8 ký tự)"
+          autoComplete="new-password" className={`${field} flex-1 min-w-[10rem]`} />
+        <button className={btn} type="submit" disabled={!cur || !next}>Đổi mật khẩu</button>
+      </form>
+      {msg && <p className="text-xs text-green-400">{msg}</p>}
+      {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
+    </section>
+  )
+}

@@ -3,6 +3,8 @@ import { useStore } from './stores/store'
 import { useGateway } from './hooks/useGateway'
 import AdminView from './admin/AdminView'
 import type { Me } from './Root'
+import { isOperator } from './lib/session'
+import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
 import { parseRoute, pathFor, isRefinement, lineFromHash, type AdminPane } from './lib/route'
 
@@ -84,9 +86,12 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     history[here === '/' || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
   }, [tab, adminPane, adminTask, adminChannel])
 
+  const operator = isOperator(me)
+
   // This gateway's status and session totals, for Status in the sidebar.
+  // The operator's alone: they describe the machine, not the workspace.
   useEffect(() => {
-    if (!connected) return
+    if (!connected || !operator) return
 
     const loadAll = async () => {
       try {
@@ -105,7 +110,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       call('status').then(setStatus).catch(() => {})
     }, 10_000)
     return () => clearInterval(interval)
-  }, [connected, call, setSessions, setStatus])
+  }, [connected, call, setSessions, setStatus, operator])
 
   // The editor page needs the project's folder, for its title bar.
   useEffect(() => {
@@ -136,13 +141,13 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
 
   // No top bar: the name and connection head the sidebar, and who is signed in
   // closes it. Everything else is a room, a thread, or a tool in that sidebar.
+  // The workspace's name heads the sidebar, as in Slack; it is also where you
+  // switch to another company or start one.
   const brand = (
     <div className="flex items-center gap-2 px-3 py-2.5 border-b border-gray-800">
-      <button onClick={goMessages} className="text-base font-semibold tracking-tight text-gray-100 hover:text-white">
-        BomClaw
-      </button>
+      <WorkspaceSwitcher me={me} onHome={goMessages} />
       <span
-        className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`}
+        className={`w-2 h-2 shrink-0 rounded-full ${connected ? 'bg-green-400' : 'bg-red-400'}`}
         title={connected ? 'đã kết nối gateway' : 'mất kết nối gateway'}
       />
     </div>
@@ -151,7 +156,12 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // session should have.
   const footer = (
     <div className="flex items-center gap-2 px-3 py-2 border-t border-gray-800 text-xs">
-      {onLogout && <span className="truncate text-gray-500">{me.username}</span>}
+      {onLogout && (
+        <button onClick={() => { setTab('admin'); setAdminPane('workspace') }} className="truncate text-gray-500 hover:text-gray-200"
+          title="Tài khoản và workspace">
+          {me.account?.display_name || me.username}
+        </button>
+      )}
       <ThemeToggle className="ml-auto" />
       {onLogout && <button onClick={onLogout} className="text-gray-500 hover:text-gray-200">Logout</button>}
     </div>
@@ -160,7 +170,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   return (
     <div className="h-full bg-gray-950 text-gray-100">
       <AdminView
-        call={call} pane={adminPane} onPane={setAdminPane}
+        call={call} me={me} pane={adminPane} onPane={setAdminPane}
         taskId={adminTask} onTaskId={setAdminTask}
         channelId={adminChannel} onChannelId={setAdminChannel}
         brand={brand} footer={footer}
