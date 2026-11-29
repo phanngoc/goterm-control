@@ -179,7 +179,10 @@ func (s *Store) checkReferences(t *sql.Tx, a Actor, obj *Object, next map[string
 
 // afterWrite keeps derived state in step with a record that just changed.
 func (s *Store) afterWrite(t *sql.Tx, a Actor, obj *Object, id string, old, next map[string]any) error {
-	return s.syncRelations(t, a, obj, id, next)
+	if err := s.syncRelations(t, a, obj, id, next); err != nil {
+		return err
+	}
+	return s.indexRecord(t, a, obj, id, next)
 }
 
 func (s *Store) syncRelations(t *sql.Tx, a Actor, obj *Object, id string, next map[string]any) error {
@@ -357,6 +360,9 @@ func (s *Store) beforeDelete(t *sql.Tx, a Actor, obj *Object, id string) error {
 	}
 	rows.Close()
 	if _, err := t.Exec(`DELETE FROM relations WHERE from_record=? OR to_record=?`, id, id); err != nil {
+		return err
+	}
+	if err := s.unindexRecord(t, id); err != nil {
 		return err
 	}
 	for _, tc := range touched {
