@@ -182,3 +182,60 @@ func asJSON(t *testing.T, v any) json.RawMessage {
 }
 
 func timeZero() time.Time { return time.Time{} }
+
+// Attio's record mention, both halves: a person names a record in a room
+// and the record shows the message; the agent woken in that room gets the
+// record — and the room's other records — in its prompt, as it may see them.
+func TestBOPMentionsLinkAndBriefTheAgent(t *testing.T) {
+	cdb := testCoordDB(t)
+	wsInfo, _ := cdb.CreateWorkspace("Acme Co", "acme", "u1")
+	ws := wsInfo.ID
+	cdb.AddWorkspaceMember(ws, coord.MemberAgent, "bomclaw2", coord.RoleMember)
+	sales, _ := cdb.CreateChannelIn(ws, "sales", coord.ChannelPublic, "", "u1", nil)
+	s, err := bop.Open(filepath.Join(t.TempDir(), "bop.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	deps := Deps{Coord: cdb, BOP: s, AgentID: "bomclaw2"}
+	s.SetLinkChecker(BOPLinkChecker(cdb))
+	WatchBOPMentions(deps)
+
+	owner := bop.Actor{Workspace: ws, Kind: "user", ID: "u1", Role: "owner"}
+	s.DefineObject(owner, bop.ObjectSpec{Slug: "deal", Singular: "Deal", TitleAttr: "name", Attributes: []bop.Attribute{
+		{Slug: "name", Type: bop.TypeText}, {Slug: "amount", Type: bop.TypeNumber}}})
+	s.DefineWorkflow(owner, bop.Workflow{Slug: "flow", Object: "deal",
+		States: []bop.State{{Key: "open"}, {Key: "won"}}, Transitions: []bop.Transition{{Key: "win", To: "won"}}})
+	acme, _ := s.CreateRecord(owner, "deal", map[string]any{"name": "Acme", "amount": 1200})
+	globex, _ := s.CreateRecord(owner, "deal", map[string]any{"name": "Globex"})
+	secret, _ := s.CreateRecord(owner, "deal", map[string]any{"name": "Initech"})
+	s.SetRecordAccess(owner, secret.ID, []bop.Grant{{Subject: "user:u1", Level: "edit"}})
+	if err := s.AddLink(owner, globex.ID, bop.LinkRoom, sales.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	s.AddLink(owner, secret.ID, bop.LinkRoom, sales.ID, "")
+
+	m, _, err := cdb.PostMessage(coord.NewChannelMessage{ChannelID: sales.ID, AuthorKind: coord.MemberUser, AuthorID: "u1",
+		Body: "@bomclaw2 chốt [Acme](/admin/business/" + acme.ID + ") giúp, và xem " + secret.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, _ := s.Links(owner, acme.ID)
+	if len(links) != 1 || links[0].Kind != bop.LinkMessage || links[0].Ref != m.ID {
+		t.Fatalf("the mention put the message on the record: %+v", links)
+	}
+
+	brief := BOPBrief(deps, *m)
+	for _, want := range []string{"Deal · Acme", acme.ID, "amount: 1200", "win (→ won)", "Record của room", "Globex"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("brief lacks %q:\n%s", want, brief)
+		}
+	}
+	if strings.Contains(brief, "Initech") {
+		t.Fatalf("the agent's brief shows a record it may not see:\n%s", brief)
+	}
+	// An agent outside the workspace gets nothing.
+	if b := BOPBrief(Deps{Coord: cdb, BOP: s, AgentID: "stranger"}, *m); b != "" {
+		t.Fatalf("stranger: %s", b)
+	}
+}

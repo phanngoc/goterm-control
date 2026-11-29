@@ -393,6 +393,12 @@ func (db *DB) channelMembers(channelID string) ([]Member, error) {
 // "@bomclaw2" resolves whole rather than to "bomclaw" plus a stray 2.
 var mentionPattern = regexp.MustCompile(`@([A-Za-z][A-Za-z0-9_-]{1,31})`)
 
+// OnPosted registers fn to see every message this process posts (mirrors
+// aside), after it is stored. The gateway uses it to link business records a
+// message names back to the message — coord itself knows nothing of them.
+// Set it once, at startup.
+func (db *DB) OnPosted(fn func(ChannelMessage)) { db.onPosted = fn }
+
 // PostMessage writes one line and records who it named.
 //
 // It returns the agents that were mentioned and are not the author — the
@@ -447,6 +453,9 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 
 	if n.Mirror {
 		return m, nil, nil
+	}
+	if db.onPosted != nil {
+		db.onPosted(*m)
 	}
 
 	named, err := db.resolveMentions(n.ChannelID, n.Body)

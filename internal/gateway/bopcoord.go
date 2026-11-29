@@ -401,3 +401,65 @@ func bopCoordCall(deps Deps, a bop.Actor, method string, p bopParams) (out any, 
 	}
 	return nil, false, nil
 }
+
+// --- mentions -------------------------------------------------------------------
+
+// bopActorOf is a coord member as a bop actor in workspace ws, with their
+// role there. ok is false for someone who is not a member — a rule's "bop"
+// voice, a deleted account.
+func bopActorOf(cdb *coord.DB, ws, kind, id string) (bop.Actor, bool) {
+	role, err := cdb.WorkspaceRole(ws, kind, id)
+	if err != nil || role == "" {
+		return bop.Actor{}, false
+	}
+	return bop.Actor{Workspace: ws, Kind: kind, ID: id, Role: role}, true
+}
+
+// WatchBOPMentions links every message this process posts to the records it
+// names, as its author: a person pasting a record into #sales, an agent
+// answering about rec_…, a rule's announcement. Call once at startup, after
+// deps.BOP is set.
+func WatchBOPMentions(deps Deps) {
+	if deps.Coord == nil || deps.BOP == nil {
+		return
+	}
+	deps.Coord.OnPosted(func(m coord.ChannelMessage) {
+		if !strings.Contains(m.Body, "rec_") {
+			return
+		}
+		c, err := deps.Coord.GetChannel(m.ChannelID)
+		if err != nil {
+			return
+		}
+		a, ok := bopActorOf(deps.Coord, c.WorkspaceID, m.AuthorKind, m.AuthorID)
+		if !ok {
+			return
+		}
+		deps.BOP.LinkMentions(a, m.Body, m.ID, snippet(m.Body, 80))
+	})
+}
+
+// BOPBrief is the business part of an agent's prompt for message m: the
+// records m (and its thread's first line) names, and the room's records —
+// as this agent may see them. Empty when the agent is not in the room's
+// workspace or there is nothing to say.
+func BOPBrief(deps Deps, m coord.ChannelMessage) string {
+	if deps.Coord == nil || deps.BOP == nil {
+		return ""
+	}
+	c, err := deps.Coord.GetChannel(m.ChannelID)
+	if err != nil {
+		return ""
+	}
+	a, ok := bopActorOf(deps.Coord, c.WorkspaceID, coord.MemberAgent, deps.AgentID)
+	if !ok {
+		return ""
+	}
+	text := m.Body
+	if m.ThreadRoot != "" {
+		if root, err := deps.Coord.GetMessage(m.ThreadRoot); err == nil && root != nil {
+			text = root.Body + "\n" + text
+		}
+	}
+	return deps.BOP.Brief(a, c.ID, bop.RecordIDs(text))
+}

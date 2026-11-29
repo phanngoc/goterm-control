@@ -112,6 +112,38 @@ func (s *Store) AddLink(a Actor, recordID, kind, ref, title string) error {
 	})
 }
 
+// LinkMentions links a message to every record its text names (a card, a
+// link, a pasted rec_… id) that the author can see — Attio's record mention:
+// naming a record in conversation puts the conversation on the record. Seeing
+// is enough here, unlike AddLink: talking about a record does not change it.
+// Unknown or hidden ids are passed over in silence.
+func (s *Store) LinkMentions(a Actor, text, messageID, title string) int {
+	if a.check() != nil || messageID == "" {
+		return 0
+	}
+	n := 0
+	for _, id := range RecordIDs(text) {
+		err := s.tx(func(t *sql.Tx) error {
+			if err := canRecord(t, a, id, "read"); err != nil {
+				return err
+			}
+			res, err := t.Exec(`INSERT INTO record_links(workspace, record_id, kind, ref, title, created_by, created_at)
+				VALUES(?,?,?,?,?,?,?) ON CONFLICT(record_id, kind, ref) DO NOTHING`,
+				a.Workspace, id, LinkMessage, messageID, title, a.String(), s.stamp())
+			if err != nil {
+				return err
+			}
+			if k, _ := res.RowsAffected(); k == 0 {
+				return nil
+			}
+			n++
+			return s.emit(t, a, id, "", "link.added", map[string]any{"kind": LinkMessage, "ref": messageID, "title": title})
+		})
+		_ = err
+	}
+	return n
+}
+
 // RemoveLink disconnects them.
 func (s *Store) RemoveLink(a Actor, recordID, kind, ref string) error {
 	if err := a.check(); err != nil {

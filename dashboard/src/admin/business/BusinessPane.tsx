@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import ViewRender from './ViewRender'
 import RecordDrawer, { EditValues } from './RecordDrawer'
+import AutomationPane from './AutomationPane'
 import { btn, btnPrimary, field } from './fields'
 import { errText, type AppT, type BObject, type Call, type Hit, type Installed, type Schema, type View, type ViewResult } from './types'
 
@@ -14,11 +15,16 @@ type Sel = { kind: 'view' | 'object' | 'list'; slug: string; layout?: View['layo
 
 const LAYOUT_LABEL: Record<View['layout'], string> = { table: 'Bảng', board: 'Board', timeline: 'Timeline', dashboard: 'Dashboard' }
 
-export default function BusinessPane({ call, canManage }: { call: Call; canManage: boolean }) {
+export default function BusinessPane({ call, canManage, openID, onOpenID, onOpenRoom, onOpenTask }: {
+  call: Call; canManage: boolean
+  /** the open record, owned by the address bar: /admin/business/<id> */
+  openID: string; onOpenID: (id: string) => void
+  onOpenRoom?: (id: string) => void; onOpenTask?: (id: string) => void
+}) {
   const [schema, setSchema] = useState<Schema | null>(null)
   const [sel, setSel] = useState<Sel | null>(null)
   const [res, setRes] = useState<ViewResult | null>(null)
-  const [openID, setOpenID] = useState('')
+  const setOpenID = onOpenID
   const [creating, setCreating] = useState(false)
   const [err, setErr] = useState('')
   const [tick, setTick] = useState(0)
@@ -71,6 +77,7 @@ export default function BusinessPane({ call, canManage }: { call: Call; canManag
   const obj = objOf(view)
   const list = view?.query.list ? schema.lists?.find(l => l.slug === view.query.list) : undefined
   const hasWorkflow = !!(sel?.kind === 'object' && schema.workflows?.some(w => w.object === sel.slug))
+  const special = sel?.slug === '__apps' ? 'Ứng dụng' : sel?.slug === '__rules' ? 'Automation' : ''
 
   if (!schema.objects.length) return <Apps call={call} canManage={canManage} onInstalled={loadSchema} empty />
 
@@ -87,7 +94,10 @@ export default function BusinessPane({ call, canManage }: { call: Call; canManag
         {!!schema.lists?.length && <Group title="Quy trình">
           {schema.lists.map(l => <Item key={l.slug} on={sel?.kind === 'list' && sel.slug === l.slug} onClick={() => setSel({ kind: 'list', slug: l.slug })} label={l.name} />)}
         </Group>}
-        {canManage && <Group title="Ứng dụng"><Item on={false} onClick={() => setSel({ kind: 'view', slug: '__apps' })} label="Cài thêm app" /></Group>}
+        {canManage && <Group title="Quản trị">
+          <Item on={sel?.slug === '__rules'} onClick={() => setSel({ kind: 'view', slug: '__rules' })} label="Automation" hint={schema.rules?.length ? String(schema.rules.length) : undefined} />
+          <Item on={sel?.slug === '__apps'} onClick={() => setSel({ kind: 'view', slug: '__apps' })} label="Cài thêm app" />
+        </Group>}
       </nav>
 
       <main className="flex-1 min-w-0 overflow-y-auto">
@@ -99,23 +109,27 @@ export default function BusinessPane({ call, canManage }: { call: Call; canManag
               {schema.views?.map(v => <option key={v.slug} value={`view:${v.slug}`}>{v.name}</option>)}
               {schema.objects.map(o => <option key={o.slug} value={`object:${o.slug}`}>{o.plural}</option>)}
               {schema.lists?.map(l => <option key={l.slug} value={`list:${l.slug}`}>{l.name}</option>)}
+              {canManage && <option value="view:__rules">Automation</option>}
+              {canManage && <option value="view:__apps">Cài thêm app</option>}
             </select>
             <h2 className="text-lg font-semibold text-gray-100 mr-auto">
-              {sel?.slug === '__apps' ? 'Ứng dụng' : view?.name === sel?.slug && obj ? (list?.name ?? obj.plural) : view?.name}
-              {res && sel?.slug !== '__apps' && <span className="ml-2 text-sm font-normal text-gray-500 tabular-nums">{res.total}</span>}
+              {special ? special : view?.name === sel?.slug && obj ? (list?.name ?? obj.plural) : view?.name}
+              {res && !special && <span className="ml-2 text-sm font-normal text-gray-500 tabular-nums">{res.total}</span>}
             </h2>
             {hasWorkflow && (['table', 'board'] as const).map(l => (
               <button key={l} type="button" className={btn + ((sel?.layout ?? 'table') === l ? ' bg-gray-800' : '')}
                 onClick={() => setSel(s => s && { ...s, layout: l })}>{LAYOUT_LABEL[l]}</button>
             ))}
             <Search call={call} onOpen={setOpenID} />
-            {obj && sel?.slug !== '__apps' && <button type="button" className={btnPrimary} onClick={() => setCreating(true)}>+ {obj.singular}</button>}
+            {obj && !special && <button type="button" className={btnPrimary} onClick={() => setCreating(true)}>+ {obj.singular}</button>}
           </div>
 
           {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
 
           {sel?.slug === '__apps'
             ? <Apps call={call} canManage={canManage} onInstalled={loadSchema} />
+            : sel?.slug === '__rules'
+            ? <AutomationPane call={call} schema={schema} onChanged={loadSchema} onOpenRecord={setOpenID} />
             : res && obj && <ViewRender call={call} obj={obj} list={list} workflows={schema.workflows ?? []} result={res}
                 onOpen={setOpenID} onChanged={refresh} />}
         </div>
@@ -136,7 +150,7 @@ export default function BusinessPane({ call, canManage }: { call: Call; canManag
       )}
 
       {openID && <RecordDrawer call={call} schema={schema} id={openID} onOpen={setOpenID}
-        onClose={() => setOpenID('')} onChanged={refresh} />}
+        onClose={() => setOpenID('')} onChanged={refresh} onOpenRoom={onOpenRoom} onOpenTask={onOpenTask} />}
     </div>
   )
 }

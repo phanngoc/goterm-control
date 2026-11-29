@@ -50,10 +50,13 @@ const TOOL_ORDER: Pane[] = ['workspace', 'business', 'tasks', 'schedules', 'over
 // other page a tool in the same sidebar. It used to be four apps in a top bar
 // (Messages, Chat, Status, Admin) and a second bar of panes under Admin, while
 // the work itself had moved into channel > thread > message.
-export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, brand, footer }: {
+export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, recordId, onRecordId, brand, footer }: {
   call: Call; me: Me; pane: Pane; onPane: (p: Pane) => void
   /** taskId is the task whose detail is open, owned by the address bar. */
   taskId: string; onTaskId: (id: string) => void
+  /** recordId is the business record whose drawer is open, owned by the
+   *  address bar like taskId. */
+  recordId: string; onRecordId: (id: string) => void
   /** channelId is the room the Messages pane is showing, owned by the address
    *  bar the same way. */
   channelId: string; onChannelId: (id: string) => void
@@ -148,7 +151,10 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const toolPane = (
     <div className="h-full min-h-0">
       {pane === 'workspace' && <WorkspacePane call={call} me={me} />}
-      {pane === 'business' && <BusinessPane call={call} canManage={canManage(me)} />}
+      {pane === 'business' && <BusinessPane call={call} canManage={canManage(me)}
+        openID={recordId} onOpenID={onRecordId}
+        onOpenRoom={id => { onChannelId(id); onPane('messages') }}
+        onOpenTask={id => { onTaskId(id); onPane('tasks') }} />}
       {operator && pane === 'overview' && (
         <div className="h-full overflow-y-auto">
           <Overview data={data} />

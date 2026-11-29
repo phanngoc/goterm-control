@@ -132,9 +132,11 @@ type Deps struct {
 	// dashboard process has one, for the same reason as Preview.
 	Envs *EnvManager
 
-	// BOP is the Business Object Platform (docs/business-objects.md). Only
-	// the dashboard process opens it and runs its pipelines, because the
-	// pipelines' deploy runner needs Envs.
+	// BOP is the Business Object Platform (docs/business-objects.md). The
+	// dashboard process opens it to serve bop.* and run pipelines and rules
+	// (the deploy runner needs Envs). Agent gateways open the same file to
+	// put the records a conversation is about into their prompts and to link
+	// the messages they post; they run nothing.
 	BOP *bop.Store
 }
 

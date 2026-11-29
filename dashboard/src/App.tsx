@@ -26,6 +26,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // lives only in component state cannot be sent to anybody — "look at this
   // task" meant "open the board and find it".
   const [adminTask, setAdminTask] = useState<string>('')
+  const [adminRecord, setAdminRecord] = useState<string>('')
   // Which room the Messages pane is showing, for the same reason as the task
   // above: one address per room, so a room can be linked and reloaded.
   const [adminChannel, setAdminChannel] = useState<string>('')
@@ -42,6 +43,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       setTab(r.tab)
       if (r.adminPane) setAdminPane(r.adminPane)
       setAdminTask(r.taskId ?? '')
+      setAdminRecord(r.recordId ?? '')
       if (r.tab === 'files') {
         setFilesRoute({
           channelId: r.channelId!, filePath: r.filePath, line: lineFromHash(location.hash),
@@ -77,6 +79,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     const path = pathFor({
       tab, adminPane,
       taskId: adminTask || undefined,
+      recordId: adminRecord || undefined,
       channelId: adminChannel || undefined,
     })
     const here = location.pathname
@@ -84,7 +87,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     // The bare address is only ever a way in to Messages, so it is replaced
     // rather than left behind for Back to bounce off.
     history[here === '/' || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
-  }, [tab, adminPane, adminTask, adminChannel])
+  }, [tab, adminPane, adminTask, adminChannel, adminRecord])
 
   const operator = isOperator(me)
 
@@ -172,6 +175,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       <AdminView
         call={call} me={me} pane={adminPane} onPane={setAdminPane}
         taskId={adminTask} onTaskId={setAdminTask}
+        recordId={adminRecord} onRecordId={setAdminRecord}
         channelId={adminChannel} onChannelId={setAdminChannel}
         brand={brand} footer={footer}
       />

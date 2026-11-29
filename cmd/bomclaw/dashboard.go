@@ -147,6 +147,7 @@ func runDashboard(args []string) {
 	defer bopStore.Close()
 	deps.BOP = bopStore
 	gateway.RegisterBOPRunners(deps)
+	gateway.WatchBOPMentions(deps)
 	go bopStore.Work(ctx, "dashboard")
 
 	addr := fmt.Sprintf("%s:%d", *bind, *port)
