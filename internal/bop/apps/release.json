@@ -1,48 +1,240 @@
 {
   "slug": "release",
   "name": "Releases",
-  "version": "1",
-  "description": "Ship a project from a business record. Approving a release (an admin, a person) runs the ship pipeline: deploy through the project's PROD provider, smoke-test the live URL, and the release becomes live or failed on what the infrastructure did.",
+  "version": "2",
+  "description": "Ship a project from a business record. Approving a release (an admin, a person) runs the ship pipeline: deploy through the project's PROD provider, smoke-test the live URL, and the release becomes live or failed on what the infrastructure did. Its project room hears about it: a rule posts when a release goes live and when shipping fails.",
   "objects": [
-    {"slug": "release", "singular": "Release", "plural": "Releases", "title_attr": "version", "attributes": [
-      {"slug": "version", "name": "Version", "type": "text", "required": true},
-      {"slug": "project", "name": "Project room", "type": "text", "required": true},
-      {"slug": "notes", "name": "Release notes", "type": "long_text"},
-      {"slug": "dry_run", "name": "Dry run", "type": "checkbox"},
-      {"slug": "url", "name": "Live URL", "type": "url"},
-      {"slug": "shipped_at", "name": "Shipped at", "type": "datetime"}
-    ]}
+    {
+      "slug": "release",
+      "singular": "Release",
+      "plural": "Releases",
+      "title_attr": "version",
+      "attributes": [
+        {
+          "slug": "version",
+          "name": "Version",
+          "type": "text",
+          "required": true
+        },
+        {
+          "slug": "project",
+          "name": "Project room",
+          "type": "text",
+          "required": true
+        },
+        {
+          "slug": "notes",
+          "name": "Release notes",
+          "type": "long_text"
+        },
+        {
+          "slug": "dry_run",
+          "name": "Dry run",
+          "type": "checkbox"
+        },
+        {
+          "slug": "url",
+          "name": "Live URL",
+          "type": "url"
+        },
+        {
+          "slug": "shipped_at",
+          "name": "Shipped at",
+          "type": "datetime"
+        }
+      ]
+    }
   ],
   "workflows": [
-    {"slug": "release_flow", "object": "release", "attribute": "status", "initial": "draft",
-     "states": [
-       {"key": "draft", "name": "Draft", "category": "todo"},
-       {"key": "deploying", "name": "Deploying", "category": "in_progress", "color": "blue"},
-       {"key": "live", "name": "Live", "category": "done", "color": "green"},
-       {"key": "failed", "name": "Failed", "category": "done", "color": "red"}
-     ],
-     "transitions": [
-       {"key": "approve", "name": "Approve & ship", "from": ["draft", "failed"], "to": "deploying",
-        "guards": {"roles": ["owner", "admin"], "actors": ["user"]}},
-       {"key": "mark_live", "name": "Mark live", "from": ["deploying"], "to": "live", "guards": {"actors": ["system"]}},
-       {"key": "mark_failed", "name": "Mark failed", "from": ["deploying"], "to": "failed", "guards": {"actors": ["system"]}}
-     ]}
+    {
+      "slug": "release_flow",
+      "object": "release",
+      "attribute": "status",
+      "initial": "draft",
+      "states": [
+        {
+          "key": "draft",
+          "name": "Draft",
+          "category": "todo"
+        },
+        {
+          "key": "deploying",
+          "name": "Deploying",
+          "category": "in_progress",
+          "color": "blue"
+        },
+        {
+          "key": "live",
+          "name": "Live",
+          "category": "done",
+          "color": "green"
+        },
+        {
+          "key": "failed",
+          "name": "Failed",
+          "category": "done",
+          "color": "red"
+        }
+      ],
+      "transitions": [
+        {
+          "key": "approve",
+          "name": "Approve & ship",
+          "from": [
+            "draft",
+            "failed"
+          ],
+          "to": "deploying",
+          "guards": {
+            "roles": [
+              "owner",
+              "admin"
+            ],
+            "actors": [
+              "user"
+            ]
+          }
+        },
+        {
+          "key": "mark_live",
+          "name": "Mark live",
+          "from": [
+            "deploying"
+          ],
+          "to": "live",
+          "guards": {
+            "actors": [
+              "system"
+            ]
+          }
+        },
+        {
+          "key": "mark_failed",
+          "name": "Mark failed",
+          "from": [
+            "deploying"
+          ],
+          "to": "failed",
+          "guards": {
+            "actors": [
+              "system"
+            ]
+          }
+        }
+      ]
+    }
   ],
   "pipelines": [
-    {"slug": "ship", "object": "release", "on": [{"transition": "approve"}],
-     "jobs": {
-       "deploy": {"uses": "deploy", "timeout": "20m",
-                  "with": {"project": "$record.project", "dry_run": "$record.dry_run"}},
-       "smoke": {"needs": ["deploy"], "uses": "http", "if": "$jobs.deploy.url",
-                 "with": {"url": "$jobs.deploy.url", "retries": 10, "interval": "6s"}}
-     },
-     "outputs": {"url": "$jobs.deploy.url", "shipped_at": "$now"},
-     "on_success": {"transition": "mark_live"},
-     "on_failure": {"transition": "mark_failed"}}
+    {
+      "slug": "ship",
+      "object": "release",
+      "on": [
+        {
+          "transition": "approve"
+        }
+      ],
+      "jobs": {
+        "deploy": {
+          "uses": "deploy",
+          "timeout": "20m",
+          "with": {
+            "project": "$record.project",
+            "dry_run": "$record.dry_run"
+          }
+        },
+        "smoke": {
+          "needs": [
+            "deploy"
+          ],
+          "uses": "http",
+          "if": "$jobs.deploy.url",
+          "with": {
+            "url": "$jobs.deploy.url",
+            "retries": 10,
+            "interval": "6s"
+          }
+        }
+      },
+      "outputs": {
+        "url": "$jobs.deploy.url",
+        "shipped_at": "$now"
+      },
+      "on_success": {
+        "transition": "mark_live"
+      },
+      "on_failure": {
+        "transition": "mark_failed"
+      }
+    }
   ],
   "views": [
-    {"slug": "releases", "name": "Releases", "layout": "board", "query": {"object": "release", "sort": [{"attr": "created_at", "dir": "desc"}]},
-     "config": {"group_by": "status"}},
-    {"slug": "shipped", "name": "Shipped", "layout": "timeline", "query": {"object": "release"}, "config": {"start": "shipped_at"}}
+    {
+      "slug": "releases",
+      "name": "Releases",
+      "layout": "board",
+      "query": {
+        "object": "release",
+        "sort": [
+          {
+            "attr": "created_at",
+            "dir": "desc"
+          }
+        ]
+      },
+      "config": {
+        "group_by": "status"
+      }
+    },
+    {
+      "slug": "shipped",
+      "name": "Shipped",
+      "layout": "timeline",
+      "query": {
+        "object": "release"
+      },
+      "config": {
+        "start": "shipped_at"
+      }
+    }
+  ],
+  "rules": [
+    {
+      "slug": "release_live_announce",
+      "name": "Báo room khi release live",
+      "object": "release",
+      "when": {
+        "event": "transition",
+        "state": "live"
+      },
+      "do": [
+        {
+          "type": "uses",
+          "uses": "post",
+          "with": {
+            "channel": "$record.project",
+            "text": "🚀 Release **${record.version}** đã live: ${record.url}"
+          }
+        }
+      ]
+    },
+    {
+      "slug": "release_failed_announce",
+      "name": "Báo room khi ship thất bại",
+      "object": "release",
+      "when": {
+        "event": "pipeline.failed",
+        "pipeline": "ship"
+      },
+      "do": [
+        {
+          "type": "uses",
+          "uses": "post",
+          "with": {
+            "channel": "$record.project",
+            "text": "❌ Release **${record.version}** không ship được: ${event.error}. Xem log job trong record."
+          }
+        }
+      ]
+    }
   ]
 }

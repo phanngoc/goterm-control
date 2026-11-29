@@ -50,6 +50,9 @@ type Actor struct {
 	ID   string
 	// Role is the actor's workspace role: owner, admin or member.
 	Role string
+	// chain is how many automation rules deep this change is: 0 for a person
+	// or agent, n for the action of a rule the n-th rule of a cascade ran.
+	chain int
 }
 
 // String is how an actor is recorded on events and records.
@@ -97,6 +100,10 @@ type Store struct {
 	wake    chan struct{}
 	runMu   sync.Mutex
 	running map[string]context.CancelFunc
+	// taskProbe follows linked coord tasks; set by the gateway (WatchTasks).
+	taskProbe    TaskProbe
+	lastTaskPoll time.Time
+	linkCheck    LinkChecker
 }
 
 // DefaultPath puts bop.db beside the shared coordination database.
@@ -183,9 +190,13 @@ func (s *Store) emit(t *sql.Tx, a Actor, recordID, object, kind string, data any
 			return err
 		}
 	}
-	_, err := t.Exec(`INSERT INTO events(workspace, record_id, object, kind, actor, data, at)
+	res, err := t.Exec(`INSERT INTO events(workspace, record_id, object, kind, actor, data, at)
 		VALUES(?,?,?,?,?,?,?)`, a.Workspace, recordID, object, kind, a.String(), string(b), s.stamp())
-	return err
+	if err != nil || recordID == "" {
+		return err
+	}
+	id, _ := res.LastInsertId()
+	return s.matchRules(t, a, id, recordID, object, kind, b)
 }
 
 // Events lists a record's change log, newest first. An empty recordID lists

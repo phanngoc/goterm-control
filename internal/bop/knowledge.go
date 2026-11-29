@@ -20,8 +20,8 @@ import (
 // an AI agent reads before it acts.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v5 — Knowledge Engine.
+	register("knowledge", []string{
+		// v4 — Knowledge Engine.
 		`CREATE TABLE notes (
 			id         TEXT PRIMARY KEY,
 			workspace  TEXT NOT NULL,
@@ -470,6 +470,10 @@ type RecordContext struct {
 	MentionedIn []Note         `json:"mentioned_in,omitempty"`
 	Transitions []Available    `json:"transitions,omitempty"`
 	Activity    []Event        `json:"activity,omitempty"`
+	// Links are the rooms, tasks and messages this record is part of.
+	Links []Link `json:"links,omitempty"`
+	// Automation is what rules did with this record lately.
+	Automation []RuleRun `json:"automation,omitempty"`
 }
 
 // Context assembles a record's knowledge pack.
@@ -531,6 +535,12 @@ func (s *Store) Context(a Actor, recordID string) (*RecordContext, error) {
 		return nil, err
 	}
 	if c.Activity, err = s.Events(a, recordID, 20); err != nil {
+		return nil, err
+	}
+	if c.Links, err = s.Links(a, recordID); err != nil {
+		return nil, err
+	}
+	if c.Automation, err = s.RuleRuns(a, "", recordID, 10); err != nil {
 		return nil, err
 	}
 	sort.SliceStable(c.Related, func(i, j int) bool { return c.Related[i].Attribute < c.Related[j].Attribute })

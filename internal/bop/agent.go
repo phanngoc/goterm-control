@@ -48,6 +48,28 @@ door, and everything you change is shown on the record's timeline as you.
    ('record', then 'run' for job logs). Report the outcome from the run, not
    from hope: a run is done when its status is 'success' or 'failure'.
 
+## Records, rooms and tasks
+
+Business records and the workspace's rooms are linked both ways.
+
+- A task you are given may end with "Việc này gắn với record … ('rec_…')":
+  the work is about that record. Read it with 'bop_context' first, and when
+  you are done, update it ('bop_update' / 'bop_transition') and leave a
+  'bop_note' with the outcome. Finishing the task is also seen by the
+  platform: rules may move the record on when your task completes, so put
+  the outcome in your task result too.
+- A message in a room may carry a card "📇 Deal · Acme ('rec_…')": that id is
+  the record being talked about.
+- 'bop_context' lists a record's **links**: its rooms, the tasks about it
+  (with their last state) and messages about it. 'bop_linked' goes the other
+  way: the records of a room ('ch_…' id). When you work in a project room,
+  that is the business data the room is about.
+- When you start work about a record yourself (a task, a message), link it
+  with 'bop_links' so people opening the record find it.
+- **Automation rules** (in 'bop_schema') may post in rooms and hand tasks to
+  agents when records change. A message or task from author "bop" came from
+  a rule; the record it names is the reason.
+
 ## Rules
 
 - A refused call ('forbidden', 'invalid', 'conflict') is an answer: read it,
@@ -229,6 +251,41 @@ func AgentTools(s *Store, actor ActorFor) []mcpserver.Tool {
 				return s.AddToList(a, p.List, p.Record, p.Values)
 			}),
 
+		tool("bop_links", "A record's links to rooms, tasks and messages. Pass add or remove ({kind: room|task|message, ref: its id}) to change them; the list comes back either way.",
+			schema(map[string]any{"record": str("Record id"),
+				"add":    map[string]any{"type": "object", "description": "{kind, ref} to link"},
+				"remove": map[string]any{"type": "object", "description": "{kind, ref} to unlink"},
+			}, "record"),
+			func(a Actor, raw json.RawMessage) (any, error) {
+				var p struct {
+					Record      string
+					Add, Remove *struct{ Kind, Ref string }
+				}
+				json.Unmarshal(raw, &p)
+				if p.Add != nil {
+					if err := s.AddLink(a, p.Record, p.Add.Kind, p.Add.Ref, ""); err != nil {
+						return nil, err
+					}
+				}
+				if p.Remove != nil {
+					if err := s.RemoveLink(a, p.Record, p.Remove.Kind, p.Remove.Ref); err != nil {
+						return nil, err
+					}
+				}
+				return s.Links(a, p.Record)
+			}),
+
+		tool("bop_linked", "The records linked to a room (kind room, ref the 'ch_…' id), a task or a message — e.g. the business data a project room is about.",
+			schema(map[string]any{"kind": str("room, task or message (default room)"), "ref": str("The room, task or message id")}, "ref"),
+			func(a Actor, raw json.RawMessage) (any, error) {
+				var p struct{ Kind, Ref string }
+				json.Unmarshal(raw, &p)
+				if p.Kind == "" {
+					p.Kind = LinkRoom
+				}
+				return s.LinkedRecords(a, p.Kind, p.Ref, 100)
+			}),
+
 		tool("bop_runs", "Pipeline runs: of a record (record), or one run with its jobs' status, outputs and logs (run).",
 			schema(map[string]any{"record": str("Record id"), "run": str("Run id")}),
 			func(a Actor, raw json.RawMessage) (any, error) {
@@ -249,6 +306,7 @@ type SchemaInfo struct {
 	Lists     []List     `json:"lists,omitempty"`
 	Pipelines []Pipeline `json:"pipelines,omitempty"`
 	Views     []View     `json:"views,omitempty"`
+	Rules     []Rule     `json:"rules,omitempty"`
 	Runners   []string   `json:"runners,omitempty"`
 }
 
@@ -269,6 +327,9 @@ func (s *Store) Schema(a Actor) (*SchemaInfo, error) {
 		return nil, err
 	}
 	if out.Views, err = s.Views(a); err != nil {
+		return nil, err
+	}
+	if out.Rules, err = s.Rules(a); err != nil {
 		return nil, err
 	}
 	out.Runners = Runners()

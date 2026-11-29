@@ -31,42 +31,18 @@ func RegisterBOPRunners(deps Deps) {
 	bop.RegisterRunner("infra", func(ctx context.Context, c bop.RunnerCall) (map[string]any, error) {
 		return runInfra(ctx, deps, c)
 	})
+	registerBOPCoord(deps)
 }
 
-// projectRoom resolves with.project — a room id, a name without "ch_", or a
-// room name — to a project room of the run's workspace.
+// projectRoom resolves with.project to a project room of the run's
+// workspace: a room (see workspaceRoom) with a folder behind it.
 func projectRoom(cdb *coord.DB, workspace string, ref any) (*coord.Channel, error) {
-	id, _ := ref.(string)
-	id = strings.TrimPrefix(strings.TrimSpace(id), "#")
-	if id == "" {
+	if s, _ := ref.(string); strings.TrimSpace(s) == "" {
 		return nil, fmt.Errorf("with.project is required (a project room)")
 	}
-	if cdb == nil {
-		return nil, errNoCoord()
-	}
-	c, err := cdb.GetChannel(id)
-	if err != nil && !strings.HasPrefix(id, "ch_") {
-		c, err = cdb.GetChannel("ch_" + id)
-	}
+	c, err := workspaceRoom(cdb, workspace, ref)
 	if err != nil {
-		all, lerr := cdb.ListChannels("", "")
-		if lerr != nil {
-			return nil, lerr
-		}
-		for i := range all {
-			if strings.EqualFold(all[i].Name, id) && all[i].WorkspaceID == workspace {
-				c, err = &all[i], nil
-				break
-			}
-		}
-	}
-	if err != nil || c == nil {
-		return nil, fmt.Errorf("no project room %q", id)
-	}
-	// Same answer whether the room is elsewhere or absent: a pipeline does not
-	// learn what other workspaces hold.
-	if c.WorkspaceID != workspace {
-		return nil, fmt.Errorf("no project room %q", id)
+		return nil, fmt.Errorf("no project room %q", strings.TrimPrefix(strings.TrimSpace(fmt.Sprint(ref)), "#"))
 	}
 	if c.Workspace == "" {
 		return nil, fmt.Errorf("%s is a room without a project folder", c.ID)

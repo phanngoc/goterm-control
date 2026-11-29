@@ -29,8 +29,8 @@ import (
 // because a deploy takes minutes and must not hold the database.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v7 — Pipeline Engine.
+	register("pipeline", []string{
+		// v6 — Pipeline Engine.
 		`CREATE TABLE pipelines (
 			id         TEXT PRIMARY KEY,
 			workspace  TEXT NOT NULL,
@@ -155,6 +155,23 @@ type RunnerCall struct {
 	With  map[string]any
 	// Log receives the job's output; it is stored with the job.
 	Log io.Writer
+	// By is who runs the call: the pipeline or rule, carrying its place in a
+	// rule cascade. Links the runner makes are made as By.
+	By Actor
+}
+
+// Link connects the call's record to a room, task or message the runner just
+// touched, so the record shows it. Made as the call's actor: a rule's link
+// is the rule's own change and cannot wake that rule again.
+func (c RunnerCall) Link(kind, ref, title string) error {
+	if c.Store == nil || c.Record == "" {
+		return nil
+	}
+	by := c.By
+	if by.Workspace == "" {
+		by = Actor{Workspace: c.Workspace, Kind: "system", ID: "runner"}
+	}
+	return c.Store.AddLink(by, c.Record, kind, ref, title)
 }
 
 // Runner performs one job on real infrastructure and returns its outputs.
@@ -422,8 +439,8 @@ func (s *Store) fire(t *sql.Tx, a Actor, obj *Object, recordID, trigger string, 
 
 func (s *Store) queue(t *sql.Tx, a Actor, slug, def, recordID, trigger string) (string, error) {
 	id := newID("run")
-	if _, err := t.Exec(`INSERT INTO pipeline_runs(id, workspace, pipeline, record_id, trigger, definition, status, created_by, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?)`, id, a.Workspace, slug, recordID, trigger, def, RunQueued, a.String(), s.stamp()); err != nil {
+	if _, err := t.Exec(`INSERT INTO pipeline_runs(id, workspace, pipeline, record_id, trigger, definition, status, created_by, created_at, chain)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, a.Workspace, slug, recordID, trigger, def, RunQueued, a.String(), s.stamp(), a.chain); err != nil {
 		return "", err
 	}
 	var p Pipeline
@@ -618,6 +635,7 @@ const maxConcurrentRuns = 4
 // another gateway on the same database is still executing.
 func (s *Store) Work(ctx context.Context, worker string) {
 	s.recoverInterrupted(worker)
+	s.recoverRules(worker)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	slots := make(chan struct{}, maxConcurrentRuns)
@@ -630,8 +648,8 @@ func (s *Store) Work(ctx context.Context, worker string) {
 			case <-ctx.Done():
 				return
 			}
-			id, err := s.claim(worker)
-			if err != nil || id == "" {
+			job, err := s.next(worker)
+			if err != nil || job == nil {
 				<-slots
 				if err != nil {
 					log.Printf("bop: claim run: %v", err)
@@ -642,9 +660,11 @@ func (s *Store) Work(ctx context.Context, worker string) {
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				s.execute(ctx, id)
+				job(ctx)
 			}()
 		}
+		s.sweepSchedules()
+		s.pollTasks()
 		select {
 		case <-ctx.Done():
 			return
@@ -658,14 +678,27 @@ func (s *Store) Work(ctx context.Context, worker string) {
 // tests and one-shot CLI use; a gateway runs Work.
 func (s *Store) RunPending(ctx context.Context, worker string) int {
 	n := 0
+	s.sweepSchedules()
 	for {
-		id, err := s.claim(worker)
-		if err != nil || id == "" {
+		job, err := s.next(worker)
+		if err != nil || job == nil {
 			return n
 		}
-		s.execute(ctx, id)
+		job(ctx)
 		n++
 	}
+}
+
+// next claims the oldest queued work — a pipeline run, else a rule run — and
+// returns the function that executes it.
+func (s *Store) next(worker string) (func(context.Context), error) {
+	if id, err := s.claim(worker); err != nil || id != "" {
+		return func(ctx context.Context) { s.execute(ctx, id) }, err
+	}
+	if id, err := s.claimRule(worker); err != nil || id != "" {
+		return func(ctx context.Context) { s.executeRule(ctx, id) }, err
+	}
+	return nil, nil
 }
 
 // claim takes the oldest queued run. One statement, so two gateways on the
@@ -706,14 +739,15 @@ func (s *Store) recoverInterrupted(worker string) {
 
 type runRow struct {
 	id, workspace, record, createdBy string
+	chain                            int
 	p                                Pipeline
 }
 
 func (s *Store) loadRun(id string) (*runRow, error) {
 	r := &runRow{id: id}
 	var def string
-	if err := s.conn.QueryRow(`SELECT workspace, record_id, created_by, definition FROM pipeline_runs WHERE id=?`, id).
-		Scan(&r.workspace, &r.record, &r.createdBy, &def); err != nil {
+	if err := s.conn.QueryRow(`SELECT workspace, record_id, created_by, definition, chain FROM pipeline_runs WHERE id=?`, id).
+		Scan(&r.workspace, &r.record, &r.createdBy, &def, &r.chain); err != nil {
 		return nil, err
 	}
 	return r, json.Unmarshal([]byte(def), &r.p)
@@ -888,7 +922,8 @@ func (s *Store) runJob(ctx context.Context, run *runRow, name string, j Job, inp
 			return fmt.Errorf("no runner %q on this gateway (have: %s)", j.Uses, strings.Join(Runners(), ", "))
 		}
 		out, err = r(jctx, RunnerCall{Workspace: run.workspace, Pipeline: run.p.Slug, Run: run.id, Job: name,
-			Record: run.record, Actor: run.createdBy, Store: s, With: inputs, Log: logw})
+			Record: run.record, Actor: run.createdBy, Store: s, With: inputs, Log: logw,
+			By: Actor{Workspace: run.workspace, Kind: "system", ID: "pipeline:" + run.p.Slug, chain: run.chain}})
 		if err == nil && jctx.Err() != nil {
 			err = jctx.Err()
 		}
@@ -914,7 +949,7 @@ func (s *Store) finish(id, status string, outputs map[string]any, msg string) {
 		log.Printf("bop: finish run %s: %v", id, err)
 		return
 	}
-	sys := Actor{Workspace: run.workspace, Kind: "system", ID: "pipeline:" + run.p.Slug}
+	sys := Actor{Workspace: run.workspace, Kind: "system", ID: "pipeline:" + run.p.Slug, chain: run.chain}
 	var follow []string
 	if len(outputs) > 0 {
 		if _, err := s.UpdateRecord(sys, run.record, outputs); err != nil {
@@ -952,6 +987,8 @@ type pipeEnv struct {
 	jobs   map[string]map[string]any
 	run    string
 	now    string
+	// event is what started an automation rule; nil in a pipeline.
+	event map[string]any
 }
 
 var (
@@ -966,13 +1003,31 @@ func (e pipeEnv) lookup(path string) any {
 		return e.run
 	case path == "now":
 		return e.now[:19] + "Z"
+	case path == "today":
+		return e.now[:10]
 	case parts[0] == "record" && len(parts) == 2:
-		if parts[1] == "id" {
+		switch parts[1] {
+		case "id":
 			return e.record.ID
+		case "object":
+			return e.record.Object
 		}
-		return e.record.Data[parts[1]]
+		if v, ok := e.record.Data[parts[1]]; ok || parts[1] != "title" {
+			return v
+		}
+		return e.record.Title
 	case parts[0] == "jobs" && len(parts) == 3:
 		return e.jobs[parts[1]][parts[2]]
+	case parts[0] == "event" && len(parts) >= 2:
+		var v any = e.event
+		for _, p := range parts[1:] {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil
+			}
+			v = m[p]
+		}
+		return v
 	}
 	return nil
 }

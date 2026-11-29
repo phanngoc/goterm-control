@@ -18,8 +18,8 @@ import (
 // than fight over it: that sharing is the point of one platform.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v8 — installed apps.
+	register("apps", []string{
+		// v3 — installed apps.
 		`CREATE TABLE apps (
 			workspace    TEXT NOT NULL,
 			slug         TEXT NOT NULL,
@@ -46,6 +46,7 @@ type App struct {
 	Lists       []List       `json:"lists,omitempty"`
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Views       []View       `json:"views,omitempty"`
+	Rules       []Rule       `json:"rules,omitempty"`
 }
 
 // Templates lists the bundled apps.
@@ -109,11 +110,13 @@ type InstallReport struct {
 	Lists      []string `json:"lists,omitempty"`
 	Pipelines  []string `json:"pipelines,omitempty"`
 	Views      []string `json:"views,omitempty"`
+	Rules      []string `json:"rules,omitempty"`
 }
 
 // InstallApp defines everything in the bundle. Record attributes go second,
 // once every object they may point at exists; then workflows, lists,
-// pipelines and views, each of which validates against what came before.
+// pipelines, views and rules, each of which validates against what came
+// before.
 //
 // Each step commits on its own. A failure part way leaves the earlier steps
 // in place, and installing again — idempotent — finishes the job.
@@ -174,6 +177,12 @@ func (s *Store) InstallApp(a Actor, app App) (*InstallReport, error) {
 			return rep, fmt.Errorf("view %s: %w", v.Slug, err)
 		}
 		rep.Views = append(rep.Views, v.Slug)
+	}
+	for _, r := range app.Rules {
+		if _, err := s.DefineRule(a, r); err != nil {
+			return rep, fmt.Errorf("rule %s: %w", r.Slug, err)
+		}
+		rep.Rules = append(rep.Rules, r.Slug)
 	}
 	err := s.tx(func(t *sql.Tx) error {
 		if _, err := t.Exec(`INSERT INTO apps(workspace, slug, name, version, installed_by, installed_at) VALUES(?,?,?,?,?,?)

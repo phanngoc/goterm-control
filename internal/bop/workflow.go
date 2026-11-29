@@ -18,8 +18,8 @@ import (
 // transaction, so a failed guard or action leaves nothing half done.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v3 — State Machine Engine.
+	register("workflow", []string{
+		// v9 — State Machine Engine.
 		`CREATE TABLE workflows (
 			id         TEXT PRIMARY KEY,
 			workspace  TEXT NOT NULL,

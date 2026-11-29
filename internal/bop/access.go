@@ -24,8 +24,8 @@ import (
 // what a person can see. A record you may not see is "not found".
 
 func init() {
-	migrations = append(migrations, []string{
-		// v9 — permissions.
+	register("access", []string{
+		// v2 — permissions.
 		`ALTER TABLE objects ADD COLUMN access TEXT NOT NULL DEFAULT '{}'`,
 		`CREATE TABLE record_access (
 			record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
