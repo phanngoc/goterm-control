@@ -239,8 +239,12 @@ kind `room | task | message`, a reference, a title, and a task's last state
   task needs an assignee, since an unassigned task is claimable by any agent
   on the machine.
 
+**Decided (2026-11-29): no approval step for agents.** Ask Attio proposes
+changes and waits for a click; here an agent writes at once, within exactly
+the permissions of its workspace role, and every change is on the record's
+timeline as `agent:<id>`. Guards stay the tool for "a person must decide"
+(e.g. `actors: [user]` on a transition).
+
 ## Not yet
 
-- Approval before an agent writes (Ask Attio proposes changes; here an
-  agent acts within its permissions and every change is on the timeline).
 - A visual rule builder (rules are JSON, described as sentences).
