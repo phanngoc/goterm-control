@@ -87,7 +87,10 @@ func (s *Store) createRecord(t *sql.Tx, a Actor, object string, values map[strin
 	if err := s.afterWrite(t, a, obj, id, nil, data); err != nil {
 		return "", err
 	}
-	return id, s.emit(t, a, id, obj.Slug, "record.created", data)
+	if err := s.emit(t, a, id, obj.Slug, "record.created", data); err != nil {
+		return "", err
+	}
+	return id, s.fire(t, a, obj, id, "record.created", func(on Trigger) bool { return on.Event == "record.created" })
 }
 
 // UpdateRecord applies a patch: listed attributes are set, null clears one,

@@ -11,6 +11,7 @@
 package bop
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,6 +93,10 @@ type Store struct {
 	now  func() time.Time
 	// hooks are domain-logic extension points keyed by object slug.
 	hooks map[string]*Hooks
+	// wake nudges Work when a run is queued; running cancels in-process runs.
+	wake    chan struct{}
+	runMu   sync.Mutex
+	running map[string]context.CancelFunc
 }
 
 // DefaultPath puts bop.db beside the shared coordination database.
@@ -114,7 +120,8 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bop: open: %w", err)
 	}
-	s := &Store{conn: conn, path: path, now: time.Now, hooks: map[string]*Hooks{}}
+	s := &Store{conn: conn, path: path, now: time.Now, hooks: map[string]*Hooks{},
+		wake: make(chan struct{}, 1), running: map[string]context.CancelFunc{}}
 	if err := s.migrate(); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("bop: migrate: %w", err)

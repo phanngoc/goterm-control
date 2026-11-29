@@ -541,8 +541,13 @@ func (s *Store) Transition(a Actor, req TransitionRequest) (*Record, error) {
 				return fmt.Errorf("transition %s, create %s: %w", tr.Key, ac.Object, err)
 			}
 		}
-		return s.emit(t, a, req.Record, obj.Slug, "transition", map[string]any{
+		if err := s.emit(t, a, req.Record, obj.Slug, "transition", map[string]any{
 			"workflow": w.Slug, "transition": tr.Key, "from": cur, "to": tr.To,
+		}); err != nil {
+			return err
+		}
+		return s.fire(t, a, obj, req.Record, "transition:"+tr.Key, func(on Trigger) bool {
+			return on.Transition == tr.Key || (on.State != "" && on.State == tr.To && tr.To != cur)
 		})
 	})
 	if err != nil {

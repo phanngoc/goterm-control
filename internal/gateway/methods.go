@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/bop"
 	"log"
 	"os"
 	"path/filepath"
@@ -130,6 +131,11 @@ type Deps struct {
 	// Envs is each project's DEV/PROD environments and its deploys. Only the
 	// dashboard process has one, for the same reason as Preview.
 	Envs *EnvManager
+
+	// BOP is the Business Object Platform (docs/business-objects.md). Only
+	// the dashboard process opens it and runs its pipelines, because the
+	// pipelines' deploy runner needs Envs.
+	BOP *bop.Store
 }
 
 // TurnRunner is the slice of *bot.Handler the gateway needs. Declared here so

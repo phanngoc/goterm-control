@@ -19,9 +19,10 @@ lets an admin define each application as metadata.
 | Accumulated organisational knowledge | Confluence | Knowledge Engine |
 | Many ways to see the same data | Attio + Jira | View & Query Engine |
 | Actors that execute work | — | AI Agent Engine (MCP) |
+| Ship to infrastructure, governed by workflow | GitHub Actions | Pipeline Engine |
 
 > Object is the entity, Workflow is the behaviour, Knowledge is the context,
-> AI Agent is the actor.
+> AI Agent is the actor, Pipeline is the road to infrastructure.
 
 ## Non-goal
 
@@ -39,6 +40,8 @@ than forking the engine.
  ─────────────────────────────────────────────────────────────────────────
  Apps (metadata)          CRM · Project · HRM · Support   (templates/*.json)
  ─────────────────────────────────────────────────────────────────────────
+ Pipeline Engine          on: transition/state/event → jobs DAG → runners
+                          (deploy · infra · http · transition) → back to workflow
  View & Query Engine      filter/sort/group DSL → SQL; saved views
                           (table · board · timeline)
  State Machine Engine     workflows, transitions, guards, actions, events
@@ -103,5 +106,19 @@ Each is a child issue of the epic; details live in the issue and in code docs.
 - **View & Query Engine** — a JSON filter DSL (and/or, eq, neq, contains,
   gt/lt, in, is_empty, relation path) compiled to parameterised SQL; `views`
   save filter + sort + group + layout.
+- **Pipeline Engine** — CI/CD after GitHub Actions. A pipeline names its
+  triggers (`on`: a transition, a state entered, `record.created`), a DAG of
+  jobs (`needs`, `uses`, `with`, `timeout`), `outputs` written back onto the
+  record and `on_success` / `on_failure` transitions. Runs are queued in the
+  triggering transaction (outbox) and executed by `Store.Work` in the
+  dashboard process, outside any transaction. Runners: `http` and
+  `transition` are built in; the gateway registers `deploy` (EnvManager:
+  Cloudflare / Fly / AWS / Vercel, announced in the project room) and `infra`
+  (pm2 apps inside the project folder). Both refuse a project room of another
+  workspace, and there is deliberately no `shell` runner: pipeline metadata is
+  written by workspace admins and must not become code execution on the host.
+  The approval gate is the triggering transition's guard (GitHub's
+  environment protection rules). A run interrupted by a restart is failed,
+  never silently re-run.
 - **AI Agent Engine** — MCP tools (`bop_schema`, `bop_query`, `bop_create`,
   `bop_update`, `bop_transition`, `bop_note`, `bop_search`).
