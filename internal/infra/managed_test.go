@@ -147,6 +147,7 @@ func TestUpsertMovesAnAppBetweenProjects(t *testing.T) {
 }
 
 func TestRunRefusesWhatTheSandboxCannotContain(t *testing.T) {
+	unixHostOnly(t)
 	in := &Infra{Home: t.TempDir(), PM2Bin: "/bin/true"}
 	cases := map[string]App{
 		"bad name":     {Name: "Web App", Cwd: in.Home + "/x", Command: []string{"node"}},
@@ -212,6 +213,7 @@ func TestAGlobalCLIsDaemonIsAToolNotAStray(t *testing.T) {
 }
 
 func TestAGrantOpensOneFileAfterTheDenies(t *testing.T) {
+	unixHostOnly(t)
 	in := &Infra{Home: "/Users/u"}
 	p := in.Profile("/Users/u/p", []string{"/Users/u/.bomclaw/.env"}, []string{"/Users/u/.goterm-shared/data/coord.db"})
 	deny := strings.Index(p, `(subpath "/Users/u/.bomclaw")`)
