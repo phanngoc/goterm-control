@@ -18,6 +18,7 @@ Theo dõi: issue #286 (sub-issue #287–#292).
 # Máy mới: mở dashboard → màn "Thiết lập BomClaw" → tài khoản đầu tiên là operator.
 # Hoặc từ terminal:
 bomclaw passwd ngoc                           # tạo / đổi mật khẩu operator
+bomclaw user email ngoc ngoc@acme.vn          # gắn email để đăng nhập bằng email
 
 # Một công ty mới, có bot, và mời người:
 bomclaw user create an --email an@acme.vn     # (hoặc để họ tự đăng ký qua link mời)

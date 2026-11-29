@@ -392,6 +392,35 @@ func (db *DB) SetPlatformAdmin(id string, admin bool) error {
 	return nil
 }
 
+// SetAccountEmail changes the address an account signs in with and gets
+// mail at. Unique like at signup; "" removes it.
+func (db *DB) SetAccountEmail(id, email string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email != "" {
+		if !strings.Contains(email, "@") || strings.ContainsAny(email, " \t\r\n") {
+			return fmt.Errorf("coord: %q is not an email address", email)
+		}
+		var other int
+		if err := db.conn.QueryRow(`SELECT count(*) FROM accounts WHERE email = ? AND id != ?`, email, id).Scan(&other); err != nil {
+			return err
+		}
+		if other > 0 {
+			return ErrEmailTaken
+		}
+	}
+	res, err := db.conn.Exec(`UPDATE accounts SET email = ? WHERE id = ?`, email, id)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrEmailTaken
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // UpdateProfile changes what a person is called.
 func (db *DB) UpdateProfile(id, displayName string) error {
 	_, err := db.conn.Exec(`UPDATE accounts SET display_name = ? WHERE id = ?`, strings.TrimSpace(displayName), id)

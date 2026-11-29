@@ -332,3 +332,24 @@ func TestPasswordReset(t *testing.T) {
 		t.Errorf("expired token: %v", err)
 	}
 }
+
+func TestSetAccountEmail(t *testing.T) {
+	db := testDB(t)
+	a := mustAccount(t, db, "an", "")
+	mustAccount(t, db, "binh", "binh@acme.vn")
+	if err := db.SetAccountEmail(a.ID, "BINH@acme.vn"); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("taken email: %v", err)
+	}
+	if err := db.SetAccountEmail(a.ID, "not-an-email"); err == nil {
+		t.Error("bad email accepted")
+	}
+	if err := db.SetAccountEmail(a.ID, " An@Acme.vn "); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.AccountByLogin("an@acme.vn"); err != nil || got.ID != a.ID {
+		t.Errorf("login by new email = %v, %v", got, err)
+	}
+	if err := db.SetAccountEmail("u_missing", "x@y.z"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing account: %v", err)
+	}
+}

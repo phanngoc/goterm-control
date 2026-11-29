@@ -77,7 +77,8 @@ const userUsage = `usage:
   bomclaw user create <username> [--email e] [--name "Display"] [--admin]
   bomclaw user passwd <username|email>
   bomclaw user admin <username> on|off
-  bomclaw user reset-link <username|email>   one-time link (1 hour) to set a new password`
+  bomclaw user reset-link <username|email>   one-time link (1 hour) to set a new password
+  bomclaw user email <username> <email>      set the email it signs in with ("" removes it)`
 
 func runUser(args []string) {
 	if len(args) == 0 {
@@ -153,6 +154,18 @@ func runUser(args []string) {
 		}
 		_ = db.DeleteAccountSessions(a.ID) // the new power applies from the next sign-in
 		fmt.Printf("%s operator=%s\n", a.Username, pos[1])
+	case "email":
+		if len(pos) != 2 {
+			log.Fatal(userUsage)
+		}
+		a, err := db.AccountByLogin(pos[0])
+		if err != nil {
+			log.Fatalf("%s: %v", pos[0], err)
+		}
+		if err := db.SetAccountEmail(a.ID, pos[1]); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("%s now signs in as %s or %s\n", a.Username, a.Username, strings.ToLower(strings.TrimSpace(pos[1])))
 	case "reset-link":
 		if len(pos) != 1 {
 			log.Fatal(userUsage)
