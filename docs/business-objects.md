@@ -173,9 +173,13 @@ an error, not ignored. Bundled in `internal/bop/apps/`:
 - **Agents**: `bomclaw mcp bop`, brought to every agent by the bundled
   MCP-only `business` plugin. Its guidance is the server's initialize
   `instructions`, not a SKILL.md, so it costs nothing in the skills index.
+- **Dashboard**: the Business pane (`/admin/business`, every member):
+  saved views, objects and processes; table, board (dragging a card runs the
+  workflow transition into that column), timeline and dashboard layouts; a
+  record drawer with transitions, values, links, processes, notes, pipeline
+  runs with job logs, activity and access restrictions.
 - **CLI**: `bomclaw bop [--workspace id] apps|install|schema|query|get|create|update|transition|view|search|runs|run|work`.
 
 ## Not yet
 
-- A dashboard UI for objects, boards and runs (the RPC is ready).
 - Automation rules beyond transition actions, `on_enter` and pipelines.
