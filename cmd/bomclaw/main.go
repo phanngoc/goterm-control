@@ -108,6 +108,10 @@ func main() {
 		return
 	case "passwd":
 		runPasswdCmd(os.Args[2:])
+	case "user":
+		runUser(os.Args[2:])
+	case "workspace", "ws":
+		runWorkspace(os.Args[2:])
 	case "send":
 		runSend(os.Args[2:])
 	case "status":
@@ -207,7 +211,9 @@ Commands:
   wiki               A room's documents (md, html…): list, get, put, rm
   skills             What this agent can do, and when each skill applies
   plugins            The agent's toolkit as plugins: list, enable, configure, trust, new
-  passwd             Set the dashboard password (creates the account if none)
+  passwd             Set the operator's dashboard password (creates the account if none)
+  user               Accounts: list | create | passwd | admin  (docs/workspaces.md)
+  workspace          Workspaces: list | create | members | add-user | add-agent | invite
   help               Show this help`)
 }
 

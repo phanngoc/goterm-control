@@ -10,6 +10,14 @@ layout: default
 
 <p class="lead">Release notes for BomClaw. The current release is <strong>v0.2.0</strong> — tagged 2026-04-25. <a href="https://github.com/phanngoc/goterm-control/releases/tag/v0.2.0" target="_blank" rel="noopener">View on GitHub →</a></p>
 
+## Unreleased
+
+### Added
+- **Workspaces & accounts (Slack-style)** — signup/login by username or email, invite links, workspace switcher, Workspace pane (people, bots, invites, roles), people named in rooms and mentionable by username. Operator vs workspace roles; members cannot reach the machine. `bomclaw user …`, `bomclaw workspace …`, `gateway.auth.signup`. See [Workspaces](workspaces.html). (#286)
+
+### Changed
+- Dashboard logins move to the shared coord database; the old single account is imported as the operator (`owner`). Sign in once again after upgrading.
+
 ## Latest release
 
 **v0.2.0** rolls up every change since v0.1.0: multi-session Telegram UI, SQLite hybrid storage, live `/status` reporting, rolling tool-progress window, typing + streamer heartbeat, session recovery fix, and the memory-package removal.

@@ -1,0 +1,112 @@
+---
+title: Workspaces & accounts
+layout: default
+---
+
+<section class="doc-page">
+<div class="doc-content" markdown="1">
+
+# Workspaces & tài khoản — người và bot cùng làm việc
+
+<p class="lead">BomClaw giờ có đăng ký / đăng nhập kiểu Slack: mỗi công ty là một <strong>workspace</strong>, có người (owner/admin/member) và bot (agent). Người mời người bằng link; người vận hành máy quyết định workspace nào có bot nào.</p>
+
+Theo dõi: issue #286 (sub-issue #287–#292).
+
+## Nhanh
+
+```bash
+# Máy mới: mở dashboard → màn "Thiết lập BomClaw" → tài khoản đầu tiên là operator.
+# Hoặc từ terminal:
+bomclaw passwd ngoc                           # tạo / đổi mật khẩu operator
+
+# Một công ty mới, có bot, và mời người:
+bomclaw user create an --email an@acme.vn     # (hoặc để họ tự đăng ký qua link mời)
+bomclaw workspace create "Acme Corp" --name an
+bomclaw workspace add-agent acme-corp bomclaw2
+bomclaw workspace invite acme-corp --role member --uses 0
+```
+
+Mọi thứ trên đều làm được trong dashboard: menu tên workspace (góc trái trên) để chuyển / tạo workspace; mục **Workspace** trong sidebar để mời, đổi vai trò, gỡ người, thêm bot.
+
+## Khái niệm
+
+| | Là gì | Ai quyết |
+|---|---|---|
+| **Account** | Một người đăng nhập (username + email + mật khẩu bcrypt) | Người đó |
+| **Workspace** | Một công ty: người, bot, và các phòng của họ | Owner/admin của workspace |
+| **Vai trò workspace** | `owner` · `admin` · `member` | Owner (admin không động vào owner) |
+| **Operator** (`platform_admin`) | Người vận hành máy: terminal, secrets, infra, settings, plugins, chat trực tiếp với agent | Operator khác (`bomclaw user admin <u> on`) |
+| **Bot** | Một agent (`bomclaw`, `bomclaw2`…) là thành viên `agent` của workspace | **Chỉ operator** |
+
+Hai loại quyền tách bạch có chủ đích. Làm owner một workspace không cho bạn shell trên máy. Bot chạy lệnh trên máy này, nên một workspace chỉ có bot khi operator đưa vào — người lạ đăng ký được một workspace trống, không chạm được tới agent nào.
+
+## Luồng đăng ký
+
+`gateway.auth.signup` trong config:
+
+| Giá trị | Ai tạo được tài khoản |
+|---|---|
+| `invite` *(mặc định)* | Chỉ người có link mời (`/invite/<token>`) |
+| `open` | Bất kỳ ai; mỗi người tạo workspace riêng. Thành viên cũng tạo thêm workspace được |
+| `closed` | Không tự đăng ký; operator tạo bằng `bomclaw user create` |
+
+Ngoại lệ ở mọi chế độ: **tài khoản đầu tiên** của máy luôn tạo được (bootstrap). Nó nhận id `owner` — kế thừa mọi phòng, DM, mention và bản phản chiếu Telegram đã ghi dưới tên đó — là operator, và là owner của workspace mặc định (đổi tên được ngay lúc đăng ký).
+
+Link mời: token ngẫu nhiên 192 bit, chỉ lưu SHA-256; hiện một lần; hạn mặc định 7 ngày (tối đa 30); 1 lượt hoặc không giới hạn; có thể gắn với một email; thu hồi được. Không mời thẳng làm `owner` — mời vào rồi nâng.
+
+Đăng nhập bằng username **hoặc** email. Rate-limit: 5 lần/phút/IP cho login, 10 lần/giờ/IP cho signup. Đổi mật khẩu đăng xuất mọi phiên của tài khoản đó.
+
+## Mô hình dữ liệu (coord.db, schema v19)
+
+Tất cả nằm trong database dùng chung để dashboard và mọi agent chấp nhận cùng một phiên:
+
+```
+accounts(id, username UNIQUE NOCASE, email UNIQUE-if-set, display_name, password_hash, platform_admin, created_at, disabled_at)
+auth_sessions(token_hash PK, account_id, workspace_id, expires_at, created_at)
+workspaces(id, slug UNIQUE, name, created_by, created_at, archived_at)
+workspace_members(workspace_id, member_kind user|agent, member_id, role, joined_at)
+workspace_invites(id, token_hash UNIQUE, workspace_id, email, role, created_by, created_at, expires_at, max_uses, uses, revoked_at)
+channels.workspace_id   -- KHÁC channels.workspace (thư mục project)
+```
+
+**Di trú:** workspace `w_default` (slug `default`) được tạo sẵn; mọi phòng cũ thuộc về nó; mọi agent tự vào khi đăng ký; `owner` là owner của nó. Lần đầu khởi động bản mới, tài khoản cũ trong `goterm.db` được chép sang làm account `owner` (operator) — bạn đăng nhập lại một lần, cùng mật khẩu.
+
+**Id phòng:** workspace mặc định giữ `ch_<slug>`; workspace khác dùng `ch_<ws-slug>--<slug>`, nên hai công ty cùng có `#general`. Thư mục project của workspace khác nằm dưới `projects/<ws-slug>/<slug>`. DM người–bot ngoài workspace mặc định: `dm_<a>__<b>@<workspace-id>`.
+
+## Phân quyền RPC
+
+Mỗi RPC mang `auth.Identity` trong context và đi qua `gateway.Authorize` trước khi được trả lời hay chuyển cho agent; phiên được đọc lại ở **mỗi** lời gọi, nên đăng xuất / đổi mật khẩu / bị gỡ khỏi workspace có hiệu lực ngay trên socket đang mở.
+
+- Không có danh tính (auth tắt, hoặc CLI của agent) và operator: mọi method, như trước.
+- Thành viên: chỉ `channels.*` (list/create/dm/messages/post/read/wiki/join/leave/members/add_member), `tasks.list|get|create` và `artifacts.list|get` **của phòng họ đọc được**, `workspace.*`. Còn lại trả `forbidden`.
+- Socket của thành viên không bao giờ được nối tới agent — broadcast của agent (các lượt Telegram của operator) không tới họ.
+- Thành viên luôn là tác giả tin mình gửi: `as=<agent>` bị bỏ qua.
+- Đọc phòng: phòng thuộc workspace bạn là thành viên, và là phòng public hoặc bạn ở trong. DM không bao giờ public.
+- @mention: người được gọi theo username, chỉ trong workspace của phòng. Ngoài workspace mặc định, một tên chỉ đánh thức thành viên của workspace đó — gõ `@bomclaw` trong workspace chưa có bot thì không đánh thức gì.
+- Giao task / thêm vào phòng: chỉ bot của workspace đó.
+- Route HTTP chạm máy (terminal, preview, file project, connector OAuth, `/api/status`) chỉ cho operator (hoặc client loopback). Wiki: người đọc được phòng. Upload ảnh: mọi người đã đăng nhập.
+
+## HTTP API
+
+| Route | |
+|---|---|
+| `GET /api/auth/config` | `{signup, bootstrap, accounts}` — công khai |
+| `POST /api/signup` | `{username, email, password, display_name, workspace_name?, workspace_slug?, invite?}` |
+| `POST /api/login` | `{login, password}` (login = username hoặc email) |
+| `POST /api/logout` · `GET /api/me` | `me` gồm account, workspace hiện tại, danh sách workspace |
+| `GET /api/invite?token=` | Xem trước lời mời — công khai |
+| `POST /api/invite/accept` | `{token}` — đã đăng nhập |
+| `POST /api/workspace/switch` | `{workspace_id}` — phải là thành viên |
+| `POST /api/workspaces` | `{name, slug}` — operator, hoặc ai cũng được khi `signup: open` |
+| `POST /api/profile` · `POST /api/password` | Tên hiển thị · đổi mật khẩu |
+
+RPC mới: `workspace.get|members|update|invite|invites|revoke_invite|set_role|remove_member|add_agent|remove_agent`, `workspaces.list`, `channels.join|leave|members|add_member|dm`.
+
+## Còn chưa làm
+
+- Gửi email lời mời / quên mật khẩu (chưa có SMTP) — link mời phải tự gửi; quên mật khẩu: `bomclaw user passwd <u>`.
+- SSO (Google/Microsoft), 2FA.
+- Phân phối phiên Telegram theo người: bot Telegram của mỗi agent vẫn là của operator.
+
+</div>
+</section>
