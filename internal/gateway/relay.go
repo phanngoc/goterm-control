@@ -216,13 +216,25 @@ func (s *Server) serveRelay(conn *websocket.Conn, r *http.Request, writeMu *sync
 		if err := json.Unmarshal(msg, &req); err != nil {
 			continue
 		}
-		if err := Authorize(s.deps(), who, req.Method, req.Params); err != nil {
+		now, ok := s.currentIdentity(r)
+		if !ok {
+			_ = writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 401, Message: "unauthorized: sign in again"}})
+			return
+		}
+		// A socket opened by the operator stays the operator's; one opened by a
+		// member must not become an operator's by a later role change without
+		// a reconnect (the upstream link was decided at the handshake).
+		if now != nil && !operator && now.PlatformAdmin {
+			now.PlatformAdmin = false
+		}
+		if err := Authorize(s.deps(), now, req.Method, req.Params); err != nil {
 			_ = writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 403, Message: err.Error()}})
 			continue
 		}
 		if DetachedMethods[req.Method] {
+			reqCtx := auth.WithIdentity(ctx, now)
 			go func(req Request) {
-				result, err := s.relay.Local(ctx, req.Method, req.Params)
+				result, err := s.relay.Local(reqCtx, req.Method, req.Params)
 				resp := Response{ID: req.ID, Result: result}
 				if err != nil {
 					resp = Response{ID: req.ID, Error: &RPCError{Code: -1, Message: err.Error()}}

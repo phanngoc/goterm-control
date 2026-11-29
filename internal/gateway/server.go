@@ -63,6 +63,16 @@ func (s *Server) SetAuthzDeps(d Deps) { s.authzDeps = d }
 
 func (s *Server) deps() Deps { return s.authzDeps }
 
+// currentIdentity re-reads the session behind a socket. ok is false when auth
+// is on and the session no longer resolves.
+func (s *Server) currentIdentity(r *http.Request) (*auth.Identity, bool) {
+	if !s.auth.Enabled() {
+		return nil, true
+	}
+	id := s.auth.IdentityFromRequest(r)
+	return id, id != nil
+}
+
 // Broadcast sends one frame to every connected dashboard client.
 //
 // A conversation can move on a channel the browser is not part of — a Telegram
@@ -239,9 +249,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(msg, &req); err != nil {
 			continue
 		}
+		// Who is asking is read again for every call, not fixed at the
+		// handshake: a logout, a password change or a removal from the
+		// workspace must end access on an open socket too.
+		who, ok := s.currentIdentity(r)
+		if !ok {
+			writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 401, Message: "unauthorized: sign in again"}})
+			break
+		}
 
 		// Handle requests async so long-running sends don't block the read loop
-		go func(req Request) {
+		go func(req Request, who *auth.Identity) {
 			ctx := auth.WithIdentity(context.Background(), who)
 			if err := Authorize(s.deps(), who, req.Method, req.Params); err != nil {
 				writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 403, Message: err.Error()}})
@@ -278,7 +296,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			if err := writeJSON(resp); err != nil {
 				log.Printf("gateway: write error: %v", err)
 			}
-		}(req)
+		}(req, who)
 	}
 
 	log.Printf("gateway: client disconnected")
