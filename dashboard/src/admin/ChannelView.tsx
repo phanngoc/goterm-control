@@ -994,7 +994,9 @@ function Line({ m, selfID, compact, task, active, onThread, onOpenTask }: {
 }) {
   // Any person's line reads as a person's; only your own is tinted amber.
   const mine = m.author_kind === 'user'
-  const own = mine && m.author_id === usePeople.getState().meID
+  const people = usePeople(s => s.people)
+  const meID = usePeople(s => s.meID)
+  const own = mine && m.author_id === meID
   const progress = isProgressLine(m.body) ? parseProgress(m.body) : null
   const posted = splitAttachments(m.body)
   const claim = m.task_id ? claimParts(posted.text) : null
@@ -1014,7 +1016,7 @@ function Line({ m, selfID, compact, task, active, onThread, onOpenTask }: {
         <AgentName id={m.author_id} person={mine} />
         {asTask && <span className="text-gray-500">{task?.state === 'submitted' ? 'tạo việc' : 'nhận việc'}</span>}
         {m.mentions?.map(w => (
-          <span key={w} className="px-1.5 rounded bg-amber-500/15 text-amber-300 font-mono">@{w}</span>
+          <span key={w} className="px-1.5 rounded bg-amber-500/15 text-amber-300 font-mono">@{people[w]?.username ?? w}</span>
         ))}
         {m.task_id && !asTask && (
           <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title="Mở task trên bảng"
