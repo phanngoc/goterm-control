@@ -104,7 +104,9 @@ Each is a child issue of the epic; details live in the issue and in code docs.
   backlinks, the activity timeline from `events`, FTS5 search across records
   and notes.
 - **View & Query Engine** — a JSON filter DSL (and/or, eq, neq, contains,
-  gt/lt, in, is_empty, relation path) compiled to parameterised SQL; `views`
+  gt/lt, in, is_empty, relation paths up to 3 hops such as
+  `customer.rep.region`, each hop a nested EXISTS over `relations`) compiled
+  to parameterised SQL; sorting follows single-valued paths too; `views`
   save filter + sort + group + layout.
 - **Pipeline Engine** — CI/CD after GitHub Actions. A pipeline names its
   triggers (`on`: a transition, a state entered, `record.created`), a DAG of
@@ -155,5 +157,4 @@ an error, not ignored. Bundled in `internal/bop/apps/`:
 
 - A dashboard UI for objects, boards and runs (the RPC is ready).
 - Per-record or per-page permissions beyond workspace + role.
-- Multi-hop relation paths in queries; automation rules beyond transition
-  actions, `on_enter` and pipelines.
+- Automation rules beyond transition actions, `on_enter` and pipelines.

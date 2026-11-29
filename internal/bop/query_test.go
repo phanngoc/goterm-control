@@ -115,7 +115,8 @@ func TestQuerySortPageAndErrors(t *testing.T) {
 		{Object: "ticket", Filter: &Filter{Attr: "priority", Op: "eq", Value: "urgent"}},
 		{Object: "ticket", Filter: &Filter{Attr: "priority", Op: "like", Value: "x"}},
 		{Object: "ticket", Filter: &Filter{Attr: "subject", Op: "category", Value: "done"}},
-		{Object: "ticket", Filter: &Filter{Attr: "customer.tickets.name", Op: "eq", Value: "x"}},
+		{Object: "ticket", Filter: &Filter{Attr: "customer.tickets.customer.tickets.subject", Op: "eq", Value: "x"}}, // 4 hops
+		{Object: "ticket", Filter: &Filter{Attr: "subject.name", Op: "eq", Value: "x"}},                            // not a relation
 		{Object: "ticket", Filter: &Filter{Attr: "x') OR 1=1 --", Op: "eq", Value: "x"}},
 		{Object: "ticket", Sort: []SortKey{{Attr: "tags"}}},
 		{Object: "ticket", Filter: &Filter{}},
@@ -203,5 +204,46 @@ func TestViews(t *testing.T) {
 	}
 	if _, err := s.View(other, "triage"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-workspace view: %v", err)
+	}
+}
+
+func TestMultiHopPaths(t *testing.T) {
+	s, r := desk(t)
+	mustObject(t, s, ObjectSpec{Slug: "rep", TitleAttr: "name", Attributes: []Attribute{
+		{Slug: "name", Type: TypeText},
+		{Slug: "region", Type: TypeSelect, Config: AttrConfig{Options: []Option{{Value: "north"}, {Value: "south"}}}},
+	}})
+	s.DefineAttribute(sys, "customer", Attribute{Slug: "rep", Type: TypeRecord, Config: AttrConfig{Target: "rep", Inverse: "customers"}})
+	north := rec(t, s, "rep", map[string]any{"name": "Zed", "region": "north"})
+	south := rec(t, s, "rep", map[string]any{"name": "Amy", "region": "south"})
+	s.UpdateRecord(member, r["acme"].ID, map[string]any{"rep": north.ID})
+	s.UpdateRecord(member, r["beta"].ID, map[string]any{"rep": south.ID})
+
+	// ticket → customer → rep.region: 2 hops.
+	got := q(t, s, Query{Object: "ticket", Filter: &Filter{Attr: "customer.rep.region", Op: "eq", Value: "north"}})
+	if len(got) != 2 {
+		t.Fatalf("2-hop filter: %v", got)
+	}
+	// rep → customers (multi) → tickets (multi) → priority: 2 hops through multi values.
+	got = q(t, s, Query{Object: "rep", Filter: &Filter{Attr: "customers.tickets.priority", Op: "eq", Value: "high"}})
+	if len(got) != 1 || got[0] != "Zed" {
+		t.Fatalf("multi-hop through multi: %v", got)
+	}
+	// 3 hops, and values normalized at the leaf: ticket → customer → rep → customers.email.
+	got = q(t, s, Query{Object: "ticket", Filter: &Filter{Attr: "customer.rep.customers.email", Op: "eq", Value: "OPS@ACME.IO"}})
+	if len(got) != 2 {
+		t.Fatalf("3-hop: %v", got)
+	}
+	// Sort by a single-valued path: Amy (south, Beta's rep) before Zed.
+	got = q(t, s, Query{Object: "ticket", Sort: []SortKey{{Attr: "customer.rep.name"}, {Attr: "subject"}}})
+	if got[0] != "Feature ask" {
+		t.Fatalf("path sort: %v", got)
+	}
+	got = q(t, s, Query{Object: "ticket", Sort: []SortKey{{Attr: "customer.name", Dir: "desc"}, {Attr: "subject"}}})
+	if got[0] != "Feature ask" {
+		t.Fatalf("1-hop desc sort: %v", got)
+	}
+	if _, err := s.Query(member, Query{Object: "rep", Sort: []SortKey{{Attr: "customers.name"}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("sort through a multi relation: %v", err)
 	}
 }

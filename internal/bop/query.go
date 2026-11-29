@@ -60,10 +60,14 @@ type compiler struct {
 	a     Actor
 	obj   *Object
 	list  *List
-	alias string // records alias: r, or x inside a relation path
+	alias string // records alias: r, or x1, x2… inside a relation path
+	depth int    // how many relation steps deep this compiler is
 	wfs   []Workflow
 	args  []any
 }
+
+// maxPathDepth bounds relation paths: each step is a nested EXISTS.
+const maxPathDepth = 3
 
 type field struct {
 	expr   string     // SQL yielding the stored value
@@ -141,32 +145,74 @@ func (c *compiler) cond(f *Filter) (string, error) {
 
 // relation compiles "company.name": some linked record satisfies the rest.
 func (c *compiler) relation(head, rest string, f *Filter) (string, error) {
+	at, inner, err := c.step(head)
+	if err != nil {
+		return "", invalid("%s.%s: %v", head, rest, err)
+	}
+	sub := *f
+	sub.Attr = rest
+	l := fmt.Sprintf("l%d", inner.depth)
+	out := "EXISTS (SELECT 1 FROM relations " + l + " JOIN records " + inner.alias + " ON " + inner.alias + ".id=" + l +
+		".to_record WHERE " + l + ".from_record=" + c.alias + ".id AND " + l + ".attr_id=" + c.arg(at.ID) + " AND "
+	cond, err := inner.cond(&sub) // "rest" may itself be a path: inner recurses
+	if err != nil {
+		return "", err
+	}
+	c.args = append(c.args, inner.args...)
+	return out + cond + ")", nil
+}
+
+// step resolves one hop of a relation path: the record attribute named head
+// and a compiler over its target object, one level deeper.
+func (c *compiler) step(head string) (*Attribute, *compiler, error) {
 	at := c.obj.Attr(head)
 	if at == nil || at.Type != TypeRecord {
-		return "", invalid("%s.%s: %q is not a relation of %s", head, rest, head, c.obj.Slug)
+		return nil, nil, fmt.Errorf("%q is not a relation of %s", head, c.obj.Slug)
 	}
-	if strings.Contains(rest, ".") {
-		return "", invalid("%s.%s: relation paths go one step deep", head, rest)
+	if c.depth+1 > maxPathDepth {
+		return nil, nil, fmt.Errorf("relation paths go at most %d steps deep", maxPathDepth)
 	}
 	target, err := loadObject(c.s.conn, c.a.Workspace, at.Config.Target)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	wfs, err := workflowsOf(c.s.conn, target)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	inner := &compiler{s: c.s, a: c.a, obj: target, alias: "x", wfs: wfs}
-	sub := *f
-	sub.Attr = rest
-	cond, err := inner.cond(&sub)
+	return at, &compiler{s: c.s, a: c.a, obj: target, alias: fmt.Sprintf("x%d", c.depth+1), depth: c.depth + 1, wfs: wfs}, nil
+}
+
+// pathValue is a sort expression for a relation path whose every step is
+// single-valued: the linked record's value, found by nested subqueries.
+func (c *compiler) pathValue(path string) (string, *Attribute, error) {
+	head, rest, ok := strings.Cut(path, ".")
+	if !ok {
+		fd, err := c.field(path)
+		if err != nil {
+			return "", nil, err
+		}
+		if fd.at.Multi {
+			return "", nil, invalid("cannot sort by multi-value %s", path)
+		}
+		return fd.expr, fd.at, nil
+	}
+	at, inner, err := c.step(head)
 	if err != nil {
-		return "", err
+		return "", nil, invalid("sort %s: %v", path, err)
 	}
-	out := "EXISTS (SELECT 1 FROM relations l JOIN records x ON x.id=l.to_record WHERE l.from_record=" +
-		c.alias + ".id AND l.attr_id=" + c.arg(at.ID) + " AND " + cond + ")"
+	if at.Multi {
+		return "", nil, invalid("sort %s: %s holds several records; sort needs one", path, head)
+	}
+	expr, leaf, err := inner.pathValue(rest)
+	if err != nil {
+		return "", nil, err
+	}
+	// Textual order: the inner expression's args come before this step's.
 	c.args = append(c.args, inner.args...)
-	return out, nil
+	l := fmt.Sprintf("l%d", inner.depth)
+	return "(SELECT " + expr + " FROM relations " + l + " JOIN records " + inner.alias + " ON " + inner.alias + ".id=" + l +
+		".to_record WHERE " + l + ".from_record=" + c.alias + ".id AND " + l + ".attr_id=" + c.arg(at.ID) + " LIMIT 1)", leaf, nil
 }
 
 // value normalizes a comparison operand the way stored values were.
@@ -335,9 +381,31 @@ func (c *compiler) compare(fd *field, f *Filter) (string, error) {
 	return "", invalid("unknown op %q", f.Op)
 }
 
+func sortDir(d string) (string, error) {
+	switch strings.ToLower(d) {
+	case "", "asc":
+		return "ASC", nil
+	case "desc":
+		return "DESC", nil
+	}
+	return "", invalid("sort dir must be asc or desc")
+}
+
 func (c *compiler) order(keys []SortKey, fallback string) (string, error) {
 	var out []string
 	for _, k := range keys {
+		if head, _, ok := strings.Cut(k.Attr, "."); ok && head != "entry" {
+			expr, _, err := c.pathValue(k.Attr)
+			if err != nil {
+				return "", err
+			}
+			dir, err := sortDir(k.Dir)
+			if err != nil {
+				return "", err
+			}
+			out = append(out, expr+" "+dir+" NULLS LAST")
+			continue
+		}
 		fd, err := c.field(k.Attr)
 		if err != nil {
 			return "", err
