@@ -276,6 +276,12 @@ type AuthConfig struct {
 	Enabled         bool   `yaml:"enabled"`
 	PublicHost      string `yaml:"public_host"`       // e.g. "bot.bomclaw.org" (WS Origin allowlist)
 	SessionTTLHours int    `yaml:"session_ttl_hours"` // default 168 (7 days)
+	// Signup is who may create an account: "invite" (default — only with an
+	// invite link from a workspace owner/admin), "open" (anyone, each with a
+	// workspace of their own) or "closed" (the operator makes accounts with
+	// `bomclaw user create`). The first account of an install is always
+	// allowed: it becomes the operator. See docs/workspaces.md.
+	Signup string `yaml:"signup"`
 }
 
 // ClaudeConfig is kept for backward compatibility — the claude CLI subprocess config.

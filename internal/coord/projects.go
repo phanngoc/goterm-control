@@ -40,7 +40,14 @@ const AgentsFile = "AGENTS.md"
 // returns the channel. Idempotent like CreateChannel: calling it twice gives
 // the existing project rather than a second one.
 func (db *DB) CreateProject(name, purpose, createdBy, projectsDir string, members []Member) (*Channel, error) {
-	c, err := db.CreateChannel("", name, ChannelPublic, purpose, createdBy, members)
+	return db.CreateProjectIn(DefaultWorkspaceID, name, purpose, createdBy, projectsDir, members)
+}
+
+// CreateProjectIn is CreateProject inside a workspace. The default workspace's
+// folders stay where they always were; another workspace's live under a folder
+// named for it, so two companies' "website" projects are two folders.
+func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir string, members []Member) (*Channel, error) {
+	c, err := db.CreateChannelIn(workspaceID, name, ChannelPublic, purpose, createdBy, members)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +58,13 @@ func (db *DB) CreateProject(name, purpose, createdBy, projectsDir string, member
 		projectsDir = DefaultProjectsDir()
 	}
 	ws := filepath.Join(projectsDir, slug(name))
+	if workspaceID != "" && workspaceID != DefaultWorkspaceID {
+		w, err := db.WorkspaceByID(workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		ws = filepath.Join(projectsDir, w.Slug, slug(name))
+	}
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		return nil, fmt.Errorf("project folder %s: %w", ws, err)
 	}

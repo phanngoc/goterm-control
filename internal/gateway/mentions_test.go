@@ -331,7 +331,7 @@ func TestAddressingAnAgentWakesItWithoutTyping(t *testing.T) {
 	deps, _ := mentionTestDeps(t, turn)
 	deps.Sessions = session.NewManager(nil)
 
-	raw, err := handleChannelPost(deps, json.RawMessage(
+	raw, err := handleChannelPost(context.Background(), deps, json.RawMessage(
 		`{"channel_id":"`+coord.GeneralChannelID+`","body":"về kinh tế VN 3 tháng qua","notify":["bomclaw2"]}`))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -361,7 +361,7 @@ func TestAddressingNobodyWakesNobody(t *testing.T) {
 	deps, _ := mentionTestDeps(t, turn)
 	deps.Sessions = session.NewManager(nil)
 
-	if _, err := handleChannelPost(deps, json.RawMessage(
+	if _, err := handleChannelPost(context.Background(), deps, json.RawMessage(
 		`{"channel_id":"`+coord.GeneralChannelID+`","body":"ghi chú cho cả phòng"}`)); err != nil {
 		t.Fatalf("post: %v", err)
 	}

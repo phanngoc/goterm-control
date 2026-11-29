@@ -305,6 +305,15 @@ func (w *MentionWatcher) model() string {
 	return w.deps.Resolver.Default()
 }
 
+// speaker names who wrote a line: an agent by its id, a person by username —
+// with several people in a room, "the owner" is no longer everyone.
+func (w *MentionWatcher) speaker(m coord.ChannelMessage) string {
+	if m.AuthorKind != coord.MemberUser {
+		return m.AuthorID
+	}
+	return w.deps.Coord.PersonLabel(m.AuthorID)
+}
+
 // prompt carries the three things the agent cannot look up: what was said and
 // by whom, that its reply is posted into this thread rather than spoken to a
 // user, and what to do when the ask turns out to be bigger than a reply.
@@ -319,12 +328,12 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		fmt.Fprintf(&b, "You were named again in %s (your turn %d of %d in this thread).\n\n",
 			channel, mem.Turns+1, MaxThreadTurns)
 	} else {
-		fmt.Fprintf(&b, "You were named in %s, a room you share with the other agents and the owner.\n\n", channel)
+		fmt.Fprintf(&b, "You were named in %s, a room you share with the other agents and the people of this workspace.\n\n", channel)
 	}
 
 	b.WriteString(w.threadContext(m, mem))
 
-	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", m.AuthorID, strings.TrimSpace(m.Body))
+	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", w.speaker(m), strings.TrimSpace(m.Body))
 	b.WriteString(w.project(m.ChannelID))
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
@@ -589,10 +598,7 @@ func (w *MentionWatcher) threadContext(m coord.ChannelMessage, mem *coord.Thread
 		if t.ID == m.ID {
 			continue // it is quoted on its own below
 		}
-		who := t.AuthorID
-		if t.AuthorKind == coord.MemberUser {
-			who = "the owner"
-		}
+		who := w.speaker(t)
 		// A progress line's data is for the dashboard; the agent reads its text.
 		lines = append(lines, fmt.Sprintf("**%s:** %s", who, truncateRunes(strings.TrimSpace(coord.ProgressText(t.Body)), MaxThreadMessageRunes)))
 	}

@@ -1115,3 +1115,23 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+// PersonLabel is how an agent's prompt names a person: "@an (An Nguyen)", and
+// the operator as the owner so the agents' standing habits still read right.
+func (db *DB) PersonLabel(accountID string) string {
+	a, err := db.AccountByID(accountID)
+	if err != nil {
+		if accountID == OwnerUserID || accountID == "" {
+			return "the owner"
+		}
+		return accountID
+	}
+	label := "@" + a.Username
+	if a.DisplayName != "" && !strings.EqualFold(a.DisplayName, a.Username) {
+		label += " (" + a.DisplayName + ")"
+	}
+	if a.ID == OwnerUserID {
+		return "the owner, " + label
+	}
+	return label
+}

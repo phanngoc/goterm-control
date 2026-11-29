@@ -29,6 +29,7 @@ type Server struct {
 	startedAt     time.Time
 	extra         map[string]http.HandlerFunc // routes added with Handle before Start
 	relay         *Relay                      // set on a dashboard server; see relay.go
+	authzDeps     Deps                        // what Authorize reads room membership from
 	mu            sync.Mutex
 	// clients maps each open dashboard socket to its write mutex — gorilla
 	// forbids concurrent writes, and Broadcast writes from outside the
@@ -54,6 +55,13 @@ func NewServer(addr string, handler MethodHandler, streamHandler StreamSendHandl
 		clients: make(map[*websocket.Conn]*sync.Mutex),
 	}
 }
+
+// SetAuthzDeps gives the server the shared database Authorize checks a
+// signed-in member's calls against. Without it a member is refused every call
+// that needs a room check — the safe failure.
+func (s *Server) SetAuthzDeps(d Deps) { s.authzDeps = d }
+
+func (s *Server) deps() Deps { return s.authzDeps }
 
 // Broadcast sends one frame to every connected dashboard client.
 //
@@ -102,10 +110,9 @@ func (s *Server) Start(ctx context.Context) error {
 		fmt.Fprintf(w, `{"status":"ok","uptime":"%s"}`, time.Since(s.startedAt).Round(time.Second))
 	})
 	// Dashboard auth endpoints (username/password → session cookie).
+	// Accounts: login, signup, invites, workspace switch — see internal/auth.
 	if s.auth != nil {
-		mux.HandleFunc("/api/login", s.auth.HandleLogin)
-		mux.HandleFunc("/api/logout", s.auth.HandleLogout)
-		mux.HandleFunc("/api/me", s.auth.HandleMe)
+		s.auth.Routes(mux)
 	}
 
 	// Plain HTTP mirror of the "status" RPC method — lets simple pollers
@@ -165,9 +172,12 @@ func (s *Server) Uptime() time.Duration {
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// Resolve the login session BEFORE upgrading; browsers send cookies on
 	// the WS handshake.
-	if s.auth.Enabled() && s.auth.UserFromRequest(r) == nil {
-		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-		return
+	var who *auth.Identity
+	if s.auth.Enabled() {
+		if who = s.auth.IdentityFromRequest(r); who == nil {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
 	}
 
 	conn, err := s.upgrader.Upgrade(w, r, nil)
@@ -214,7 +224,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	if s.relay != nil {
-		s.serveRelay(conn, r, writeMu)
+		s.serveRelay(conn, r, writeMu, who)
 		log.Printf("gateway: client disconnected")
 		return
 	}
@@ -232,7 +242,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 		// Handle requests async so long-running sends don't block the read loop
 		go func(req Request) {
-			ctx := context.Background()
+			ctx := auth.WithIdentity(context.Background(), who)
+			if err := Authorize(s.deps(), who, req.Method, req.Params); err != nil {
+				writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 403, Message: err.Error()}})
+				return
+			}
 
 			// For "send", use streaming handler that sends partial events
 			if req.Method == "send" && s.streamHandler != nil {

@@ -1,12 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
@@ -25,7 +27,7 @@ type channelsListParams struct {
 	As string `json:"as,omitempty"`
 }
 
-func handleChannelsList(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleChannelsList(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -33,7 +35,20 @@ func handleChannelsList(deps Deps, params json.RawMessage) (json.RawMessage, err
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	kind, id := viewer(deps, p.As)
+	// A signed-in person sees their workspace: the rooms they are in and the
+	// public ones they could join. "all" stays the operator's machine-wide
+	// view.
+	if me := auth.IdentityFrom(ctx); me != nil && !(me.PlatformAdmin && p.As == "all") {
+		if me.WorkspaceID == "" {
+			return json.Marshal([]coord.Channel{})
+		}
+		channels, err := deps.Coord.ListWorkspaceChannels(me.WorkspaceID, me.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(channels)
+	}
+	kind, id := viewer(ctx, deps, p.As)
 	channels, err := deps.Coord.ListChannels(kind, id)
 	if err != nil {
 		return nil, err
@@ -102,7 +117,7 @@ type channelPostParams struct {
 	Notify []string `json:"notify,omitempty"`
 }
 
-func handleChannelPost(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleChannelPost(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -110,7 +125,13 @@ func handleChannelPost(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	kind, id := author(deps, p.As)
+	kind, id := author(ctx, deps, p.As)
+	if auth.IdentityFrom(ctx) != nil {
+		// Speaking in a public room you had not joined joins it, as in Slack.
+		if err := deps.Coord.JoinChannel(p.ChannelID, kind, id); err != nil {
+			return nil, err
+		}
+	}
 	notify := make([]coord.Member, 0, len(p.Notify))
 	for _, who := range p.Notify {
 		if who == "" || who == id {
@@ -143,7 +164,7 @@ type channelCreateParams struct {
 	Plain bool `json:"plain,omitempty"`
 }
 
-func handleChannelCreate(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleChannelCreate(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -151,16 +172,32 @@ func handleChannelCreate(deps Deps, params json.RawMessage) (json.RawMessage, er
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	members := []coord.Member{{Kind: coord.MemberUser, ID: coord.OwnerUserID}}
-	for _, id := range p.Members {
-		members = append(members, coord.Member{Kind: coord.MemberAgent, ID: id})
+	_, creator := author(ctx, deps, "")
+	wsID := coord.DefaultWorkspaceID
+	if me := auth.IdentityFrom(ctx); me != nil {
+		if me.WorkspaceID == "" {
+			return nil, fmt.Errorf("you are not in any workspace")
+		}
+		wsID = me.WorkspaceID
+	}
+	members := []coord.Member{{Kind: coord.MemberUser, ID: creator}}
+	for _, who := range p.Members {
+		kind, id := coord.MemberAgent, who
+		if wsID != coord.DefaultWorkspaceID || auth.IdentityFrom(ctx) != nil {
+			// Only people and bots of this workspace can be put in its rooms.
+			var err error
+			if kind, id, err = resolveWorkspaceMember(deps, wsID, who); err != nil {
+				return nil, err
+			}
+		}
+		members = append(members, coord.Member{Kind: kind, ID: id})
 	}
 	var c *coord.Channel
 	var err error
 	if p.Plain {
-		c, err = deps.Coord.CreateChannel("", p.Name, coord.ChannelPublic, p.Purpose, coord.OwnerUserID, members)
+		c, err = deps.Coord.CreateChannelIn(wsID, p.Name, coord.ChannelPublic, p.Purpose, creator, members)
 	} else {
-		c, err = deps.Coord.CreateProject(p.Name, p.Purpose, coord.OwnerUserID, deps.ProjectsDir, members)
+		c, err = deps.Coord.CreateProjectIn(wsID, p.Name, p.Purpose, creator, deps.ProjectsDir, members)
 	}
 	if err != nil {
 		return nil, err
@@ -323,7 +360,7 @@ type channelReadParams struct {
 	MessageIDs []string `json:"message_ids,omitempty"`
 }
 
-func handleChannelRead(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleChannelRead(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -331,7 +368,7 @@ func handleChannelRead(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	kind, id := viewer(deps, p.As)
+	kind, id := viewer(ctx, deps, p.As)
 	if id == "" {
 		return nil, fmt.Errorf("channels.read needs a member to mark read for")
 	}
@@ -547,8 +584,14 @@ func handleArtifactGet(deps Deps, params json.RawMessage) (json.RawMessage, erro
 
 // --- helpers ---------------------------------------------------------------
 
-// viewer resolves whose unread counts and read cursor a call is about.
-func viewer(deps Deps, as string) (kind, id string) {
+// viewer resolves whose unread counts and read cursor a call is about. A
+// signed-in person is always themselves: "as" is how an agent's CLI and the
+// unauthenticated local dashboard speak for someone, and a login must not be
+// able to read another member's view by naming them.
+func viewer(ctx context.Context, deps Deps, as string) (kind, id string) {
+	if me := auth.IdentityFrom(ctx); me != nil {
+		return coord.MemberUser, me.AccountID
+	}
 	switch as {
 	case "all":
 		return "", ""
@@ -562,8 +605,12 @@ func viewer(deps Deps, as string) (kind, id string) {
 }
 
 // author resolves who a posted message is from. Unlike viewer, "all" is not a
-// speaker, so it falls through to the human.
-func author(deps Deps, as string) (kind, id string) {
+// speaker, so it falls through to the human. A signed-in person is always the
+// author of what they post — never an agent, never another person.
+func author(ctx context.Context, deps Deps, as string) (kind, id string) {
+	if me := auth.IdentityFrom(ctx); me != nil {
+		return coord.MemberUser, me.AccountID
+	}
 	if as == "" || as == "user" || as == coord.OwnerUserID || as == "all" {
 		return coord.MemberUser, coord.OwnerUserID
 	}

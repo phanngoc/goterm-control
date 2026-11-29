@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/ngocp/goterm-control/internal/auth"
 )
 
 // The dashboard in a process of its own.
@@ -84,6 +85,24 @@ var DetachedMethods = map[string]bool{
 	"channels.bind":     true,
 	"channels.unbind":   true,
 
+	"channels.join":        true,
+	"channels.leave":       true,
+	"channels.members":     true,
+	"channels.add_member":  true,
+	"channels.dm":          true,
+
+	"workspace.get":           true,
+	"workspace.members":       true,
+	"workspace.update":        true,
+	"workspace.invite":        true,
+	"workspace.invites":       true,
+	"workspace.revoke_invite": true,
+	"workspace.set_role":      true,
+	"workspace.remove_member": true,
+	"workspace.add_agent":     true,
+	"workspace.remove_agent":  true,
+	"workspaces.list":         true,
+
 	"channels.repos":        true,
 	"channels.repo_add":     true,
 	"channels.repo_primary": true,
@@ -157,8 +176,8 @@ var DetachedMethods = map[string]bool{
 func (s *Server) SetRelay(r *Relay) { s.relay = r }
 
 // serveRelay is handleWS's read loop for a dashboard server.
-func (s *Server) serveRelay(conn *websocket.Conn, r *http.Request, writeMu *sync.Mutex) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (s *Server) serveRelay(conn *websocket.Conn, r *http.Request, writeMu *sync.Mutex, who *auth.Identity) {
+	ctx, cancel := context.WithCancel(auth.WithIdentity(context.Background(), who))
 	defer cancel()
 
 	writeRaw := func(b []byte) error {
@@ -179,8 +198,14 @@ func (s *Server) serveRelay(conn *websocket.Conn, r *http.Request, writeMu *sync
 	if c := r.Header.Get("Cookie"); c != "" {
 		hdr.Set("Cookie", c)
 	}
+	// Only the operator's browser is linked to an agent. A workspace member's
+	// calls are all answered here (Authorize refuses the rest), and the agent's
+	// broadcasts — the owner's own Telegram turns — are not theirs to see.
+	operator := who == nil || who.PlatformAdmin
 	up := &upstreamLink{relay: s.relay, header: hdr, pending: map[string]bool{}}
-	go up.run(ctx, writeRaw, writeJSON)
+	if operator {
+		go up.run(ctx, writeRaw, writeJSON)
+	}
 
 	for {
 		_, msg, err := conn.ReadMessage()
@@ -189,6 +214,10 @@ func (s *Server) serveRelay(conn *websocket.Conn, r *http.Request, writeMu *sync
 		}
 		var req Request
 		if err := json.Unmarshal(msg, &req); err != nil {
+			continue
+		}
+		if err := Authorize(s.deps(), who, req.Method, req.Params); err != nil {
+			_ = writeJSON(Response{ID: req.ID, Error: &RPCError{Code: 403, Message: err.Error()}})
 			continue
 		}
 		if DetachedMethods[req.Method] {
