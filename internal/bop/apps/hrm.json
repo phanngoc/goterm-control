@@ -1,0 +1,55 @@
+{
+  "slug": "hrm",
+  "name": "People & leave",
+  "version": "1",
+  "description": "Employees with their reporting line, and leave requests a person must approve: an agent can draft and submit one, never approve it.",
+  "objects": [
+    {"slug": "employee", "singular": "Employee", "plural": "Employees", "title_attr": "name", "attributes": [
+      {"slug": "name", "name": "Name", "type": "text", "required": true},
+      {"slug": "email", "name": "Work email", "type": "email", "unique": true},
+      {"slug": "department", "name": "Department", "type": "select", "config": {"options": [
+        {"value": "engineering"}, {"value": "sales"}, {"value": "operations"}, {"value": "people"}]}},
+      {"slug": "manager", "name": "Manager", "type": "record", "config": {"target": "employee", "inverse": "reports"}},
+      {"slug": "start_date", "name": "Start date", "type": "date"}
+    ]},
+    {"slug": "leave_request", "singular": "Leave request", "plural": "Leave requests", "title_attr": "summary", "attributes": [
+      {"slug": "summary", "name": "Summary", "type": "text", "required": true},
+      {"slug": "employee", "name": "Employee", "type": "record", "config": {"target": "employee", "inverse": "leave_requests"}},
+      {"slug": "from_date", "name": "From", "type": "date", "required": true},
+      {"slug": "to_date", "name": "To", "type": "date", "required": true},
+      {"slug": "days", "name": "Days", "type": "number"},
+      {"slug": "reason", "name": "Reason", "type": "long_text"},
+      {"slug": "approver", "name": "Approved by", "type": "user"},
+      {"slug": "decision_note", "name": "Decision note", "type": "long_text"}
+    ]}
+  ],
+  "workflows": [
+    {"slug": "leave_flow", "object": "leave_request", "attribute": "status", "initial": "draft",
+     "states": [
+       {"key": "draft", "name": "Draft", "category": "todo"},
+       {"key": "submitted", "name": "Submitted", "category": "in_progress"},
+       {"key": "approved", "name": "Approved", "category": "done", "color": "green"},
+       {"key": "rejected", "name": "Rejected", "category": "done", "color": "red"}
+     ],
+     "transitions": [
+       {"key": "submit", "name": "Submit", "from": ["draft"], "to": "submitted", "guards": {"required": ["employee", "days"]}},
+       {"key": "approve", "name": "Approve", "from": ["submitted"], "to": "approved",
+        "guards": {"roles": ["owner", "admin"], "actors": ["user"]},
+        "actions": [{"type": "set", "attribute": "approver", "value": "$actor"}]},
+       {"key": "reject", "name": "Reject", "from": ["submitted"], "to": "rejected", "fields": ["decision_note"],
+        "guards": {"roles": ["owner", "admin"], "actors": ["user"], "required": ["decision_note"]},
+        "actions": [{"type": "set", "attribute": "approver", "value": "$actor"}]},
+       {"key": "withdraw", "name": "Withdraw", "from": ["submitted"], "to": "draft"}
+     ]}
+  ],
+  "views": [
+    {"slug": "to_approve", "name": "Waiting for approval", "layout": "table",
+     "query": {"object": "leave_request", "filter": {"attr": "status", "op": "eq", "value": "submitted"}, "sort": [{"attr": "from_date"}]},
+     "config": {"columns": ["summary", "employee", "from_date", "to_date", "days"]}},
+    {"slug": "leave_calendar", "name": "Leave calendar", "layout": "timeline",
+     "query": {"object": "leave_request", "filter": {"attr": "status", "op": "eq", "value": "approved"}},
+     "config": {"start": "from_date", "end": "to_date"}},
+    {"slug": "headcount", "name": "Headcount", "layout": "dashboard", "query": {"object": "employee"},
+     "config": {"group_by": "department", "metrics": [{"op": "count"}]}}
+  ]
+}

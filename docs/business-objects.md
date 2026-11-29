@@ -122,3 +122,38 @@ Each is a child issue of the epic; details live in the issue and in code docs.
   never silently re-run.
 - **AI Agent Engine** — MCP tools (`bop_schema`, `bop_query`, `bop_create`,
   `bop_update`, `bop_transition`, `bop_note`, `bop_search`).
+
+## Apps
+
+An app is a JSON bundle — `objects`, `workflows`, `lists`, `pipelines`,
+`views` — installed by `InstallApp`: plain attributes first, `record`
+attributes once every target object exists, then workflows, lists,
+pipelines, views. Installing is idempotent, and apps sharing an object merge
+into it (CRM and Support both bring Company). Unknown fields in a bundle are
+an error, not ignored. Bundled in `internal/bop/apps/`:
+
+| App | Shows |
+|---|---|
+| `crm` | Attio: company ↔ people; the deal's stage/value/owner live on the `sales` list entry |
+| `support` | Jira: ticket workflow with a required resolution, an admin-only close, reopen |
+| `hrm` | leave requests an agent may draft and submit but only a person approves (`actors: [user]`) |
+| `release` | GitHub Actions: approve → `ship` pipeline (deploy → smoke `if:` URL) → live / failed |
+
+## Surfaces
+
+- **Dashboard RPC** `bop.*` (`internal/gateway/bop.go`): answered by the
+  dashboard process, which holds the store and runs the pipeline worker.
+  Every method is in `memberMethods` and `DetachedMethods` (added in one
+  place, `bopMethods`, with a test). The actor is the caller's identity —
+  workspace and role — and the store does all authorization.
+- **Agents**: `bomclaw mcp bop`, brought to every agent by the bundled
+  MCP-only `business` plugin. Its guidance is the server's initialize
+  `instructions`, not a SKILL.md, so it costs nothing in the skills index.
+- **CLI**: `bomclaw bop [--workspace id] apps|install|schema|query|get|create|update|transition|view|search|runs|run|work`.
+
+## Not yet
+
+- A dashboard UI for objects, boards and runs (the RPC is ready).
+- Per-record or per-page permissions beyond workspace + role.
+- Multi-hop relation paths in queries; automation rules beyond transition
+  actions, `on_enter` and pipelines.

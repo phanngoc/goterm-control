@@ -394,6 +394,9 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			}
 			return pokeResult, nil
 		default:
+			if strings.HasPrefix(method, "bop.") {
+				return handleBOP(ctx, deps, method, params)
+			}
 			return nil, fmt.Errorf("unknown method: %s", method)
 		}
 	}

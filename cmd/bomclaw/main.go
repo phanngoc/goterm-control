@@ -152,6 +152,8 @@ func main() {
 		runArtifact(os.Args[2:])
 	case "wiki":
 		runWiki(os.Args[2:])
+	case "bop", "biz":
+		runBOP(os.Args[2:])
 	case "agents":
 		runAgents(os.Args[2:])
 	case "bench":
@@ -209,6 +211,7 @@ Commands:
   preview            Set up and check a project's Preview button (bomclaw.json)
   artifact           Store and fetch what a task produced
   wiki               A room's documents (md, html…): list, get, put, rm
+  bop                Business Object Platform: apps, install, schema, query, records, transitions, runs
   skills             What this agent can do, and when each skill applies
   plugins            The agent's toolkit as plugins: list, enable, configure, trust, new
   passwd             Set the operator's dashboard password (creates the account if none)

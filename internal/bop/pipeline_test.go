@@ -221,3 +221,26 @@ func TestStateTriggerAndTransitionRunner(t *testing.T) {
 		t.Fatalf("docs release shipped by the chain: %v", docs.Data)
 	}
 }
+
+func TestJobIfSkipsWithoutFailing(t *testing.T) {
+	s := releaseDesk(t, healthy(t, 200))
+	s.DefinePipeline(sys, Pipeline{Slug: "ship", Object: "release", On: []Trigger{{Transition: "approve"}},
+		Jobs: map[string]Job{
+			"deploy": {Uses: "fake_deploy", With: map[string]any{"project": "$record.project"}},
+			"smoke":  {Needs: []string{"deploy"}, Uses: "http", If: "$record.url", With: map[string]any{"url": "$record.url"}},
+			"after":  {Needs: []string{"smoke"}, Uses: "fake_deploy", With: map[string]any{"project": "after"}},
+		},
+		OnSuccess: &Then{Transition: "mark_live"}, OnFailure: &Then{Transition: "mark_failed"}})
+	r := rec(t, s, "release", map[string]any{"version": "1", "project": "shop"})
+	s.Transition(admin, TransitionRequest{Record: r.ID, Transition: "approve"})
+	s.RunPending(context.Background(), "test")
+	runs, _ := s.Runs(member, r.ID, 0)
+	run, _ := s.Run(member, runs[0].ID)
+	st := map[string]string{}
+	for _, j := range run.Jobs {
+		st[j.Job] = j.Status
+	}
+	if run.Status != RunSuccess || st["smoke"] != JobSkipped || st["after"] != RunSuccess {
+		t.Fatalf("if-skip: run=%s %v", run.Status, st)
+	}
+}

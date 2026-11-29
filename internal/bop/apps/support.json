@@ -1,0 +1,53 @@
+{
+  "slug": "support",
+  "name": "Support desk",
+  "version": "1",
+  "description": "Tickets with a controlled lifecycle: a ticket is resolved only with a resolution, closed only by an admin, and reopened from either.",
+  "objects": [
+    {"slug": "company", "singular": "Company", "plural": "Companies", "title_attr": "name", "attributes": [
+      {"slug": "name", "name": "Name", "type": "text", "required": true}
+    ]},
+    {"slug": "ticket", "singular": "Ticket", "plural": "Tickets", "title_attr": "subject", "attributes": [
+      {"slug": "subject", "name": "Subject", "type": "text", "required": true},
+      {"slug": "description", "name": "Description", "type": "long_text"},
+      {"slug": "priority", "name": "Priority", "type": "select", "config": {"default": "medium", "options": [
+        {"value": "urgent", "color": "red"}, {"value": "high", "color": "orange"}, {"value": "medium"}, {"value": "low"}]}},
+      {"slug": "company", "name": "Company", "type": "record", "config": {"target": "company", "inverse": "tickets"}},
+      {"slug": "assignee", "name": "Assignee", "type": "user"},
+      {"slug": "resolution", "name": "Resolution", "type": "long_text"},
+      {"slug": "resolved_on", "name": "Resolved on", "type": "date"}
+    ]}
+  ],
+  "workflows": [
+    {"slug": "ticket_flow", "object": "ticket", "attribute": "status", "initial": "open",
+     "states": [
+       {"key": "open", "name": "Open", "category": "todo"},
+       {"key": "in_progress", "name": "In progress", "category": "in_progress"},
+       {"key": "waiting", "name": "Waiting on customer", "category": "in_progress"},
+       {"key": "resolved", "name": "Resolved", "category": "done",
+        "on_enter": [{"type": "set", "attribute": "resolved_on", "value": "$today"}]},
+       {"key": "closed", "name": "Closed", "category": "done"}
+     ],
+     "transitions": [
+       {"key": "start", "name": "Start work", "from": ["open", "waiting"], "to": "in_progress",
+        "actions": [{"type": "set", "attribute": "assignee", "value": "$actor"}]},
+       {"key": "ask_customer", "name": "Ask customer", "from": ["in_progress"], "to": "waiting"},
+       {"key": "resolve", "name": "Resolve", "from": ["in_progress"], "to": "resolved",
+        "fields": ["resolution"], "guards": {"required": ["resolution"]}},
+       {"key": "close", "name": "Close", "from": ["resolved"], "to": "closed", "guards": {"roles": ["owner", "admin"]}},
+       {"key": "reopen", "name": "Reopen", "from": ["resolved", "closed"], "to": "open",
+        "actions": [{"type": "clear", "attribute": "resolved_on"}]}
+     ]}
+  ],
+  "views": [
+    {"slug": "triage", "name": "Triage board", "layout": "board", "query": {"object": "ticket",
+     "filter": {"attr": "status", "op": "neq", "value": "closed"}, "sort": [{"attr": "priority"}]},
+     "config": {"group_by": "status"}},
+    {"slug": "open_tickets", "name": "Open tickets", "layout": "table", "query": {"object": "ticket",
+     "filter": {"not": {"attr": "status", "op": "category", "value": "done"}},
+     "sort": [{"attr": "priority"}, {"attr": "created_at"}]},
+     "config": {"columns": ["subject", "priority", "status", "company", "assignee"]}},
+    {"slug": "load", "name": "Load by priority", "layout": "dashboard", "query": {"object": "ticket"},
+     "config": {"group_by": "priority", "metrics": [{"op": "count"}]}}
+  ]
+}

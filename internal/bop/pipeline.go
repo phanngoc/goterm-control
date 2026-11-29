@@ -98,6 +98,27 @@ type Job struct {
 	With  map[string]any `json:"with,omitempty"`
 	// Timeout is a Go duration (default 20m).
 	Timeout string `json:"timeout,omitempty"`
+	// If is a template; when it resolves to nothing, false or 0 the job is
+	// skipped — without failing the run, and its dependents still run.
+	If string `json:"if,omitempty"`
+}
+
+// condSkipped marks, during a run, a job its `if` skipped: unlike a job
+// skipped because a need failed, it satisfies its dependents.
+const condSkipped = "skipped:if"
+
+func truthyValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != "" && x != "false" && x != "0"
+	case float64:
+		return x != 0
+	}
+	return true
 }
 
 // Then names the transition a finished run fires.
@@ -722,38 +743,48 @@ func (s *Store) execute(parent context.Context, id string) {
 	results := make(chan done)
 	inflight := 0
 	for {
-		// Start every job whose needs are settled.
-		for _, n := range sortedKeys(run.p.Jobs) {
-			if status[n] != JobPending {
-				continue
-			}
-			j := run.p.Jobs[n]
-			ready, skip := true, false
-			for _, d := range j.Needs {
-				switch status[d] {
-				case RunSuccess:
-				case RunFailure, JobSkipped:
-					skip = true
-				default:
-					ready = false
+		// Start every job whose needs are settled. A job its `if` skips
+		// settles at once, so scan again until nothing changes.
+		for changed := true; changed; {
+			changed = false
+			for _, n := range sortedKeys(run.p.Jobs) {
+				if status[n] != JobPending {
+					continue
 				}
+				j := run.p.Jobs[n]
+				ready, skip := true, false
+				for _, d := range j.Needs {
+					switch status[d] {
+					case RunSuccess, condSkipped:
+					case RunFailure, JobSkipped:
+						skip = true
+					default:
+						ready = false
+					}
+				}
+				if skip || ctx.Err() != nil {
+					status[n], changed = JobSkipped, true
+					s.conn.Exec(`UPDATE pipeline_jobs SET status=? WHERE run_id=? AND job=?`, JobSkipped, id, n)
+					continue
+				}
+				if !ready {
+					continue
+				}
+				env := pipeEnv{record: rec, jobs: outputs, run: id, now: s.stamp()}
+				if j.If != "" && !truthyValue(env.resolve(j.If)) {
+					status[n], changed = condSkipped, true
+					s.conn.Exec(`UPDATE pipeline_jobs SET status=?, error=? WHERE run_id=? AND job=?`,
+						JobSkipped, "if: "+j.If+" was empty", id, n)
+					continue
+				}
+				status[n] = RunRunning
+				inputs, _ := env.resolve(j.With).(map[string]any)
+				inflight++
+				go func(n string, j Job, inputs map[string]any) {
+					out, err := s.runJob(ctx, run, n, j, inputs)
+					results <- done{n, out, err}
+				}(n, j, inputs)
 			}
-			if skip || ctx.Err() != nil {
-				status[n] = JobSkipped
-				s.conn.Exec(`UPDATE pipeline_jobs SET status=? WHERE run_id=? AND job=?`, JobSkipped, id, n)
-				continue
-			}
-			if !ready {
-				continue
-			}
-			status[n] = RunRunning
-			env := pipeEnv{record: rec, jobs: outputs, run: id, now: s.stamp()}
-			inputs, _ := env.resolve(j.With).(map[string]any)
-			inflight++
-			go func(n string, j Job, inputs map[string]any) {
-				out, err := s.runJob(ctx, run, n, j, inputs)
-				results <- done{n, out, err}
-			}(n, j, inputs)
 		}
 		if inflight == 0 {
 			break
@@ -770,7 +801,7 @@ func (s *Store) execute(parent context.Context, id string) {
 
 	final, msg := RunSuccess, ""
 	for _, n := range sortedKeys(run.p.Jobs) {
-		if status[n] != RunSuccess {
+		if status[n] != RunSuccess && status[n] != condSkipped {
 			final = RunFailure
 			if msg == "" && status[n] == RunFailure {
 				msg = "job " + n + " failed"

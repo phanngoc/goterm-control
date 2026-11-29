@@ -1,0 +1,44 @@
+{
+  "slug": "crm",
+  "name": "CRM",
+  "version": "1",
+  "description": "Companies, people and a sales pipeline. The deal's stage, value and owner live in the list, not on the company: one company can be in several pipelines at once.",
+  "objects": [
+    {"slug": "company", "singular": "Company", "plural": "Companies", "title_attr": "name", "attributes": [
+      {"slug": "name", "name": "Name", "type": "text", "required": true},
+      {"slug": "domain", "name": "Domain", "type": "url"},
+      {"slug": "industry", "name": "Industry", "type": "select", "config": {"options": [
+        {"value": "software"}, {"value": "retail"}, {"value": "manufacturing"}, {"value": "finance"}, {"value": "other"}]}},
+      {"slug": "employees", "name": "Employees", "type": "number"},
+      {"slug": "account_owner", "name": "Account owner", "type": "user"}
+    ]},
+    {"slug": "person", "singular": "Person", "plural": "People", "title_attr": "name", "attributes": [
+      {"slug": "name", "name": "Name", "type": "text", "required": true},
+      {"slug": "email", "name": "Email", "type": "email", "unique": true},
+      {"slug": "phone", "name": "Phone", "type": "phone"},
+      {"slug": "job_title", "name": "Job title", "type": "text"},
+      {"slug": "company", "name": "Company", "type": "record", "config": {"target": "company", "inverse": "people"}}
+    ]}
+  ],
+  "lists": [
+    {"slug": "sales", "name": "Sales pipeline", "object": "company", "attributes": [
+      {"slug": "stage", "name": "Stage", "type": "status", "config": {"default": "lead", "options": [
+        {"value": "lead", "label": "Lead"}, {"value": "qualified", "label": "Qualified"},
+        {"value": "proposal", "label": "Proposal"}, {"value": "won", "label": "Won", "color": "green"},
+        {"value": "lost", "label": "Lost", "color": "red"}]}},
+      {"slug": "value", "name": "Deal value", "type": "currency", "config": {"currency": "USD"}},
+      {"slug": "owner", "name": "Owner", "type": "user"},
+      {"slug": "close_date", "name": "Expected close", "type": "date"},
+      {"slug": "champion", "name": "Champion", "type": "record", "config": {"target": "person"}}
+    ]}
+  ],
+  "views": [
+    {"slug": "sales_board", "name": "Sales board", "layout": "board",
+     "query": {"list": "sales"}, "config": {"group_by": "entry.stage"}},
+    {"slug": "sales_forecast", "name": "Forecast by stage", "layout": "dashboard",
+     "query": {"list": "sales"}, "config": {"group_by": "entry.stage", "metrics": [{"op": "count"}, {"op": "sum", "attr": "entry.value"}]}},
+    {"slug": "closing_soon", "name": "Closing soon", "layout": "timeline",
+     "query": {"list": "sales", "filter": {"attr": "entry.stage", "op": "nin", "value": ["won", "lost"]}},
+     "config": {"start": "entry.close_date"}}
+  ]
+}
