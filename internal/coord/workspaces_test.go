@@ -303,3 +303,32 @@ func TestMentionsStayInsideTheWorkspace(t *testing.T) {
 		t.Errorf("wake = %v, want [bomclaw]", wake)
 	}
 }
+
+func TestPasswordReset(t *testing.T) {
+	db := testDB(t)
+	a := mustAccount(t, db, "an", "an@acme.vn")
+	_ = db.CreateAuthSession("s1", a.ID, "", time.Now().Add(time.Hour))
+	old, _ := db.CreatePasswordReset(a.ID, time.Hour)
+	tok, err := db.CreatePasswordReset(a.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ResetPassword(old, "h"); !errors.Is(err, ErrResetInvalid) {
+		t.Errorf("superseded token: %v", err)
+	}
+	got, err := db.ResetPassword(tok, "newhash")
+	if err != nil || got.PasswordHash != "newhash" {
+		t.Fatalf("reset = %v, %v", got, err)
+	}
+	if _, err := db.AuthSessionByToken("s1"); !errors.Is(err, ErrNotFound) {
+		t.Error("session survived a reset")
+	}
+	if _, err := db.ResetPassword(tok, "again"); !errors.Is(err, ErrResetInvalid) {
+		t.Errorf("reused token: %v", err)
+	}
+	exp, _ := db.CreatePasswordReset(a.ID, time.Nanosecond)
+	time.Sleep(2 * time.Millisecond)
+	if _, err := db.ResetPassword(exp, "x"); !errors.Is(err, ErrResetInvalid) {
+		t.Errorf("expired token: %v", err)
+	}
+}

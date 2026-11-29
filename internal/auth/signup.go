@@ -31,6 +31,8 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/workspaces", m.HandleCreateWorkspace)
 	mux.HandleFunc("/api/profile", m.HandleProfile)
 	mux.HandleFunc("/api/password", m.HandlePassword)
+	mux.HandleFunc("/api/password/forgot", m.HandleForgot)
+	mux.HandleFunc("/api/password/reset", m.HandleReset)
 }
 
 // AuthConfig is what the sign-in screen needs to know before anyone signs in.
@@ -42,11 +44,14 @@ type AuthConfig struct {
 	Bootstrap bool `json:"bootstrap"`
 	// Accounts: whether signup is possible at all on this install.
 	Accounts bool `json:"accounts"`
+	// ResetByEmail: "forgot password" sends a link; otherwise the operator
+	// makes one.
+	ResetByEmail bool `json:"reset_by_email"`
 }
 
 // HandleAuthConfig answers GET /api/auth/config. Public.
 func (m *Manager) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil}
+	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail()}
 	if m.coord != nil {
 		if n, err := m.coord.CountAccounts(); err == nil && n == 0 {
 			cfg.Bootstrap = true

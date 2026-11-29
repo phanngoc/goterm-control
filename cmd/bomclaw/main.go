@@ -629,6 +629,7 @@ func runGateway(args []string) {
 	}
 
 	deps := gateway.Deps{
+		InviteMail:    inviteMailer(authMgr),
 		Sessions:      sessions,
 		Resolver:      resolver,
 		Provider:      provider,

@@ -282,6 +282,34 @@ type AuthConfig struct {
 	// `bomclaw user create`). The first account of an install is always
 	// allowed: it becomes the operator. See docs/workspaces.md.
 	Signup string `yaml:"signup"`
+	// PublicURL is the address links in emails point at, e.g.
+	// "https://bot.bomclaw.org". Default: https://<public_host>. Never taken
+	// from a request's Host header — that would let anyone aim a reset email
+	// at their own server.
+	PublicURL string `yaml:"public_url"`
+	// SMTP sends invite and password-reset emails. Without a host, invite
+	// links are copied by hand and resets go through `bomclaw user reset-link`.
+	SMTP SMTPConfig `yaml:"smtp"`
+}
+
+// SMTPConfig is the outgoing mail server for account emails.
+type SMTPConfig struct {
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"` // 587 STARTTLS (default) or 465 TLS
+	Username    string `yaml:"username"`
+	PasswordEnv string `yaml:"password_env"` // env var holding the password
+	From        string `yaml:"from"`         // "BomClaw <bot@example.org>"
+}
+
+// BaseURL is where emailed links point, or "" when there is no public address.
+func (a AuthConfig) BaseURL() string {
+	if u := strings.TrimRight(strings.TrimSpace(a.PublicURL), "/"); u != "" {
+		return u
+	}
+	if a.PublicHost != "" {
+		return "https://" + a.PublicHost
+	}
+	return ""
 }
 
 // ClaudeConfig is kept for backward compatibility — the claude CLI subprocess config.

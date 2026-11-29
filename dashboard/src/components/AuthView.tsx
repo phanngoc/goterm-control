@@ -35,7 +35,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
   onDone: (me: Me) => void
 }) {
   const canSignup = config.accounts && (config.bootstrap || (inviteToken ? config.signup !== 'closed' : config.signup === 'open'))
-  const [mode, setMode] = useState<'signin' | 'signup'>(config.bootstrap || (inviteToken && canSignup) ? 'signup' : 'signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(config.bootstrap || (inviteToken && canSignup) ? 'signup' : 'signin')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -62,12 +62,19 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
     return postJSON<Me>('/api/invite/accept', { token: inviteToken })
   }
 
+  const [notice, setNotice] = useState('')
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      if (mode === 'signin') {
+      if (mode === 'forgot') {
+        await postJSON('/api/password/forgot', { login })
+        setNotice(config.reset_by_email
+          ? 'Nếu tài khoản có email, một link đặt lại mật khẩu (hạn 1 giờ) vừa được gửi tới đó.'
+          : 'Máy này chưa cấu hình email. Nhờ người vận hành chạy: bomclaw user reset-link ' + (login || '<username>'))
+      } else if (mode === 'signin') {
         let me = await postJSON<Me>('/api/login', { login, password })
         me = await acceptInvite(me)
         onDone(me)
@@ -88,10 +95,12 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
   const title = config.bootstrap
     ? 'Thiết lập BomClaw'
     : invite ? `Tham gia ${invite.workspace}`
+    : mode === 'forgot' ? 'Quên mật khẩu'
     : mode === 'signin' ? 'Đăng nhập' : 'Tạo tài khoản'
   const subtitle = config.bootstrap
     ? 'Chưa có tài khoản nào. Tài khoản này sẽ là người vận hành máy (operator).'
     : invite ? `${invite.invited_by || 'Một quản trị viên'} mời bạn vào workspace với vai trò ${invite.role}.`
+    : mode === 'forgot' ? 'Nhập username hoặc email của bạn'
     : mode === 'signin' ? 'Đăng nhập vào workspace của bạn' : 'Tạo workspace cho công ty của bạn'
 
   return (
@@ -103,7 +112,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
           <p className="text-sm text-gray-400">{subtitle}</p>
         </div>
 
-        {canSignup && !config.bootstrap && (
+        {canSignup && !config.bootstrap && mode !== 'forgot' && (
           <div className="grid grid-cols-2 gap-1 p-1 bg-gray-800/60 rounded-lg text-sm" role="tablist">
             {(['signin', 'signup'] as const).map(m => (
               <button key={m} type="button" role="tab" aria-selected={mode === m}
@@ -115,7 +124,10 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
           </div>
         )}
 
-        {mode === 'signin' ? (
+        {mode === 'forgot' ? (
+          <input autoFocus value={login} onChange={e => setLogin(e.target.value)}
+            placeholder="Username hoặc email" autoComplete="username" className={input} />
+        ) : mode === 'signin' ? (
           <>
             <input autoFocus value={login} onChange={e => setLogin(e.target.value)}
               placeholder="Username hoặc email" autoComplete="username" className={input} />
@@ -152,15 +164,24 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
         )}
 
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+        {notice && <p role="status" className="text-sm text-green-400 break-words">{notice}</p>}
 
         <button type="submit"
-          disabled={busy || !password || (mode === 'signin' ? !login : !username || (needsWorkspace && !config.bootstrap && !wsName.trim()))}
+          disabled={busy || (mode === 'forgot' ? !login : !password || (mode === 'signin' ? !login : !username || (needsWorkspace && !config.bootstrap && !wsName.trim())))}
           className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm font-medium transition-colors">
           {busy ? 'Đang xử lý…'
+            : mode === 'forgot' ? 'Gửi link đặt lại'
             : mode === 'signin' ? (inviteToken ? 'Đăng nhập và tham gia' : 'Đăng nhập')
             : inviteToken ? 'Tạo tài khoản và tham gia'
             : config.bootstrap ? 'Bắt đầu' : 'Tạo workspace'}
         </button>
+
+        {config.accounts && !config.bootstrap && mode !== 'signup' && (
+          <button type="button" onClick={() => { setMode(mode === 'forgot' ? 'signin' : 'forgot'); setError(''); setNotice('') }}
+            className="block w-full text-center text-xs text-gray-500 hover:text-gray-300">
+            {mode === 'forgot' ? '← Quay lại đăng nhập' : 'Quên mật khẩu?'}
+          </button>
+        )}
 
         {!canSignup && config.accounts && !config.bootstrap && (
           <p className="text-center text-xs text-gray-500">

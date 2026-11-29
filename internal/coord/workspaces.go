@@ -53,6 +53,7 @@ const (
 var (
 	ErrLastOwner       = errors.New("coord: a workspace must keep at least one owner")
 	ErrInviteInvalid   = errors.New("coord: invite is invalid, expired or used up")
+	ErrResetInvalid    = errors.New("coord: reset link is invalid, expired or already used")
 	ErrUsernameTaken   = errors.New("coord: username is taken")
 	ErrEmailTaken      = errors.New("coord: email is already registered")
 	ErrSlugTaken       = errors.New("coord: workspace address is taken")
@@ -121,6 +122,16 @@ var workspaceSchema = []string{
 		revoked_at   TEXT NOT NULL DEFAULT ''
 	) STRICT`,
 	`CREATE INDEX IF NOT EXISTS idx_workspace_invites_ws ON workspace_invites(workspace_id, created_at DESC)`,
+
+	// A forgotten password: a one-time link, stored as a hash like invites.
+	`CREATE TABLE IF NOT EXISTS password_resets (
+		token_hash TEXT PRIMARY KEY,
+		account_id TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		expires_at TEXT NOT NULL,
+		used_at    TEXT NOT NULL DEFAULT ''
+	) STRICT`,
+	`CREATE INDEX IF NOT EXISTS idx_password_resets_account ON password_resets(account_id)`,
 }
 
 // migrateWorkspaces runs after the channel tables exist. Every statement is
@@ -1134,4 +1145,67 @@ func (db *DB) PersonLabel(accountID string) string {
 		return "the owner, " + label
 	}
 	return label
+}
+
+// --- password resets ----------------------------------------------------------
+
+// CreatePasswordReset issues a one-time reset token for an account. Earlier
+// unused tokens of the same account stop working: only the newest link counts.
+func (db *DB) CreatePasswordReset(accountID string, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		ttl = time.Hour
+	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	now := time.Now()
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE password_resets SET used_at = ? WHERE account_id = ? AND used_at = ''`, ts(now), accountID); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`INSERT INTO password_resets (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+		HashInviteToken(token), accountID, ts(now), ts(now.Add(ttl))); err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
+}
+
+// ResetPassword spends a reset token: sets the new hash and signs the account
+// out everywhere. ErrInviteInvalid-style failure (ErrResetInvalid) when the
+// token is unknown, used or expired.
+func (db *DB) ResetPassword(token, passwordHash string) (*Account, error) {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var accountID, expires, used string
+	err = tx.QueryRow(`SELECT account_id, expires_at, used_at FROM password_resets WHERE token_hash = ?`,
+		HashInviteToken(token)).Scan(&accountID, &expires, &used)
+	if err == sql.ErrNoRows || (err == nil && (used != "" || time.Now().After(parseTS(expires)))) {
+		return nil, ErrResetInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := ts(time.Now())
+	if _, err := tx.Exec(`UPDATE password_resets SET used_at = ? WHERE token_hash = ?`, now, HashInviteToken(token)); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`UPDATE accounts SET password_hash = ? WHERE id = ?`, passwordHash, accountID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM auth_sessions WHERE account_id = ?`, accountID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return db.AccountByID(accountID)
 }

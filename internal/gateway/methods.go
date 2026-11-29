@@ -27,6 +27,10 @@ import (
 
 // Deps holds the dependencies needed by RPC method handlers.
 type Deps struct {
+	// InviteMail emails an invite link (to, workspace, inviter, token). Nil
+	// when no SMTP is configured: the link is then copied by hand.
+	InviteMail func(to, workspace, inviter, token string) error
+
 	Sessions     *session.Manager
 	Resolver     *models.Resolver
 	Provider     agent.ModelProvider

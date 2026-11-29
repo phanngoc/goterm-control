@@ -211,6 +211,7 @@ function InviteBox({ call, onCreated }: { call: Call; onCreated: () => void }) {
   const [role, setRole] = useState<Role>('member')
   const [multi, setMulti] = useState(false)
   const [link, setLink] = useState('')
+  const [sent, setSent] = useState('')
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -221,6 +222,8 @@ function InviteBox({ call, onCreated }: { call: Call; onCreated: () => void }) {
     try {
       const r = await call('workspace.invite', { email: email.trim(), role, max_uses: multi ? 0 : 1 })
       setLink(location.origin + r.path)
+      setSent(r.emailed ? `Đã gửi email mời tới ${email.trim()}.`
+        : r.mail_error ? `Không gửi được email (${r.mail_error}) — chép link gửi thủ công.` : '')
       setEmail('')
       onCreated()
     } catch (e: any) {
@@ -258,6 +261,7 @@ function InviteBox({ call, onCreated }: { call: Call; onCreated: () => void }) {
           <button className={btn} onClick={copy}>{copied ? 'Đã chép' : 'Chép'}</button>
         </div>
       )}
+      {sent && <p role="status" className="text-xs text-green-400">{sent}</p>}
       {link && <p className="text-xs text-gray-500">Link hết hạn sau 7 ngày. Nó chỉ hiện một lần — chép ngay.</p>}
     </section>
   )

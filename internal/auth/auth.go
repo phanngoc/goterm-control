@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/mailer"
 	"github.com/ngocp/goterm-control/internal/storage"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -48,6 +49,11 @@ type Config struct {
 	// first account of an installation can always be created — someone has
 	// to be the operator.
 	Signup string
+	// BaseURL is where emailed links point ("https://bot.example.org").
+	// Configured, never derived from a request.
+	BaseURL string
+	// Mailer sends invite and reset emails; nil sends none.
+	Mailer *mailer.Mailer
 }
 
 // Manager owns credential verification and web sessions.

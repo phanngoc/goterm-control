@@ -116,6 +116,7 @@ func runDashboard(args []string) {
 	defer previews.StopAll()
 
 	deps := gateway.Deps{
+		InviteMail:   inviteMailer(authMgr),
 		Preview:      previews,
 		Envs:         gateway.NewEnvManager(coordDB, previews),
 		Coord:        coordDB,

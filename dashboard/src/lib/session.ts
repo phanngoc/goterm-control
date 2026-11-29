@@ -45,6 +45,8 @@ export interface AuthConfig {
   signup: 'closed' | 'invite' | 'open'
   bootstrap: boolean
   accounts: boolean
+  /** "Forgot password" emails a link; otherwise the operator makes one. */
+  reset_by_email?: boolean
 }
 
 export interface WorkspaceMember {

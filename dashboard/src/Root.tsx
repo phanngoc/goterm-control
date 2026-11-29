@@ -5,6 +5,12 @@ import { postJSON, type AuthConfig, type Me } from './lib/session'
 
 export type { Me } from './lib/session'
 
+/** resetToken reads /reset/<token>. */
+function resetToken(): string {
+  const m = /^\/reset\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
+  return m ? m[1] : ''
+}
+
 /** inviteToken reads /invite/<token> from the address bar. */
 function inviteToken(): string {
   const m = /^\/invite\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
@@ -51,6 +57,11 @@ export default function Root() {
 
   if (me === undefined || config === null || invite === undefined) {
     return <div className="h-full flex items-center justify-center bg-gray-950 text-gray-500 text-sm">Loading...</div>
+  }
+
+  const reset = resetToken()
+  if (reset) {
+    return <ResetView token={reset} />
   }
 
   if (token) {
@@ -123,6 +134,48 @@ function Notice({ title, body, action, onAction }: { title: string; body: string
         <p className="text-sm text-gray-400">{body}</p>
         <button onClick={onAction} className="mt-2 px-4 py-2 bg-gray-800 hover:bg-gray-700 rounded-md text-sm">{action}</button>
       </div>
+    </div>
+  )
+}
+
+// ResetView sets a new password from an emailed (or operator-made) link, and
+// signs in with it.
+function ResetView({ token }: { token: string }) {
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (pw !== pw2) { setErr('Hai mật khẩu không khớp'); return }
+    setBusy(true); setErr('')
+    try {
+      await postJSON('/api/password/reset', { token, new: pw })
+      location.href = '/'
+    } catch (x: any) {
+      setErr(String(x?.message ?? x)); setBusy(false)
+    }
+  }
+  const field = 'w-full px-3 py-2 bg-gray-800 rounded-md border border-gray-700 focus:border-gray-500 focus:outline-none text-sm'
+  return (
+    <div className="h-full flex items-center justify-center bg-gray-950 text-gray-100 p-4">
+      <form onSubmit={submit} className="w-full max-w-sm p-8 bg-gray-900 rounded-xl border border-gray-800 space-y-4">
+        <div className="text-center space-y-1">
+          <div className="text-xs uppercase tracking-widest text-gray-500">BomClaw</div>
+          <h1 className="text-xl font-semibold">Đặt mật khẩu mới</h1>
+          <p className="text-sm text-gray-400">Mọi phiên đăng nhập cũ của tài khoản sẽ bị đăng xuất.</p>
+        </div>
+        <input autoFocus type="password" value={pw} onChange={e => setPw(e.target.value)}
+          placeholder="Mật khẩu mới (ít nhất 8 ký tự)" autoComplete="new-password" className={field} />
+        <input type="password" value={pw2} onChange={e => setPw2(e.target.value)}
+          placeholder="Nhập lại mật khẩu" autoComplete="new-password" className={field} />
+        {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+        <button type="submit" disabled={busy || !pw || !pw2}
+          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-md text-sm font-medium">
+          {busy ? 'Đang lưu…' : 'Đặt mật khẩu và đăng nhập'}
+        </button>
+        <a href="/" className="block text-center text-xs text-gray-500 hover:text-gray-300">Về trang đăng nhập</a>
+      </form>
     </div>
   )
 }

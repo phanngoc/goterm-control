@@ -76,7 +76,8 @@ const userUsage = `usage:
   bomclaw user list
   bomclaw user create <username> [--email e] [--name "Display"] [--admin]
   bomclaw user passwd <username|email>
-  bomclaw user admin <username> on|off`
+  bomclaw user admin <username> on|off
+  bomclaw user reset-link <username|email>   one-time link (1 hour) to set a new password`
 
 func runUser(args []string) {
 	if len(args) == 0 {
@@ -152,6 +153,23 @@ func runUser(args []string) {
 		}
 		_ = db.DeleteAccountSessions(a.ID) // the new power applies from the next sign-in
 		fmt.Printf("%s operator=%s\n", a.Username, pos[1])
+	case "reset-link":
+		if len(pos) != 1 {
+			log.Fatal(userUsage)
+		}
+		a, err := db.AccountByLogin(pos[0])
+		if err != nil {
+			log.Fatalf("%s: %v", pos[0], err)
+		}
+		token, err := db.CreatePasswordReset(a.ID, time.Hour)
+		if err != nil {
+			log.Fatal(err)
+		}
+		base := "<dashboard-url>"
+		if cfg, err := config.Load(fs.Lookup("config").Value.String()); err == nil && cfg.Gateway.Auth.BaseURL() != "" {
+			base = cfg.Gateway.Auth.BaseURL()
+		}
+		fmt.Printf("reset link for %s (one use, 1 hour):\n  %s/reset/%s\n", a.Username, base, token)
 	default:
 		log.Fatal(userUsage)
 	}

@@ -2,11 +2,13 @@ package main
 
 import (
 	"log"
+	"os"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/mailer"
 	"github.com/ngocp/goterm-control/internal/storage"
 )
 
@@ -21,6 +23,14 @@ func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth
 		PublicHost: cfg.Gateway.Auth.PublicHost,
 		SessionTTL: time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
 		Signup:     cfg.Gateway.Auth.Signup,
+		BaseURL:    cfg.Gateway.Auth.BaseURL(),
+		Mailer: mailer.New(mailer.Config{
+			Host:     cfg.Gateway.Auth.SMTP.Host,
+			Port:     cfg.Gateway.Auth.SMTP.Port,
+			Username: cfg.Gateway.Auth.SMTP.Username,
+			Password: os.Getenv(cfg.Gateway.Auth.SMTP.PasswordEnv),
+			From:     cfg.Gateway.Auth.SMTP.From,
+		}),
 	}, users)
 	if coordDB == nil {
 		return m
@@ -35,6 +45,14 @@ func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth
 		}
 	}
 	m.UseCoord(coordDB)
-	log.Printf("accounts: shared accounts and workspaces on (signup=%s)", m.SignupMode())
+	log.Printf("accounts: shared accounts and workspaces on (signup=%s, email=%v)", m.SignupMode(), m.CanEmail())
 	return m
+}
+
+// inviteMailer is the hook the invite RPC emails through, or nil.
+func inviteMailer(m *auth.Manager) func(to, workspace, inviter, token string) error {
+	if !m.CanEmail() {
+		return nil
+	}
+	return m.EmailInvite
 }

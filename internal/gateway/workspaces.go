@@ -347,7 +347,21 @@ func handleWorkspaceInvite(ctx context.Context, deps Deps, params json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"invite": inv, "token": token, "path": InvitePath + token})
+	out := map[string]any{"invite": inv, "token": token, "path": InvitePath + token, "emailed": false}
+	if inv.Email != "" && deps.InviteMail != nil {
+		wsName := wsID
+		if w, err := deps.Coord.WorkspaceByID(wsID); err == nil {
+			wsName = w.Name
+		}
+		inviter := deps.Coord.PersonLabel(by)
+		if err := deps.InviteMail(inv.Email, wsName, inviter, token); err != nil {
+			// The invite exists either way; say why it did not arrive.
+			out["mail_error"] = err.Error()
+		} else {
+			out["emailed"] = true
+		}
+	}
+	return json.Marshal(out)
 }
 
 func handleWorkspaceInvites(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {

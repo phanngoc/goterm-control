@@ -56,6 +56,25 @@ Link mời: token ngẫu nhiên 192 bit, chỉ lưu SHA-256; hiện một lần;
 
 Đăng nhập bằng username **hoặc** email. Rate-limit: 5 lần/phút/IP cho login, 10 lần/giờ/IP cho signup. Đổi mật khẩu đăng xuất mọi phiên của tài khoản đó.
 
+## Email: lời mời và quên mật khẩu
+
+```yaml
+gateway:
+  auth:
+    public_url: https://bot.example.org   # mặc định https://<public_host>
+    smtp:
+      host: smtp.gmail.com
+      port: 587                           # 587 STARTTLS, 465 TLS
+      username: bot@example.org
+      password_env: BOMCLAW_SMTP_PASSWORD # mật khẩu nằm trong .env, không trong config
+      from: "BomClaw <bot@example.org>"
+```
+
+- Mời kèm email trong pane Workspace → email được gửi kèm link; gửi lỗi thì vẫn có link để chép.
+- **Quên mật khẩu?** ở màn đăng nhập → link một lần, hạn 1 giờ, chỉ link mới nhất còn hiệu lực, tới email của tài khoản. Câu trả lời giống nhau dù tài khoản có tồn tại hay không. Đặt lại xong: đăng xuất mọi phiên cũ và đăng nhập luôn.
+- Link trong email luôn dựng từ `public_url` đã cấu hình, không bao giờ từ header `Host` của request (chống giả mạo link reset).
+- Không có SMTP: `bomclaw user reset-link <user>` in ra link để operator gửi tay.
+
 ## Mô hình dữ liệu (coord.db, schema v19)
 
 Tất cả nằm trong database dùng chung để dashboard và mọi agent chấp nhận cùng một phiên:
@@ -66,6 +85,7 @@ auth_sessions(token_hash PK, account_id, workspace_id, expires_at, created_at)
 workspaces(id, slug UNIQUE, name, created_by, created_at, archived_at)
 workspace_members(workspace_id, member_kind user|agent, member_id, role, joined_at)
 workspace_invites(id, token_hash UNIQUE, workspace_id, email, role, created_by, created_at, expires_at, max_uses, uses, revoked_at)
+password_resets(token_hash PK, account_id, created_at, expires_at, used_at)
 channels.workspace_id   -- KHÁC channels.workspace (thư mục project)
 ```
 
@@ -99,12 +119,12 @@ Mỗi RPC mang `auth.Identity` trong context và đi qua `gateway.Authorize` tr�
 | `POST /api/workspace/switch` | `{workspace_id}` — phải là thành viên |
 | `POST /api/workspaces` | `{name, slug}` — operator, hoặc ai cũng được khi `signup: open` |
 | `POST /api/profile` · `POST /api/password` | Tên hiển thị · đổi mật khẩu |
+| `POST /api/password/forgot` · `POST /api/password/reset` | `{login}` gửi link · `{token, new}` đặt mật khẩu mới |
 
 RPC mới: `workspace.get|members|update|invite|invites|revoke_invite|set_role|remove_member|add_agent|remove_agent`, `workspaces.list`, `channels.join|leave|members|add_member|dm`.
 
 ## Còn chưa làm
 
-- Gửi email lời mời / quên mật khẩu (chưa có SMTP) — link mời phải tự gửi; quên mật khẩu: `bomclaw user passwd <u>`.
 - SSO (Google/Microsoft), 2FA.
 - Phân phối phiên Telegram theo người: bot Telegram của mỗi agent vẫn là của operator.
 
