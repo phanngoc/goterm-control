@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -130,7 +131,21 @@ func taskInWorkspace(cdb *coord.DB, t *coord.Task, workspace string) bool {
 	return err == nil && c.WorkspaceID == workspace
 }
 
+var (
+	mdCard   = regexp.MustCompile("📇\\s*\\[[^\\]]*\\]\\([^)]*\\)\\s*·?\\s*`rec_[0-9a-f]+`")
+	mdLink   = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdRecID  = regexp.MustCompile("`rec_[0-9a-f]+`")
+	mdEmphas = regexp.MustCompile("(\\*\\*|__|~~|`)")
+)
+
+// snippet is the first n runes of a message as a person skims it: links as
+// their words, no emphasis marks, no record card, one line. Plain first and
+// short second, so a cut never lands inside a link.
 func snippet(s string, n int) string {
+	s = mdCard.ReplaceAllString(s, "")
+	s = mdLink.ReplaceAllString(s, "$1")
+	s = mdRecID.ReplaceAllString(s, "")
+	s = mdEmphas.ReplaceAllString(s, "")
 	s = strings.Join(strings.Fields(s), " ")
 	if utf8.RuneCountInString(s) <= n {
 		return s

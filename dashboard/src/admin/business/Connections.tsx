@@ -89,7 +89,7 @@ export default function Connections({ call, ctx, links, onAct, onOpenRoom, onOpe
                     onClick={() => onOpenTask?.(l.ref)}>{l.name || l.title || l.ref}</button>
                   {l.who && <span className="shrink-0 text-xs text-gray-400">{who(l.who)}</span>}
                 </div>
-                {l.text && <p className="mt-1 text-xs text-gray-400 line-clamp-3 whitespace-pre-wrap">{l.text}</p>}
+                {l.text && <p className="mt-1 text-xs text-gray-400 line-clamp-3 whitespace-pre-wrap">{plainText(l.text)}</p>}
                 {l.missing && <p className="mt-1 text-xs text-gray-500">Task không còn tồn tại.</p>}
               </li>
             )
@@ -108,7 +108,7 @@ export default function Connections({ call, ctx, links, onAct, onOpenRoom, onOpe
                   {l.channel && <span className="text-gray-500">trong #{roomName(l.channel, roomLinks)}</span>}
                   <span className="ml-auto text-gray-600">{ago(l.created_at)}</span>
                 </div>
-                <p className="text-sm text-gray-300 line-clamp-2">{l.text ?? l.title}</p>
+                <p className="text-sm text-gray-300 line-clamp-2">{plainText(l.text ?? l.title ?? '')}</p>
               </button>
             </li>
           ))}
@@ -117,6 +117,18 @@ export default function Connections({ call, ctx, links, onAct, onOpenRoom, onOpe
       )}
     </section>
   )
+}
+
+/** plainText reads a message the way a person skims it: links as their
+ *  words, no emphasis marks, no record card (the record is this one). */
+export function plainText(md: string): string {
+  return md
+    .replace(/📇\s*\[[^\]]*\]\([^)]*\)\s*·?\s*`rec_[0-9a-f]+`/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`rec_[0-9a-f]+`/g, '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function roomName(id: string, rooms: LinkT[]): string {

@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/gateway"
 )
@@ -116,6 +117,15 @@ func runChannel(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		// An agent posting from its shell names records too; link them, as
+		// the gateway does for what it posts (records ⇄ messages).
+		if strings.Contains(body, "rec_") {
+			if store, err := bop.Open(bop.DefaultPath(db.Path())); err == nil {
+				defer store.Close()
+				store.SetLinkChecker(gateway.BOPLinkChecker(db))
+				gateway.WatchBOPMentions(gateway.Deps{Coord: db, BOP: store})
+			}
+		}
 		m, wake, err := db.PostMessage(coord.NewChannelMessage{
 			ChannelID: channelID, ThreadRoot: *thread, AuthorKind: coord.MemberAgent,
 			AuthorID: requireAgent(*agent), Body: body, TaskID: *taskID,
