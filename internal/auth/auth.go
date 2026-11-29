@@ -71,8 +71,8 @@ func NewManager(cfg Config, users *storage.UserStore) *Manager {
 	return &Manager{
 		cfg:      cfg,
 		store:    legacyStore{users: users},
-		rl:       newRateLimiter(5, time.Minute),  // 5 login attempts per IP per minute
-		signupRL: newRateLimiter(10, time.Hour),   // 10 signups per IP per hour
+		rl:       newRateLimiter(5, time.Minute), // 5 login attempts per IP per minute
+		signupRL: newRateLimiter(10, time.Hour),  // 10 signups per IP per hour
 	}
 }
 

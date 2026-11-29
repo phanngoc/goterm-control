@@ -85,11 +85,11 @@ var DetachedMethods = map[string]bool{
 	"channels.bind":     true,
 	"channels.unbind":   true,
 
-	"channels.join":        true,
-	"channels.leave":       true,
-	"channels.members":     true,
-	"channels.add_member":  true,
-	"channels.dm":          true,
+	"channels.join":       true,
+	"channels.leave":      true,
+	"channels.members":    true,
+	"channels.add_member": true,
+	"channels.dm":         true,
 
 	"workspace.get":           true,
 	"workspace.members":       true,
