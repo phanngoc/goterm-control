@@ -57,6 +57,13 @@ func (db *DB) RegisterAgent(a Agent) error {
 	if err := db.JoinChannel(GeneralChannelID, MemberAgent, a.ID); err != nil {
 		return fmt.Errorf("register agent %s: %w", a.ID, err)
 	}
+	// And in the workspace #general belongs to. Other workspaces get a bot
+	// only when a platform admin puts it there (see workspaces.go).
+	if _, err := db.conn.Exec(`INSERT INTO workspace_members (workspace_id, member_kind, member_id, role, joined_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		DefaultWorkspaceID, MemberAgent, a.ID, RoleMember, ts(now)); err != nil {
+		return fmt.Errorf("register agent %s in the default workspace: %w", a.ID, err)
+	}
 	return nil
 }
 
