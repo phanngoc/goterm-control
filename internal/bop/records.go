@@ -28,6 +28,9 @@ type Hooks struct {
 	// Validate sees the record before (nil when creating) and after the
 	// change, and may modify next.
 	Validate func(a Actor, old, next map[string]any) error
+	// Transition runs before a workflow moves the record from one state to
+	// another; an error refuses the transition.
+	Transition func(a Actor, record map[string]any, from, to string) error
 }
 
 // RegisterHooks attaches hooks to every object with this slug.
@@ -307,12 +310,4 @@ func (s *Store) Records(a Actor, object string, limit, offset int) ([]Record, er
 		return nil, err
 	}
 	return s.scanRecords(`WHERE r.object_id=? ORDER BY r.created_at DESC, r.id LIMIT ? OFFSET ?`, oid, limit, offset)
-}
-
-// --- extension points other engines fill in ---------------------------------
-
-// initialState lets the State Machine put a new record in its workflow's
-// initial state. Phase 1: nothing owns a status yet.
-func (s *Store) initialState(t *sql.Tx, a Actor, obj *Object, data, values map[string]any, opt *writeOpts) error {
-	return nil
 }
