@@ -121,6 +121,12 @@ func (m *Manager) HandleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("auth: password reset for %s from %s", a.Username, clientIP(r))
+	// A reset proves the inbox, not the authenticator: with two-factor on,
+	// signing in still asks for the code.
+	if a.TOTPEnabled {
+		writeJSON(w, map[string]any{"ok": true, "totp_required": true})
+		return
+	}
 	if err := m.startSession(w, r, a.ID, m.homeWorkspace(a.ID)); err != nil {
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return

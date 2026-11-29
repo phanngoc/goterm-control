@@ -291,6 +291,9 @@ gateway:
     #   username: bot@example.org
     #   password_env: BOMCLAW_SMTP_PASSWORD
     #   from: "BomClaw <bot@example.org>"
+    # google:                               # "Sign in with Google"
+    #   client_id: 1234.apps.googleusercontent.com
+    #   client_secret_env: BOMCLAW_GOOGLE_SECRET
   # Accounts and workspaces live in the shared coord database. The first
   # account is the operator: sign up in the dashboard, or `bomclaw passwd <u>`.
   # Others: invite links (Workspace pane), or `bomclaw user create <u>`.

@@ -290,6 +290,15 @@ type AuthConfig struct {
 	// SMTP sends invite and password-reset emails. Without a host, invite
 	// links are copied by hand and resets go through `bomclaw user reset-link`.
 	SMTP SMTPConfig `yaml:"smtp"`
+	// Google turns on "Sign in with Google" (OpenID Connect). The OAuth
+	// client's redirect URI must be <public_url>/api/auth/google/callback.
+	Google GoogleLoginConfig `yaml:"google"`
+}
+
+// GoogleLoginConfig is the OAuth client used for Google sign-in.
+type GoogleLoginConfig struct {
+	ClientID        string `yaml:"client_id"`
+	ClientSecretEnv string `yaml:"client_secret_env"` // env var holding the secret
 }
 
 // SMTPConfig is the outgoing mail server for account emails.

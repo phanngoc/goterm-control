@@ -22,6 +22,8 @@ type Identity struct {
 	WorkspaceID string `json:"workspace_id"`
 	Role        string `json:"role"` // the account's role in WorkspaceID
 
+	TOTPEnabled bool `json:"totp_enabled"`
+
 	tokenHash string
 }
 
@@ -57,6 +59,7 @@ type account struct {
 	DisplayName   string
 	PasswordHash  string
 	PlatformAdmin bool
+	TOTPSecret    string // set: a second factor is required
 }
 
 // store is where logins and sessions live: the shared coord database
@@ -128,7 +131,7 @@ func (s coordStore) lookup(login string) (*account, error) {
 		return nil, nil
 	}
 	return &account{ID: a.ID, Username: a.Username, Email: a.Email, DisplayName: a.Name(),
-		PasswordHash: a.PasswordHash, PlatformAdmin: a.PlatformAdmin}, nil
+		PasswordHash: a.PasswordHash, PlatformAdmin: a.PlatformAdmin, TOTPSecret: a.TOTPSecret}, nil
 }
 
 func (s coordStore) createSession(tokenHash, accountID, workspaceID string, expires time.Time) error {
@@ -145,7 +148,7 @@ func (s coordStore) session(tokenHash string) (*Identity, error) {
 	}
 	a := sess.Account
 	id := &Identity{AccountID: a.ID, Username: a.Username, Email: a.Email, DisplayName: a.Name(),
-		PlatformAdmin: a.PlatformAdmin, WorkspaceID: sess.WorkspaceID, tokenHash: tokenHash}
+		PlatformAdmin: a.PlatformAdmin, WorkspaceID: sess.WorkspaceID, TOTPEnabled: a.TOTPEnabled, tokenHash: tokenHash}
 
 	// The session names a workspace; the membership table decides whether
 	// that still holds. Removed since? Fall back to one that does.

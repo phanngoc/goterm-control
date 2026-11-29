@@ -150,8 +150,9 @@ function ResetView({ token }: { token: string }) {
     if (pw !== pw2) { setErr('Hai mật khẩu không khớp'); return }
     setBusy(true); setErr('')
     try {
-      await postJSON('/api/password/reset', { token, new: pw })
-      location.href = '/'
+      const r = await postJSON<any>('/api/password/reset', { token, new: pw })
+      // With two-factor on, the new password still needs the code at sign-in.
+      location.href = r?.totp_required ? '/?notice=' + encodeURIComponent('Đã đặt mật khẩu mới — đăng nhập kèm mã xác thực') : '/'
     } catch (x: any) {
       setErr(String(x?.message ?? x)); setBusy(false)
     }

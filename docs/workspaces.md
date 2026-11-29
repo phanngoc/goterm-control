@@ -75,6 +75,35 @@ gateway:
 - Link trong email luôn dựng từ `public_url` đã cấu hình, không bao giờ từ header `Host` của request (chống giả mạo link reset).
 - Không có SMTP: `bomclaw user reset-link <user>` in ra link để operator gửi tay.
 
+## Xác thực hai lớp (2FA)
+
+Workspace → *Tài khoản của bạn* → **Bật bằng ứng dụng xác thực**: thêm khoá vào Google Authenticator / 1Password / Authy, nhập một mã để xác nhận, lưu 10 mã khôi phục (mỗi mã dùng một lần, chỉ hiện một lần). Từ đó đăng nhập bằng mật khẩu cần thêm mã 6 số (hoặc một mã khôi phục).
+
+- TOTP chuẩn RFC 6238 (SHA-1, 30 s, 6 số), chấp nhận lệch ±1 bước.
+- Bật theo hai bước — khoá chỉ có hiệu lực khi đã xác nhận bằng mã, nên cài dở không khoá ai ra ngoài.
+- Tắt cần cả mật khẩu lẫn mã.
+- Link quên mật khẩu không vượt qua 2FA: đặt lại xong vẫn phải đăng nhập kèm mã.
+
+## Đăng nhập bằng Google
+
+```yaml
+gateway:
+  auth:
+    public_url: https://bot.example.org
+    google:
+      client_id: 1234.apps.googleusercontent.com
+      client_secret_env: BOMCLAW_GOOGLE_SECRET
+```
+
+OAuth client (Google Cloud Console → Credentials → *Web application*), redirect URI: `<public_url>/api/auth/google/callback`.
+
+Một lần đăng nhập Google trở thành:
+1. tài khoản đã liên kết với Google ID đó;
+2. tài khoản có **email đã được Google xác minh** trùng — rồi liên kết luôn;
+3. tài khoản mới: operator nếu máy chưa có ai; người được mời nếu đi từ link mời ("Tham gia bằng Google"); hoặc khi `signup: open`, một workspace mới đặt tên theo tên miền email công ty (`an@acme.vn` → *Acme*).
+
+Ngoài ra bị từ chối — Google không phải cửa sau qua `signup: invite`. State OAuth gắn với cookie của trình duyệt (chống login CSRF), hạn 10 phút. Đăng nhập Google không hỏi lại mã 2FA: bước xác thực của Google là lớp thứ hai.
+
 ## Mô hình dữ liệu (coord.db, schema v19)
 
 Tất cả nằm trong database dùng chung để dashboard và mọi agent chấp nhận cùng một phiên:
@@ -86,6 +115,7 @@ workspaces(id, slug UNIQUE, name, created_by, created_at, archived_at)
 workspace_members(workspace_id, member_kind user|agent, member_id, role, joined_at)
 workspace_invites(id, token_hash UNIQUE, workspace_id, email, role, created_by, created_at, expires_at, max_uses, uses, revoked_at)
 password_resets(token_hash PK, account_id, created_at, expires_at, used_at)
+accounts += totp_secret, totp_pending, totp_recovery (hash mã khôi phục), google_sub
 channels.workspace_id   -- KHÁC channels.workspace (thư mục project)
 ```
 
@@ -120,13 +150,15 @@ Mỗi RPC mang `auth.Identity` trong context và đi qua `gateway.Authorize` tr�
 | `POST /api/workspaces` | `{name, slug}` — operator, hoặc ai cũng được khi `signup: open` |
 | `POST /api/profile` · `POST /api/password` | Tên hiển thị · đổi mật khẩu |
 | `POST /api/password/forgot` · `POST /api/password/reset` | `{login}` gửi link · `{token, new}` đặt mật khẩu mới |
+| `POST /api/2fa/setup` · `/enable` · `/disable` | Khoá mới · `{code}` → mã khôi phục · `{password, code}` |
+| `GET /api/auth/google/start` · `/callback` | Đăng nhập Google (`?invite=` để tham gia) |
 
 RPC mới: `workspace.get|members|update|invite|invites|revoke_invite|set_role|remove_member|add_agent|remove_agent`, `workspaces.list`, `channels.join|leave|members|add_member|dm`.
 
 ## Còn chưa làm
 
-- SSO (Google/Microsoft), 2FA.
-- Phân phối phiên Telegram theo người: bot Telegram của mỗi agent vẫn là của operator.
+- SSO ngoài Google (Microsoft/SAML).
+- Telegram theo người: bot Telegram của mỗi agent vẫn là kênh riêng của operator. Người trong workspace làm việc với bot qua dashboard; muốn đưa một phòng ra Telegram/Slack thì dùng [channel gateways](channel-gateways.html).
 
 </div>
 </section>

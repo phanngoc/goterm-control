@@ -142,6 +142,18 @@ func (db *DB) migrateWorkspaces() error {
 			return fmt.Errorf("%s: %w", firstLine(stmt), err)
 		}
 	}
+	// Two-factor sign-in (v19): the authenticator secret, one being set up
+	// but not yet confirmed, and the hashes of unused recovery codes.
+	for _, c := range []struct{ name, decl string }{
+		{"totp_secret", "TEXT NOT NULL DEFAULT ''"},
+		{"totp_pending", "TEXT NOT NULL DEFAULT ''"},
+		{"totp_recovery", "TEXT NOT NULL DEFAULT ''"},
+		{"google_sub", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := db.ensureColumn("accounts", c.name, c.decl); err != nil {
+			return err
+		}
+	}
 	// Not "workspace": that column (v8) is a project's folder on disk.
 	if err := db.ensureColumn("channels", "workspace_id", "TEXT NOT NULL DEFAULT '"+DefaultWorkspaceID+"'"); err != nil {
 		return err
@@ -182,6 +194,9 @@ type Account struct {
 	PlatformAdmin bool      `json:"platform_admin"`
 	CreatedAt     time.Time `json:"created_at"`
 	Disabled      bool      `json:"disabled,omitempty"`
+	TOTPEnabled   bool      `json:"totp_enabled"`
+	TOTPSecret    string    `json:"-"`
+	GoogleSub     string    `json:"-"`
 }
 
 // Name is what a person is called on screen.
@@ -295,13 +310,14 @@ func (db *DB) CountAccounts() (int, error) {
 	return n, err
 }
 
-const accountCols = `id, username, email, display_name, password_hash, platform_admin, created_at, disabled_at`
+const accountCols = `id, username, email, display_name, password_hash, platform_admin, created_at, disabled_at, totp_secret, google_sub`
 
 func scanAccount(s scanner) (*Account, error) {
 	var a Account
 	var admin int
 	var created, disabled string
-	if err := s.Scan(&a.ID, &a.Username, &a.Email, &a.DisplayName, &a.PasswordHash, &admin, &created, &disabled); err != nil {
+	if err := s.Scan(&a.ID, &a.Username, &a.Email, &a.DisplayName, &a.PasswordHash, &admin, &created, &disabled,
+		&a.TOTPSecret, &a.GoogleSub); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ErrNotFound
 		}
@@ -310,6 +326,7 @@ func scanAccount(s scanner) (*Account, error) {
 	a.PlatformAdmin = admin != 0
 	a.CreatedAt = parseTS(created)
 	a.Disabled = disabled != ""
+	a.TOTPEnabled = a.TOTPSecret != ""
 	return &a, nil
 }
 
@@ -1208,4 +1225,108 @@ func (db *DB) ResetPassword(token, passwordHash string) (*Account, error) {
 		return nil, err
 	}
 	return db.AccountByID(accountID)
+}
+
+// --- two-factor sign-in --------------------------------------------------------
+
+// SetTOTPPending stores a secret the account is setting up. It does nothing
+// until EnableTOTP confirms it with a code — a half-finished setup must not
+// lock anyone out.
+func (db *DB) SetTOTPPending(accountID, secret string) error {
+	_, err := db.conn.Exec(`UPDATE accounts SET totp_pending = ? WHERE id = ?`, secret, accountID)
+	return err
+}
+
+// TOTPPending returns the secret being set up, or "".
+func (db *DB) TOTPPending(accountID string) (string, error) {
+	var s string
+	err := db.conn.QueryRow(`SELECT totp_pending FROM accounts WHERE id = ?`, accountID).Scan(&s)
+	if err == sql.ErrNoRows {
+		return "", ErrNotFound
+	}
+	return s, err
+}
+
+// EnableTOTP turns two-factor on with the pending secret and a fresh set of
+// recovery-code hashes.
+func (db *DB) EnableTOTP(accountID, secret string, recoveryHashes []string) error {
+	res, err := db.conn.Exec(`UPDATE accounts SET totp_secret = ?, totp_pending = '', totp_recovery = ?
+		WHERE id = ? AND totp_pending = ?`, secret, strings.Join(recoveryHashes, "\n"), accountID, secret)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("coord: no two-factor setup in progress")
+	}
+	return nil
+}
+
+// DisableTOTP turns two-factor off.
+func (db *DB) DisableTOTP(accountID string) error {
+	_, err := db.conn.Exec(`UPDATE accounts SET totp_secret = '', totp_pending = '', totp_recovery = '' WHERE id = ?`, accountID)
+	return err
+}
+
+// UseRecoveryCode spends one recovery code (given as its hash). True when it
+// was unused.
+func (db *DB) UseRecoveryCode(accountID, codeHash string) (bool, error) {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var list string
+	if err := tx.QueryRow(`SELECT totp_recovery FROM accounts WHERE id = ?`, accountID).Scan(&list); err != nil {
+		return false, err
+	}
+	var left []string
+	found := false
+	for _, h := range strings.Split(list, "\n") {
+		if h == "" {
+			continue
+		}
+		if !found && h == codeHash {
+			found = true
+			continue
+		}
+		left = append(left, h)
+	}
+	if !found {
+		return false, nil
+	}
+	if _, err := tx.Exec(`UPDATE accounts SET totp_recovery = ? WHERE id = ?`, strings.Join(left, "\n"), accountID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// RecoveryCodesLeft is how many unused recovery codes an account has.
+func (db *DB) RecoveryCodesLeft(accountID string) (int, error) {
+	var list string
+	if err := db.conn.QueryRow(`SELECT totp_recovery FROM accounts WHERE id = ?`, accountID).Scan(&list); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, h := range strings.Split(list, "\n") {
+		if h != "" {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// --- Google sign-in --------------------------------------------------------------
+
+// AccountByGoogle finds the account linked to a Google subject id.
+func (db *DB) AccountByGoogle(sub string) (*Account, error) {
+	if sub == "" {
+		return nil, ErrNotFound
+	}
+	return scanAccount(db.conn.QueryRow(`SELECT `+accountCols+` FROM accounts WHERE google_sub = ?`, sub))
+}
+
+// LinkGoogle records which Google account signs in as this one.
+func (db *DB) LinkGoogle(accountID, sub string) error {
+	_, err := db.conn.Exec(`UPDATE accounts SET google_sub = ? WHERE id = ?`, sub, accountID)
+	return err
 }

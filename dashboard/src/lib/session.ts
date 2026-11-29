@@ -27,6 +27,7 @@ export interface Account {
   platform_admin: boolean
   workspace_id: string
   role: Role | ''
+  totp_enabled?: boolean
 }
 
 /** What /api/me answers. */
@@ -37,6 +38,7 @@ export interface Me {
   workspace?: Workspace
   workspaces: Workspace[]
   signup: 'closed' | 'invite' | 'open'
+  recovery_codes_left?: number
 }
 
 /** What /api/auth/config answers, before anyone signs in. */
@@ -47,6 +49,8 @@ export interface AuthConfig {
   accounts: boolean
   /** "Forgot password" emails a link; otherwise the operator makes one. */
   reset_by_email?: boolean
+  /** "Sign in with Google" is offered. */
+  google?: boolean
 }
 
 export interface WorkspaceMember {
@@ -96,6 +100,12 @@ export function personName(id: string, people: Record<string, WorkspaceMember>, 
   return id
 }
 
+/** APIError keeps the server's JSON, so a caller can see e.g. totp_required. */
+export class APIError extends Error {
+  data: any
+  constructor(msg: string, data: any) { super(msg); this.data = data }
+}
+
 export async function postJSON<T = any>(path: string, body: unknown): Promise<T> {
   const r = await fetch(path, {
     method: 'POST',
@@ -104,8 +114,8 @@ export async function postJSON<T = any>(path: string, body: unknown): Promise<T>
   })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) {
-    if (r.status === 429) throw new Error('Thử quá nhiều lần — đợi một phút rồi thử lại')
-    throw new Error(data?.error || `HTTP ${r.status}`)
+    if (r.status === 429) throw new APIError('Thử quá nhiều lần — đợi một phút rồi thử lại', data)
+    throw new APIError(data?.error || `HTTP ${r.status}`, data)
   }
   return data as T
 }

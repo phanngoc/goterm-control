@@ -33,6 +33,11 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/password", m.HandlePassword)
 	mux.HandleFunc("/api/password/forgot", m.HandleForgot)
 	mux.HandleFunc("/api/password/reset", m.HandleReset)
+	mux.HandleFunc("/api/2fa/setup", m.HandleTOTPSetup)
+	mux.HandleFunc("/api/2fa/enable", m.HandleTOTPEnable)
+	mux.HandleFunc("/api/2fa/disable", m.HandleTOTPDisable)
+	mux.HandleFunc(GoogleStartPath, m.HandleGoogleStart)
+	mux.HandleFunc(GoogleCallbackPath, m.HandleGoogleCallback)
 }
 
 // AuthConfig is what the sign-in screen needs to know before anyone signs in.
@@ -47,11 +52,13 @@ type AuthConfig struct {
 	// ResetByEmail: "forgot password" sends a link; otherwise the operator
 	// makes one.
 	ResetByEmail bool `json:"reset_by_email"`
+	// Google: "Sign in with Google" is offered.
+	Google bool `json:"google"`
 }
 
 // HandleAuthConfig answers GET /api/auth/config. Public.
 func (m *Manager) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail()}
+	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail(), Google: m.GoogleEnabled()}
 	if m.coord != nil {
 		if n, err := m.coord.CountAccounts(); err == nil && n == 0 {
 			cfg.Bootstrap = true

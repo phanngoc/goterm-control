@@ -19,11 +19,13 @@ import (
 func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth.Manager {
 	users := storage.NewUserStore(db)
 	m := auth.NewManager(auth.Config{
-		Enabled:    cfg.Gateway.Auth.Enabled,
-		PublicHost: cfg.Gateway.Auth.PublicHost,
-		SessionTTL: time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
-		Signup:     cfg.Gateway.Auth.Signup,
-		BaseURL:    cfg.Gateway.Auth.BaseURL(),
+		Enabled:            cfg.Gateway.Auth.Enabled,
+		PublicHost:         cfg.Gateway.Auth.PublicHost,
+		SessionTTL:         time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
+		Signup:             cfg.Gateway.Auth.Signup,
+		BaseURL:            cfg.Gateway.Auth.BaseURL(),
+		GoogleClientID:     cfg.Gateway.Auth.Google.ClientID,
+		GoogleClientSecret: os.Getenv(cfg.Gateway.Auth.Google.ClientSecretEnv),
 		Mailer: mailer.New(mailer.Config{
 			Host:     cfg.Gateway.Auth.SMTP.Host,
 			Port:     cfg.Gateway.Auth.SMTP.Port,
@@ -45,7 +47,7 @@ func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth
 		}
 	}
 	m.UseCoord(coordDB)
-	log.Printf("accounts: shared accounts and workspaces on (signup=%s, email=%v)", m.SignupMode(), m.CanEmail())
+	log.Printf("accounts: shared accounts and workspaces on (signup=%s, email=%v, google=%v)", m.SignupMode(), m.CanEmail(), m.GoogleEnabled())
 	return m
 }
 

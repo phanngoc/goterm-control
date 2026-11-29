@@ -54,6 +54,9 @@ type Config struct {
 	BaseURL string
 	// Mailer sends invite and reset emails; nil sends none.
 	Mailer *mailer.Mailer
+	// Google enables "Sign in with Google" when both are set.
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
 // Manager owns credential verification and web sessions.
@@ -63,6 +66,7 @@ type Manager struct {
 	coord    *coord.DB // nil until UseCoord: no signup, no workspaces
 	rl       *rateLimiter
 	signupRL *rateLimiter
+	google   *googleFlow
 }
 
 func NewManager(cfg Config, users *storage.UserStore) *Manager {
@@ -79,6 +83,7 @@ func NewManager(cfg Config, users *storage.UserStore) *Manager {
 		store:    legacyStore{users: users},
 		rl:       newRateLimiter(5, time.Minute), // 5 login attempts per IP per minute
 		signupRL: newRateLimiter(10, time.Hour),  // 10 signups per IP per hour
+		google:   newGoogleFlow(),
 	}
 }
 
@@ -133,6 +138,9 @@ type loginRequest struct {
 	Login    string `json:"login"`    // username or email
 	Username string `json:"username"` // older clients
 	Password string `json:"password"`
+	// Code is the second factor: a 6-digit authenticator code or a recovery
+	// code, when the account has two-factor on.
+	Code string `json:"code"`
 }
 
 // dummyHash is compared against when the login names nobody, so a missing
@@ -177,6 +185,21 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		log.Printf("auth: failed login for %q from %s", login, ip)
 		jsonError(w, http.StatusUnauthorized, "invalid credentials")
 		return
+	}
+
+	if acct.TOTPSecret != "" {
+		if strings.TrimSpace(req.Code) == "" {
+			// The password was right; the second factor is still owed.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "two-factor code required", "totp_required": true})
+			return
+		}
+		if !m.checkSecondFactor(acct, req.Code) {
+			log.Printf("auth: wrong second factor for %q from %s", login, ip)
+			jsonError(w, http.StatusUnauthorized, "invalid two-factor code")
+			return
+		}
 	}
 
 	if err := m.startSession(w, r, acct.ID, m.homeWorkspace(acct.ID)); err != nil {
@@ -264,6 +287,8 @@ type MeResponse struct {
 	Workspace  *coord.WorkspaceInfo  `json:"workspace,omitempty"`
 	Workspaces []coord.WorkspaceInfo `json:"workspaces"`
 	Signup     string                `json:"signup"`
+	// RecoveryCodesLeft warns before two-factor recovery runs out.
+	RecoveryCodesLeft int `json:"recovery_codes_left,omitempty"`
 }
 
 // HandleMe reports the logged-in user, or 401. When auth is disabled it
@@ -297,6 +322,9 @@ func (m *Manager) meFor(id *Identity) MeResponse {
 		resp.Workspace = &coord.WorkspaceInfo{ID: coord.DefaultWorkspaceID, Slug: "default", Name: "BomClaw", Role: coord.RoleOwner}
 		resp.Workspaces = []coord.WorkspaceInfo{*resp.Workspace}
 		return resp
+	}
+	if id.TOTPEnabled {
+		resp.RecoveryCodesLeft = m.recoveryLeft(id.AccountID)
 	}
 	if ws, err := m.coord.WorkspacesFor(coord.MemberUser, id.AccountID); err == nil {
 		resp.Workspaces = ws

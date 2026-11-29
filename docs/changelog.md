@@ -13,7 +13,7 @@ layout: default
 ## Unreleased
 
 ### Added
-- **Workspaces & accounts (Slack-style)** — signup/login by username or email, invite links, workspace switcher, Workspace pane (people, bots, invites, roles), people named in rooms and mentionable by username. Operator vs workspace roles; members cannot reach the machine. `bomclaw user …`, `bomclaw workspace …`, `gateway.auth.signup`. See [Workspaces](workspaces.html). (#286)
+- **Workspaces & accounts (Slack-style)** — signup/login by username or email, invite links, workspace switcher, Workspace pane (people, bots, invites, roles), people named in rooms and mentionable by username. Operator vs workspace roles; members cannot reach the machine. `bomclaw user …`, `bomclaw workspace …`, `gateway.auth.signup`. Password reset by email, emailed invites, two-factor sign-in (TOTP + recovery codes) and Sign in with Google. See [Workspaces](workspaces.html). (#286)
 
 ### Changed
 - Dashboard logins move to the shared coord database; the old single account is imported as the operator (`owner`). Sign in once again after upgrading.

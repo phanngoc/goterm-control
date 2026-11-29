@@ -304,6 +304,80 @@ function AccountBox({ me }: { me: Me }) {
       </form>
       {msg && <p className="text-xs text-green-400">{msg}</p>}
       {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
+      <TwoFactor me={me} />
     </section>
+  )
+}
+
+// TwoFactor turns authenticator-app sign-in on and off. On: scan (or type)
+// the key, confirm with a code, keep the recovery codes. Off: password and a
+// code, so an unattended open tab cannot remove it.
+function TwoFactor({ me }: { me: Me }) {
+  const [on, setOn] = useState(!!me.account?.totp_enabled)
+  const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null)
+  const [code, setCode] = useState('')
+  const [pw, setPw] = useState('')
+  const [codes, setCodes] = useState<string[]>([])
+  const [err, setErr] = useState('')
+  const left = me.recovery_codes_left
+
+  const start = async () => {
+    setErr('')
+    try { setSetup(await postJSON('/api/2fa/setup', {})) } catch (e: any) { setErr(String(e?.message ?? e)) }
+  }
+  const enable = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try {
+      const r = await postJSON<{ recovery_codes: string[] }>('/api/2fa/enable', { code })
+      setCodes(r.recovery_codes); setOn(true); setSetup(null); setCode('')
+    } catch (x: any) { setErr(String(x?.message ?? x)) }
+  }
+  const disable = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr('')
+    try {
+      await postJSON('/api/2fa/disable', { password: pw, code })
+      setOn(false); setPw(''); setCode(''); setCodes([])
+    } catch (x: any) { setErr(String(x?.message ?? x)) }
+  }
+
+  return (
+    <div className="pt-3 mt-1 border-t border-gray-800 space-y-2">
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm text-gray-200">Xác thực hai lớp</h3>
+        <span className={`text-[11px] px-1.5 rounded ${on ? 'bg-green-500/15 text-green-300' : 'bg-gray-700 text-gray-400'}`}>{on ? 'đang bật' : 'đang tắt'}</span>
+        {on && left !== undefined && left <= 3 && <span className="text-[11px] text-amber-300">còn {left} mã khôi phục</span>}
+      </div>
+      {codes.length > 0 && (
+        <div className="rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 p-3 text-xs text-amber-100 space-y-1">
+          <div>Lưu các mã khôi phục này ở nơi an toàn — mỗi mã dùng được một lần khi mất điện thoại. Chúng chỉ hiện lần này.</div>
+          <pre className="font-mono grid grid-cols-2 gap-x-4">{codes.join('\n')}</pre>
+        </div>
+      )}
+      {!on && !setup && (
+        <button className={btn} onClick={start}>Bật bằng ứng dụng xác thực</button>
+      )}
+      {!on && setup && (
+        <form onSubmit={enable} className="space-y-2 text-xs text-gray-400">
+          <p>Trong Google Authenticator / 1Password / Authy, thêm tài khoản bằng khoá này (hoặc mở link trên điện thoại):</p>
+          <code className="block font-mono text-sm text-gray-100 break-all select-all">{setup.secret.match(/.{1,4}/g)?.join(' ')}</code>
+          <a href={setup.uri} className="text-sky-300 hover:text-sky-200 break-all">{setup.uri.slice(0, 60)}…</a>
+          <div className="flex gap-2">
+            <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code"
+              placeholder="Mã 6 số" className={`${field} w-32 font-mono`} />
+            <button className={btn} type="submit" disabled={code.length < 6}>Xác nhận và bật</button>
+          </div>
+        </form>
+      )}
+      {on && (
+        <form onSubmit={disable} className="flex flex-wrap gap-2">
+          <input type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Mật khẩu"
+            autoComplete="current-password" className={`${field} flex-1 min-w-[8rem]`} />
+          <input value={code} onChange={e => setCode(e.target.value)} placeholder="Mã 6 số / mã khôi phục"
+            autoComplete="one-time-code" className={`${field} w-48 font-mono`} />
+          <button className={`${btn} text-red-300`} type="submit" disabled={!pw || !code}>Tắt</button>
+        </form>
+      )}
+      {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
+    </div>
   )
 }
