@@ -430,6 +430,9 @@ func (s *Store) AvailableTransitions(a Actor, recordID string) ([]Available, err
 	if err != nil {
 		return nil, err
 	}
+	if canRecord(s.conn, a, recordID, "write") != nil {
+		return []Available{}, nil // can see it, may not move it
+	}
 	obj, err := loadObject(s.conn, a.Workspace, r.Object)
 	if err != nil {
 		return nil, err

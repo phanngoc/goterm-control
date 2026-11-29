@@ -165,8 +165,9 @@ func (s *Store) checkReferences(t *sql.Tx, a Actor, obj *Object, next map[string
 		}
 		for _, r := range refs {
 			var n int
-			if err := t.QueryRow(`SELECT COUNT(*) FROM records WHERE id=? AND object_id=? AND workspace=?`,
-				r, tid, a.Workspace).Scan(&n); err != nil {
+			p, pargs := vis(a, "r", "read")
+			if err := t.QueryRow(`SELECT COUNT(*) FROM records r WHERE r.id=? AND r.object_id=? AND r.workspace=? AND `+p,
+				append([]any{r, tid, a.Workspace}, pargs...)...).Scan(&n); err != nil {
 				return err
 			}
 			if n == 0 {
@@ -405,12 +406,17 @@ func (s *Store) Backlinks(a Actor, id string) ([]Backlink, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
+	if err := canRecord(s.conn, a, id, "read"); err != nil {
+		return nil, err
+	}
+	p, pargs := vis(a, "r", "read")
 	rows, err := s.conn.Query(`SELECT o.slug, at.slug, r.id, o.title_attr, r.data
 		FROM relations l
 		JOIN attributes at ON at.id=l.attr_id
 		JOIN objects o ON o.id=at.object_id
 		JOIN records r ON r.id=l.from_record
-		WHERE l.to_record=? AND l.workspace=? ORDER BY o.slug, at.slug, l.id`, id, a.Workspace)
+		WHERE l.to_record=? AND l.workspace=? AND `+p+` ORDER BY o.slug, at.slug, l.id`,
+		append([]any{id, a.Workspace}, pargs...)...)
 	if err != nil {
 		return nil, err
 	}

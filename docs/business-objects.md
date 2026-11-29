@@ -125,6 +125,28 @@ Each is a child issue of the epic; details live in the issue and in code docs.
 - **AI Agent Engine** — MCP tools (`bop_schema`, `bop_query`, `bop_create`,
   `bop_update`, `bop_transition`, `bop_note`, `bop_search`).
 
+## Permissions
+
+Four layers, outermost first: workspace (nothing crosses it), role (owners
+and admins see and change everything in their workspace, and alone change
+the schema), the object's `access` policy, and restrictions on one record or
+page.
+
+- `access` sets, per action (`read`, `write`, `create`, `delete`), `all`
+  (default), `own` (records you created or that name you in one of
+  `owner_attrs`, user attributes) or `admins`.
+- A record or note with restrictions (`SetRecordAccess` / `SetNoteAccess`,
+  grants to `user:`, `agent:` or `role:` subjects at `view` or `edit`) is
+  seen only by admins, its creator and the subjects granted; the object
+  policy stops applying to it. A child page inherits its parent's
+  restrictions when created. A note on a record follows the record unless it
+  has restrictions of its own.
+- One SQL predicate per alias (`vis`, `noteVis` in `access.go`) is used by
+  every read: record reads, queries, aggregates and views, relation paths,
+  search, backlinks, list entries, events and pipeline runs. A record you
+  may not see is `not found`, never `forbidden`. Unique checks still count
+  hidden records: a conflict says such a value exists.
+
 ## Apps
 
 An app is a JSON bundle — `objects`, `workflows`, `lists`, `pipelines`,
@@ -156,5 +178,4 @@ an error, not ignored. Bundled in `internal/bop/apps/`:
 ## Not yet
 
 - A dashboard UI for objects, boards and runs (the RPC is ready).
-- Per-record or per-page permissions beyond workspace + role.
 - Automation rules beyond transition actions, `on_enter` and pipelines.

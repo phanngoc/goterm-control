@@ -96,6 +96,13 @@ func (c *compiler) field(path string) (*field, error) {
 	return &field{expr: "json_extract(" + src + ")", path: src, at: at, entry: table == "e"}, nil
 }
 
+// vis is the visibility predicate for a records alias, its args appended.
+func (c *compiler) vis(alias string) string {
+	p, args := vis(c.a, alias, "read")
+	c.args = append(c.args, args...)
+	return p
+}
+
 func (c *compiler) arg(v any) string {
 	c.args = append(c.args, v)
 	return "?"
@@ -159,7 +166,10 @@ func (c *compiler) relation(head, rest string, f *Filter) (string, error) {
 		return "", err
 	}
 	c.args = append(c.args, inner.args...)
-	return out + cond + ")", nil
+	// A record the caller cannot see must not match through a path either.
+	pv, pargs := vis(c.a, inner.alias, "read")
+	c.args = append(c.args, pargs...)
+	return out + cond + " AND " + pv + ")", nil
 }
 
 // step resolves one hop of a relation path: the record attribute named head
@@ -212,7 +222,7 @@ func (c *compiler) pathValue(path string) (string, *Attribute, error) {
 	c.args = append(c.args, inner.args...)
 	l := fmt.Sprintf("l%d", inner.depth)
 	return "(SELECT " + expr + " FROM relations " + l + " JOIN records " + inner.alias + " ON " + inner.alias + ".id=" + l +
-		".to_record WHERE " + l + ".from_record=" + c.alias + ".id AND " + l + ".attr_id=" + c.arg(at.ID) + " LIMIT 1)", leaf, nil
+		".to_record WHERE " + l + ".from_record=" + c.alias + ".id AND " + l + ".attr_id=" + c.arg(at.ID) + " AND " + c.vis(inner.alias) + " LIMIT 1)", leaf, nil
 }
 
 // value normalizes a comparison operand the way stored values were.
@@ -484,6 +494,9 @@ func (s *Store) prepare(a Actor, q Query) (*prepared, *compiler, error) {
 	if c.wfs, err = workflowsOf(s.conn, c.obj); err != nil {
 		return nil, nil, err
 	}
+	pv, pargs := vis(a, "r", "read")
+	p.where += " AND " + pv
+	p.whereArgs = append(p.whereArgs, pargs...)
 	if q.Filter != nil {
 		cond, err := c.cond(q.Filter)
 		if err != nil {

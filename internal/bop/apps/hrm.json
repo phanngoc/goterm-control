@@ -2,9 +2,10 @@
   "slug": "hrm",
   "name": "People & leave",
   "version": "1",
-  "description": "Employees with their reporting line, and leave requests a person must approve: an agent can draft and submit one, never approve it.",
+  "description": "Employees with their reporting line, and leave requests a person must approve: an agent can draft and submit one, never approve it. A member sees only the leave requests they created or are the requester of; HR (admins) sees all.",
   "objects": [
-    {"slug": "employee", "singular": "Employee", "plural": "Employees", "title_attr": "name", "attributes": [
+    {"slug": "employee", "singular": "Employee", "plural": "Employees", "title_attr": "name",
+     "access": {"write": "admins", "create": "admins", "delete": "admins"}, "attributes": [
       {"slug": "name", "name": "Name", "type": "text", "required": true},
       {"slug": "email", "name": "Work email", "type": "email", "unique": true},
       {"slug": "department", "name": "Department", "type": "select", "config": {"options": [
@@ -12,7 +13,9 @@
       {"slug": "manager", "name": "Manager", "type": "record", "config": {"target": "employee", "inverse": "reports"}},
       {"slug": "start_date", "name": "Start date", "type": "date"}
     ]},
-    {"slug": "leave_request", "singular": "Leave request", "plural": "Leave requests", "title_attr": "summary", "attributes": [
+    {"slug": "leave_request", "singular": "Leave request", "plural": "Leave requests", "title_attr": "summary",
+     "access": {"read": "own", "write": "own", "delete": "admins", "owner_attrs": ["requester"]}, "attributes": [
+      {"slug": "requester", "name": "Requested by", "type": "user", "config": {}},
       {"slug": "summary", "name": "Summary", "type": "text", "required": true},
       {"slug": "employee", "name": "Employee", "type": "record", "config": {"target": "employee", "inverse": "leave_requests"}},
       {"slug": "from_date", "name": "From", "type": "date", "required": true},

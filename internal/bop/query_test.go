@@ -116,7 +116,7 @@ func TestQuerySortPageAndErrors(t *testing.T) {
 		{Object: "ticket", Filter: &Filter{Attr: "priority", Op: "like", Value: "x"}},
 		{Object: "ticket", Filter: &Filter{Attr: "subject", Op: "category", Value: "done"}},
 		{Object: "ticket", Filter: &Filter{Attr: "customer.tickets.customer.tickets.subject", Op: "eq", Value: "x"}}, // 4 hops
-		{Object: "ticket", Filter: &Filter{Attr: "subject.name", Op: "eq", Value: "x"}},                            // not a relation
+		{Object: "ticket", Filter: &Filter{Attr: "subject.name", Op: "eq", Value: "x"}},                              // not a relation
 		{Object: "ticket", Filter: &Filter{Attr: "x') OR 1=1 --", Op: "eq", Value: "x"}},
 		{Object: "ticket", Sort: []SortKey{{Attr: "tags"}}},
 		{Object: "ticket", Filter: &Filter{}},

@@ -33,6 +33,7 @@ var bopMethods = []string{
 	"bop.search",
 	"bop.runs.list", "bop.runs.get", "bop.runs.dispatch", "bop.runs.cancel",
 	"bop.apps.templates", "bop.apps.installed", "bop.apps.install",
+	"bop.access.get", "bop.access.set",
 }
 
 func init() {
@@ -76,6 +77,7 @@ type bopParams struct {
 	View       bop.View              `json:"view"`
 	Spec       json.RawMessage       `json:"spec"`
 	App        json.RawMessage       `json:"app"`
+	Grants     []bop.Grant           `json:"grants"`
 	Q          string                `json:"q"`
 	Kind       string                `json:"kind"`
 	Limit      int                   `json:"limit"`
@@ -225,6 +227,17 @@ func bopCall(s *bop.Store, a bop.Actor, method string, p bopParams) (any, error)
 		return map[string]string{"run": id}, err
 	case "bop.runs.cancel":
 		return nil, s.CancelRun(a, p.ID)
+
+	case "bop.access.get":
+		if p.Kind == "note" {
+			return s.NoteAccess(a, p.ID)
+		}
+		return s.RecordAccess(a, p.ID)
+	case "bop.access.set":
+		if p.Kind == "note" {
+			return s.SetNoteAccess(a, p.ID, p.Grants)
+		}
+		return s.SetRecordAccess(a, p.ID, p.Grants)
 
 	case "bop.apps.templates":
 		return bop.Templates()

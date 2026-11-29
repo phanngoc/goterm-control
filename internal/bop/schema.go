@@ -94,6 +94,7 @@ type Object struct {
 	Plural      string      `json:"plural"`
 	Description string      `json:"description,omitempty"`
 	TitleAttr   string      `json:"title_attr,omitempty"`
+	Access      Access      `json:"access"`
 	Attributes  []Attribute `json:"attributes"`
 }
 
@@ -110,12 +111,14 @@ func (o *Object) Attr(slug string) *Attribute {
 // ObjectSpec defines (or redefines) an object. Attributes listed here are
 // upserted by slug; attributes not listed are left alone.
 type ObjectSpec struct {
-	Slug        string      `json:"slug"`
-	Singular    string      `json:"singular"`
-	Plural      string      `json:"plural"`
-	Description string      `json:"description,omitempty"`
-	TitleAttr   string      `json:"title_attr,omitempty"`
-	Attributes  []Attribute `json:"attributes,omitempty"`
+	Slug        string `json:"slug"`
+	Singular    string `json:"singular"`
+	Plural      string `json:"plural"`
+	Description string `json:"description,omitempty"`
+	TitleAttr   string `json:"title_attr,omitempty"`
+	// Access, when given, replaces the object's permission policy.
+	Access     *Access     `json:"access,omitempty"`
+	Attributes []Attribute `json:"attributes,omitempty"`
 }
 
 // DefineObject creates the object or updates it in place (by slug).
@@ -158,6 +161,19 @@ func (s *Store) DefineObject(a Actor, spec ObjectSpec) (*Object, error) {
 				at.Position = i + 1
 			}
 			if err := s.putAttribute(t, a, id, at); err != nil {
+				return err
+			}
+		}
+		if spec.Access != nil {
+			obj, err := loadObject(t, a.Workspace, spec.Slug)
+			if err != nil {
+				return err
+			}
+			if err := spec.Access.check(obj); err != nil {
+				return err
+			}
+			b, _ := json.Marshal(spec.Access)
+			if _, err := t.Exec(`UPDATE objects SET access=? WHERE id=?`, string(b), id); err != nil {
 				return err
 			}
 		}
@@ -361,8 +377,10 @@ type querier interface {
 
 func loadObject(q querier, workspace, slug string) (*Object, error) {
 	o := &Object{}
-	err := q.QueryRow(`SELECT id, slug, singular, plural, description, title_attr FROM objects WHERE workspace=? AND slug=?`,
-		workspace, slug).Scan(&o.ID, &o.Slug, &o.Singular, &o.Plural, &o.Description, &o.TitleAttr)
+	var access string
+	err := q.QueryRow(`SELECT id, slug, singular, plural, description, title_attr, access FROM objects WHERE workspace=? AND slug=?`,
+		workspace, slug).Scan(&o.ID, &o.Slug, &o.Singular, &o.Plural, &o.Description, &o.TitleAttr, &access)
+	o.Access = decodeAccess(access)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: object %q", ErrNotFound, slug)
 	}

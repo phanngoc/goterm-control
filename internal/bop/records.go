@@ -64,6 +64,9 @@ func (s *Store) createRecord(t *sql.Tx, a Actor, object string, values map[strin
 	if err != nil {
 		return "", err
 	}
+	if err := canCreate(a, obj); err != nil {
+		return "", err
+	}
 	data := map[string]any{}
 	for i := range obj.Attributes {
 		at := &obj.Attributes[i]
@@ -134,6 +137,9 @@ func (s *Store) updateRecord(t *sql.Tx, a Actor, id string, patch map[string]any
 
 // loadForWrite reads a record and its object inside a transaction.
 func (s *Store) loadForWrite(t *sql.Tx, a Actor, id string) (*Object, map[string]any, error) {
+	if err := canRecord(t, a, id, "write"); err != nil {
+		return nil, nil, err
+	}
 	var slug, raw string
 	err := t.QueryRow(`SELECT o.slug, r.data FROM records r JOIN objects o ON o.id=r.object_id
 		WHERE r.id=? AND r.workspace=?`, id, a.Workspace).Scan(&slug, &raw)
@@ -236,7 +242,8 @@ func (s *Store) GetRecord(a Actor, id string) (*Record, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
-	rs, err := s.scanRecords(`WHERE r.id=? AND r.workspace=?`, id, a.Workspace)
+	p, pargs := vis(a, "r", "read")
+	rs, err := s.scanRecords(`WHERE r.id=? AND r.workspace=? AND `+p, append([]any{id, a.Workspace}, pargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +259,9 @@ func (s *Store) DeleteRecord(a Actor, id string) error {
 		return err
 	}
 	return s.tx(func(t *sql.Tx) error {
+		if err := canRecord(t, a, id, "delete"); err != nil {
+			return err
+		}
 		obj, old, err := s.loadForWrite(t, a, id)
 		if err != nil {
 			return err
@@ -312,5 +322,7 @@ func (s *Store) Records(a Actor, object string, limit, offset int) ([]Record, er
 	if err != nil {
 		return nil, err
 	}
-	return s.scanRecords(`WHERE r.object_id=? ORDER BY r.created_at DESC, r.id LIMIT ? OFFSET ?`, oid, limit, offset)
+	p, pargs := vis(a, "r", "read")
+	args := append(append([]any{oid}, pargs...), limit, offset)
+	return s.scanRecords(`WHERE r.object_id=? AND `+p+` ORDER BY r.created_at DESC, r.id LIMIT ? OFFSET ?`, args...)
 }

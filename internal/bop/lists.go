@@ -259,6 +259,9 @@ func (s *Store) AddToList(a Actor, list, recordID string, values map[string]any)
 		if objSlug != l.Object {
 			return invalid("list %s holds %s records, not %s", l.Slug, l.Object, objSlug)
 		}
+		if err := canRecord(t, a, recordID, "write"); err != nil {
+			return err
+		}
 		data := map[string]any{}
 		for _, at := range l.Attributes {
 			if at.Config.Default != nil {
@@ -335,6 +338,13 @@ func entryForWrite(t *sql.Tx, a Actor, entryID string) (list, record, data strin
 	if errors.Is(err, sql.ErrNoRows) {
 		err = fmt.Errorf("%w: entry %s", ErrNotFound, entryID)
 	}
+	if err == nil {
+		if cerr := canRecord(t, a, record, "write"); errors.Is(cerr, ErrNotFound) {
+			err = fmt.Errorf("%w: entry %s", ErrNotFound, entryID)
+		} else {
+			err = cerr
+		}
+	}
 	return
 }
 
@@ -391,7 +401,8 @@ func (s *Store) Entry(a Actor, id string) (*Entry, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
-	es, err := s.scanEntries(`WHERE e.id=? AND l.workspace=?`, id, a.Workspace)
+	p, pargs := vis(a, "r", "read")
+	es, err := s.scanEntries(`WHERE e.id=? AND l.workspace=? AND `+p, append([]any{id, a.Workspace}, pargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -412,8 +423,9 @@ func (s *Store) Entries(a Actor, list string, limit, offset int) ([]Entry, error
 	if _, _, err := loadList(s.conn, a.Workspace, list); err != nil {
 		return nil, err
 	}
-	return s.scanEntries(`WHERE l.workspace=? AND l.slug=? ORDER BY e.created_at, e.id LIMIT ? OFFSET ?`,
-		a.Workspace, list, limit, offset)
+	p, pargs := vis(a, "r", "read")
+	return s.scanEntries(`WHERE l.workspace=? AND l.slug=? AND `+p+` ORDER BY e.created_at, e.id LIMIT ? OFFSET ?`,
+		append(append([]any{a.Workspace, list}, pargs...), limit, offset)...)
 }
 
 // ListsOf is a record's whole process context: every list it is in, with
@@ -422,5 +434,7 @@ func (s *Store) ListsOf(a Actor, recordID string) ([]Entry, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
-	return s.scanEntries(`WHERE e.record_id=? AND l.workspace=? ORDER BY l.slug`, recordID, a.Workspace)
+	p, pargs := vis(a, "r", "read")
+	return s.scanEntries(`WHERE e.record_id=? AND l.workspace=? AND `+p+` ORDER BY l.slug`,
+		append([]any{recordID, a.Workspace}, pargs...)...)
 }

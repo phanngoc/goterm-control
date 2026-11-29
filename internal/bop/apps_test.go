@@ -81,7 +81,10 @@ func TestTemplateScenarios(t *testing.T) {
 	}
 
 	// HRM: an agent drafts and submits leave; only a person approves.
-	ann := rec(t, s, "employee", map[string]any{"name": "Ann", "email": "ann@x.io"})
+	if _, err := s.CreateRecord(member, "employee", map[string]any{"name": "Nope"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("member created an employee: %v", err)
+	}
+	ann, _ := s.CreateRecord(owner, "employee", map[string]any{"name": "Ann", "email": "ann@x.io"})
 	lv, err := s.CreateRecord(bot, "leave_request", map[string]any{"summary": "Tết", "employee": ann.ID,
 		"from_date": "2027-02-01", "to_date": "2027-02-05", "days": 5})
 	if err != nil {

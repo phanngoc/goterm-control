@@ -121,6 +121,11 @@ func (s *Store) CreateNote(a Actor, in NoteInput) (*Note, error) {
 			in.Title, in.Body, a.String(), now, a.String(), now); err != nil {
 			return err
 		}
+		if in.Parent != "" {
+			if err := inheritNoteAccess(t, in.Parent, id); err != nil {
+				return err
+			}
+		}
 		if err := s.afterNote(t, a, id, 1, in.Title, in.Body); err != nil {
 			return err
 		}
@@ -141,6 +146,9 @@ func (s *Store) UpdateNote(a Actor, id string, in NoteInput) (*Note, error) {
 		return nil, err
 	}
 	err := s.tx(func(t *sql.Tx) error {
+		if err := canNote(t, a, id, "write"); err != nil {
+			return err
+		}
 		var version int
 		var record sql.NullString
 		var oldTitle string
@@ -220,6 +228,9 @@ func (s *Store) DeleteNote(a Actor, id string) error {
 		return err
 	}
 	return s.tx(func(t *sql.Tx) error {
+		if err := canNote(t, a, id, "write"); err != nil {
+			return err
+		}
 		var record sql.NullString
 		var title string
 		err := t.QueryRow(`SELECT record_id, title FROM notes WHERE id=? AND workspace=?`, id, a.Workspace).Scan(&record, &title)
@@ -242,23 +253,11 @@ func (s *Store) DeleteNote(a Actor, id string) error {
 	})
 }
 
-func recordInWorkspace(q querier, a Actor, id string) error {
-	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM records WHERE id=? AND workspace=?`, id, a.Workspace).Scan(&n)
-	if n == 0 {
-		return fmt.Errorf("%w: record %s", ErrNotFound, id)
-	}
-	return nil
-}
+// recordInWorkspace: the record exists in a's workspace and a can see it.
+func recordInWorkspace(q querier, a Actor, id string) error { return canRecord(q, a, id, "read") }
 
-func noteInWorkspace(q querier, a Actor, id string) error {
-	var n int
-	q.QueryRow(`SELECT COUNT(*) FROM notes WHERE id=? AND workspace=?`, id, a.Workspace).Scan(&n)
-	if n == 0 {
-		return fmt.Errorf("%w: note %s", ErrNotFound, id)
-	}
-	return nil
-}
+// noteInWorkspace: the note exists in a's workspace and a can see it.
+func noteInWorkspace(q querier, a Actor, id string) error { return canNote(q, a, id, "read") }
 
 const noteSelect = `SELECT n.id, COALESCE(n.record_id,''), COALESCE(n.parent_id,''), n.title, n.body, n.version,
 	n.created_by, n.created_at, n.updated_by, n.updated_at,
@@ -290,7 +289,8 @@ func (s *Store) Note(a Actor, id string) (*Note, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
-	ns, err := s.scanNotes(`WHERE n.id=? AND n.workspace=?`, id, a.Workspace)
+	p, pargs := noteVis(a, "n", "read")
+	ns, err := s.scanNotes(`WHERE n.id=? AND n.workspace=? AND `+p, append([]any{id, a.Workspace}, pargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -306,10 +306,13 @@ func (s *Store) Notes(a Actor, recordID, parent string) ([]Note, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
+	p, pargs := noteVis(a, "n", "read")
 	if recordID != "" {
-		return s.scanNotes(`WHERE n.workspace=? AND n.record_id=? ORDER BY n.updated_at DESC`, a.Workspace, recordID)
+		return s.scanNotes(`WHERE n.workspace=? AND n.record_id=? AND `+p+` ORDER BY n.updated_at DESC`,
+			append([]any{a.Workspace, recordID}, pargs...)...)
 	}
-	return s.scanNotes(`WHERE n.workspace=? AND n.record_id IS NULL AND COALESCE(n.parent_id,'')=? ORDER BY n.title`, a.Workspace, parent)
+	return s.scanNotes(`WHERE n.workspace=? AND n.record_id IS NULL AND COALESCE(n.parent_id,'')=? AND `+p+` ORDER BY n.title`,
+		append([]any{a.Workspace, parent}, pargs...)...)
 }
 
 // NoteVersion is one saved version of a note.
@@ -418,9 +421,13 @@ func (s *Store) Search(a Actor, q, kind string, limit int) ([]Hit, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
+	rv, rargs := vis(a, "r", "read")
+	nv, nargs := noteVis(a, "n", "read")
 	sqlq := `SELECT kind, ref, object, title, snippet(search_index, 5, '[', ']', '…', 12)
-		FROM search_index WHERE search_index MATCH ? AND workspace=?`
-	args := []any{fq, a.Workspace}
+		FROM search_index WHERE search_index MATCH ? AND workspace=?
+		AND (kind<>'record' OR EXISTS (SELECT 1 FROM records r WHERE r.id=search_index.ref AND ` + rv + `))
+		AND (kind<>'note' OR EXISTS (SELECT 1 FROM notes n WHERE n.id=search_index.ref AND ` + nv + `))`
+	args := append(append([]any{fq, a.Workspace}, rargs...), nargs...)
 	if kind != "" {
 		sqlq += ` AND kind=?`
 		args = append(args, kind)
@@ -514,9 +521,10 @@ func (s *Store) Context(a Actor, recordID string) (*RecordContext, error) {
 	if c.Notes, err = s.Notes(a, recordID, ""); err != nil {
 		return nil, err
 	}
+	np, nargs := noteVis(a, "n", "read")
 	if c.MentionedIn, err = s.scanNotes(`JOIN note_links l ON l.note_id=n.id
-		WHERE l.record_id=? AND n.workspace=? AND COALESCE(n.record_id,'')<>? ORDER BY n.updated_at DESC`,
-		recordID, a.Workspace, recordID); err != nil {
+		WHERE l.record_id=? AND n.workspace=? AND COALESCE(n.record_id,'')<>? AND `+np+` ORDER BY n.updated_at DESC`,
+		append([]any{recordID, a.Workspace, recordID}, nargs...)...); err != nil {
 		return nil, err
 	}
 	if c.Transitions, err = s.AvailableTransitions(a, recordID); err != nil {

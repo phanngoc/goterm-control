@@ -199,6 +199,13 @@ func (s *Store) Events(a Actor, recordID string, limit int) ([]Event, error) {
 	}
 	q := `SELECT id, record_id, object, kind, actor, data, at FROM events WHERE workspace=?`
 	args := []any{a.Workspace}
+	if !a.ManagesSchema() {
+		// Events of records the actor cannot see stay hidden; so do those of
+		// deleted records, whose snapshot may hold what was restricted.
+		p, pargs := vis(a, "r", "read")
+		q += ` AND (record_id='' OR EXISTS (SELECT 1 FROM records r WHERE r.id=events.record_id AND ` + p + `))`
+		args = append(args, pargs...)
+	}
 	if recordID != "" {
 		q += ` AND record_id=?`
 		args = append(args, recordID)

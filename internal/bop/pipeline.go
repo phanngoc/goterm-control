@@ -523,7 +523,8 @@ func (s *Store) Run(a Actor, id string) (*PipelineRun, error) {
 	if err := a.check(); err != nil {
 		return nil, err
 	}
-	rs, err := s.scanRuns(`WHERE id=? AND workspace=?`, id, a.Workspace)
+	p, pargs := runVis(a)
+	rs, err := s.scanRuns(`WHERE id=? AND workspace=? AND `+p, append([]any{id, a.Workspace}, pargs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -558,10 +559,22 @@ func (s *Store) Runs(a Actor, recordID string, limit int) ([]PipelineRun, error)
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	p, pargs := runVis(a)
 	if recordID != "" {
-		return s.scanRuns(`WHERE workspace=? AND record_id=? ORDER BY created_at DESC LIMIT ?`, a.Workspace, recordID, limit)
+		return s.scanRuns(`WHERE workspace=? AND record_id=? AND `+p+` ORDER BY created_at DESC LIMIT ?`,
+			append(append([]any{a.Workspace, recordID}, pargs...), limit)...)
 	}
-	return s.scanRuns(`WHERE workspace=? ORDER BY created_at DESC LIMIT ?`, a.Workspace, limit)
+	return s.scanRuns(`WHERE workspace=? AND `+p+` ORDER BY created_at DESC LIMIT ?`,
+		append(append([]any{a.Workspace}, pargs...), limit)...)
+}
+
+// runVis: a run is visible when its record is.
+func runVis(a Actor) (string, []any) {
+	if a.ManagesSchema() {
+		return "1", nil
+	}
+	p, args := vis(a, "r", "read")
+	return `EXISTS (SELECT 1 FROM records r WHERE r.id=pipeline_runs.record_id AND ` + p + `)`, args
 }
 
 // CancelRun cancels a queued run, or a running one this process executes.
