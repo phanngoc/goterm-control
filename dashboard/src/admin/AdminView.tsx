@@ -13,7 +13,8 @@ import EconomicsPane from './EconomicsPane'
 import InfraPane from './InfraPane'
 import ConnectionsPane from './ConnectionsPane'
 import WorkspacePane from './WorkspacePane'
-import { isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
+import BusinessPane from './business/BusinessPane'
+import { canManage, isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
 import { ConnectorsModal, useConnectors } from './Connectors'
 import StatusBar from '../components/StatusBar'
 import { type AdminPane as Pane } from '../lib/route'
@@ -26,6 +27,7 @@ type Call = (method: string, params?: any) => Promise<any>
 const LABELS: Record<Pane, string> = {
   messages: 'Messages',
   workspace: 'Workspace',
+  business: 'Business',
   tasks: 'Tasks',
   schedules: 'Schedules',
   overview: 'Status',
@@ -42,7 +44,7 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['workspace', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['workspace', 'business', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
@@ -137,7 +139,8 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const wsBots = members.filter(m => m.kind === 'agent').map(m => m.id)
   const roomAgents = members.length ? wsBots : (operator ? agentIDs : [])
 
-  const tools = (operator ? TOOL_ORDER : ['workspace' as Pane]).map(key => ({
+  // Business is the workspace's own data: every member has it.
+  const tools = (operator ? TOOL_ORDER : ['workspace', 'business'] as Pane[]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined : undefined,
   }))
@@ -145,6 +148,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const toolPane = (
     <div className="h-full min-h-0">
       {pane === 'workspace' && <WorkspacePane call={call} me={me} />}
+      {pane === 'business' && <BusinessPane call={call} canManage={canManage(me)} />}
       {operator && pane === 'overview' && (
         <div className="h-full overflow-y-auto">
           <Overview data={data} />

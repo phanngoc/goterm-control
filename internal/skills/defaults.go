@@ -47,7 +47,12 @@ func EnsureDefaults(workspace string) ([]string, error) {
 	}
 	var written []string
 	for _, name := range DefaultNames() {
-		dest := filepath.Join(workspace, PluginsDir, name, File)
+		// An MCP-only plugin has no SKILL.md; its manifest says it is there.
+		marker := File
+		if _, err := Default(name); err != nil {
+			marker = ManifestFile
+		}
+		dest := filepath.Join(workspace, PluginsDir, name, marker)
 		if _, err := os.Stat(dest); err == nil {
 			continue // the agent has it; it may have changed it
 		} else if !os.IsNotExist(err) {
@@ -64,11 +69,12 @@ func EnsureDefaults(workspace string) ([]string, error) {
 // InstallDefault writes one bundled plugin into a workspace, replacing the
 // SKILL.md and manifest of the same name if they are there — how the hub puts
 // back a default someone removed, or resets an edited one on request.
+//
+// A bundled plugin may have no SKILL.md: one that only brings MCP tools
+// teaches through the tools' own descriptions and the server's instructions,
+// and costs nothing in the skills index every prompt carries.
 func InstallDefault(workspace, name string) error {
-	body, err := Default(name)
-	if err != nil {
-		return err
-	}
+	body, bodyErr := Default(name)
 	manifest, err := DefaultManifest(name)
 	if err != nil {
 		return err
@@ -79,6 +85,9 @@ func InstallDefault(workspace, name string) error {
 	}
 	if err := os.WriteFile(filepath.Join(dir, ManifestFile), manifest, 0o644); err != nil {
 		return fmt.Errorf("skills: write %s: %w", name, err)
+	}
+	if bodyErr != nil {
+		return nil
 	}
 	return os.WriteFile(filepath.Join(dir, File), body, 0o644)
 }

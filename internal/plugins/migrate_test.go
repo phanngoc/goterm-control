@@ -121,7 +121,16 @@ func TestDefaultsAreSeededAsPlugins(t *testing.T) {
 	k := Load(ws, "")
 	for _, n := range names {
 		p := mustFind(t, k, n)
-		if p.Kind != KindPlugin || p.Status != Active || len(p.SkillList) != 1 || len(p.Provides) == 0 {
+		// One skill each — except an MCP-only plugin, which teaches through
+		// its server and must then bring one.
+		want := 1
+		if _, err := skills.Default(n); err != nil {
+			want = 0
+			if len(p.Servers) == 0 {
+				t.Errorf("%s has neither a skill nor an MCP server", n)
+			}
+		}
+		if p.Kind != KindPlugin || p.Status != Active || len(p.SkillList) != want || len(p.Provides) == 0 {
 			t.Errorf("%s: %+v", n, p)
 		}
 	}

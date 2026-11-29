@@ -20,8 +20,14 @@ func TestDefaultsAreSeededOnceAndThenLeftAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != len(written) {
-		t.Fatalf("seeded %d, loaded %d", len(written), len(list))
+	withSkill := 0 // an MCP-only plugin is seeded but brings no skill
+	for _, n := range written {
+		if _, err := Default(n); err == nil {
+			withSkill++
+		}
+	}
+	if len(list) != withSkill {
+		t.Fatalf("seeded %d with a skill, loaded %d", withSkill, len(list))
 	}
 	// Every default has to say when it applies; that line IS the routing
 	// decision, and a default without one teaches the agent nothing.

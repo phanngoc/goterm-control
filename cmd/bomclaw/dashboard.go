@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/connectors"
 	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/secrets"
@@ -136,6 +137,17 @@ func runDashboard(args []string) {
 			return agentRuns(addr)
 		},
 	}
+
+	// Business Object Platform: its database sits beside coord.db, and this
+	// process — the one with Envs — executes its pipelines.
+	bopStore, err := bop.Open(bop.DefaultPath(coordDB.Path()))
+	if err != nil {
+		log.Fatalf("bop: %v", err)
+	}
+	defer bopStore.Close()
+	deps.BOP = bopStore
+	gateway.RegisterBOPRunners(deps)
+	go bopStore.Work(ctx, "dashboard")
 
 	addr := fmt.Sprintf("%s:%d", *bind, *port)
 	srv := gateway.NewServer(addr, gateway.NewMethodHandler(deps), nil, resolveDashboardDir(), authMgr)
