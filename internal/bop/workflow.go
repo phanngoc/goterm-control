@@ -234,7 +234,8 @@ func (s *Store) DefineWorkflow(a Actor, w Workflow) (*Workflow, error) {
 			return fmt.Errorf("%w: %d %s are in states this workflow no longer has", ErrConflict, stranded, obj.Plural)
 		}
 		cfg := AttrConfig{Options: opts, Workflow: w.Slug}
-		name := w.Attribute
+		// A status the workflow creates is named like one a person would.
+		name := strings.ToUpper(w.Attribute[:1]) + strings.ReplaceAll(w.Attribute[1:], "_", " ")
 		pos := 0
 		if at != nil {
 			name, pos = at.Name, at.Position
