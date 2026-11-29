@@ -33,6 +33,9 @@ type Server struct {
 	Name    string
 	Version string
 	Tools   []Tool
+	// Instructions, when set, is sent in the initialize result: how to use
+	// these tools together, which the client hands to the model.
+	Instructions string
 }
 
 type request struct {
@@ -105,11 +108,15 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 		if !known[v] {
 			v = latest
 		}
-		return map[string]any{
+		res := map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": s.Name, "version": s.Version},
-		}, nil
+		}
+		if s.Instructions != "" {
+			res["instructions"] = s.Instructions
+		}
+		return res, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":

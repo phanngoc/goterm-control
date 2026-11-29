@@ -1,0 +1,13 @@
+# Bundled with bomclaw. Seeded once; this agent's copy is its own to revise.
+name: business
+version: 1.0.0
+description: The Business Object Platform as MCP tools — records, workflows, lists, notes and the pipelines that ship them.
+provides: [business]
+# MCP only, no SKILL.md: the server's instructions and tool descriptions
+# teach the agent, so the plugin costs nothing in the skills index.
+# bomclaw's business MCP server. It acts as this agent ($BOMCLAW_AGENT_ID)
+# inside the workspace the agent belongs to, with the agent's member role.
+mcp:
+  bomclaw-business:
+    command: bomclaw
+    args: [mcp, bop]

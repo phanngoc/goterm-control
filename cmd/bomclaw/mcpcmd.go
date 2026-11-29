@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/bop"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +35,10 @@ Serves bomclaw's tools over MCP (stdio), for an agent's CLI:
   publish_setup    declare how a project publishes (bomclaw.json "deploy")
   publish          build and publish a project to PROD, and say so in its room
 
+bomclaw mcp bop serves the Business Object Platform to an agent:
+  bop_schema, bop_query, bop_context, bop_search, bop_create, bop_update,
+  bop_transition, bop_note, bop_list, bop_runs
+
 bomclaw mcp connectors serves the Connectors panel instead:
   connectors_list, connector_guide, connector_connect, connector_verify,
   connector_enable, connector_disable, connector_disconnect
@@ -56,8 +61,34 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 	if len(args) > 0 && args[0] == "connectors" {
 		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectorTools(db)}
 	}
+	if len(args) > 0 && args[0] == "bop" {
+		store, err := bop.Open(bop.DefaultPath(db.Path()))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mcp: bop: %v\n", err)
+			os.Exit(1)
+		}
+		defer store.Close()
+		agent := strings.TrimSpace(os.Getenv("BOMCLAW_AGENT_ID"))
+		srv = &mcpserver.Server{Name: "bomclaw-business", Version: "1", Instructions: bop.AgentInstructions,
+			Tools: bop.AgentTools(store, bop.AgentActor(agent, coordMembership(db)))}
+	}
 	if err := srv.Serve(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "mcp: %v\n", err)
+	}
+}
+
+// coordMembership adapts coord's workspace membership to bop's lookup.
+func coordMembership(db *coord.DB) bop.MemberLookup {
+	return func(kind, id string) (map[string]string, error) {
+		ws, err := db.WorkspacesFor(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]string, len(ws))
+		for _, w := range ws {
+			out[w.ID] = w.Role
+		}
+		return out, nil
 	}
 }
 
