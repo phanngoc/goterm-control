@@ -78,14 +78,18 @@ func (db *DB) ProjectHints() ([]ProjectHint, error) {
 // A folder that is inside another project's folder — arcade's games/ holds
 // several repos — counts for the deepest match only.
 func GuessProject(hints []ProjectHint, request string, toolInputs []string) string {
+	// Compared with forward slashes on every OS: filepath.Clean turns "/"
+	// into "\" on Windows, and the "~/…" a shell command names would then
+	// never match the folder it is in.
 	home, _ := os.UserHomeDir()
+	home = filepath.ToSlash(home)
 	type place struct {
 		id, path string
 	}
 	var places []place
 	for _, h := range hints {
 		for _, p := range h.Paths {
-			p = strings.TrimRight(filepath.Clean(p), "/")
+			p = strings.TrimRight(filepath.ToSlash(filepath.Clean(p)), "/")
 			if p == "" || p == "." || p == "/" || p == home {
 				continue
 			}
@@ -97,6 +101,8 @@ func GuessProject(hints []ProjectHint, request string, toolInputs []string) stri
 	}
 	score := map[string]int{}
 	for _, in := range toolInputs {
+		// A JSON-escaped Windows path ("C:\\x\\y") reads as C:/x/y.
+		in = strings.ReplaceAll(strings.ReplaceAll(in, `\\`, "/"), `\`, "/")
 		best, bestLen := "", 0
 		for _, pl := range places {
 			if containsPath(in, pl.path) && len(pl.path) > bestLen {

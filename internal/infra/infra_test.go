@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,7 @@ func newFake(t *testing.T) (*Infra, *fake) {
 }
 
 func TestSnapshotTiesEverythingTogether(t *testing.T) {
+	unixHostOnly(t)
 	in, _ := newFake(t)
 	s := in.Snapshot(context.Background())
 
@@ -255,4 +257,14 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// unixHostOnly skips a test of what only a macOS/Unix host has — launchd
+// jobs, sandbox-exec profiles, Unix home paths. infra manages this machine's
+// services; on Windows there are none of these to manage.
+func unixHostOnly(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("models a macOS/Unix host (launchd, sandbox-exec, Unix paths)")
+	}
 }

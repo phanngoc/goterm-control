@@ -367,6 +367,7 @@ func TestAccountsRotateByDefault(t *testing.T) {
 func TestTheDefaultClaudeDirIsLeftUnset(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 
 	for _, dir := range []string{"~/.claude", filepath.Join(home, ".claude"), filepath.Join(home, ".claude") + "/"} {
 		set, unset := Account{Name: "default", Provider: ProviderClaude, ConfigDir: dir}.Env()

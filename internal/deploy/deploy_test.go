@@ -24,7 +24,8 @@ func TestASpecFillsItsDefaultsAndRefusesWhatIsNotBuilt(t *testing.T) {
 	if r.Target != "cloudflare" || r.Name != "phim-ngan-25d" || r.DBName != "phim-ngan-25d-db" || r.DBBinding != "DB" {
 		t.Errorf("resolved %+v", r)
 	}
-	if r.StaticDir != "/p/dist" || r.DBFile != "/p/data/app.db" {
+	// Joined the OS's way: "\\p\\dist" on Windows is right, not a bug.
+	if r.StaticDir != filepath.Join("/p", "dist") || r.DBFile != filepath.Join("/p", "data", "app.db") {
 		t.Errorf("paths %q %q", r.StaticDir, r.DBFile)
 	}
 	if s, err := Parse([]byte(`{"preview":{}}`)); s != nil || err != nil {
