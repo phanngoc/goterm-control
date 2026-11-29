@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/daemon"
@@ -101,11 +100,7 @@ func runDashboard(args []string) {
 	}
 	defer coordDB.Close()
 
-	authMgr := auth.NewManager(auth.Config{
-		Enabled:    cfg.Gateway.Auth.Enabled,
-		PublicHost: cfg.Gateway.Auth.PublicHost,
-		SessionTTL: time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
-	}, storage.NewUserStore(db))
+	authMgr := newAuthManager(cfg, db, coordDB)
 	if !cfg.Gateway.Auth.Enabled {
 		log.Printf("dashboard: auth DISABLED — do not expose this port publicly")
 	}
@@ -121,6 +116,7 @@ func runDashboard(args []string) {
 	defer previews.StopAll()
 
 	deps := gateway.Deps{
+		InviteMail:   inviteMailer(authMgr),
 		Preview:      previews,
 		Envs:         gateway.NewEnvManager(coordDB, previews),
 		Coord:        coordDB,
@@ -144,11 +140,12 @@ func runDashboard(args []string) {
 	addr := fmt.Sprintf("%s:%d", *bind, *port)
 	srv := gateway.NewServer(addr, gateway.NewMethodHandler(deps), nil, resolveDashboardDir(), authMgr)
 	srv.SetRelay(&gateway.Relay{Local: gateway.NewMethodHandler(deps), Upstream: upstream})
+	srv.SetAuthzDeps(deps)
 	srv.Handle(gateway.ProjectPrefix, authMgr.RequireAuthExceptLocal(gateway.ProjectHandler(deps)))
 	// Pictures dropped into a message box. The public dashboard is this
 	// server, not the agent's gateway, so the route has to be here too.
-	srv.Handle(gateway.WikiPrefix, authMgr.RequireAuthExceptLocal(gateway.WikiHandler(deps)))
-	srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuthExceptLocal(gateway.UploadsHandler(gateway.UploadsDir())))
+	srv.Handle(gateway.WikiPrefix, gateway.RoomRoute(deps, authMgr, gateway.WikiPrefix, gateway.WikiHandler(deps)))
+	srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir())))
 	// The editor's terminal. Its own auth check (a login, never the loopback
 	// exemption) lives in the handler: it hands out a shell.
 	srv.Handle(gateway.TerminalPath, gateway.TerminalHandler(coordDB, authMgr))

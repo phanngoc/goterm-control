@@ -61,3 +61,15 @@ bot, so a Telegram message id only means something to the agent whose bot sent
 it. Adding one: `docs/adding-an-agent.md`.
 
 Both causes are now fixed in code. What remains is the ungraceful case (SIGKILL, power loss), where nothing in the process can run cleanup — that is what the checklist above is for.
+
+## Accounts and workspaces
+
+Logins live in coord.db (`accounts`, `auth_sessions`, `workspaces`,
+`workspace_members`, `workspace_invites`), not in each agent's goterm.db. The
+operator account keeps id `owner` (`coord.OwnerUserID`) so pre-workspace rooms
+and DMs still belong to it. Two separate powers: workspace role
+(owner/admin/member) vs `platform_admin` (the machine). Every dashboard RPC
+passes `gateway.Authorize`; a new RPC a workspace member should reach must be
+added to `memberMethods` there AND to `DetachedMethods` in relay.go. Bots enter
+a workspace only via an operator (`bomclaw workspace add-agent`). Design:
+`docs/workspaces.md`.

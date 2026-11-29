@@ -27,6 +27,10 @@ import (
 
 // Deps holds the dependencies needed by RPC method handlers.
 type Deps struct {
+	// InviteMail emails an invite link (to, workspace, inviter, token). Nil
+	// when no SMTP is configured: the link is then copied by hand.
+	InviteMail func(to, workspace, inviter, token string) error
+
 	Sessions     *session.Manager
 	Resolver     *models.Resolver
 	Provider     agent.ModelProvider
@@ -261,11 +265,11 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "messages.send":
 			return handleMessageSend(deps, params)
 		case "channels.list":
-			return handleChannelsList(deps, params)
+			return handleChannelsList(ctx, deps, params)
 		case "channels.messages":
 			return handleChannelMessages(deps, params)
 		case "channels.post":
-			return handleChannelPost(deps, params)
+			return handleChannelPost(ctx, deps, params)
 		case "channels.files":
 			return handleProjectFiles(deps, params)
 		case "channels.brief":
@@ -273,9 +277,44 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "channels.wiki":
 			return handleChannelWiki(deps, params)
 		case "channels.create":
-			return handleChannelCreate(deps, params)
+			return handleChannelCreate(ctx, deps, params)
 		case "channels.read":
-			return handleChannelRead(deps, params)
+			return handleChannelRead(ctx, deps, params)
+		case "channels.join":
+			return handleChannelJoin(ctx, deps, params, true)
+		case "channels.leave":
+			return handleChannelJoin(ctx, deps, params, false)
+		case "channels.members":
+			return handleChannelMembers(deps, params)
+		case "channels.add_member":
+			return handleChannelAddMember(deps, params)
+		case "channels.dm":
+			return handleChannelDM(ctx, deps, params)
+
+		// --- workspaces: see workspaces.go ---
+		case "workspace.get":
+			return handleWorkspaceGet(ctx, deps, params)
+		case "workspace.members":
+			return handleWorkspaceMembers(ctx, deps, params)
+		case "workspace.update":
+			return handleWorkspaceUpdate(ctx, deps, params)
+		case "workspace.invite":
+			return handleWorkspaceInvite(ctx, deps, params)
+		case "workspace.invites":
+			return handleWorkspaceInvites(ctx, deps, params)
+		case "workspace.revoke_invite":
+			return handleWorkspaceRevokeInvite(ctx, deps, params)
+		case "workspace.set_role":
+			return handleWorkspaceSetRole(ctx, deps, params)
+		case "workspace.remove_member":
+			return handleWorkspaceRemoveMember(ctx, deps, params)
+		case "workspace.add_agent":
+			return handleWorkspaceAgent(ctx, deps, params, true)
+		case "workspace.remove_agent":
+			return handleWorkspaceAgent(ctx, deps, params, false)
+		case "workspaces.list":
+			return handleWorkspacesList(deps)
+
 		case "channels.gateways":
 			return handleChannelGateways(deps, params)
 		case "channels.bind":

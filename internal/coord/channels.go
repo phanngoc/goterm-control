@@ -75,6 +75,13 @@ type Channel struct {
 	// whatever the agents produce. Empty for rooms that are only rooms.
 	Workspace string `json:"workspace,omitempty"`
 
+	// WorkspaceID is the company this room belongs to (v19). Not Workspace,
+	// which is a project's folder.
+	WorkspaceID string `json:"workspace_id"`
+	// Joined is set by ListWorkspaceChannels: false for a public room the
+	// person could join but has not.
+	Joined bool `json:"joined"`
+
 	// Filled by ListChannels for the member asking.
 	Members       []Member  `json:"members,omitempty"`
 	Unread        int       `json:"unread"`   // messages since this member last read
@@ -272,7 +279,7 @@ func (db *DB) LeaveChannel(channelID, kind, id string) error {
 
 // GetChannel returns one room with its members.
 func (db *DB) GetChannel(id string) (*Channel, error) {
-	row := db.conn.QueryRow(`SELECT id, name, kind, purpose, created_by, created_at, archived_at, workspace
+	row := db.conn.QueryRow(`SELECT id, name, kind, purpose, created_by, created_at, archived_at, workspace, workspace_id
 		FROM channels WHERE id = ?`, id)
 	c, err := scanChannel(row)
 	if err != nil {
@@ -288,7 +295,7 @@ func (db *DB) GetChannel(id string) (*Channel, error) {
 // ListChannels returns the rooms a member is in, most recently active first.
 // An empty memberID lists every channel — what the admin page shows.
 func (db *DB) ListChannels(memberKind, memberID string) ([]Channel, error) {
-	q := `SELECT c.id, c.name, c.kind, c.purpose, c.created_by, c.created_at, c.archived_at, c.workspace
+	q := `SELECT c.id, c.name, c.kind, c.purpose, c.created_by, c.created_at, c.archived_at, c.workspace, c.workspace_id
 		FROM channels c`
 	var args []any
 	if memberID != "" {
@@ -442,7 +449,7 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 		return m, nil, nil
 	}
 
-	named, err := db.resolveMentions(n.Body)
+	named, err := db.resolveMentions(n.ChannelID, n.Body)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -490,6 +497,15 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 				addressed = append(addressed, who)
 			}
 		}
+	}
+
+	// A name only reaches someone in the room's own workspace. Outside the
+	// default one this is a security boundary, not tidiness: a bot runs
+	// commands on this machine, and a person in a workspace the operator gave
+	// no bots must not be able to wake one by typing its name.
+	addressed, err = db.withinWorkspace(m.ChannelID, addressed)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var wake []string
@@ -587,7 +603,10 @@ func (db *DB) threadAgents(rootID string) ([]Member, error) {
 // resolveMentions maps @names in a body to real members. An @name that is not
 // a registered agent or the owner is left as plain text — agents write prose,
 // and an email address or a Go struct tag must not summon anybody.
-func (db *DB) resolveMentions(body string) ([]Member, error) {
+//
+// People are named by username, and only the people in the room's workspace:
+// "@an" in one company must not ring a different company's An.
+func (db *DB) resolveMentions(channelID, body string) ([]Member, error) {
 	hits := mentionPattern.FindAllStringSubmatch(body, -1)
 	if len(hits) == 0 {
 		return nil, nil
@@ -600,10 +619,24 @@ func (db *DB) resolveMentions(body string) ([]Member, error) {
 	for _, a := range agents {
 		known[a.ID] = MemberAgent
 	}
+	people, err := db.workspaceUsernames(channelID)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	var out []Member
 	for _, h := range hits {
 		name := h[1]
+		if id, ok := people[strings.ToLower(name)]; ok {
+			if !seen["user:"+id] {
+				seen["user:"+id] = true
+				if id == OwnerUserID {
+					seen[OwnerUserID] = true
+				}
+				out = append(out, Member{Kind: MemberUser, ID: id})
+			}
+			continue
+		}
 		kind, ok := known[name]
 		if !ok || seen[name] {
 			continue
@@ -619,6 +652,49 @@ func (db *DB) resolveMentions(body string) ([]Member, error) {
 		out = append(out, Member{Kind: kind, ID: name})
 	}
 	return out, nil
+}
+
+// withinWorkspace drops members who do not belong to the room's workspace.
+// The default workspace is left as it always was — every agent is in it, and
+// an agent that has not registered yet must still receive a DM.
+func (db *DB) withinWorkspace(channelID string, members []Member) ([]Member, error) {
+	ws, err := db.ChannelWorkspace(channelID)
+	if err != nil || ws == DefaultWorkspaceID || len(members) == 0 {
+		return members, err
+	}
+	out := members[:0:0]
+	for _, who := range members {
+		role, err := db.WorkspaceRole(ws, who.Kind, who.ID)
+		if err != nil {
+			return nil, err
+		}
+		if role != "" {
+			out = append(out, who)
+		}
+	}
+	return out, nil
+}
+
+// workspaceUsernames maps lowercased usernames to account ids for everyone in
+// the workspace a room belongs to.
+func (db *DB) workspaceUsernames(channelID string) (map[string]string, error) {
+	rows, err := db.conn.Query(`SELECT a.username, a.id FROM accounts a
+		JOIN workspace_members m ON m.member_kind = 'user' AND m.member_id = a.id
+		JOIN channels c ON c.workspace_id = m.workspace_id
+		WHERE c.id = ? AND a.disabled_at = ''`, channelID)
+	if err != nil {
+		return nil, fmt.Errorf("workspace people for %s: %w", channelID, err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var u, id string
+		if err := rows.Scan(&u, &id); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(u)] = id
+	}
+	return out, rows.Err()
 }
 
 // ChannelMessages returns the channel's main line — top-level messages only,
@@ -947,7 +1023,7 @@ func (db *DB) getMessage(id string) (*ChannelMessage, error) {
 func scanChannel(s scanner) (*Channel, error) {
 	var c Channel
 	var created, archived string
-	if err := s.Scan(&c.ID, &c.Name, &c.Kind, &c.Purpose, &c.CreatedBy, &created, &archived, &c.Workspace); err != nil {
+	if err := s.Scan(&c.ID, &c.Name, &c.Kind, &c.Purpose, &c.CreatedBy, &created, &archived, &c.Workspace, &c.WorkspaceID); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, c.ArchivedAt = parseTS(created), parseTS(archived)

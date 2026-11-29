@@ -145,5 +145,18 @@ Command-line flags for the `gateway` command:
   </a>
 </div>
 
+## Dashboard accounts
+
+```yaml
+gateway:
+  auth:
+    enabled: true              # required before exposing the dashboard
+    public_host: bot.example.org
+    session_ttl_hours: 168
+    signup: invite             # invite (default) | open | closed
+```
+
+Accounts and workspaces live in the shared coord database. See [Workspaces & accounts](workspaces.html).
+
 </div>
 </section>

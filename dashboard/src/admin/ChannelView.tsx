@@ -15,6 +15,7 @@ import ProgressCard, { ProgressSummary, isProgressLine, parseProgress } from './
 
 import { ago, clock } from './format'
 import { AgentAvatar, AgentName, agentLook } from './AgentAvatar'
+import { usePeople, type WorkspaceMember } from '../lib/session'
 import TaskSession, { ThreadSession } from './TaskSession'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -37,8 +38,14 @@ const pill = 'h-7 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px
  *  screen while the rooms stay where they are. */
 export interface SidebarTool { key: string; label: string; badge?: number }
 
-export default function ChannelView({ call, agents, selfID, bots, channelID, onChannel, openThreadID, onOpenedThread, onOpenTask, tools, tool, onTool, toolPane, brand, footer }: {
+export default function ChannelView({ call, agents, selfID, bots, channelID, onChannel, openThreadID, onOpenedThread, onOpenTask, tools, tool, onTool, toolPane, brand, footer, operator = true, meID = 'owner', members = [] }: {
   call: Call; agents: string[]; selfID: string
+  /** operator: the machine's operator, who also sees the project tools
+   *  (publish, code, repos, gateways). A workspace member sees the room. */
+  operator?: boolean
+  /** meID is the signed-in account; members the people and bots of the
+   *  workspace, for naming and for adding to a room. */
+  meID?: string; members?: WorkspaceMember[]
   /** channelID is the room on screen, and onChannel is how it changes. The
    *  selection lives in the address bar rather than in this component, so a
    *  room can be linked, bookmarked and reloaded — every room in the sidebar
@@ -86,8 +93,16 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // Which agent you are talking to. Always exactly one: a message to the room
   // in general is a message nobody answers, and a thread with three agents in
   // it answering at once is the same question asked three times.
+  //
+  // Or nobody: in a room of people, a line for the people is the ordinary
+  // case, and having to address a bot to say anything at all would make the
+  // bots the only ones worth talking to. NOBODY is that choice, kept apart
+  // from '' (not chosen yet) so the default below does not undo it.
   const [to, setTo] = useState<string>('')
-  useEffect(() => { setTo(t => t || agents[0] || '') }, [agents])
+  useEffect(() => {
+    setTo(t => (t === NOBODY || agents.includes(t)) ? t : (agents[0] || NOBODY))
+  }, [agents])
+  const bot = to && to !== NOBODY ? to : ''
   const [err, setErr] = useState<string | null>(null)
   // The room's tasks by id, so a "took the task" line can show the task —
   // its title first, where it stands — instead of a sentence with a uuid in it.
@@ -124,15 +139,18 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     try {
       const list: Channel[] = (await call('channels.list')) || []
       setChannels(list)
-      const gw: GatewayList = await call('channels.gateways')
-      setGateways(gw?.gateways ?? [])
       setErr(null)
+      // Where rooms speak outside the dashboard is the operator's business.
+      if (operator) {
+        const gw: GatewayList = await call('channels.gateways').catch(() => null)
+        setGateways(gw?.gateways ?? [])
+      }
       return list
     } catch (e: any) {
       setErr(String(e?.message ?? e))
       return []
     }
-  }, [call])
+  }, [call, operator])
 
   // A page, not the whole room. A reader arrives wanting the end of the
   // conversation; loading thousands of messages to show the last screenful is
@@ -317,7 +335,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const post = async (inThread: boolean, files: string[] = []): Promise<boolean> => {
     const typed = (inThread ? threadBody : body).trim()
     const text = [typed, attachmentBlock(files)].filter(Boolean).join('\n\n')
-    if (!text || !active || !to || sending.current) return false
+    if (!text || !active || sending.current) return false
+    if (asTask && !inThread && !bot) return false
     if (inThread && !threadRoot) return false
     sending.current = true
     try {
@@ -326,14 +345,14 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // and its card — title first, live session in its thread — appears
         // here the moment it starts.
         const title = typed.split('\n')[0].slice(0, 120) || 'Việc mới'
-        const task: Task = await call('tasks.create', { title, body: text, assigned_to: to, channel_id: active })
+        const task: Task = await call('tasks.create', { title, body: text, assigned_to: bot, channel_id: active })
         // Its card goes up now, not when an agent gets round to it: a job that
         // vanishes until claimed looks like a job that was never sent. The
         // card is the task's thread — the run reports there, and its session
         // plays back from it. No mention, so it summons nobody by itself.
         await call('channels.post', {
           channel_id: active, task_id: task.id,
-          body: `📋 giao việc cho ${to}: \`${task.id.slice(0, 10)}\`\n${title}`,
+          body: `📋 giao việc cho ${bot}: \`${task.id.slice(0, 10)}\`\n${title}`,
         })
         setBody('')
         setAsTask(false)
@@ -343,7 +362,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         return true
       }
       const posted: ChannelMessage = await call('channels.post', {
-        channel_id: active, body: text, notify: [to],
+        channel_id: active, body: text, notify: bot ? [bot] : [],
         ...(inThread ? { thread_root: threadRoot } : {}),
       })
       if (inThread) setThreadBody(''); else setBody('')
@@ -383,7 +402,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   }
   const current = channels.find(c => c.id === active)
   const roomGateways = gateways.filter(g => g.channel_id === active)
-  const infra = useEnvStatus(call, current?.workspace ? active : '', !!current?.workspace && !tool)
+  const infra = useEnvStatus(call, operator && current?.workspace ? active : '', operator && !!current?.workspace && !tool)
 
   return (
     <div className="h-full flex min-h-0">
@@ -392,7 +411,15 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         {brand}
         <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Channels</div>
-        {channels.filter(c => c.kind === 'channel').map(c => (
+        {channels.filter(c => c.kind === 'channel' && c.joined !== false).map(c => (
+          <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
+        ))}
+        {/* Public rooms you have not joined, Slack's "browse channels": open
+            one to read it; saying something there joins it. */}
+        {channels.some(c => c.kind === 'channel' && c.joined === false) && (
+          <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-gray-600">Có thể tham gia</div>
+        )}
+        {channels.filter(c => c.kind === 'channel' && c.joined === false).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
         <div className="px-3 py-2 mt-2 text-[11px] uppercase tracking-wide text-gray-500">Direct</div>
@@ -402,6 +429,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             onPick={() => pickRoom(c.id)}
           />
         ))}
+        <StartDM call={call} agents={agents} onOpened={async id => { await loadChannels(); pickRoom(id) }} />
         {channels.length === 0 && (
           <div className="px-3 py-2 text-xs text-gray-600">No channels yet.</div>
         )}
@@ -460,19 +488,19 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
           {/* What the project runs on — the one thing a glance at a project
               room should answer. */}
-          {current?.workspace && (
+          {operator && current?.workspace && (
             <InfraBadge st={infra.st} err={infra.err} onOpen={() => setEnvFor(current.id)} />
           )}
 
           <div className="flex items-center gap-1.5 shrink-0">
             {/* Publish — the primary action of a project, as in Lovable. */}
-            {current?.workspace && (
+            {operator && current?.workspace && (
               <ConnectorsButton call={call} channelID={current.id} projectName={current.name} compact />
             )}
-            {current?.workspace && (
+            {operator && current?.workspace && (
               <PublishButton call={call} channelID={current.id} onDetails={() => setEnvFor(current.id)} compact />
             )}
-            {current?.workspace && (
+            {operator && current?.workspace && (
               // One door into the code, for the developer reviewing it: the
               // editor opens on AGENTS.md (what the agents are told), with the
               // running Preview and the agent beside it. These were two buttons
@@ -505,7 +533,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 <span className="hidden @4xl:inline">Wiki</span>
               </button>
             )}
-            {current && (() => {
+            {operator && current && (() => {
               const primary = repos.find(r => r.role === 'primary')
               return (
                 <span className="h-7 shrink-0 whitespace-nowrap flex items-center rounded-full ring-1 ring-gray-700 text-[11px] text-gray-300">
@@ -527,7 +555,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 </span>
               )
             })()}
-            {current && (
+            {operator && current && (
               <button
                 onClick={() => setGatewaysFor(current.id)}
                 title="Nơi phòng này nói ra ngoài dashboard"
@@ -547,7 +575,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             )}
             </div>
             {current && (
-              <MoreMenu items={[
+              <MoreMenu items={!operator ? [
+                { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
+              ] : [
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
                 ...(repos.find(r => r.role === 'primary')
                   ? [{ label: repos.find(r => r.role === 'primary')!.repo, icon: <GitHubMark className="h-3.5 w-3.5" />, href: repos.find(r => r.role === 'primary')!.url }]
@@ -556,14 +586,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 { label: `Gateways${roomGateways.length ? ` · ${roomGateways.length}` : ''}`, icon: <SignalIcon className="h-3.5 w-3.5" />, onPick: () => setGatewaysFor(current.id) },
               ]} />
             )}
-            {!!current?.members?.length && (
-              <span className="hidden @6xl:flex items-center -space-x-1.5 pl-1" title={current.members.map(m => m.id).join(' · ')}>
-                {current.members.slice(0, 5).map(m => (
-                  <span key={m.kind + m.id} className="rounded-full ring-2 ring-gray-950">
-                    <AgentAvatar id={m.id} person={m.kind === 'user'} />
-                  </span>
-                ))}
-              </span>
+            {current && current.kind === 'channel' && (
+              <RoomMembers call={call} channel={current} members={members} meID={meID} onChanged={loadChannels} />
             )}
           </div>
         </header>
@@ -601,7 +625,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           value={body} onChange={setBody} onSend={files => post(false, files)}
           to={to} setTo={setTo} agents={agents}
           asTask={asTask} setAsTask={setAsTask}
-          placeholder={asTask ? `Mô tả việc giao cho ${to || 'agent'} — dòng đầu là tiêu đề` : isOwnDirect(active) ? `Nhắn ${to || 'agent'}` : 'Nhắn cả phòng'}
+          placeholder={asTask ? `Mô tả việc giao cho ${bot || 'agent'} — dòng đầu là tiêu đề` : isOwnDirect(active) ? `Nhắn ${bot || 'agent'}` : bot ? `Nhắn cả phòng, gọi @${bot}` : 'Nhắn cả phòng'}
         />
       </div>
 
@@ -645,7 +669,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // turn — plays the session of the turns taken there.
         const runnerTask = !!rootTask && rootTask.kind !== 'mention'
         const threadAgent = [...thread].reverse().find(m => m.author_kind === 'agent')?.author_id
-          || (isOwnDirect(active) ? current?.members?.find(m => m.kind === 'agent')?.id : '') || to
+          || (isOwnDirect(active) ? current?.members?.find(m => m.kind === 'agent')?.id : '') || bot
         const hasSession = runnerTask || !!threadAgent
         const tab = hasSession ? threadTab : 'talk'
         return (
@@ -723,7 +747,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                     <FileRow
                       key={a.id} a={a} call={call} channelID={active}
                       onReview={() => reviewFile(a)}
-                      reviewer={to}
+                      reviewer={bot}
                     />
                   ))}
                 </div>
@@ -968,7 +992,11 @@ function Line({ m, selfID, compact, task, active, onThread, onOpenTask }: {
   active?: boolean
   onThread?: () => void; onOpenTask?: (taskID: string) => void
 }) {
+  // Any person's line reads as a person's; only your own is tinted amber.
   const mine = m.author_kind === 'user'
+  const people = usePeople(s => s.people)
+  const meID = usePeople(s => s.meID)
+  const own = mine && m.author_id === meID
   const progress = isProgressLine(m.body) ? parseProgress(m.body) : null
   const posted = splitAttachments(m.body)
   const claim = m.task_id ? claimParts(posted.text) : null
@@ -982,13 +1010,13 @@ function Line({ m, selfID, compact, task, active, onThread, onOpenTask }: {
 
   return (
     <div className={`rounded-xl px-3.5 py-2.5 ring-1 transition-colors ${
-      active ? `ring-2 ${look.ring}` : mine ? 'ring-amber-500/25' : 'ring-gray-800'
-    } ${mine ? 'bg-amber-500/5' : 'bg-gray-900'}`}>
+      active ? `ring-2 ${look.ring}` : own ? 'ring-amber-500/25' : 'ring-gray-800'
+    } ${own ? 'bg-amber-500/5' : 'bg-gray-900'}`}>
       <div className="flex items-center gap-2 text-[11px] text-gray-500">
-        <AgentName id={mine ? 'owner' : m.author_id} person={mine} />
+        <AgentName id={m.author_id} person={mine} />
         {asTask && <span className="text-gray-500">{task?.state === 'submitted' ? 'tạo việc' : 'nhận việc'}</span>}
         {m.mentions?.map(w => (
-          <span key={w} className="px-1.5 rounded bg-amber-500/15 text-amber-300 font-mono">@{w}</span>
+          <span key={w} className="px-1.5 rounded bg-amber-500/15 text-amber-300 font-mono">@{people[w]?.username ?? w}</span>
         ))}
         {m.task_id && !asTask && (
           <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title="Mở task trên bảng"
@@ -1071,7 +1099,7 @@ function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asT
     <div className="border-t border-gray-800 bg-gray-900/40 p-3">
       <ChatInput
         value={value} onChange={onChange} onSend={send}
-        canSend={!!to && !att.uploading}
+        canSend={!att.uploading && (!asTask || (!!to && to !== NOBODY))}
         onFiles={att.add}
         hasFiles={att.paths.length > 0}
         attachments={<AttachmentChips items={att.items} onRemove={att.remove} />}
@@ -1087,7 +1115,7 @@ function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asT
             title="Which agent this is for"
             className="h-7 max-w-[11rem] truncate rounded-full bg-gray-900 px-2 text-xs text-sky-300 ring-1 ring-sky-500/40 outline-none"
           >
-            {agents.length === 0 && <option value="">no agent</option>}
+            <option value={NOBODY}>{agents.length ? 'không gọi bot' : 'mọi người'}</option>
             {agents.map(a => <option key={a} value={a}>to: {a}</option>)}
           </select>
           {setAsTask && (
@@ -1260,6 +1288,111 @@ function MoreMenu({ items }: { items: { label: string; icon: ReactNode; onPick?:
               {it.icon}<span className="truncate">{it.label}</span>
             </button>
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// NOBODY is the composer's "address no bot" choice; see `to` in ChannelView.
+const NOBODY = '~'
+
+// StartDM opens a private room with one of the workspace's bots — Slack's
+// "new message" to an app.
+function StartDM({ call, agents, onOpened }: { call: Call; agents: string[]; onOpened: (id: string) => void }) {
+  const [err, setErr] = useState('')
+  if (agents.length === 0) return null
+  return (
+    <div className="px-3 py-1">
+      <select
+        value=""
+        aria-label="Nhắn riêng một bot"
+        onChange={async e => {
+          const agent = e.target.value
+          if (!agent) return
+          setErr('')
+          try {
+            const c: Channel = await call('channels.dm', { agent_id: agent })
+            onOpened(c.id)
+          } catch (x: any) { setErr(String(x?.message ?? x)) }
+        }}
+        className="w-full h-7 rounded-md bg-transparent text-xs text-gray-500 hover:text-gray-300 outline-none"
+      >
+        <option value="">+ Nhắn riêng bot…</option>
+        {agents.map(a => <option key={a} value={a}>@{a}</option>)}
+      </select>
+      {err && <div className="text-[11px] text-red-400">{err}</div>}
+    </div>
+  )
+}
+
+// RoomMembers is who is in this room, and adding someone from the workspace:
+// the people you work with and the bots that work for you, in one list.
+function RoomMembers({ call, channel, members, meID, onChanged }: {
+  call: Call; channel: Channel; members: WorkspaceMember[]; meID: string; onChanged: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [err, setErr] = useState('')
+  const inRoom = new Set((channel.members ?? []).map(m => m.kind + ':' + m.id))
+  const byKey = new Map(members.map(m => [m.kind + ':' + m.id, m]))
+  const addable = members.filter(m => !inRoom.has(m.kind + ':' + m.id))
+  const joined = inRoom.has('user:' + meID)
+
+  const act = async (fn: () => Promise<any>) => {
+    setErr('')
+    try { await fn(); onChanged() } catch (x: any) { setErr(String(x?.message ?? x)) }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        title="Thành viên của phòng"
+        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-gray-700 px-2 text-[11px] text-gray-300 hover:ring-gray-500"
+      >
+        <span className="flex items-center -space-x-1.5">
+          {(channel.members ?? []).slice(0, 4).map(m => (
+            <span key={m.kind + m.id} className="rounded-full ring-2 ring-gray-950">
+              <AgentAvatar id={m.id} person={m.kind === 'user'} size="sm" />
+            </span>
+          ))}
+        </span>
+        <span>{channel.members?.length ?? 0}</span>
+      </button>
+      {open && (
+        <div className="absolute right-0 top-9 z-30 w-72 rounded-lg bg-gray-900 ring-1 ring-gray-700 shadow-xl p-2 space-y-1">
+          <div className="px-1 pb-1 text-[11px] uppercase tracking-wide text-gray-500"># {channel.name}</div>
+          {(channel.members ?? []).map(m => {
+            const wm = byKey.get(m.kind + ':' + m.id)
+            return (
+              <div key={m.kind + m.id} className="flex items-center gap-2 px-1 py-0.5 text-sm">
+                <AgentName id={m.id} person={m.kind === 'user'} size="sm" />
+                <span className="ml-auto text-[10px] text-gray-500">{m.kind === 'agent' ? 'bot' : wm?.role ?? ''}</span>
+              </div>
+            )
+          })}
+          {addable.length > 0 && (
+            <select
+              value=""
+              aria-label="Thêm vào phòng"
+              onChange={e => { const v = e.target.value; if (v) act(() => call('channels.add_member', { channel_id: channel.id, member: v })) }}
+              className="w-full h-7 mt-1 rounded-md bg-gray-800 px-2 text-xs text-gray-300 ring-1 ring-gray-700"
+            >
+              <option value="">+ Thêm người hoặc bot…</option>
+              {addable.map(m => (
+                <option key={m.kind + m.id} value={m.id}>
+                  {m.kind === 'agent' ? `🤖 @${m.id}` : `${m.display_name} (@${m.username})`}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex justify-end pt-1">
+            {joined
+              ? <button onClick={() => act(() => call('channels.leave', { channel_id: channel.id }))} className="text-[11px] text-gray-500 hover:text-red-300">Rời phòng</button>
+              : <button onClick={() => act(() => call('channels.join', { channel_id: channel.id }))} className="text-[11px] text-sky-300 hover:text-sky-200">Tham gia phòng</button>}
+          </div>
+          {err && <div className="text-[11px] text-red-400 px-1">{err}</div>}
         </div>
       )}
     </div>

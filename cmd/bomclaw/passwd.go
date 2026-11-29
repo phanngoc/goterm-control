@@ -12,6 +12,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/config"
+	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/storage"
 	"golang.org/x/term"
 )
@@ -41,6 +42,47 @@ func runPasswdCmd(args []string) {
 	}
 	defer db.Close()
 	users := storage.NewUserStore(db)
+
+	// With the shared database, logins live there: the operator's account is
+	// "owner". Changing the old table alone would change a password nothing
+	// reads any more.
+	if cfg.Coord.IsEnabled() {
+		cdb, err := openCoordDB(cfg)
+		if err != nil {
+			log.Fatalf("coord: %v", err)
+		}
+		defer cdb.Close()
+		if legacy, _ := users.FirstUser(); legacy != nil {
+			_, _ = cdb.ImportLegacyOwner(legacy.Username, legacy.PasswordHash)
+		}
+		owner, err := cdb.AccountByID(coord.OwnerUserID)
+		if err != nil {
+			if username == "" {
+				fmt.Println("No operator account exists yet.")
+				log.Fatal("usage: bomclaw passwd <username>")
+			}
+			if verr := cdb.ValidUsername(username); verr != nil {
+				log.Fatal(verr)
+			}
+			if _, err := cdb.CreateAccount(coord.NewAccount{ID: coord.OwnerUserID, Username: username,
+				DisplayName: username, PasswordHash: mustReadPasswordHash(), PlatformAdmin: true}); err != nil {
+				log.Fatalf("create account: %v", err)
+			}
+			fmt.Printf("operator account %q created\n", username)
+			return
+		}
+		if username != "" && !strings.EqualFold(username, owner.Username) {
+			log.Fatalf("the operator account is %q; for other accounts use: bomclaw user passwd %s", owner.Username, username)
+		}
+		hash := mustReadPasswordHash()
+		if err := cdb.SetAccountPassword(owner.ID, hash); err != nil {
+			log.Fatalf("set password: %v", err)
+		}
+		_ = users.SetPassword(owner.Username, hash) // keep the old table in step for a coord-less fallback
+		_ = users.DeleteAllWebSessions()
+		fmt.Printf("password updated for %q — all browser sessions logged out\n", owner.Username)
+		return
+	}
 
 	existing, err := users.FirstUser()
 	if err != nil {

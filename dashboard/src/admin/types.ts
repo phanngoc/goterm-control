@@ -311,6 +311,10 @@ export interface Channel {
   mentions: number
   last_message_at?: string
   workspace?: string
+  /** The company this room belongs to; not `workspace`, the project folder. */
+  workspace_id?: string
+  /** false for a public room in the workspace that you have not joined. */
+  joined?: boolean
 }
 
 export interface ChannelMessage {

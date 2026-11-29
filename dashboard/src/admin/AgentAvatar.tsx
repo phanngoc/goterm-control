@@ -1,3 +1,5 @@
+import { personName, usePeople } from '../lib/session'
+
 // Who is talking, at a glance. Three agents and a person share every room,
 // and a monospace name in gray made them one voice: each gets a color and a
 // round badge, the same everywhere it appears.
@@ -18,42 +20,71 @@ const OTHERS: Look[] = [
 
 const PEOPLE = new Set(['owner', 'you', 'bạn', 'user'])
 
-/** The look of an author. A person (the owner) is always amber. */
-export function agentLook(id: string, isPerson = false): Look {
-  if (isPerson || PEOPLE.has(id)) return PERSON
-  if (LOOKS[id]) return LOOKS[id]
+// Other people get colors of their own: with several people in a room, one
+// amber for everyone made every human the same voice again.
+const FOLKS: Look[] = [
+  { badge: 'bg-teal-500 text-white', name: 'text-teal-300', ring: 'ring-teal-500/40', soft: 'bg-teal-500/10' },
+  { badge: 'bg-pink-500 text-white', name: 'text-pink-300', ring: 'ring-pink-500/40', soft: 'bg-pink-500/10' },
+  { badge: 'bg-lime-600 text-white', name: 'text-lime-300', ring: 'ring-lime-500/40', soft: 'bg-lime-500/10' },
+  { badge: 'bg-cyan-600 text-white', name: 'text-cyan-300', ring: 'ring-cyan-500/40', soft: 'bg-cyan-500/10' },
+]
+
+function hash(id: string): number {
   let h = 0
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0
-  return OTHERS[h % OTHERS.length]
+  return h
+}
+
+/** The look of an author. You are always amber; other people a color each. */
+export function agentLook(id: string, isPerson = false): Look {
+  if (isPerson || PEOPLE.has(id)) {
+    const me = usePeople.getState().meID
+    if (id === me || (PEOPLE.has(id) && id !== 'owner')) return PERSON
+    return FOLKS[hash(id) % FOLKS.length]
+  }
+  if (LOOKS[id]) return LOOKS[id]
+  return OTHERS[hash(id) % OTHERS.length]
 }
 
 /** What the badge says: "1", "2", "3" for the numbered agents, else initials. */
-function mark(id: string, isPerson: boolean): string {
-  if (isPerson || PEOPLE.has(id)) return 'B'
+function mark(id: string, isPerson: boolean, name = ''): string {
+  if (isPerson || PEOPLE.has(id)) {
+    const words = name.trim().split(/\s+/).filter(Boolean)
+    if (name && name !== 'bạn' && words.length) {
+      return (words.length > 1 ? words[0][0] + words[words.length - 1][0] : words[0].slice(0, 2)).toUpperCase()
+    }
+    return 'B'
+  }
   const n = id.match(/(\d+)$/)
   if (/^bomclaw\d*$/.test(id)) return n ? n[1] : '1'
   return id.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'
 }
 
 export function AgentAvatar({ id, person = false, size = 'md' }: { id: string; person?: boolean; size?: 'sm' | 'md' }) {
+  const people = usePeople(s => s.people)
+  const meID = usePeople(s => s.meID)
   const l = agentLook(id, person)
   const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : 'w-6 h-6 text-[11px]'
+  const name = person ? personName(id, people, meID) : id
+  const full = person && people[id] ? people[id].display_name || people[id].username || id : name
   return (
-    <span title={person ? 'bạn' : id}
+    <span title={name}
       className={`inline-grid place-items-center shrink-0 rounded-full font-semibold ${dim} ${l.badge}`}>
-      {mark(id, person)}
+      {mark(id, person, full)}
     </span>
   )
 }
 
 /** Avatar and name, colored. */
 export function AgentName({ id, person = false, size = 'md' }: { id: string; person?: boolean; size?: 'sm' | 'md' }) {
+  const people = usePeople(s => s.people)
+  const meID = usePeople(s => s.meID)
   const l = agentLook(id, person)
   return (
     <span className="inline-flex items-center gap-1.5 min-w-0">
       <AgentAvatar id={id} person={person} size={size} />
       <span className={`truncate font-semibold ${size === 'sm' ? 'text-[11px]' : 'text-[13px]'} ${l.name}`}>
-        {person ? 'bạn' : id}
+        {person ? personName(id, people, meID) : id}
       </span>
     </span>
   )

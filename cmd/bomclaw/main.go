@@ -22,7 +22,6 @@ import (
 	"runtime"
 
 	"github.com/ngocp/goterm-control/internal/agent"
-	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/bench"
 	"github.com/ngocp/goterm-control/internal/bot"
 	"github.com/ngocp/goterm-control/internal/browserbridge"
@@ -109,6 +108,10 @@ func main() {
 		return
 	case "passwd":
 		runPasswdCmd(os.Args[2:])
+	case "user":
+		runUser(os.Args[2:])
+	case "workspace", "ws":
+		runWorkspace(os.Args[2:])
 	case "send":
 		runSend(os.Args[2:])
 	case "status":
@@ -208,7 +211,9 @@ Commands:
   wiki               A room's documents (md, html…): list, get, put, rm
   skills             What this agent can do, and when each skill applies
   plugins            The agent's toolkit as plugins: list, enable, configure, trust, new
-  passwd             Set the dashboard password (creates the account if none)
+  passwd             Set the operator's dashboard password (creates the account if none)
+  user               Accounts: list | create | passwd | admin  (docs/workspaces.md)
+  workspace          Workspaces: list | create | members | add-user | add-agent | invite
   help               Show this help`)
 }
 
@@ -423,11 +428,7 @@ func runGateway(args []string) {
 
 	// Dashboard auth (username/password). When enabled, /ws and /api/* need
 	// a login session — required before exposing the gateway via a tunnel.
-	authMgr := auth.NewManager(auth.Config{
-		Enabled:    cfg.Gateway.Auth.Enabled,
-		PublicHost: cfg.Gateway.Auth.PublicHost,
-		SessionTTL: time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
-	}, storage.NewUserStore(db))
+	authMgr := newAuthManager(cfg, db, coordDB)
 	if cfg.Gateway.Auth.Enabled {
 		log.Printf("gateway: dashboard auth enabled (public_host=%s)", cfg.Gateway.Auth.PublicHost)
 	} else {
@@ -628,6 +629,7 @@ func runGateway(args []string) {
 	}
 
 	deps := gateway.Deps{
+		InviteMail:    inviteMailer(authMgr),
 		Sessions:      sessions,
 		Resolver:      resolver,
 		Provider:      provider,
@@ -759,6 +761,7 @@ func runGateway(args []string) {
 	}
 
 	srv := gateway.NewServer(addr, gateway.NewMethodHandler(deps), gateway.NewStreamSendHandler(deps), resolveDashboardDir(), authMgr)
+	srv.SetAuthzDeps(deps)
 
 	if browserAPI != nil {
 		// /ext is the extension's socket: it authenticates with the pairing
@@ -820,8 +823,8 @@ func runGateway(args []string) {
 		// Pictures dropped or pasted into a message box: saved where every
 		// agent may read them, and served back so the room can show them.
 		// Each room's wiki, hosted: pages open as pages, sandboxed.
-		srv.Handle(gateway.WikiPrefix, authMgr.RequireAuthExceptLocal(gateway.WikiHandler(deps)))
-		srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuthExceptLocal(gateway.UploadsHandler(gateway.UploadsDir())))
+		srv.Handle(gateway.WikiPrefix, gateway.RoomRoute(deps, authMgr, gateway.WikiPrefix, gateway.WikiHandler(deps)))
+		srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir())))
 		srv.Handle("/api/settings", authMgr.RequireAuthExceptLocal(gateway.SettingsHandler(deps)))
 		srv.Handle("/api/settings/model", authMgr.RequireAuthExceptLocal(gateway.SettingsHandler(deps)))
 		srv.Handle("/api/settings/restart", authMgr.RequireAuthExceptLocal(gateway.RestartHandler(deps)))

@@ -26,7 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 18
+const schemaVersion = 19
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -789,6 +789,10 @@ func (db *DB) migrate() error {
 		return err
 	}
 	if err := db.migrateBindingsToGateways(); err != nil {
+		return err
+	}
+	// v19: workspaces and the people in them; see workspaces.go.
+	if err := db.migrateWorkspaces(); err != nil {
 		return err
 	}
 	_, err := db.conn.Exec(

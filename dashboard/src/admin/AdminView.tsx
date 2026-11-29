@@ -12,6 +12,8 @@ import AccountsPane from './AccountsPane'
 import EconomicsPane from './EconomicsPane'
 import InfraPane from './InfraPane'
 import ConnectionsPane from './ConnectionsPane'
+import WorkspacePane from './WorkspacePane'
+import { isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
 import { ConnectorsModal, useConnectors } from './Connectors'
 import StatusBar from '../components/StatusBar'
 import { type AdminPane as Pane } from '../lib/route'
@@ -23,6 +25,7 @@ type Call = (method: string, params?: any) => Promise<any>
 // reach the address bar without also getting an entry to click.
 const LABELS: Record<Pane, string> = {
   messages: 'Messages',
+  workspace: 'Workspace',
   tasks: 'Tasks',
   schedules: 'Schedules',
   overview: 'Status',
@@ -39,14 +42,14 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['workspace', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
 // (Messages, Chat, Status, Admin) and a second bar of panes under Admin, while
 // the work itself had moved into channel > thread > message.
-export default function AdminView({ call, pane, onPane, taskId, onTaskId, channelId, onChannelId, brand, footer }: {
-  call: Call; pane: Pane; onPane: (p: Pane) => void
+export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, brand, footer }: {
+  call: Call; me: Me; pane: Pane; onPane: (p: Pane) => void
   /** taskId is the task whose detail is open, owned by the address bar. */
   taskId: string; onTaskId: (id: string) => void
   /** channelId is the room the Messages pane is showing, owned by the address
@@ -64,9 +67,32 @@ export default function AdminView({ call, pane, onPane, taskId, onTaskId, channe
   // And a project whose folder the board wants opened: "where did this task's
   // work land" is one click from the task, not a hunt through the rooms.
 
+  // A workspace member who is not the operator sees the rooms and the
+  // workspace; everything about the machine stays with the operator.
+  const operator = isOperator(me)
+  // Who is in this workspace — the people whose names a message shows, and
+  // the bots a line can be addressed to.
+  const [members, setMembersState] = useState<WorkspaceMember[]>([])
+  const setMembers = usePeople(s => s.setMembers)
+  const setMeID = usePeople(s => s.setMe)
+  useEffect(() => { setMeID(me.account?.id ?? 'owner') }, [me, setMeID])
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      try {
+        const list: WorkspaceMember[] = (await call('workspace.members')) || []
+        if (!cancelled) { setMembersState(list); setMembers(list) }
+      } catch { /* no coord: the rooms say so themselves */ }
+    }
+    load()
+    const id = setInterval(load, 30000)
+    return () => { cancelled = true; clearInterval(id) }
+  }, [call, setMembers])
+
   // The overview drives the agent list every other pane filters by, so it is
   // refreshed regardless of which pane is showing.
   useEffect(() => {
+    if (!operator) return
     let cancelled = false
     const load = async () => {
       try {
@@ -79,9 +105,9 @@ export default function AdminView({ call, pane, onPane, taskId, onTaskId, channe
     load()
     const id = setInterval(load, 8000)
     return () => { cancelled = true; clearInterval(id) }
-  }, [call])
+  }, [call, operator])
 
-  if (err) {
+  if (err && operator) {
     return (
       <div className="p-6">
         <div className="rounded-lg bg-red-500/10 ring-1 ring-red-500/30 p-4">
@@ -106,22 +132,28 @@ export default function AdminView({ call, pane, onPane, taskId, onTaskId, channe
   }
   const selfID = data?.agent_id ?? ''
 
-  const tools = TOOL_ORDER.map(key => ({
+  // The bots this workspace has: who a line in its rooms can be addressed to.
+  // Falls back to every agent before the member list arrives.
+  const wsBots = members.filter(m => m.kind === 'agent').map(m => m.id)
+  const roomAgents = members.length ? wsBots : (operator ? agentIDs : [])
+
+  const tools = (operator ? TOOL_ORDER : ['workspace' as Pane]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined : undefined,
   }))
 
   const toolPane = (
     <div className="h-full min-h-0">
-      {pane === 'overview' && (
+      {pane === 'workspace' && <WorkspacePane call={call} me={me} />}
+      {operator && pane === 'overview' && (
         <div className="h-full overflow-y-auto">
           <Overview data={data} />
           <StatusBar />
         </div>
       )}
-      {pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
-      {pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}
-      {pane === 'tasks' && (
+      {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
+      {operator && pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}
+      {operator && pane === 'tasks' && (
         <TaskBoard
           call={call} agents={agentIDs}
           openTaskID={taskId} onOpenTask={onTaskId}
@@ -131,20 +163,21 @@ export default function AdminView({ call, pane, onPane, taskId, onTaskId, channe
           onOpenFiles={channelID => window.open(`/files/${encodeURIComponent(channelID)}?preview=1`, '_blank', 'noopener')}
         />
       )}
-      {pane === 'schedules' && <SchedulesPane call={call} agents={agentIDs} />}
-      {pane === 'notes' && <NotesPane call={call} />}
-      {pane === 'plugins' && <PluginsPane call={call} />}
-      {pane === 'accounts' && <AccountsPane call={call} />}
-      {pane === 'connections' && <ConnectionsPane call={call} />}
-      {pane === 'connectors' && <ConnectorsPage call={call} />}
-      {pane === 'infra' && <InfraPane call={call} />}
-      {pane === 'settings' && <SettingsPane call={call} />}
+      {operator && pane === 'schedules' && <SchedulesPane call={call} agents={agentIDs} />}
+      {operator && pane === 'notes' && <NotesPane call={call} />}
+      {operator && pane === 'plugins' && <PluginsPane call={call} />}
+      {operator && pane === 'accounts' && <AccountsPane call={call} />}
+      {operator && pane === 'connections' && <ConnectionsPane call={call} />}
+      {operator && pane === 'connectors' && <ConnectorsPage call={call} />}
+      {operator && pane === 'infra' && <InfraPane call={call} />}
+      {operator && pane === 'settings' && <SettingsPane call={call} />}
     </div>
   )
 
   return (
     <ChannelView
-      call={call} agents={agentIDs} selfID={selfID} bots={bots}
+      call={call} agents={roomAgents} selfID={selfID} bots={operator ? bots : {}}
+      operator={operator} meID={me.account?.id ?? 'owner'} members={members}
       channelID={channelId} onChannel={onChannelId}
       openThreadID={openThread} onOpenedThread={() => setOpenThread('')}
       onOpenTask={taskID => { onTaskId(taskID); onPane('tasks') }}

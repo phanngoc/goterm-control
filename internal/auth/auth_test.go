@@ -204,11 +204,11 @@ func TestCheckOrigin(t *testing.T) {
 		origin, host string
 		want         bool
 	}{
-		{"", "127.0.0.1:18789", true},                            // non-browser
-		{"http://127.0.0.1:18789", "127.0.0.1:18789", true},      // local dashboard
-		{"https://bot.bomclaw.org", "bot.bomclaw.org", true},     // public host
-		{"https://evil.example.com", "bot.bomclaw.org", false},   // cross-site
-		{"https://bot.bomclaw.org.evil.com", "x", false},         // suffix trick
+		{"", "127.0.0.1:18789", true},                          // non-browser
+		{"http://127.0.0.1:18789", "127.0.0.1:18789", true},    // local dashboard
+		{"https://bot.bomclaw.org", "bot.bomclaw.org", true},   // public host
+		{"https://evil.example.com", "bot.bomclaw.org", false}, // cross-site
+		{"https://bot.bomclaw.org.evil.com", "x", false},       // suffix trick
 	}
 	for _, tc := range cases {
 		if got := m.CheckOrigin(mk(tc.origin, tc.host)); got != tc.want {

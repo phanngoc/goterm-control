@@ -50,9 +50,14 @@ func TerminalHandler(cdb *coord.DB, authMgr *auth.Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who := "local"
 		if authMgr.Enabled() {
-			u := authMgr.UserFromRequest(r)
+			u := authMgr.IdentityFromRequest(r)
 			if u == nil {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+			// A shell is the machine. Only the operator gets one.
+			if !u.PlatformAdmin {
+				http.Error(w, `{"error":"forbidden: operator only"}`, http.StatusForbidden)
 				return
 			}
 			who = u.Username
