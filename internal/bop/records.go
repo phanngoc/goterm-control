@@ -324,5 +324,5 @@ func (s *Store) Records(a Actor, object string, limit, offset int) ([]Record, er
 	}
 	p, pargs := vis(a, "r", "read")
 	args := append(append([]any{oid}, pargs...), limit, offset)
-	return s.scanRecords(`WHERE r.object_id=? AND `+p+` ORDER BY r.created_at DESC, r.id LIMIT ? OFFSET ?`, args...)
+	return s.scanRecords(`WHERE r.object_id=? AND `+p+` ORDER BY r.created_at DESC, r.rowid DESC LIMIT ? OFFSET ?`, args...)
 }

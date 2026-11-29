@@ -478,7 +478,7 @@ func (s *Store) prepare(a Actor, q Query) (*prepared, *compiler, error) {
 		c.list, p.list = l, true
 		p.from = `list_entries e JOIN records r ON r.id=e.record_id`
 		p.where, p.whereArgs = `e.list_id=?`, []any{lid}
-		fallback = "e.created_at ASC, e.id"
+		fallback = "e.created_at ASC, e.rowid"
 	case q.Object != "":
 		var err error
 		if c.obj, err = loadObject(s.conn, a.Workspace, q.Object); err != nil {
@@ -486,7 +486,7 @@ func (s *Store) prepare(a Actor, q Query) (*prepared, *compiler, error) {
 		}
 		p.from = `records r`
 		p.where, p.whereArgs = `r.workspace=? AND r.object_id=?`, []any{a.Workspace, c.obj.ID}
-		fallback = "r.created_at DESC, r.id"
+		fallback = "r.created_at DESC, r.rowid DESC"
 	default:
 		return nil, nil, invalid("a query needs an object or a list")
 	}

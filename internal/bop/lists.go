@@ -424,7 +424,7 @@ func (s *Store) Entries(a Actor, list string, limit, offset int) ([]Entry, error
 		return nil, err
 	}
 	p, pargs := vis(a, "r", "read")
-	return s.scanEntries(`WHERE l.workspace=? AND l.slug=? AND `+p+` ORDER BY e.created_at, e.id LIMIT ? OFFSET ?`,
+	return s.scanEntries(`WHERE l.workspace=? AND l.slug=? AND `+p+` ORDER BY e.created_at, e.rowid LIMIT ? OFFSET ?`,
 		append(append([]any{a.Workspace, list}, pargs...), limit, offset)...)
 }
 

@@ -561,10 +561,10 @@ func (s *Store) Runs(a Actor, recordID string, limit int) ([]PipelineRun, error)
 	}
 	p, pargs := runVis(a)
 	if recordID != "" {
-		return s.scanRuns(`WHERE workspace=? AND record_id=? AND `+p+` ORDER BY created_at DESC LIMIT ?`,
+		return s.scanRuns(`WHERE workspace=? AND record_id=? AND `+p+` ORDER BY created_at DESC, rowid DESC LIMIT ?`,
 			append(append([]any{a.Workspace, recordID}, pargs...), limit)...)
 	}
-	return s.scanRuns(`WHERE workspace=? AND `+p+` ORDER BY created_at DESC LIMIT ?`,
+	return s.scanRuns(`WHERE workspace=? AND `+p+` ORDER BY created_at DESC, rowid DESC LIMIT ?`,
 		append(append([]any{a.Workspace}, pargs...), limit)...)
 }
 
@@ -669,11 +669,13 @@ func (s *Store) RunPending(ctx context.Context, worker string) int {
 }
 
 // claim takes the oldest queued run. One statement, so two gateways on the
-// same database never both take it.
+// same database never both take it. Oldest is insertion order (rowid): two
+// runs queued within one clock tick — routine on Windows — tie on
+// created_at, and a random id must not decide which goes first.
 func (s *Store) claim(worker string) (string, error) {
 	var id string
 	err := s.conn.QueryRow(`UPDATE pipeline_runs SET status=?, worker=?, started_at=?
-		WHERE id=(SELECT id FROM pipeline_runs WHERE status=? ORDER BY created_at, id LIMIT 1) AND status=?
+		WHERE id=(SELECT id FROM pipeline_runs WHERE status=? ORDER BY rowid LIMIT 1) AND status=?
 		RETURNING id`, RunRunning, worker, s.stamp(), RunQueued, RunQueued).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
