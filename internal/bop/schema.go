@@ -299,12 +299,15 @@ func (s *Store) putAttribute(t *sql.Tx, a Actor, objectID string, at Attribute) 
 	if exists {
 		_, err = t.Exec(`UPDATE attributes SET name=?, type=?, required=?, is_unique=?, multi=?, config=?, position=? WHERE id=?`,
 			at.Name, at.Type, at.Required, at.Unique, at.Multi, string(cfg), at.Position, old.id)
+	} else {
+		_, err = t.Exec(`INSERT INTO attributes(id, object_id, slug, name, type, required, is_unique, multi, config, position)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`, newID("att"), objectID, at.Slug, at.Name, at.Type,
+			at.Required, at.Unique, at.Multi, string(cfg), at.Position)
+	}
+	if err != nil || at.Type != TypeRecord {
 		return err
 	}
-	_, err = t.Exec(`INSERT INTO attributes(id, object_id, slug, name, type, required, is_unique, multi, config, position)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, newID("att"), objectID, at.Slug, at.Name, at.Type,
-		at.Required, at.Unique, at.Multi, string(cfg), at.Position)
-	return err
+	return s.linkInverse(t, a, objectID, &at)
 }
 
 // DeleteAttribute removes an attribute and its values from every record.
@@ -317,26 +320,31 @@ func (s *Store) DeleteAttribute(a Actor, object, slug string) error {
 		if err != nil {
 			return err
 		}
-		res, err := t.Exec(`DELETE FROM attributes WHERE object_id=? AND slug=?`, oid, slug)
+		var attrID, cfgRaw string
+		err = t.QueryRow(`SELECT id, config FROM attributes WHERE object_id=? AND slug=?`, oid, slug).Scan(&attrID, &cfgRaw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: attribute %s.%s", ErrNotFound, object, slug)
+		}
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("%w: attribute %s.%s", ErrNotFound, object, slug)
+		var cfg AttrConfig
+		_ = json.Unmarshal([]byte(cfgRaw), &cfg)
+		if cfg.Workflow != "" {
+			return fmt.Errorf("%w: %s.%s is owned by workflow %q; delete the workflow first", ErrConflict, object, slug, cfg.Workflow)
+		}
+		if _, err := t.Exec(`DELETE FROM attributes WHERE id=?`, attrID); err != nil {
+			return err
 		}
 		if _, err := t.Exec(`UPDATE records SET data=json_remove(data, '$.'||?) WHERE object_id=?`, slug, oid); err != nil {
 			return err
 		}
-		if err := s.afterAttributeDelete(t, oid, slug); err != nil {
+		if err := s.afterAttributeDelete(t, a, attrID, cfg); err != nil {
 			return err
 		}
 		return s.emit(t, a, "", object, "schema.attribute_deleted", map[string]any{"slug": slug})
 	})
 }
-
-// afterAttributeDelete is where engines built on attributes drop what hangs
-// off one (relations rows, for instance). Phase 1 has nothing to drop.
-func (s *Store) afterAttributeDelete(t *sql.Tx, objectID, slug string) error { return nil }
 
 // Object loads one object with its attributes.
 func (s *Store) Object(a Actor, slug string) (*Object, error) {

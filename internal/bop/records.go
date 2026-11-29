@@ -316,16 +316,3 @@ func (s *Store) Records(a Actor, object string, limit, offset int) ([]Record, er
 func (s *Store) initialState(t *sql.Tx, a Actor, obj *Object, data, values map[string]any, opt *writeOpts) error {
 	return nil
 }
-
-// checkReferences validates record-typed values (Relationship Engine).
-func (s *Store) checkReferences(t *sql.Tx, a Actor, obj *Object, next map[string]any) error {
-	return nil
-}
-
-// afterWrite keeps derived tables (relations, search index) in step.
-func (s *Store) afterWrite(t *sql.Tx, a Actor, obj *Object, id string, old, next map[string]any) error {
-	return nil
-}
-
-// beforeDelete lets engines refuse or cascade a record deletion.
-func (s *Store) beforeDelete(t *sql.Tx, a Actor, obj *Object, id string) error { return nil }
