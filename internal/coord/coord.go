@@ -37,6 +37,8 @@ const ProgressPrefix = "⏳ "
 type DB struct {
 	conn *sql.DB
 	path string
+	// onPosted sees each message posted through this handle (OnPosted).
+	onPosted func(ChannelMessage)
 	// artifactsDir is the root artifact bytes are written under; empty means
 	// DefaultArtifactsDir. Config overrides it, tests point it at t.TempDir.
 	artifactsDir string

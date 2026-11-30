@@ -60,16 +60,18 @@ function mark(id: string, isPerson: boolean, name = ''): string {
   return id.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'
 }
 
-export function AgentAvatar({ id, person = false, size = 'md' }: { id: string; person?: boolean; size?: 'sm' | 'md' }) {
+export function AgentAvatar({ id, person = false, size = 'md' }: { id: string; person?: boolean; size?: 'sm' | 'md' | 'lg' }) {
   const people = usePeople(s => s.people)
   const meID = usePeople(s => s.meID)
   const l = agentLook(id, person)
-  const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : 'w-6 h-6 text-[11px]'
+  // lg is the chat's message avatar: a person is a circle, an agent a rounded
+  // square, so who is a bot reads from the shape before the name is read.
+  const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : size === 'lg' ? `w-9 h-9 text-sm ${person || PEOPLE.has(id) ? 'rounded-full' : 'rounded-lg'}` : 'w-6 h-6 text-[11px]'
   const name = person ? personName(id, people, meID) : id
   const full = person && people[id] ? people[id].display_name || people[id].username || id : name
   return (
     <span title={name}
-      className={`inline-grid place-items-center shrink-0 rounded-full font-semibold ${dim} ${l.badge}`}>
+      className={`inline-grid place-items-center shrink-0 font-semibold ${size === 'lg' ? '' : 'rounded-full'} ${dim} ${l.badge}`}>
       {mark(id, person, full)}
     </span>
   )

@@ -40,6 +40,9 @@ than forking the engine.
  ─────────────────────────────────────────────────────────────────────────
  Apps (metadata)          CRM · Project · HRM · Support   (templates/*.json)
  ─────────────────────────────────────────────────────────────────────────
+ Links (coord bridge)     record ⇄ room · task · message; mention links;
+                          agent brief; task.finished back from coord
+ Automation Rules         when (event | every) · if (filter) · do (steps)
  Pipeline Engine          on: transition/state/event → jobs DAG → runners
                           (deploy · infra · http · transition) → back to workflow
  View & Query Engine      filter/sort/group DSL → SQL; saved views
@@ -178,8 +181,70 @@ an error, not ignored. Bundled in `internal/bop/apps/`:
   workflow transition into that column), timeline and dashboard layouts; a
   record drawer with transitions, values, links, processes, notes, pipeline
   runs with job logs, activity and access restrictions.
-- **CLI**: `bomclaw bop [--workspace id] apps|install|schema|query|get|create|update|transition|view|search|runs|run|work`.
+- **CLI**: `bomclaw bop [--workspace id] apps|install|schema|query|get|create|update|transition|view|search|runs|run|rules|rule|rule-define|rule-runs|rule-trigger|rule-delete|links|link|unlink|linked|work`.
+
+## Automation rules
+
+`automation.go`. A rule is `when` (one change-log event — `record.created`,
+`record.updated` [+ `attribute`], `transition` [+ `transition`/`state`],
+`note.*`, `list.*`, `relation.*`, `pipeline.succeeded|failed` [+ `pipeline`],
+`link.added`, `task.finished` — or a schedule `every`), an optional `if`
+(the Query DSL filter), and `do` steps: `set`, `clear`, `transition`,
+`create`, `pipeline`, `uses` (any runner but `deploy`/`infra`). Steps read
+templates — `$record.x`, `${record.title}`, `${event.to}`,
+`${event.amount.from}`, `$jobs.<step id>.<output>`.
+
+- **Outbox.** A rule is matched in `emit`, inside the transaction that wrote
+  the event, and its run is queued there; the dashboard's worker runs it.
+- **`if` is judged when queued**, on the record as that very change left it
+  — two quick edits are judged one by one, not both on the last. A run whose
+  `if` fails is kept as `skipped` (500 runs per rule are kept).
+- **Steps are not one transaction**: a step may have spoken to a room. The
+  first failing step stops the run; earlier steps stay.
+- **Loops.** A rule never wakes itself; the actor carries the cascade depth
+  (`Actor.chain`, carried through pipelines a rule queues) and the fourth
+  rule deep is skipped with "loop limit".
+- **No infrastructure from a rule.** `deploy`/`infra` are pipeline steps
+  only: a pipeline starts from a transition whose guard is the approval.
+- **Schedules** sweep every `if`-matching record (200 max) per period; a
+  compare-and-set on `next_at` keeps two processes from both sweeping.
+
+## Links: records, rooms, tasks, messages (hybrid human + agent)
+
+`links.go`, `brief.go`, `internal/gateway/bopcoord.go`. bop.db holds what a
+business is; coord.db holds who talks and works. `record_links` joins them —
+kind `room | task | message`, a reference, a title, and a task's last state
+— and the gateway, the only code holding both databases, adds what is live.
+
+- **Out of bop**: runners `post` (a message in a room; `@agent` wakes it)
+  and `task` (work for an agent of the workspace, in a project room). Rules,
+  pipelines and a person in the record drawer (`bop.records.post|task`, as
+  themselves) use the same two. Each links what it made onto the record.
+- **Readable by both**: a message carries a card
+  `📇 [Deal · Acme](/admin/business/rec_…) · \`rec_…\``; a task's body ends
+  with the record, its id and the MCP tools that read and update it.
+- **Mentions** (Attio): any message naming a record id is linked to it as
+  its author, who only needs to see the record (`coord.OnPosted` →
+  `WatchBOPMentions`).
+- **Back into bop**: the worker follows open linked tasks; when one ends,
+  `task.finished` lands on the record, for its timeline and for rules ("when
+  the agent's task completes, move the deal on").
+- **Agent context**: a mention answered in a room gets a "Dữ liệu business"
+  section (`BOPBrief`): records the message or its thread names, in full
+  (values, moves, related, tasks, last note), and the room's records, one
+  line each — built as the agent, so never more than it may open.
+- **Boundaries**: every reference a person or agent links is checked by
+  `BOPLinkChecker` (the room, the task's room, the message's room must be in
+  the workspace; DMs are not rooms here). Outside the default workspace a
+  task needs an assignee, since an unassigned task is claimable by any agent
+  on the machine.
+
+**Decided (2026-11-29): no approval step for agents.** Ask Attio proposes
+changes and waits for a click; here an agent writes at once, within exactly
+the permissions of its workspace role, and every change is on the record's
+timeline as `agent:<id>`. Guards stay the tool for "a person must decide"
+(e.g. `actors: [user]` on a transition).
 
 ## Not yet
 
-- Automation rules beyond transition actions, `on_enter` and pipelines.
+- A visual rule builder (rules are JSON, described as sentences).

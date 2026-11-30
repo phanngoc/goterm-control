@@ -68,6 +68,7 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 			os.Exit(1)
 		}
 		defer store.Close()
+		store.SetLinkChecker(gateway.BOPLinkChecker(db))
 		agent := strings.TrimSpace(os.Getenv("BOMCLAW_AGENT_ID"))
 		srv = &mcpserver.Server{Name: "bomclaw-business", Version: "1", Instructions: bop.AgentInstructions,
 			Tools: bop.AgentTools(store, bop.AgentActor(agent, coordMembership(db)))}

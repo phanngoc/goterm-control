@@ -32,7 +32,7 @@ export interface View {
 }
 
 export interface Schema {
-  objects: BObject[]; workflows?: Workflow[]; lists?: BList[]; pipelines?: Pipeline[]; views?: View[]; runners?: string[]
+  objects: BObject[]; workflows?: Workflow[]; lists?: BList[]; pipelines?: Pipeline[]; views?: View[]; rules?: Rule[]; runners?: string[]
 }
 
 export interface RecordT {
@@ -54,7 +54,19 @@ export interface Context {
   related?: { attribute: string; object: string; records: RecordT[] }[]
   backlinks?: Backlink[]; lists?: Entry[]; notes?: Note[]; mentioned_in?: Note[]
   transitions?: Available[]; activity?: EventT[]
+  links?: LinkT[]; automation?: RuleRun[]
 }
+/** A record's link to a room, task or message, with what coord knows now. */
+export interface LinkT {
+  record: string; kind: 'room' | 'task' | 'message'; ref: string; title?: string; state?: string
+  created_by: string; created_at: string
+  name?: string; status?: string; who?: string; text?: string; channel?: string; thread?: string; missing?: boolean
+}
+export interface When { event?: string; transition?: string; state?: string; attribute?: string; list?: string; pipeline?: string; every?: string }
+export interface RuleAction { type: string; id?: string; attribute?: string; value?: any; transition?: string; object?: string; values?: Record<string, any>; pipeline?: string; uses?: string; with?: Record<string, any> }
+export interface Rule { slug: string; name?: string; description?: string; object: string; disabled?: boolean; when: When; if?: Filter; do: RuleAction[] }
+export interface RuleRun { id: string; rule: string; record: string; trigger: string; event?: Record<string, any>; status: string; log?: string; error?: string; created_by: string; created_at: string; finished_at?: string }
+export interface Room { id: string; name: string; kind: string; workspace?: string; archived_at?: string }
 export interface JobRun { job: string; uses: string; status: string; outputs?: Record<string, any>; log?: string; error?: string; started_at?: string; finished_at?: string }
 export interface Run { id: string; pipeline: string; record: string; trigger: string; status: string; error?: string; created_by: string; created_at: string; finished_at?: string; outputs?: Record<string, any>; jobs?: JobRun[] }
 export interface Grant { subject: string; level: 'view' | 'edit' }

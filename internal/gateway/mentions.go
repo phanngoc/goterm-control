@@ -335,6 +335,7 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 
 	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", w.speaker(m), strings.TrimSpace(m.Body))
 	b.WriteString(w.project(m.ChannelID))
+	b.WriteString(BOPBrief(w.deps, m))
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
 	b.WriteString(w.schedulesFor(m.ChannelID))

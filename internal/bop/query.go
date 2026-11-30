@@ -64,6 +64,16 @@ type compiler struct {
 	depth int    // how many relation steps deep this compiler is
 	wfs   []Workflow
 	args  []any
+	// db reads schema while compiling; the store's pool unless a caller
+	// compiles inside its own transaction.
+	db querier
+}
+
+func (c *compiler) q() querier {
+	if c.db != nil {
+		return c.db
+	}
+	return c.s.conn
 }
 
 // maxPathDepth bounds relation paths: each step is a nested EXISTS.
@@ -182,15 +192,15 @@ func (c *compiler) step(head string) (*Attribute, *compiler, error) {
 	if c.depth+1 > maxPathDepth {
 		return nil, nil, fmt.Errorf("relation paths go at most %d steps deep", maxPathDepth)
 	}
-	target, err := loadObject(c.s.conn, c.a.Workspace, at.Config.Target)
+	target, err := loadObject(c.q(), c.a.Workspace, at.Config.Target)
 	if err != nil {
 		return nil, nil, err
 	}
-	wfs, err := workflowsOf(c.s.conn, target)
+	wfs, err := workflowsOf(c.q(), target)
 	if err != nil {
 		return nil, nil, err
 	}
-	return at, &compiler{s: c.s, a: c.a, obj: target, alias: fmt.Sprintf("x%d", c.depth+1), depth: c.depth + 1, wfs: wfs}, nil
+	return at, &compiler{s: c.s, a: c.a, obj: target, alias: fmt.Sprintf("x%d", c.depth+1), depth: c.depth + 1, wfs: wfs, db: c.db}, nil
 }
 
 // pathValue is a sort expression for a relation path whose every step is

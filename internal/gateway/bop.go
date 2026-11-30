@@ -34,6 +34,9 @@ var bopMethods = []string{
 	"bop.runs.list", "bop.runs.get", "bop.runs.dispatch", "bop.runs.cancel",
 	"bop.apps.templates", "bop.apps.installed", "bop.apps.install",
 	"bop.access.get", "bop.access.set",
+	"bop.rules.list", "bop.rules.define", "bop.rules.delete", "bop.rules.runs", "bop.rules.trigger",
+	"bop.links.list", "bop.links.add", "bop.links.remove", "bop.links.records",
+	"bop.records.post", "bop.records.task",
 }
 
 func init() {
@@ -78,6 +81,9 @@ type bopParams struct {
 	Spec       json.RawMessage       `json:"spec"`
 	App        json.RawMessage       `json:"app"`
 	Grants     []bop.Grant           `json:"grants"`
+	Ref        string                `json:"ref"`
+	Rule       string                `json:"rule"`
+	With       json.RawMessage       `json:"with"`
 	Q          string                `json:"q"`
 	Kind       string                `json:"kind"`
 	Limit      int                   `json:"limit"`
@@ -98,7 +104,10 @@ func handleBOP(ctx context.Context, deps Deps, method string, params json.RawMes
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 	}
-	out, err := bopCall(deps.BOP, a, method, p)
+	out, handled, err := bopCoordCall(deps, a, method, p)
+	if !handled {
+		out, err = bopCall(deps.BOP, a, method, p)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +247,22 @@ func bopCall(s *bop.Store, a bop.Actor, method string, p bopParams) (any, error)
 			return s.SetNoteAccess(a, p.ID, p.Grants)
 		}
 		return s.SetRecordAccess(a, p.ID, p.Grants)
+
+	case "bop.rules.list":
+		return s.Rules(a)
+	case "bop.rules.define":
+		r, err := spec[bop.Rule](p.Spec)
+		if err != nil {
+			return nil, err
+		}
+		return s.DefineRule(a, r)
+	case "bop.rules.delete":
+		return nil, s.DeleteRule(a, p.Slug)
+	case "bop.rules.runs":
+		return s.RuleRuns(a, p.Rule, p.Record, p.Limit)
+	case "bop.rules.trigger":
+		id, err := s.TriggerRule(a, p.Slug, p.Record)
+		return map[string]string{"run": id}, err
 
 	case "bop.apps.templates":
 		return bop.Templates()

@@ -23,6 +23,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/agent"
 	"github.com/ngocp/goterm-control/internal/bench"
+	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/bot"
 	"github.com/ngocp/goterm-control/internal/browserbridge"
 	"github.com/ngocp/goterm-control/internal/channel"
@@ -657,6 +658,19 @@ func runGateway(args []string) {
 		ConfigPath:    absPath(*configPath),
 		Restart:       restartSelf(cfg.Agent.ID),
 		ReviveAgent:   reviveAgent,
+	}
+	if coordDB != nil {
+		// The business records a room is about, for the prompts of the
+		// mentions this agent answers. Read and link only: the dashboard
+		// runs the pipelines and rules.
+		if store, err := bop.Open(bop.DefaultPath(coordDB.Path())); err != nil {
+			log.Printf("bop: %v — rooms' business records left out of prompts", err)
+		} else {
+			defer store.Close()
+			store.SetLinkChecker(gateway.BOPLinkChecker(coordDB))
+			deps.BOP = store
+			gateway.WatchBOPMentions(deps)
+		}
 	}
 	if tgBot != nil {
 		// Dashboard messages run through the bot's turn engine, so both

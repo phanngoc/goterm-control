@@ -10,6 +10,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/gateway"
 )
 
 // `bomclaw bop` — the Business Object Platform from the operator's shell.
@@ -31,8 +32,19 @@ const bopUsage = `Usage: bomclaw bop [--workspace <id>] <command> …
   search <words>               full-text search
   runs [<record>]              pipeline runs; run <id> for one with job logs
   run <id>
-  work                         execute queued pipeline runs once, here
-                               (the dashboard does this continuously)
+  rules                        automation rules
+  rule <slug>                  one rule; rule-define '<json>' creates or replaces
+  rule-define '<json rule>'    e.g. '{"slug":"won","object":"deal","when":{"event":"transition","state":"won"},
+                               "do":[{"type":"uses","uses":"post","with":{"channel":"sales","text":"🎉 ${record.name}"}}]}'
+  rule-runs [<slug>]           what rules did, newest first
+  rule-trigger <slug> <record> run a rule on a record now, to try it
+  rule-delete <slug>
+  links <record>               the record's rooms, tasks and messages
+  link <record> <kind> <ref>   link it (kind: room, task, message)
+  unlink <record> <kind> <ref>
+  linked <room-id>             the records of a room
+  work                         execute queued pipeline and rule runs once,
+                               here (the dashboard does this continuously)
 
 --workspace defaults to the operator's default workspace.`
 
@@ -51,6 +63,10 @@ func runBOP(args []string) {
 		bopFail("bop: %v", err)
 	}
 	defer s.Close()
+	if cdb, err := coord.Open(coord.DefaultPath()); err == nil {
+		defer cdb.Close()
+		s.SetLinkChecker(gateway.BOPLinkChecker(cdb))
+	}
 	a := bop.Actor{Workspace: *ws, Kind: "user", ID: coord.OwnerUserID, Role: coord.RoleOwner}
 	out, err := bopCommand(s, a, rest[0], rest[1:])
 	if err != nil {
@@ -184,6 +200,61 @@ func bopCommand(s *bop.Store, a bop.Actor, cmd string, args []string) (any, erro
 			return nil, err
 		}
 		return s.Run(a, args[0])
+	case "rules":
+		return s.Rules(a)
+	case "rule":
+		if err := need(args, 1, "rule <slug>"); err != nil {
+			return nil, err
+		}
+		return s.Rule(a, args[0])
+	case "rule-define":
+		if err := need(args, 1, "rule-define '<json>'"); err != nil {
+			return nil, err
+		}
+		var r bop.Rule
+		if err := jsonArg(args, 0, &r); err != nil {
+			return nil, err
+		}
+		return s.DefineRule(a, r)
+	case "rule-runs":
+		slug := ""
+		if len(args) > 0 {
+			slug = args[0]
+		}
+		return s.RuleRuns(a, slug, "", 50)
+	case "rule-trigger":
+		if err := need(args, 2, "rule-trigger <slug> <record>"); err != nil {
+			return nil, err
+		}
+		id, err := s.TriggerRule(a, args[0], args[1])
+		return map[string]string{"run": id}, err
+	case "rule-delete":
+		if err := need(args, 1, "rule-delete <slug>"); err != nil {
+			return nil, err
+		}
+		return nil, s.DeleteRule(a, args[0])
+	case "links":
+		if err := need(args, 1, "links <record>"); err != nil {
+			return nil, err
+		}
+		return s.Links(a, args[0])
+	case "link", "unlink":
+		if err := need(args, 3, cmd+" <record> <kind> <ref>"); err != nil {
+			return nil, err
+		}
+		if cmd == "link" {
+			if err := s.AddLink(a, args[0], args[1], args[2], ""); err != nil {
+				return nil, err
+			}
+		} else if err := s.RemoveLink(a, args[0], args[1], args[2]); err != nil {
+			return nil, err
+		}
+		return s.Links(a, args[0])
+	case "linked":
+		if err := need(args, 1, "linked <room-id>"); err != nil {
+			return nil, err
+		}
+		return s.LinkedRecords(a, bop.LinkRoom, args[0], 100)
 	case "work":
 		return map[string]int{"ran": s.RunPending(context.Background(), "cli")}, nil
 	}

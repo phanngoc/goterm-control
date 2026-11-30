@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Channel, ChannelGateway, ChannelMessage, GatewayList, Task } from './types'
-import ChatInput from '../components/ChatInput'
+import RichComposer from '../editor/RichComposer'
+import { useMentionables } from '../editor/mentionables'
 import MessageMarkdown from '../components/MessageMarkdown'
 import { AttachmentChips, PostedFiles, attachmentBlock, splitAttachments, useAttachments } from '../components/attachments'
 import { ArtifactModal } from './ArtifactView'
@@ -15,7 +16,7 @@ import ProgressCard, { ProgressSummary, isProgressLine, parseProgress } from './
 
 import { ago, clock } from './format'
 import { AgentAvatar, AgentName, agentLook } from './AgentAvatar'
-import { usePeople, type WorkspaceMember } from '../lib/session'
+import { personName, usePeople, type WorkspaceMember } from '../lib/session'
 import TaskSession, { ThreadSession } from './TaskSession'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -71,6 +72,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     setToolsOpenState(v)
     try { localStorage.setItem('bomclaw.toolsOpen', v ? '1' : '0') } catch { /* storage unavailable */ }
   }
+  // Below md the room list is a drawer: a 15rem column beside a 375px screen
+  // leaves no room for the room.
+  const [navOpen, setNavOpen] = useState(false)
   const [channels, setChannels] = useState<Channel[]>([])
   const active = channelID
   const setActive = onChannel
@@ -130,6 +134,28 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const [repos, setRepos] = useState<ChannelRepo[]>([])
   const [reposFor, setReposFor] = useState('')
   const sending = useRef(false)
+  // The @ list: this workspace's agents and people, and (when the business
+  // platform is there) a search over its records.
+  const people = usePeople(s => s.people)
+  useEffect(() => {
+    useMentionables.getState().set([
+      ...agents.map(id => ({ id, kind: 'agent' as const })),
+      ...Object.values(people)
+        .filter(p => p.username)
+        .map(p => ({ id: p.username!, uid: p.id, kind: 'user' as const, label: p.display_name })),
+    ])
+  }, [agents, people, meID])
+  useEffect(() => {
+    useMentionables.getState().setSearch(async q => {
+      const r = await call('bop.search', { q, kind: 'record', limit: 8 })
+      return (Array.isArray(r) ? r : r?.results ?? []).map((h: any) => ({ id: h.id, object: h.object, title: h.title, snippet: h.snippet }))
+    })
+    return () => useMentionables.getState().setSearch(undefined)
+  }, [call])
+  // How many lines were unread when each room was last seen with news in it.
+  // Opening a room marks it read, which empties the count the server reports,
+  // so the "N tin mới" line is drawn from what was captured before that.
+  const unreadMark = useRef<Record<string, number>>({})
   const loadingOlder = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -138,6 +164,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const loadChannels = useCallback(async () => {
     try {
       const list: Channel[] = (await call('channels.list')) || []
+      for (const c of list) if (c.unread > 0 && !(c.id in unreadMark.current)) unreadMark.current[c.id] = c.unread
       setChannels(list)
       setErr(null)
       // Where rooms speak outside the dashboard is the operator's business.
@@ -313,10 +340,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
   // Opening a room is reading it — but only for the human. An agent's unread
   // is its own business and must not be cleared by someone looking at a page.
+  const haveChannels = channels.length > 0
   useEffect(() => {
-    if (!active) return
+    if (!active || !haveChannels) return
     call('channels.read', { channel_id: active }).then(loadChannels).catch(() => {})
-  }, [active, call, loadChannels])
+    // Leaving a room forgets its marker, so the next visit shows only what is new since.
+    return () => { delete unreadMark.current[active] }
+  }, [active, haveChannels, call, loadChannels])
 
   // One post per press. The body is only cleared once the round trip is over,
   // so without this latch a second Enter arriving before the reply re-sends the
@@ -397,7 +427,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
   const ordered = useMemo(() => [...msgs].reverse(), [msgs])
   const pickRoom = (id: string) => {
-    setActive(id); setThread(null); setThreadRoot('')
+    setActive(id); setThread(null); setThreadRoot(''); setNavOpen(false)
     if (tool) onTool?.('')
   }
   const current = channels.find(c => c.id === active)
@@ -407,22 +437,23 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   return (
     <div className="h-full flex min-h-0">
       {/* Rooms */}
-      <aside className="w-60 shrink-0 border-r border-gray-800 bg-gray-900/30 flex flex-col min-h-0">
+      {navOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
+      <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'}`}>
         {brand}
         <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="px-3 py-2 text-[11px] uppercase tracking-wide text-gray-500">Channels</div>
+        <div className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Channels</div>
         {channels.filter(c => c.kind === 'channel' && c.joined !== false).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
         {/* Public rooms you have not joined, Slack's "browse channels": open
             one to read it; saying something there joins it. */}
         {channels.some(c => c.kind === 'channel' && c.joined === false) && (
-          <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-gray-600">Có thể tham gia</div>
+          <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-fg-subtle">Có thể tham gia</div>
         )}
         {channels.filter(c => c.kind === 'channel' && c.joined === false).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
-        <div className="px-3 py-2 mt-2 text-[11px] uppercase tracking-wide text-gray-500">Direct</div>
+        <div className="px-3 py-2 mt-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Direct</div>
         {channels.filter(c => c.kind === 'dm').map(c => (
           <ChannelRow
             key={c.id} c={c} active={!tool && c.id === active} bot={bots?.[c.name]}
@@ -454,7 +485,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             {tools.filter(t => toolsOpen || t.key === tool).map(t => (
               <button
                 key={t.key}
-                onClick={() => onTool?.(t.key)}
+                onClick={() => { setNavOpen(false); onTool?.(t.key) }}
                 className={`w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 ${
                   t.key === tool ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800/50 hover:text-gray-200'
                 }`}
@@ -471,19 +502,23 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         {footer}
       </aside>
 
+<button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
+        className={`fixed left-2 top-2 z-20 grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface-raised text-fg md:hidden ${tool ? '' : 'hidden'}`}>☰</button>
       {tool && <div className="flex-1 min-w-0 min-h-0 overflow-hidden">{toolPane}</div>}
 
       {/* Main line — kept mounted under a tool, so coming back finds the room
           scrolled where you left it. */}
-      <div className={tool ? 'hidden' : 'flex-1 min-w-0 flex flex-col'}>
+      <div className={tool ? 'hidden' : 'flex-1 min-w-0 flex flex-col bg-surface'}>
         {/* A container, so the header answers to its own width: opening a
             thread halves the column, and the window size says nothing about
             that. Narrow, the actions drop their words and keep their icons;
             the room's name truncates instead of running under them. */}
-        <header className="@container h-12 px-3 @lg:px-4 border-b border-gray-800 flex items-center gap-2 @3xl:gap-2.5 min-w-0">
+        <header className="@container h-12 px-3 @lg:px-4 border-b border-line bg-surface flex items-center gap-2 @3xl:gap-2.5 min-w-0">
+          <button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-hover md:hidden">☰</button>
           <div className="flex-1 flex items-baseline gap-2 min-w-16">
-            <span className="text-sm text-gray-100 font-semibold truncate shrink-0 max-w-full" title={current?.name}>{current?.name ?? '—'}</span>
-            {current?.purpose && <span className="text-xs text-gray-500 truncate min-w-0 hidden @4xl:block">{current.purpose}</span>}
+            <span className="text-[15px] text-fg font-bold truncate shrink-0 max-w-full" title={current?.name}>{current?.kind === 'channel' && <span className="text-fg-subtle font-normal"># </span>}{current?.name ?? '—'}</span>
+            {current?.purpose && <span className="text-xs text-fg-subtle truncate min-w-0 hidden @4xl:block">{current.purpose}</span>}
           </div>
 
           {/* What the project runs on — the one thing a glance at a project
@@ -599,25 +634,35 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
             if (el.scrollTop < 120) loadOlder()
           }}
-          className="flex-1 overflow-y-auto p-4 space-y-3"
+          className="flex-1 overflow-y-auto py-3 chat-scroll"
         >
           {more && (
-            <div className="text-center text-[11px] text-gray-600 py-1">
+            <div className="text-center text-[11px] text-fg-subtle py-1">
               kéo lên để xem thêm…
             </div>
           )}
-          {err && <div className="text-xs text-red-300">{err}</div>}
+          {err && <div className="px-4 text-xs text-danger">{err}</div>}
           {ordered.length === 0 && !err && (
-            <div className="text-sm text-gray-500">
+            <div className="px-4 text-sm text-fg-subtle">
               Nothing here yet. Agents post with{' '}
-              <code className="font-mono text-gray-400">bomclaw ch post {active || '&lt;channel&gt;'} "…"</code>.
-              Write <code className="font-mono text-gray-400">@agent</code> to wake one; without a mention nobody is interrupted.
+              <code className="font-mono text-fg-muted">bomclaw ch post {active || '&lt;channel&gt;'} "…"</code>.
+              Write <code className="font-mono text-fg-muted">@agent</code> to wake one; without a mention nobody is interrupted.
             </div>
           )}
-          {ordered.map(m => (
-            <Line key={m.id} m={m} selfID={selfID} task={m.task_id ? tasks[m.task_id] : undefined}
-              active={m.id === threadRoot} onThread={() => loadThread(m.id)} onOpenTask={onOpenTask} />
-          ))}
+          {ordered.map((m, i) => {
+            const prev = ordered[i - 1]
+            const newFrom = unreadMark.current[active]
+            const atNew = newFrom > 0 && newFrom < ordered.length && i === ordered.length - newFrom
+            return (
+              <Fragment key={m.id}>
+                {(!prev || dayKey(prev.created_at) !== dayKey(m.created_at)) && <DayDivider iso={m.created_at} />}
+                {atNew && <NewDivider n={newFrom} />}
+                <Line m={m} selfID={selfID} task={m.task_id ? tasks[m.task_id] : undefined}
+                  grouped={continues(prev, m) && !atNew}
+                  active={m.id === threadRoot} onThread={() => loadThread(m.id)} onOpenTask={onOpenTask} />
+              </Fragment>
+            )
+          })}
           <div ref={bottom} />
         </div>
 
@@ -673,8 +718,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         const hasSession = runnerTask || !!threadAgent
         const tab = hasSession ? threadTab : 'talk'
         return (
-        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 border-l border-gray-800 bg-gray-900/30 flex flex-col min-h-0`}>
-          <header className="px-3 py-2 border-b border-gray-800">
+        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full`}>
+          <header className="px-3 py-2 border-b border-line">
             <div className="flex items-start gap-2">
               {rootTask ? (
                 <div className="min-w-0 flex-1">
@@ -689,12 +734,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                     className="mt-0.5 font-mono text-[10px] text-gray-600 hover:text-sky-300">{rootTask.id.slice(0, 10)} ↗</button>
                 </div>
               ) : (
-                <span className="text-xs uppercase tracking-wide text-gray-500">Thread</span>
+                <span className="text-[15px] font-bold text-fg">Thread{current && <span className="ml-2 text-xs font-normal text-fg-subtle">{current.kind === 'channel' ? '# ' : ''}{current.name}</span>}</span>
               )}
               <button
                 onClick={() => { setThread(null); setThreadRoot(''); setThreadTask(null) }}
-                className="ml-auto text-xs text-gray-500 hover:text-gray-300"
-              >đóng</button>
+                aria-label="Đóng thread"
+                className="ml-auto grid h-7 w-7 place-items-center rounded-md text-lg leading-none text-fg-muted hover:bg-surface-hover hover:text-fg"
+              >×</button>
             </div>
             {hasSession && (
               <div className="mt-2 flex gap-1 text-xs">
@@ -867,9 +913,14 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
         // own scroll anchoring would apply it a second time, and only
         // sometimes (never at the very top).
         style={{ overflowAnchor: 'none' }}
-        className="h-full overflow-y-auto p-3 space-y-3"
+        className="h-full overflow-y-auto py-2 chat-scroll"
       >
         {root && <Line m={root} selfID={selfID} compact onOpenTask={onOpenTask} />}
+        {replies.length > 0 && (
+          <div role="separator" className="flex items-center gap-3 px-4 py-2 text-xs text-fg-subtle">
+            <span>{replies.length} trả lời</span><span className="h-px flex-1 bg-line" />
+          </div>
+        )}
         {hidden > 0 && (
           <button
             onClick={loadAll}
@@ -878,10 +929,9 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
             Hiện {hidden} tin cũ hơn · tải toàn bộ thread
           </button>
         )}
-        {shown.map(m => (
-          <div key={m.id} className="pl-3 border-l border-gray-800">
-            <Line m={m} selfID={selfID} compact onOpenTask={onOpenTask} />
-          </div>
+        {shown.map((m, i) => (
+          <Line key={m.id} m={m} selfID={selfID} compact onOpenTask={onOpenTask}
+            grouped={continues(i > 0 ? shown[i - 1] : undefined, m)} />
         ))}
       </div>
       {unseen && (
@@ -911,23 +961,28 @@ function ChannelRow({ c, active, onPick, bot }: {
    *  is a different chat per agent and the row has to say which. */
   bot?: string
 }) {
+  // Unread rooms are set in bold, as in Slack: the list answers "where is
+  // there news" before any badge is read.
+  const news = c.mentions > 0 || c.unread > 0
   return (
-    <div className={`group relative flex items-center ${
-      active ? 'bg-gray-800' : 'hover:bg-gray-800/50'
+    <div className={`group relative mx-1.5 flex items-center rounded-md ${
+      active ? 'bg-accent-soft' : 'hover:bg-surface-hover'
     }`}>
     <button
       onClick={onPick}
-      className={`min-w-0 flex-1 text-left px-3 py-1.5 text-sm flex items-center gap-2 ${
-        active ? 'text-white' : 'text-gray-400 group-hover:text-gray-200'
+      aria-current={active ? 'page' : undefined}
+      className={`min-w-0 flex-1 text-left px-2.5 py-1.5 text-sm flex items-center gap-1.5 ${
+        active || news ? 'text-fg font-semibold' : 'text-fg-muted group-hover:text-fg'
       }`}
     >
-      <span className="truncate">{c.kind === 'dm' ? c.name : `# ${c.name}`}</span>
+      {c.kind !== 'dm' && <span className="text-fg-subtle font-normal">#</span>}
+      <span className="truncate">{c.name}</span>
       {/* A mention is an obligation; unread is only news. Two badges, on purpose. */}
       {c.mentions > 0 && (
-        <span className="ml-auto text-[10px] px-1.5 rounded-full bg-amber-500/25 text-amber-200">@{c.mentions}</span>
+        <span className="ml-auto rounded-full bg-mention-bar px-1.5 text-[10px] font-bold text-[#1a1300]">@{c.mentions}</span>
       )}
       {c.mentions === 0 && c.unread > 0 && (
-        <span className="ml-auto text-[10px] px-1.5 rounded-full bg-gray-700 text-gray-300">{c.unread}</span>
+        <span className="ml-auto rounded-full bg-surface-hover px-1.5 text-[10px] font-semibold text-fg">{c.unread}</span>
       )}
     </button>
     {bot && (
@@ -937,7 +992,7 @@ function ChannelRow({ c, active, onPick, bot }: {
         rel="noopener noreferrer"
         onClick={e => e.stopPropagation()}
         title={`Nhắn riêng agent này trên Telegram — @${bot}`}
-        className="shrink-0 px-2 py-1.5 text-[11px] text-gray-600 hover:text-sky-300"
+        className="shrink-0 px-2 py-1.5 text-[11px] text-fg-subtle hover:text-accent-fg"
       >
         ↗
       </a>
@@ -984,100 +1039,215 @@ function claimParts(body: string): { title: string; by?: string } | null {
   return { title: m[2].trim(), by: m[3] }
 }
 
-function Line({ m, selfID, compact, task, active, onThread, onOpenTask }: {
+// --- message layout ---------------------------------------------------------
+// A conversation reads like Slack's: consecutive lines from one author within
+// a few minutes share one header (avatar, name, time), so a burst of messages
+// is a paragraph of the same voice instead of a stack of cards.
+
+const GROUP_MS = 5 * 60_000
+
+function hm(iso?: string): string {
+  const d = new Date(iso ?? '')
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function dayKey(iso: string | Date): string {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+}
+
+function dayLabel(iso: string): string {
+  const now = new Date()
+  const yesterday = new Date(now.getTime() - 86_400_000)
+  if (dayKey(iso) === dayKey(now)) return 'Hôm nay'
+  if (dayKey(iso) === dayKey(yesterday)) return 'Hôm qua'
+  return new Date(iso).toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' })
+}
+
+/** Whether m carries on from the line above it: same author, same day, close
+ *  in time, and neither is a card (a task, a live progress line) or has a
+ *  thread hanging under it. */
+function continues(prev: ChannelMessage | undefined, m: ChannelMessage): boolean {
+  if (!prev) return false
+  if (prev.author_kind !== m.author_kind || prev.author_id !== m.author_id) return false
+  if (dayKey(prev.created_at) !== dayKey(m.created_at)) return false
+  if (new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > GROUP_MS) return false
+  if (prev.task_id || m.task_id || prev.replies) return false
+  if (isProgressLine(prev.body) || isProgressLine(m.body)) return false
+  return true
+}
+
+function DayDivider({ iso }: { iso: string }) {
+  return (
+    <div role="separator" className="flex items-center gap-3 px-4 pb-1 pt-4">
+      <span className="h-px flex-1 bg-line" />
+      <span className="rounded-full border border-line bg-surface px-3 py-0.5 text-xs font-semibold text-fg-muted">{dayLabel(iso)}</span>
+      <span className="h-px flex-1 bg-line" />
+    </div>
+  )
+}
+
+function NewDivider({ n }: { n: number }) {
+  return (
+    <div role="separator" className="flex items-center gap-3 px-4 py-2">
+      <span className="h-px flex-1 bg-danger/50" />
+      <span className="text-xs font-semibold text-danger">{n} tin mới</span>
+      <span className="h-px flex-1 bg-danger/50" />
+    </div>
+  )
+}
+
+function HoverButton({ title, onClick, children }: { title: string; onClick?: () => void; children: ReactNode }) {
+  return (
+    <button type="button" title={title} aria-label={title} onClick={onClick}
+      className="grid h-7 w-7 cursor-pointer place-items-center rounded-md text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent-fg">
+      {children}
+    </button>
+  )
+}
+
+const ReplyIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M3.5 4.5h13v8.5H9l-4 3v-3H3.5z" />
+  </svg>
+)
+const CopyIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="7" y="7" width="9.5" height="9.5" rx="1.8" /><path d="M13 7V5.3a1.8 1.8 0 0 0-1.8-1.8H5.3a1.8 1.8 0 0 0-1.8 1.8v5.9A1.8 1.8 0 0 0 5.3 13H7" />
+  </svg>
+)
+
+function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask }: {
   m: ChannelMessage; selfID: string; compact?: boolean
   /** The task this message is about, when it is one of the room's. */
   task?: Task
   /** Its thread is the one open on the right. */
   active?: boolean
+  /** Continues the line above: no avatar or name, just the text. */
+  grouped?: boolean
   onThread?: () => void; onOpenTask?: (taskID: string) => void
 }) {
-  // Any person's line reads as a person's; only your own is tinted amber.
   const mine = m.author_kind === 'user'
   const people = usePeople(s => s.people)
   const meID = usePeople(s => s.meID)
-  const own = mine && m.author_id === meID
   const progress = isProgressLine(m.body) ? parseProgress(m.body) : null
   const posted = splitAttachments(m.body)
   const claim = m.task_id ? claimParts(posted.text) : null
-  const look = agentLook(m.author_id, mine)
   // A card for a task is about the task: its title leads, the sentence that
   // announced it is gone, and the id shrinks to a handle you can click.
   const asTask = !!m.task_id && (claim !== null || !!task) && !progress && !compact
   const title = task?.title ?? claim?.title
   const worker = task?.claimed_by || task?.assigned_to || (claim ? m.author_id : '')
   const by = task?.created_by ?? claim?.by
+  const name = mine ? personName(m.author_id, people, meID) : m.author_id
+  // A message that names you is the one thing in a room you owe an answer to.
+  const mentionsMe = (!mine || m.author_id !== meID)
+    && !!m.mentions?.some(w => w === meID || w === people[meID]?.username)
+  const unlisted = (m.mentions ?? []).filter(w => !posted.text.toLowerCase().includes('@' + (people[w]?.username ?? w).toLowerCase()))
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    navigator.clipboard?.writeText(posted.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }).catch(() => {})
+  }
+  const time = (
+    <time dateTime={m.created_at} title={`${ago(m.created_at)} · ${clock(m.created_at)}`}>{hm(m.created_at)}</time>
+  )
 
   return (
-    <div className={`rounded-xl px-3.5 py-2.5 ring-1 transition-colors ${
-      active ? `ring-2 ${look.ring}` : own ? 'ring-amber-500/25' : 'ring-gray-800'
-    } ${own ? 'bg-amber-500/5' : 'bg-gray-900'}`}>
-      <div className="flex items-center gap-2 text-[11px] text-gray-500">
-        <AgentName id={m.author_id} person={mine} />
-        {asTask && <span className="text-gray-500">{task?.state === 'submitted' ? 'tạo việc' : 'nhận việc'}</span>}
-        {m.mentions?.map(w => (
-          <span key={w} className="px-1.5 rounded bg-amber-500/15 text-amber-300 font-mono">@{people[w]?.username ?? w}</span>
-        ))}
-        {m.task_id && !asTask && (
-          <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title="Mở task trên bảng"
-            className="font-mono text-[10px] text-gray-600 enabled:hover:text-sky-300">#{m.task_id.slice(2, 10)}</button>
-        )}
-        <span className="ml-auto" title={ago(m.created_at)}>{clock(m.created_at)}</span>
+    <div
+      data-msg={m.id}
+      className={`group relative flex gap-3 px-4 transition-colors ${grouped ? 'py-0.5' : 'pb-1 pt-2'} ${
+        active ? 'bg-accent-soft' : mentionsMe ? 'bg-mention-me' : 'hover:bg-surface-raised'
+      } ${mentionsMe ? 'border-l-[3px] border-mention-bar pl-[13px]' : ''}`}
+    >
+      {/* gutter: the avatar, or the time on hover for a continuation */}
+      <div className="w-9 shrink-0">
+        {grouped
+          ? <span className="invisible block pt-px text-right text-[11px] leading-[22px] text-fg-subtle group-hover:visible">{time}</span>
+          : <AgentAvatar id={m.author_id} person={mine} size="lg" />}
       </div>
 
-      {asTask ? (
-        <div className="mt-1.5">
-          <div className="flex items-start gap-2">
-            {task && <span className="mt-0.5"><TaskStatePill task={task} /></span>}
-            <button onClick={onThread} className="min-w-0 text-left text-[15px] font-semibold leading-snug text-gray-100 hover:text-white">
-              {title || '(không có tiêu đề)'}
-            </button>
+      <div className="min-w-0 flex-1">
+        {!grouped && (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-snug">
+            <span className="truncate text-[15px] font-bold text-fg">{name}</span>
+            {!mine && (
+              <span className="self-center rounded border border-line bg-surface-sunken px-1 text-[10px] font-semibold uppercase tracking-wide text-fg-muted">bot</span>
+            )}
+            <span className="text-xs text-fg-subtle">{time}</span>
+            {asTask && <span className="text-xs text-fg-subtle">{task?.state === 'submitted' ? 'tạo việc' : 'nhận việc'}</span>}
+            {unlisted.map(w => (
+              <span key={w} className="rounded bg-mention px-1.5 font-mono text-[11px] text-mention-fg">→ @{people[w]?.username ?? w}</span>
+            ))}
+            {m.task_id && !asTask && (
+              <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title="Mở task trên bảng"
+                className="font-mono text-[10px] text-fg-subtle enabled:hover:text-accent-fg">#{m.task_id.slice(2, 10)}</button>
+            )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
-            {worker && <span className="inline-flex items-center gap-1">làm bởi <AgentName id={worker} size="sm" /></span>}
-            {by && by !== worker && <span>· giao bởi <span className="text-gray-400">{by}</span></span>}
-            <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title={`Mở task ${m.task_id} trên bảng`}
-              className="font-mono text-[10px] text-gray-600 enabled:hover:text-sky-300">· {m.task_id!.slice(0, 10)}</button>
-          </div>
-          <PostedFiles files={posted.files} />
-        </div>
-      ) : (
-        // The agents write markdown — tables, code, headings — and a thread
-        // that shows it raw is a thread where a table is a wall of pipes.
-        <div className="mt-1.5 text-sm text-gray-100 break-words">
-          {mine
-            ? <div className="whitespace-pre-wrap">{posted.text}</div>
-            : progress
-              ? <ProgressCard p={progress} author={m.author_id} fallbackSince={m.created_at} />
-              : <MessageMarkdown>{posted.text}</MessageMarkdown>}
-          <PostedFiles files={posted.files} />
-        </div>
-      )}
+        )}
 
-      {/* An answered message shows its answer, with who gave it. A count on
-          its own reads like silence next to a question you asked an agent. */}
-      {!compact && !!m.replies && (
-        <button
-          onClick={onThread}
-          className="mt-2 w-full text-left rounded-lg px-2.5 py-1.5 bg-gray-950/60 ring-1 ring-gray-800 hover:ring-gray-700 group"
-        >
-          <div className="flex items-center gap-2 text-[11px]">
-            {m.last_reply_by && <AgentName id={m.last_reply_by} person={m.last_reply_by === 'you'} size="sm" />}
-            <span className="text-gray-600">{ago(m.last_reply_at)}</span>
-            <span className="ml-auto text-gray-500 group-hover:text-sky-300">
-              {asTask && task && task.kind !== 'mention' ? 'xem agent làm' : 'thread'} · {m.replies} →
-            </span>
+        {asTask ? (
+          <div className="mt-1.5 max-w-3xl rounded-xl border border-line bg-surface-raised px-3.5 py-2.5">
+            <div className="flex items-start gap-2">
+              {task && <span className="mt-0.5"><TaskStatePill task={task} /></span>}
+              <button onClick={onThread} className="min-w-0 text-left text-[15px] font-semibold leading-snug text-fg hover:text-accent-fg">
+                {title || '(không có tiêu đề)'}
+              </button>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-subtle">
+              {worker && <span className="inline-flex items-center gap-1">làm bởi <AgentName id={worker} size="sm" /></span>}
+              {by && by !== worker && <span>· giao bởi <span className="text-fg-muted">{by}</span></span>}
+              <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title={`Mở task ${m.task_id} trên bảng`}
+                className="font-mono text-[10px] text-fg-subtle enabled:hover:text-accent-fg">· {m.task_id!.slice(0, 10)}</button>
+            </div>
+            <PostedFiles files={posted.files} />
           </div>
-          {m.working
-            ? <ProgressSummary p={m.working} />
-            : <div className="mt-0.5 text-xs text-gray-400 line-clamp-2 break-words">{plainPreview(m.last_reply_text)}</div>}
-        </button>
-      )}
-      {!compact && !m.replies && (
-        <button onClick={onThread} className="mt-1.5 text-[11px] text-gray-500 hover:text-sky-300">
-          {asTask && task && task.kind !== 'mention' ? 'xem agent làm →' : 'trả lời trong thread'}
-        </button>
-      )}
+        ) : (
+          // The agents write markdown — tables, code, headings — and a thread
+          // that shows it raw is a thread where a table is a wall of pipes. A
+          // person's line is markdown too now (the composer writes it), with
+          // a single newline kept as a line break, as older lines were typed.
+          <div className={`max-w-3xl break-words ${grouped ? '' : 'mt-0.5'}`}>
+            {progress
+              ? <ProgressCard p={progress} author={m.author_id} fallbackSince={m.created_at} />
+              : <MessageMarkdown breaks={mine}>{posted.text}</MessageMarkdown>}
+            <PostedFiles files={posted.files} />
+          </div>
+        )}
+
+        {/* An answered message shows its answer, with who gave it. A count on
+            its own reads like silence next to a question you asked an agent. */}
+        {!compact && !!m.replies && (
+          <button
+            onClick={onThread}
+            className="group/r mt-1.5 flex w-full max-w-xl items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left hover:border-line hover:bg-surface"
+          >
+            {m.last_reply_by && <span className="mt-0.5"><AgentAvatar id={m.last_reply_by} person={m.last_reply_by === 'you'} /></span>}
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-accent-fg">{m.replies} {asTask && task && task.kind !== 'mention' ? 'cập nhật' : 'trả lời'}</span>
+                <span className="text-fg-subtle group-hover/r:hidden">{ago(m.last_reply_at)}</span>
+                <span className="hidden text-fg-subtle group-hover/r:inline">
+                  {asTask && task && task.kind !== 'mention' ? 'Xem agent làm' : 'Xem thread'} →
+                </span>
+              </span>
+              {m.working
+                ? <ProgressSummary p={m.working} />
+                : <span className="mt-0.5 line-clamp-2 break-words text-xs text-fg-muted">{plainPreview(m.last_reply_text)}</span>}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {/* Hover toolbar: what you can do with this message. There is no edit
+          or delete — the server keeps a room's history as written. */}
+      <div className="absolute -top-3.5 right-4 z-10 hidden items-center rounded-lg border border-line bg-surface-raised p-0.5 shadow-md group-focus-within:flex group-hover:flex pointer-coarse:flex">
+        {!compact && (
+          <HoverButton title={asTask && task && task.kind !== 'mention' ? 'Xem agent làm' : 'Trả lời trong thread'} onClick={onThread}>{ReplyIcon}</HoverButton>
+        )}
+        <HoverButton title={copied ? 'Đã chép' : 'Sao chép nội dung'} onClick={copy}>
+          {copied ? <span className="text-xs font-semibold text-ok">✓</span> : CopyIcon}
+        </HoverButton>
+      </div>
     </div>
   )
 }
@@ -1096,8 +1266,8 @@ function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asT
     if (await onSend(att.paths)) att.clear()
   }
   return (
-    <div className="border-t border-gray-800 bg-gray-900/40 p-3">
-      <ChatInput
+    <div className="bg-surface px-4 pb-4 pt-1 max-md:px-2 max-md:pb-2">
+      <RichComposer
         value={value} onChange={onChange} onSend={send}
         canSend={!att.uploading && (!asTask || (!!to && to !== NOBODY))}
         onFiles={att.add}

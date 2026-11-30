@@ -29,6 +29,10 @@ export interface Route {
    *  the sidebar shared one address, so "read what they said in #Trading"
    *  meant "open Messages and click around until you find it". */
   channelId?: string
+  /** recordId opens that business record on the Business pane:
+   *  /admin/business/<id>. Messages and tasks about a record link here, so a
+   *  person follows the same reference an agent reads as an id. */
+  recordId?: string
   /** filePath, with tab 'files', is a file inside project channelId's folder:
    *  /files/<channel>/<path/in/project>, the editor on a page of its own. A
    *  line rides in the fragment (#L42), which the editor reads and keeps
@@ -68,6 +72,9 @@ export function parseRoute(pathname: string): Route {
       if (pane === 'tasks' && parts[2]) {
         return { tab: 'admin', adminPane: 'tasks', taskId: decodeURIComponent(parts[2]) }
       }
+      if (pane === 'business' && parts[2]) {
+        return { tab: 'admin', adminPane: 'business', recordId: decodeURIComponent(parts[2]) }
+      }
       if (pane === 'messages' && parts[2]) {
         return { tab: 'admin', adminPane: 'messages', channelId: decodeURIComponent(parts[2]) }
       }
@@ -92,6 +99,7 @@ export function pathFor(r: Route): string {
     case 'admin':
       if (r.adminPane === 'tasks' && r.taskId) return `/admin/tasks/${encodeURIComponent(r.taskId)}`
       if (r.adminPane === 'messages' && r.channelId) return `/admin/messages/${encodeURIComponent(r.channelId)}`
+      if (r.adminPane === 'business' && r.recordId) return `/admin/business/${encodeURIComponent(r.recordId)}`
       return `/admin/${r.adminPane ?? 'overview'}`
   }
 }

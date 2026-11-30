@@ -20,8 +20,8 @@ import (
 // the rules of another.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v2 — Relationship Engine.
+	register("relations", []string{
+		// v7 — Relationship Engine.
 		`CREATE TABLE relations (
 			id          INTEGER PRIMARY KEY AUTOINCREMENT,
 			workspace   TEXT NOT NULL,

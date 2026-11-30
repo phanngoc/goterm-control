@@ -12,8 +12,8 @@ import (
 // the data or its rules.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v6 — saved views.
+	register("views", []string{
+		// v8 — saved views.
 		`CREATE TABLE views (
 			id         TEXT PRIMARY KEY,
 			workspace  TEXT NOT NULL,

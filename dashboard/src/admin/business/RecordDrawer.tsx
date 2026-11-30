@@ -4,15 +4,17 @@ import remarkGfm from 'remark-gfm'
 import { personName, usePeople } from '../../lib/session'
 import { Chip, Editor, Value, ago, btn, btnPrimary, field, refsOf, useTitles } from './fields'
 import { categoriesOf } from './ViewRender'
-import { errText, type Attribute, type Available, type BList, type Call, type Context, type EventT, type Grant, type Run, type Schema } from './types'
+import Connections from './Connections'
+import { errText, type Attribute, type Available, type BList, type Call, type Context, type EventT, type Grant, type Run, type RuleRun, type Schema } from './types'
 
 // Everything about one record, Attio's record page and Jira's issue view in
 // one drawer: values, the moves the workflow allows, what it links to, the
 // processes it is in, notes, pipeline runs, activity and who may see it.
 
-export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChanged }: {
+export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChanged, onOpenRoom, onOpenTask }: {
   call: Call; schema: Schema; id: string
   onOpen: (id: string) => void; onClose: () => void; onChanged: () => void
+  onOpenRoom?: (id: string) => void; onOpenTask?: (id: string) => void
 }) {
   const [ctx, setCtx] = useState<Context | null>(null)
   const [runs, setRuns] = useState<Run[]>([])
@@ -27,12 +29,16 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
     } catch (e) { setErr(errText(e)); setCtx(null) }
   }, [call, id])
   useEffect(() => { setEditing(false); load() }, [load])
-  // A pipeline in flight moves the record by itself: follow it.
+  // A pipeline, a rule or an agent's task in flight moves the record by
+  // itself: follow it.
+  const busy = runs.some(r => r.status === 'queued' || r.status === 'running')
+    || (ctx?.automation ?? []).some(r => r.status === 'queued' || r.status === 'running')
+    || (ctx?.links ?? []).some(l => l.kind === 'task' && ['submitted', 'working'].includes(l.status ?? l.state ?? ''))
   useEffect(() => {
-    if (!runs.some(r => r.status === 'queued' || r.status === 'running')) return
-    const t = setInterval(load, 3000)
+    if (!busy) return
+    const t = setInterval(load, 4000)
     return () => clearInterval(t)
-  }, [runs, load])
+  }, [busy, load])
 
   const act = async (fn: () => Promise<any>) => {
     setErr('')
@@ -99,9 +105,11 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
             </section>
           ) : null}
 
+          <Connections call={call} ctx={ctx} links={ctx.links ?? []} onAct={act} onOpenRoom={onOpenRoom} onOpenTask={onOpenTask} />
           <ListsSection call={call} schema={schema} ctx={ctx} onAct={act} />
           <Notes call={call} ctx={ctx} onAct={act} />
           {runs.length > 0 && <Runs call={call} runs={runs} />}
+          {(ctx.automation?.length ?? 0) > 0 && <Automation runs={ctx.automation!} />}
           <Activity events={ctx.activity ?? []} />
           <AccessSection call={call} id={id} onAct={act} />
 
@@ -118,10 +126,14 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
 }
 
 function actorName(actor: string): string {
-  const [kind, id] = actor.split(':')
+  const [kind, ...rest] = actor.split(':')
+  const id = rest.join(':')
   const { people, meID } = usePeople.getState()
   if (kind === 'user') return personName(id, people, meID)
   if (kind === 'agent') return `🤖 ${id}`
+  if (id.startsWith('rule:')) return `⚡ rule ${id.slice(5)}`
+  if (id.startsWith('pipeline:')) return `⚙ pipeline ${id.slice(9)}`
+  if (id.startsWith('task:')) return '🤖 task'
   return id || actor
 }
 
@@ -300,6 +312,7 @@ const kindLabel: Record<string, string> = {
   'note.updated': 'sửa ghi chú', 'list.added': 'thêm vào quy trình', 'list.updated': 'cập nhật quy trình',
   'list.removed': 'bỏ khỏi quy trình', 'pipeline.queued': 'xếp pipeline', 'pipeline.succeeded': 'pipeline xong',
   'pipeline.failed': 'pipeline lỗi', 'access.changed': 'đổi quyền xem',
+  'link.added': 'gắn', 'link.removed': 'bỏ gắn', 'task.finished': 'task kết thúc',
 }
 
 function summary(e: EventT): string {
@@ -309,7 +322,35 @@ function summary(e: EventT): string {
   if (e.kind.startsWith('pipeline.')) return d.pipeline + (d.error ? ` — ${d.error}` : '')
   if (e.kind.startsWith('list.')) return d.list
   if (e.kind.startsWith('note.')) return d.title ?? ''
+  if (e.kind.startsWith('link.')) return `${linkKind[d.kind] ?? d.kind} ${d.title || d.ref}`
+  if (e.kind === 'task.finished') return `${d.title ?? d.task}: ${d.state}`
   return ''
+}
+
+const linkKind: Record<string, string> = { room: 'room', task: 'task', message: 'tin nhắn' }
+const ruleStatus: Record<string, string> = { success: 'xong', failure: 'lỗi', skipped: 'bỏ qua', queued: 'chờ', running: 'đang chạy' }
+
+function Automation({ runs }: { runs: RuleRun[] }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold text-gray-300">Automation</h3>
+      <ul className="space-y-1">
+        {runs.map(r => (
+          <li key={r.id}>
+            <details className="text-sm">
+              <summary className="cursor-pointer flex items-center gap-2">
+                <Chip text={ruleStatus[r.status] ?? r.status} color={runTone[r.status]} />
+                <span className="text-gray-200">{r.rule}</span>
+                <span className="text-xs text-gray-500 truncate">{r.trigger} · {ago(r.created_at)}</span>
+              </summary>
+              {r.error && <div className="mt-1 text-xs text-red-300">{r.error}</div>}
+              {r.log && <pre className="mt-1 rounded bg-black/40 p-2 text-[11px] text-gray-300 whitespace-pre-wrap">{r.log}</pre>}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 function Activity({ events }: { events: EventT[] }) {

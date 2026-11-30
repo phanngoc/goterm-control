@@ -18,8 +18,8 @@ import (
 // context.
 
 func init() {
-	migrations = append(migrations, []string{
-		// v4 — Process Context Engine.
+	register("lists", []string{
+		// v5 — Process Context Engine.
 		`CREATE TABLE lists (
 			id         TEXT PRIMARY KEY,
 			workspace  TEXT NOT NULL,
