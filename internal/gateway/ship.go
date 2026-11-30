@@ -594,10 +594,12 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 	// Uploading the database replaces PROD's. Keep what is there first; if
 	// that cannot be done, PROD's data is not touched.
 	if d.WithDB && !d.DryRun && r.Database != nil {
-		if b, ok := prov.(deploy.Backuper); ok {
+		if built.Database.Backup == "off" {
+			step("backup: off for this project (database.backup) — PROD's database is replaced without a copy")
+		} else if b, ok := prov.(deploy.Backuper); ok {
 			file, err := b.Backup(ctx, r, m.backupDir(c.ID), logw)
 			if err != nil {
-				return failed(fmt.Errorf("PROD's database was not replaced because it could not be backed up first: %w", err))
+				return failed(fmt.Errorf("PROD's database was not replaced because it could not be backed up first: %w (if this database cannot be exported, \"database\": {\"backup\": \"off\"} in %s publishes without a copy)", err, deploy.Manifest))
 			}
 			if file == "" {
 				step("backup: PROD has no database yet, nothing to keep")

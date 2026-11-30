@@ -139,7 +139,8 @@ PROD. Stored in `project-env.json` beside coord.db, mode 0600.
 - **Database copies.** Before `--with-db` replaces PROD's tables, PROD's
   database is exported to `<coord dir>/backups/<project>/`; if that fails,
   nothing is replaced. `"database": {"backup": "daily"}` also keeps copies on a
-  schedule (14 are kept).
+  schedule (14 are kept); `"off"` skips the copy, for a database the provider
+  cannot export (D1 refuses ones with virtual tables).
 
 ```bash
 bomclaw env backup <channel>

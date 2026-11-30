@@ -400,6 +400,9 @@ func TestTheDatabaseIsBackedUpBeforeItIsReplaced(t *testing.T) {
 	if d.Status != coord.DeployFailed || !strings.Contains(d.Error, "backed up first") || atomic.LoadInt32(&p.deploys) != 0 {
 		t.Fatalf("deploy without a backup = %+v (deploys %d)", d, p.deploys)
 	}
+	if !strings.Contains(d.Error, `"backup": "off"`) {
+		t.Errorf("the refusal does not say how to publish a database that cannot be exported: %s", d.Error)
+	}
 	p.backupOK = true
 	d = ship(t, m, ShipRequest{ChannelID: c.ID, WithDB: true})
 	if d.Status != coord.DeploySucceeded || len(deploy.Backups(m.backupDir(c.ID))) != 1 {

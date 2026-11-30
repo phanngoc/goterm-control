@@ -93,7 +93,7 @@ func (m *EnvManager) scheduledBackups(ctx context.Context) {
 			continue
 		}
 		spec, err := deploy.Read(c.Workspace)
-		if err != nil || spec == nil || spec.Database == nil || spec.Database.Backup == "" {
+		if err != nil || spec == nil || spec.Database == nil || spec.Database.Backup == "" || spec.Database.Backup == "off" {
 			continue
 		}
 		every := 24 * time.Hour

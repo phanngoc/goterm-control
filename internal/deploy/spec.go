@@ -152,8 +152,10 @@ type Database struct {
 	// Binding is what a Main script calls it (env.DB). Default "DB".
 	Binding string `json:"binding,omitempty"`
 	// Backup keeps copies of the PROD database on this machine: "daily" or
-	// "weekly". A copy is always taken before an upload replaces it,
-	// whatever this says.
+	// "weekly". A copy is also taken before an upload replaces it, and the
+	// upload is refused when that copy cannot be made — unless this is
+	// "off", for a database the provider cannot export (D1 refuses ones
+	// with virtual tables).
 	Backup string `json:"backup,omitempty"`
 }
 
@@ -222,9 +224,9 @@ func Parse(raw []byte) (*Spec, error) {
 	}
 	if d := s.Database; d != nil {
 		switch d.Backup {
-		case "", "daily", "weekly":
+		case "", "daily", "weekly", "off":
 		default:
-			return nil, fmt.Errorf("%s: deploy.database.backup %q must be \"daily\" or \"weekly\"", Manifest, d.Backup)
+			return nil, fmt.Errorf("%s: deploy.database.backup %q must be \"daily\", \"weekly\" or \"off\"", Manifest, d.Backup)
 		}
 	}
 	return s, nil
