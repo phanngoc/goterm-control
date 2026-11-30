@@ -109,7 +109,10 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
   const canPublish = !!st?.declared && !!p?.connected
 
   return (
-    <div ref={box} className="relative shrink-0">
+    // In a room header (compact) the menu hangs from the header, not from the
+    // button: the header clips what leaves its column, and a 380px menu
+    // anchored to a button in a narrow column would lose its left side.
+    <div ref={box} className={compact ? 'shrink-0' : 'relative shrink-0'}>
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label}
@@ -127,7 +130,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
 
       {open && (
         <div role="dialog" aria-label="Publish"
-          className="absolute right-0 top-full mt-2 z-50 w-[380px] max-w-[calc(100vw-1.5rem)] rounded-2xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl text-gray-200 overflow-hidden">
+          className={`absolute ${compact ? 'right-2' : 'right-0'} top-full mt-2 z-50 w-[380px] max-w-[min(calc(100vw-1.5rem),calc(100cqw-1rem))] rounded-2xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl text-gray-200 overflow-hidden`}>
           <div className="p-4 space-y-3">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-gray-50">Publish</span>
