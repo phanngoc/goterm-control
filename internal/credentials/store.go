@@ -71,6 +71,10 @@ type ProviderTokens struct {
 	// provider's agents: each rotating token serves this many turns.
 	RotateEvery int           `yaml:"rotate_every" json:"rotate_every"`
 	Tokens      []StoredToken `yaml:"tokens" json:"tokens"`
+	// Adopted names the config.yaml accounts already moved into the store.
+	// Adopt never takes one of them again, so deleting a moved account here
+	// sticks even while an agent's config.yaml still lists it.
+	Adopted []string `yaml:"adopted,omitempty" json:"-"`
 }
 
 // TokenStore reads and writes the store file.
@@ -373,8 +377,10 @@ func (t StoredToken) Account(provider string) Account {
 // has no way to follow — for the pool to keep using from config as before.
 //
 // Idempotent: an account whose name the store already has is not written
-// again and not returned, so config.yaml can keep its old list while nobody
-// has deleted it yet, without shadowing the stored entry.
+// again and not returned, so config.yaml can keep its old list without
+// shadowing the stored entry. And an account moved once is never moved
+// again: before Adopted, deleting one on the Accounts page lasted only until
+// the next gateway restart, which copied it back from config.yaml.
 func (s *TokenStore) Adopt(provider, agent string, accts []Account) (rest []Account, moved []string, err error) {
 	if s == nil || len(accts) == 0 {
 		return accts, nil, nil
@@ -394,10 +400,22 @@ func (s *TokenStore) Adopt(provider, agent string, accts []Account) (rest []Acco
 	for _, t := range pt.Tokens {
 		have[t.Name] = true
 	}
+	adopted := map[string]bool{}
+	for _, n := range pt.Adopted {
+		adopted[n] = true
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	changed := false
 	for _, a := range accts {
+		if adopted[a.Name] {
+			continue // moved once already; if it is gone now, it was deleted
+		}
 		if have[a.Name] {
+			// In the store but not yet marked (a store from before Adopted):
+			// mark it, so deleting it later sticks.
+			pt.Adopted = append(pt.Adopted, a.Name)
+			adopted[a.Name] = true
+			changed = true
 			continue
 		}
 		t := StoredToken{Name: a.Name, Rotate: !a.NoRotate, Added: now, Updated: now,
@@ -424,7 +442,9 @@ func (s *TokenStore) Adopt(provider, agent string, accts []Account) (rest []Acco
 			t.Kind, t.ConfigDir = KindLogin, dir
 		}
 		pt.Tokens = append(pt.Tokens, t)
+		pt.Adopted = append(pt.Adopted, a.Name)
 		have[a.Name] = true
+		adopted[a.Name] = true
 		moved = append(moved, a.Name)
 		changed = true
 	}

@@ -95,3 +95,51 @@ func TestHistoryCountsTurnsPerBucket(t *testing.T) {
 		t.Errorf("last used = %v", last)
 	}
 }
+
+// Deleting a moved account on the Accounts page sticks, even though the
+// agent's config.yaml still lists it. Before, the next gateway start copied it
+// straight back — the stray "tam" login reappeared that way.
+func TestADeletedMovedAccountStaysDeleted(t *testing.T) {
+	accts := []Account{
+		{Name: "default", Provider: ProviderClaude, ConfigDir: "~/.claude"},
+		{Name: "tam", Provider: ProviderClaude, ConfigDir: "~/.claude-tam", NoRotate: true},
+	}
+	names := func(s *TokenStore) []string {
+		all, _ := s.Load()
+		var out []string
+		for _, tk := range all[ProviderClaude].Tokens {
+			out = append(out, tk.Name)
+		}
+		return out
+	}
+
+	store := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	if _, _, err := store.Adopt(ProviderClaude, "bomclaw", accts); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ProviderClaude, "tam"); err != nil {
+		t.Fatal(err)
+	}
+	if _, moved, _ := store.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 0 {
+		t.Fatalf("restart moved %v back", moved)
+	}
+	if got := names(store); len(got) != 1 || got[0] != "default" {
+		t.Fatalf("store = %v", got)
+	}
+
+	// A store written before Adopted existed: the first start marks what it
+	// already holds, so a delete after the upgrade sticks too.
+	old := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	if err := old.Save(TokenInput{Provider: ProviderClaude, Name: "tam", Kind: KindLogin, ConfigDir: "~/.claude-tam"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, moved, _ := old.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 1 || moved[0] != "default" {
+		t.Fatalf("moved %v", moved)
+	}
+	if err := old.Delete(ProviderClaude, "tam"); err != nil {
+		t.Fatal(err)
+	}
+	if _, moved, _ := old.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 0 {
+		t.Fatalf("upgraded store moved %v back", moved)
+	}
+}
