@@ -1,3 +1,4 @@
+import { PILL_BASE, PILL_TONE } from './pills'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Channel, ChannelGateway, ChannelMessage, GatewayList, Task } from './types'
 import RichComposer from '../editor/RichComposer'
@@ -33,7 +34,8 @@ const PAGE = 30
 // pill is the shape every action in a room's header shares: one height, one
 // radius, a visible keyboard focus and a short colour transition.
 const pill = 'h-7 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 rounded-full ring-1 text-[11px] cursor-pointer ' +
-  'transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400'
+  'transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg ' +
+  'ring-line-strong bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg'
 
 /** A tool in the sidebar's System section: a page that replaces the room on
  *  screen while the rooms stay where they are. */
@@ -435,7 +437,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const infra = useEnvStatus(call, operator && current?.workspace ? active : '', operator && !!current?.workspace && !tool)
 
   return (
-    <div className="h-full flex min-h-0">
+    <div className="h-full min-w-0 flex min-h-0">
       {/* Rooms */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
       <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'}`}>
@@ -508,15 +510,15 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
       {/* Main line — kept mounted under a tool, so coming back finds the room
           scrolled where you left it. */}
-      <div className={tool ? 'hidden' : 'flex-1 min-w-0 flex flex-col bg-surface'}>
+      <div className={tool ? 'hidden' : 'isolate flex-1 min-w-0 overflow-x-clip flex flex-col bg-surface'}>
         {/* A container, so the header answers to its own width: opening a
             thread halves the column, and the window size says nothing about
             that. Narrow, the actions drop their words and keep their icons;
             the room's name truncates instead of running under them. */}
-        <header className="@container h-12 px-3 @lg:px-4 border-b border-line bg-surface flex items-center gap-2 @3xl:gap-2.5 min-w-0">
+        <header className="@container relative h-12 px-3 border-b border-line bg-surface flex items-center gap-1.5 @md:gap-2 @3xl:gap-2.5 min-w-0 overflow-x-clip">
           <button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
             className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-hover md:hidden">☰</button>
-          <div className="flex-1 flex items-baseline gap-2 min-w-16">
+          <div className="flex-1 flex items-baseline gap-2 min-w-[3.5rem]">
             <span className="text-[15px] text-fg font-bold truncate shrink-0 max-w-full" title={current?.name}>{current?.kind === 'channel' && <span className="text-fg-subtle font-normal"># </span>}{current?.name ?? '—'}</span>
             {current?.purpose && <span className="text-xs text-fg-subtle truncate min-w-0 hidden @4xl:block">{current.purpose}</span>}
           </div>
@@ -527,7 +529,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             <InfraBadge st={infra.st} err={infra.err} onOpen={() => setEnvFor(current.id)} />
           )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 @md:gap-1.5 shrink-0">
             {/* Publish — the primary action of a project, as in Lovable. */}
             {operator && current?.workspace && (
               <ConnectorsButton call={call} channelID={current.id} projectName={current.name} compact />
@@ -547,22 +549,22 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`Mở editor: AGENTS.md, Preview đang chạy và Agent bên cạnh — ${current.workspace}`}
-                className={`${pill} ring-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20`}
+                className={`${pill.replace('inline-flex', 'hidden @md:inline-flex')}`}
               >
                 <CodeIcon className="h-3.5 w-3.5" />
-                <span className="hidden @xl:inline">Code</span>
-                <span className="hidden @3xl:inline text-[10px] px-1 rounded bg-sky-500/20 text-sky-300">Agent</span>
+                <span className="hidden @4xl:inline">Code</span>
+                <span className="hidden @3xl:inline text-[10px] px-1 rounded bg-surface-hover text-fg-muted">Agent</span>
               </a>
             )}
             {/* Wiki, repos and gateways: in the row when it has room, in a
                 menu when a thread has left the column too narrow for them. */}
-            <div className="hidden @lg:flex items-center gap-1.5">
+            <div className="hidden @xl:flex items-center gap-1.5">
             {current && (
               <button
                 onClick={() => setWikiFor(current.id)}
                 title="Wiki của dự án (lưu trong database): tài liệu .md / .html — xem, sửa, lưu, mở link"
                 aria-label="Wiki"
-                className={`${pill} ring-gray-700 text-gray-300 hover:text-violet-200 hover:ring-violet-500/40`}
+                className={pill}
               >
                 <BookIcon className="h-3.5 w-3.5" />
                 <span className="hidden @4xl:inline">Wiki</span>
@@ -571,10 +573,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             {operator && current && (() => {
               const primary = repos.find(r => r.role === 'primary')
               return (
-                <span className="h-7 shrink-0 whitespace-nowrap flex items-center rounded-full ring-1 ring-gray-700 text-[11px] text-gray-300">
+                <span className="h-7 shrink-0 whitespace-nowrap flex items-center rounded-full ring-1 ring-line-strong bg-surface text-[11px] text-fg-muted">
                   {primary && (
                     <a href={primary.url} target="_blank" rel="noopener noreferrer" title={`Mở ${primary.repo} trên GitHub`}
-                      className="h-full flex items-center gap-1.5 pl-2.5 pr-2 rounded-l-full font-mono cursor-pointer transition-colors duration-200 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+                      className="h-full flex items-center gap-1.5 pl-2.5 pr-2 rounded-l-full font-mono cursor-pointer transition-colors duration-200 hover:text-fg hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg">
                       <GitHubMark className="h-3.5 w-3.5" /><span className="hidden @4xl:inline">{primary.repo.split('/')[1]}</span>
                     </a>
                   )}
@@ -582,7 +584,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                     onClick={() => setReposFor(current.id)}
                     title="Các repo GitHub của phòng: một repo chính, thêm repo khác"
                     aria-label="Quản lý repo GitHub của phòng"
-                    className={`h-full flex items-center gap-1.5 px-2.5 cursor-pointer transition-colors duration-200 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${primary ? 'border-l border-gray-700 rounded-r-full px-2' : 'rounded-full'}`}
+                    className={`h-full flex items-center gap-1.5 px-2.5 cursor-pointer transition-colors duration-200 hover:text-fg hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg ${primary ? 'border-l border-line-strong rounded-r-full px-2' : 'rounded-full'}`}
                   >
                     {!primary && <GitHubMark className="h-3.5 w-3.5" />}
                     {primary ? (repos.length > 1 ? `+${repos.length - 1}` : '⋯') : 'GitHub'}
@@ -595,14 +597,14 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 onClick={() => setGatewaysFor(current.id)}
                 title="Nơi phòng này nói ra ngoài dashboard"
                 aria-label="Gateways"
-                className={`${pill} ring-gray-700 text-gray-300 hover:text-sky-200 hover:ring-sky-500/40`}
+                className={pill}
               >
                 <SignalIcon className="h-3.5 w-3.5" />
                 <span className="hidden @4xl:inline">Gateways</span>
                 {roomGateways.length > 0 && (
                   // Amber when one is paused: a destination that has quietly
                   // stopped carrying is worth seeing without opening the panel.
-                  <span className={`min-w-4 px-1 rounded-full text-[10px] text-center ${roomGateways.some(g => g.mode === 'off') ? 'bg-amber-500/20 text-amber-300' : 'bg-sky-500/20 text-sky-300'}`}>
+                  <span className={`min-w-4 px-1 rounded-full text-[10px] text-center ${roomGateways.some(g => g.mode === 'off') ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>
                     {roomGateways.length}
                   </span>
                 )}
@@ -614,6 +616,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
               ] : [
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
+                ...(current.workspace
+                  ? [{ label: 'Code', icon: <CodeIcon className="h-3.5 w-3.5" />, href: `/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1` }]
+                  : []),
                 ...(repos.find(r => r.role === 'primary')
                   ? [{ label: repos.find(r => r.role === 'primary')!.repo, icon: <GitHubMark className="h-3.5 w-3.5" />, href: repos.find(r => r.role === 'primary')!.url }]
                   : []),
@@ -718,8 +723,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         const hasSession = runnerTask || !!threadAgent
         const tab = hasSession ? threadTab : 'talk'
         return (
-        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full`}>
-          <header className="px-3 py-2 border-b border-line">
+        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full`}>
+          <header className="px-3 py-2 border-b border-line min-w-0">
             <div className="flex items-start gap-2">
               {rootTask ? (
                 <div className="min-w-0 flex-1">
@@ -1003,25 +1008,25 @@ function ChannelRow({ c, active, onPick, bot }: {
 
 // Where a task stands, as a word and a color — the first thing a card says.
 const STATE_PILL: Record<string, { text: string; cls: string; live?: boolean }> = {
-  submitted: { text: 'chờ nhận', cls: 'text-gray-300 bg-gray-500/15 ring-gray-500/30' },
-  working: { text: 'đang làm', cls: 'text-amber-300 bg-amber-500/10 ring-amber-500/40', live: true },
-  blocked: { text: 'đang chờ', cls: 'text-violet-300 bg-violet-500/10 ring-violet-500/40' },
-  'input-required': { text: 'cần bạn', cls: 'text-violet-300 bg-violet-500/10 ring-violet-500/40' },
-  completed: { text: 'xong', cls: 'text-emerald-300 bg-emerald-500/10 ring-emerald-500/40' },
-  failed: { text: 'lỗi', cls: 'text-red-300 bg-red-500/10 ring-red-500/40' },
-  canceled: { text: 'đã huỷ', cls: 'text-gray-400 bg-gray-500/10 ring-gray-600/40' },
-  rejected: { text: 'bị từ chối', cls: 'text-gray-400 bg-gray-500/10 ring-gray-600/40' },
+  submitted: { text: 'chờ nhận', cls: PILL_TONE.neutral },
+  working: { text: 'đang làm', cls: PILL_TONE.warn, live: true },
+  blocked: { text: 'đang chờ', cls: PILL_TONE.accent },
+  'input-required': { text: 'cần bạn', cls: PILL_TONE.accent },
+  completed: { text: 'xong', cls: PILL_TONE.ok },
+  failed: { text: 'lỗi', cls: PILL_TONE.danger },
+  canceled: { text: 'đã huỷ', cls: PILL_TONE.neutral },
+  rejected: { text: 'bị từ chối', cls: PILL_TONE.neutral },
 }
 
 function TaskStatePill({ task }: { task: Task }) {
   const waitingOnYou = task.state === 'blocked' && task.blocked_on === 'human'
   const p = waitingOnYou
-    ? { text: 'chờ bạn trả lời', cls: 'text-violet-200 bg-violet-500/20 ring-violet-400/60' }
-    : STATE_PILL[task.state] ?? { text: task.state, cls: 'text-gray-300 bg-gray-500/15 ring-gray-500/30' }
+    ? { text: 'chờ bạn trả lời', cls: PILL_TONE.accent + ' font-semibold' }
+    : STATE_PILL[task.state] ?? { text: task.state, cls: PILL_TONE.neutral }
   return (
-    <span className={`inline-flex items-center gap-1 shrink-0 px-1.5 py-px rounded-full ring-1 text-[10px] font-medium ${p.cls}`}>
+    <span className={`${PILL_BASE} ${p.cls}`}>
       {'live' in p && p.live
-        ? <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+        ? <span className="w-1.5 h-1.5 rounded-full bg-warn motion-safe:animate-pulse" />
         : <span className="text-[8px]">●</span>}
       {p.text}
     </span>
@@ -1156,7 +1161,7 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
     <div
       data-msg={m.id}
       className={`group relative flex gap-3 px-4 transition-colors ${grouped ? 'py-0.5' : 'pb-1 pt-2'} ${
-        active ? 'bg-accent-soft' : mentionsMe ? 'bg-mention-me' : 'hover:bg-surface-raised'
+        active ? 'bg-surface-hover shadow-[inset_2px_0_0_var(--c-accent)]' : mentionsMe ? 'bg-mention-me' : 'hover:bg-surface-raised'
       } ${mentionsMe ? 'border-l-[3px] border-mention-bar pl-[13px]' : ''}`}
     >
       {/* gutter: the avatar, or the time on hover for a continuation */}
@@ -1240,7 +1245,7 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
 
       {/* Hover toolbar: what you can do with this message. There is no edit
           or delete — the server keeps a room's history as written. */}
-      <div className="absolute -top-3.5 right-4 z-10 hidden items-center rounded-lg border border-line bg-surface-raised p-0.5 shadow-md group-focus-within:flex group-hover:flex pointer-coarse:flex">
+      <div className="absolute -top-1 right-3 z-20 hidden items-center rounded-lg border border-line bg-surface p-0.5 shadow-md group-has-[:focus-visible]:flex group-hover:flex pointer-coarse:flex">
         {!compact && (
           <HoverButton title={asTask && task && task.kind !== 'mention' ? 'Xem agent làm' : 'Trả lời trong thread'} onClick={onThread}>{ReplyIcon}</HoverButton>
         )}
@@ -1440,15 +1445,15 @@ function MoreMenu({ items }: { items: { label: string; icon: ReactNode; onPick?:
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
   }, [open])
-  const row = 'w-full flex items-center gap-2 px-3 h-9 text-xs text-gray-300 text-left cursor-pointer transition-colors duration-150 hover:bg-gray-800 focus-visible:outline-none focus-visible:bg-gray-800'
+  const row = 'w-full flex items-center gap-2 px-3 h-9 text-xs text-fg-muted text-left cursor-pointer transition-colors duration-150 hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:bg-surface-hover'
   return (
-    <div ref={box} className="relative @lg:hidden">
+    <div ref={box} className="relative shrink-0 @xl:hidden">
       <button onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label="Thêm"
-        className={`${pill} ring-gray-700 text-gray-300 hover:text-sky-200`}>
+        className={pill}>
         <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="currentColor" aria-hidden><circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" /></svg>
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full mt-2 z-40 w-56 py-1 rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl">
+        <div role="menu" className="absolute right-0 top-full mt-2 z-40 w-56 max-w-[calc(100vw-1.5rem)] py-1 rounded-xl bg-surface-raised ring-1 ring-line shadow-2xl">
           {items.map(it => it.href ? (
             <a key={it.label} role="menuitem" href={it.href} target="_blank" rel="noopener noreferrer" className={row} onClick={() => setOpen(false)}>
               {it.icon}<span className="truncate font-mono">{it.label}</span>
@@ -1514,16 +1519,16 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
   }
 
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         title="Thành viên của phòng"
-        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-gray-700 px-2 text-[11px] text-gray-300 hover:ring-gray-500"
+        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-line-strong bg-surface px-2 text-[11px] text-fg-muted hover:bg-surface-hover hover:text-fg"
       >
-        <span className="flex items-center -space-x-1.5">
+        <span className="hidden @2xl:flex items-center -space-x-1.5">
           {(channel.members ?? []).slice(0, 4).map(m => (
-            <span key={m.kind + m.id} className="rounded-full ring-2 ring-gray-950">
+            <span key={m.kind + m.id} className="rounded-full ring-2 ring-surface">
               <AgentAvatar id={m.id} person={m.kind === 'user'} size="sm" />
             </span>
           ))}
@@ -1531,7 +1536,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
         <span>{channel.members?.length ?? 0}</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-9 z-30 w-72 rounded-lg bg-gray-900 ring-1 ring-gray-700 shadow-xl p-2 space-y-1">
+        <div className="absolute right-0 top-9 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-surface-raised ring-1 ring-line shadow-xl p-2 space-y-1">
           <div className="px-1 pb-1 text-[11px] uppercase tracking-wide text-gray-500"># {channel.name}</div>
           {(channel.members ?? []).map(m => {
             const wm = byKey.get(m.kind + ':' + m.id)

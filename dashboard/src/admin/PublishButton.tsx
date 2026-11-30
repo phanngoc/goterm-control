@@ -113,15 +113,15 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label}
-        className="flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-xs font-semibold cursor-pointer text-white
-          bg-gradient-to-b from-violet-500 to-violet-600 shadow-sm shadow-violet-900/40 ring-1 ring-violet-400/50
+        className="flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-[11px] font-semibold cursor-pointer text-[#ffffff]
+          bg-accent ring-1 ring-accent
           transition-[filter,transform] duration-150 hover:brightness-110 active:scale-[0.98]
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
       >
         {running
           ? <span className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin" aria-hidden />
           : <GlobeIcon className="h-3.5 w-3.5" />}
-        <span className={compact ? 'hidden @xl:inline' : ''}>{label}</span>
+        <span className={compact ? 'hidden @4xl:inline' : ''}>{label}</span>
         {live && !running && <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" title="đang live" aria-hidden />}
       </button>
 

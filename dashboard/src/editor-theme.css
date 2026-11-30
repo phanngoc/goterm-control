@@ -22,12 +22,12 @@
   --c-fg-subtle: #8791a1;        /* timestamps, hints */
   --c-accent: #3468dc;           /* filled buttons (white text on it) */
   --c-accent-fg: #82b4ff;        /* links, active icons on a surface */
-  --c-accent-soft: #1d2a45;      /* selected row, focus wash */
+  --c-accent-soft: #1b2438;      /* selected row, focus wash */
   --c-mention: #3a2f14;          /* @mention chip background */
   --c-mention-fg: #ffd68a;
   --c-mention-me: #2a2412;       /* wash behind a message that names you */
   --c-mention-bar: #e5a93a;
-  --c-code-fg: #ff9fb3;          /* inline code */
+  --c-code-fg: #c9d1df;          /* inline code: calm slate, red is for errors */
   --c-ok: #5fd39a;
   --c-warn: #f2b84b;
   --c-danger: #ff8a8a;
@@ -52,12 +52,12 @@ html.light {
   --c-fg-subtle: #626c7c;
   --c-accent: #1264a3;
   --c-accent-fg: #0b57a4;
-  --c-accent-soft: #e3effa;
+  --c-accent-soft: #eaf1f8;
   --c-mention: #fdecb9;
   --c-mention-fg: #5c3d00;
   --c-mention-me: #fff7de;
   --c-mention-bar: #d99a00;
-  --c-code-fg: #b4234a;
+  --c-code-fg: #3b4556;
   --c-ok: #137a4b;
   --c-warn: #8a5a00;
   --c-danger: #b42318;
@@ -90,6 +90,13 @@ html.light {
   --color-warn: var(--c-warn);
   --color-danger: var(--c-danger);
 }
+
+/* Authors: badge and name share one lightness/chroma, only the hue differs
+   (--av-h / --av-c are set per author in AgentAvatar.tsx). White on the
+   badge and the name on --c-surface are both checked by check:contrast. */
+.av-badge { background: oklch(0.47 var(--av-c) var(--av-h)); color: #fff; }
+.av-name { color: oklch(0.82 var(--av-c) var(--av-h)); }
+html.light .av-name { color: oklch(0.4 var(--av-c) var(--av-h)); }
 
 /* ------------------------------------------------------------------ */
 /* .md-body: one typeset body for every place markdown is shown or edited —
@@ -144,6 +151,7 @@ html.light {
   font-family: ui-monospace, SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, monospace;
   font-size: 0.88em; padding: 0.12em 0.4em; border-radius: 5px;
   background: var(--c-surface-sunken); border: 1px solid var(--c-line); color: var(--c-code-fg);
+  overflow-wrap: anywhere; word-break: normal;
 }
 .md-body pre {
   margin: 0.5em 0 0.8em; padding: 0.75em 1em; border-radius: 8px; overflow-x: auto;
