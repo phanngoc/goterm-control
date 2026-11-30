@@ -266,7 +266,9 @@ func handleTokensUsage(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	u := TokenUsage{Provider: p.Provider, Bucket: b, Tokens: []TokenLine{}}
+	// Lists, never null: the page maps over all three, and an agents list
+	// that stayed nil because nobody used a token blanked it.
+	u := TokenUsage{Provider: p.Provider, Bucket: b, Tokens: []TokenLine{}, Agents: []string{}, Buckets: []int64{}}
 	for t := start; t <= end; t += b {
 		u.Buckets = append(u.Buckets, t)
 	}
