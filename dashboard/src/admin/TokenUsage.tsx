@@ -46,7 +46,14 @@ export default function TokenUsage({ call, provider, lastUsed }: {
 
   const load = useCallback(async () => {
     try {
-      setU(await call('tokens.usage', { provider, days }))
+      // An older gateway sends null for an empty list; the page maps over
+      // all three, so it takes lists either way.
+      const r = await call('tokens.usage', { provider, days })
+      setU(r && {
+        ...r,
+        buckets: r.buckets ?? [], agents: r.agents ?? [],
+        tokens: (r.tokens ?? []).map((t: any) => ({ ...t, by_agent: t.by_agent ?? {} })),
+      })
       setErr(null)
     } catch (e: any) {
       setErr(String(e?.message ?? e))

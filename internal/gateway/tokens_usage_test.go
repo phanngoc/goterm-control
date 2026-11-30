@@ -76,3 +76,36 @@ func TestTokensUsageChartsEachCredentialPerAgent(t *testing.T) {
 		t.Errorf("week totals = %v", totals)
 	}
 }
+
+// A provider whose tokens nobody used in the window still answers with
+// lists, never null: the page maps over agents, buckets and tokens, and a
+// null agents list blanked the whole Accounts page.
+func TestTokensUsageWithNoTurnsHasEmptyLists(t *testing.T) {
+	cdb, err := coord.Open(filepath.Join(t.TempDir(), "coord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cdb.Close()
+	store := credentials.NewTokenStore(credentials.TokenStorePath(cdb.Path()))
+	if err := store.Save(credentials.TokenInput{Provider: "claude", Name: "idle", Kind: credentials.KindSetupToken, Value: "sk-ant-oat01-idle-aaaaaaaa"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, params := range []string{`{"days":1}`, `{"days":7}`, `{"provider":"codex","days":1}`} {
+		raw, err := handleTokensUsage(Deps{Coord: cdb}, json.RawMessage(params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var u map[string]any
+		json.Unmarshal(raw, &u)
+		for _, k := range []string{"agents", "buckets", "tokens"} {
+			if _, ok := u[k].([]any); !ok {
+				t.Errorf("%s: %s is %v, want a list (%s)", params, k, u[k], raw)
+			}
+		}
+		for _, tk := range u["tokens"].([]any) {
+			if by, _ := tk.(map[string]any)["by_agent"].(map[string]any); by == nil {
+				t.Errorf("%s: by_agent is not an object: %s", params, raw)
+			}
+		}
+	}
+}
