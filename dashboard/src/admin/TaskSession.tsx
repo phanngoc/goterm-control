@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FollowUp, Task, TaskLogEntry, TaskSession as Session } from './types'
 import MessageMarkdown from '../components/MessageMarkdown'
+import { PILL_BASE, PILL_TONE } from './pills'
 
 type Call = (method: string, params?: any) => Promise<any>
 
@@ -19,25 +20,25 @@ const clock = (iso: string) => {
 }
 
 const END_LABEL: Record<string, { text: string; cls: string }> = {
-  completed: { text: 'xong', cls: 'text-emerald-300 ring-emerald-500/30 bg-emerald-500/5' },
-  answered: { text: 'đã trả lời', cls: 'text-emerald-300 ring-emerald-500/30 bg-emerald-500/5' },
-  advanced: { text: 'chạy tiếp lượt sau', cls: 'text-sky-300 ring-sky-500/30 bg-sky-500/5' },
-  steered: { text: 'bạn đã dừng để chỉ hướng', cls: 'text-amber-300 ring-amber-500/30 bg-amber-500/5' },
-  plan_only: { text: 'mới lên kế hoạch', cls: 'text-sky-300 ring-sky-500/30 bg-sky-500/5' },
-  blocked: { text: 'chờ', cls: 'text-violet-300 ring-violet-500/30 bg-violet-500/5' },
-  empty: { text: 'không ra gì', cls: 'text-amber-300 ring-amber-500/30 bg-amber-500/5' },
-  timed_out: { text: 'hết giờ', cls: 'text-amber-300 ring-amber-500/30 bg-amber-500/5' },
-  canceled: { text: 'đã huỷ', cls: 'text-gray-400 ring-gray-600/40 bg-gray-500/5' },
-  failed: { text: 'lỗi', cls: 'text-red-300 ring-red-500/30 bg-red-500/5' },
-  lost: { text: 'mất kết nối', cls: 'text-gray-400 ring-gray-600/40 bg-gray-500/5' },
+  completed: { text: 'xong', cls: PILL_TONE.ok },
+  answered: { text: 'đã trả lời', cls: PILL_TONE.ok },
+  advanced: { text: 'chạy tiếp lượt sau', cls: PILL_TONE.accent },
+  steered: { text: 'bạn đã dừng để chỉ hướng', cls: PILL_TONE.warn },
+  plan_only: { text: 'mới lên kế hoạch', cls: PILL_TONE.accent },
+  blocked: { text: 'chờ', cls: PILL_TONE.accent },
+  empty: { text: 'không ra gì', cls: PILL_TONE.warn },
+  timed_out: { text: 'hết giờ', cls: PILL_TONE.warn },
+  canceled: { text: 'đã huỷ', cls: PILL_TONE.neutral },
+  failed: { text: 'lỗi', cls: PILL_TONE.danger },
+  lost: { text: 'mất kết nối', cls: PILL_TONE.neutral },
 }
 
 const FOLLOWUP_LABEL: Record<FollowUp['state'], { text: string; cls: string }> = {
-  queued: { text: 'đang chờ agent', cls: 'text-amber-300' },
-  delivered: { text: 'đã đưa vào lượt chạy', cls: 'text-sky-300' },
-  running: { text: 'agent đang trả lời…', cls: 'text-amber-300' },
-  answered: { text: 'đã trả lời', cls: 'text-emerald-300' },
-  failed: { text: 'lỗi khi trả lời', cls: 'text-red-300' },
+  queued: { text: 'đang chờ agent', cls: 'text-warn' },
+  delivered: { text: 'đã đưa vào lượt chạy', cls: 'text-accent-fg' },
+  running: { text: 'agent đang trả lời…', cls: 'text-warn' },
+  answered: { text: 'đã trả lời', cls: 'text-ok' },
+  failed: { text: 'lỗi khi trả lời', cls: 'text-danger' },
 }
 
 // ── Rendering, the way Claude Code prints a session ────────────────────────
@@ -255,10 +256,10 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
         )
       }
       const how = (e.label ?? '').replace(/^end:/, '')
-      const l = END_LABEL[how] ?? { text: how, cls: 'text-gray-400 ring-gray-700 bg-gray-500/5' }
+      const l = END_LABEL[how] ?? { text: how, cls: PILL_TONE.neutral }
       return (
         <div className="flex items-baseline gap-2 text-[11px]">
-          <span className={`px-1.5 rounded ring-1 ${l.cls}`}>■ {l.text}</span>
+          <span className={`${PILL_BASE} ${l.cls}`}>■ {l.text}</span>
           {e.content && <span className="text-gray-500 truncate" title={e.content}>{e.content}</span>}
         </div>
       )
@@ -310,7 +311,7 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
       return (
         <div className="flex items-start gap-1.5">
           <Dot cls="text-gray-200" />
-          <div className="min-w-0 flex-1 text-sm text-gray-200 [&_.prose]:leading-relaxed">
+          <div className="min-w-0 flex-1 text-sm text-fg break-words [overflow-wrap:anywhere]">
             <MessageMarkdown>{e.content ?? ''}</MessageMarkdown>
           </div>
         </div>
@@ -461,14 +462,14 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
   }
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2 text-xs">
+    <div className="flex flex-col h-full min-h-0 min-w-0">
+      <div className="px-4 py-2 border-b border-gray-800 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
         <span className="font-medium text-gray-200">Phiên làm việc</span>
         {running
           ? <span className="flex items-center gap-1 text-amber-300"><span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />đang chạy</span>
           : <span className="text-gray-600">{open ? 'đang chờ lượt chạy' : 'đã dừng'}</span>}
         {legacy && <span className="text-gray-600" title="Lượt chạy trước khi có log phiên: chỉ có tool call và câu trả lời cuối, không có lời ở giữa.">· dựng lại từ trace</span>}
-        <label className="ml-auto flex items-center gap-1 text-gray-500 cursor-pointer select-none">
+        <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
           <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-sky-500" />
           suy nghĩ
         </label>
@@ -480,7 +481,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
           const el = e.currentTarget
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
         }}
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1.5"
+        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-3 space-y-1.5"
       >
         {!loaded && !err && <div className="text-sm text-gray-500">Đang tải phiên…</div>}
         {loaded && entries.length === 0 && (
@@ -493,7 +494,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
         <LogView entries={entries} followUps={followUps} running={running} showThinking={showThinking} />
       </div>
 
-      <div className="border-t border-gray-800 p-3">
+      <div className="border-t border-gray-800 p-3 min-w-0">
         {err && <div className="mb-2 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2">{err}</div>}
         {inThread ? (
           <button
@@ -521,8 +522,8 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
                 placeholder={mode.disabled ? '' : 'Nhắn cho agent trong phiên này…  (Enter gửi · Shift+Enter xuống dòng)'}
                 className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
               />
-              <div className="flex items-center gap-2 px-2 pb-2">
-                <span className="text-[11px] text-gray-500 leading-snug flex-1">{mode.hint}</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
+                <span className="text-[11px] text-gray-500 leading-snug flex-1 min-w-[8rem]">{mode.hint}</span>
                 {running && task.state === 'working' && (
                   <button
                     onClick={() => send(true)}
@@ -638,13 +639,13 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
   }
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="px-4 py-2 border-b border-gray-800 flex items-center gap-2 text-xs">
+    <div className="flex flex-col h-full min-h-0 min-w-0">
+      <div className="px-4 py-2 border-b border-gray-800 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
         <span className="font-medium text-gray-200">Phiên của agent</span>
         {live
           ? <span className="flex items-center gap-1 text-amber-300"><span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />đang chạy</span>
           : <span className="text-gray-600">{turns ? `${turns} lượt làm việc` : 'chưa có lượt làm việc'}</span>}
-        <label className="ml-auto flex items-center gap-1 text-gray-500 cursor-pointer select-none">
+        <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
           <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-sky-500" />
           suy nghĩ
         </label>
@@ -655,7 +656,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           const el = e.currentTarget
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
         }}
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1.5"
+        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-3 space-y-1.5"
       >
         {!loaded && !err && <div className="text-sm text-gray-500">Đang tải phiên…</div>}
         {loaded && entries.length === 0 && (
@@ -666,7 +667,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
         )}
         <LogView entries={entries} running={live} showThinking={showThinking} />
       </div>
-      <div className="border-t border-gray-800 p-3">
+      <div className="border-t border-gray-800 p-3 min-w-0">
         {err && <div className="mb-2 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2">{err}</div>}
         <div className="rounded-lg ring-1 bg-gray-900 ring-gray-700 focus-within:ring-sky-500/60">
           <textarea
@@ -683,8 +684,8 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
             placeholder={`Nhắn ${agent} trong thread này…  (Enter gửi · Shift+Enter xuống dòng)`}
             className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
           />
-          <div className="flex items-center gap-2 px-2 pb-2">
-            <span className="text-[11px] text-gray-500 leading-snug flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
+            <span className="text-[11px] text-gray-500 leading-snug flex-1 min-w-[8rem]">
               {live
                 ? 'Enter: xếp hàng — agent trả lời ngay khi lượt này xong · ■ Dừng & chỉ hướng: cắt lượt này, trả lời tin của bạn ngay.'
                 : 'Tin vào thread, gửi cho agent — lượt sau tiếp tục cùng phiên.'}

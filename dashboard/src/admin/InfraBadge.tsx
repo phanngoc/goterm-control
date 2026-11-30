@@ -198,11 +198,11 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
       <button
         onClick={e => { e.currentTarget.blur(); onOpen() }}
         aria-label={summary}
-        className={`flex items-center gap-1.5 @2xl:gap-2 h-7 pl-2 pr-2.5 rounded-full ring-1 ${c.ring} ${c.soft} text-[11px] cursor-pointer
+        className={`flex items-center gap-1.5 @2xl:gap-2 h-7 pl-2 pr-2 @md:pr-2.5 rounded-full ring-1 ${c.ring} ${c.soft} text-[11px] cursor-pointer
           transition-colors duration-200 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400`}
       >
         <Dot tone={err ? 'bad' : prod.tone} />
-        <span className={`${c.text} whitespace-nowrap`}>
+        <span className={`${c.text} whitespace-nowrap hidden @md:inline`}>
           {err ? 'lỗi' : (
             <>
               <span className="@4xl:hidden">{prod.tone === 'live' ? 'live' : prod.short}</span>

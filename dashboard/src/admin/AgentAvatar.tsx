@@ -1,32 +1,38 @@
+import type { CSSProperties } from 'react'
 import { personName, usePeople } from '../lib/session'
 
 // Who is talking, at a glance. Three agents and a person share every room,
 // and a monospace name in gray made them one voice: each gets a color and a
 // round badge, the same everywhere it appears.
 
-type Look = { badge: string; name: string; ring: string; soft: string }
+// One palette: every color is the same lightness and chroma, only the hue
+// moves (see .av-badge / .av-name in editor-theme.css, checked for AA by
+// `npm run check:contrast`). People are a calm neutral circle, agents a hued
+// rounded square — the shape and the BOT tag say who is who, the hue says
+// which one.
+type Look = { h: number; c: number }
 
 const LOOKS: Record<string, Look> = {
-  bomclaw: { badge: 'bg-sky-500 text-white', name: 'text-sky-300', ring: 'ring-sky-500/40', soft: 'bg-sky-500/10' },
-  bomclaw2: { badge: 'bg-emerald-500 text-white', name: 'text-emerald-300', ring: 'ring-emerald-500/40', soft: 'bg-emerald-500/10' },
-  bomclaw3: { badge: 'bg-violet-500 text-white', name: 'text-violet-300', ring: 'ring-violet-500/40', soft: 'bg-violet-500/10' },
+  bomclaw: { h: 240, c: 0.11 },
+  bomclaw2: { h: 165, c: 0.1 },
+  bomclaw3: { h: 295, c: 0.11 },
 }
-const PERSON: Look = { badge: 'bg-amber-500 text-white', name: 'text-amber-300', ring: 'ring-amber-500/40', soft: 'bg-amber-500/10' }
+const PERSON: Look = { h: 260, c: 0.03 }
 const OTHERS: Look[] = [
-  { badge: 'bg-orange-500 text-white', name: 'text-orange-300', ring: 'ring-orange-500/40', soft: 'bg-orange-500/10' },
-  { badge: 'bg-blue-500 text-white', name: 'text-blue-300', ring: 'ring-blue-500/40', soft: 'bg-blue-500/10' },
-  { badge: 'bg-red-500 text-white', name: 'text-red-300', ring: 'ring-red-500/40', soft: 'bg-red-500/10' },
+  { h: 60, c: 0.1 },
+  { h: 205, c: 0.1 },
+  { h: 330, c: 0.1 },
 ]
 
 const PEOPLE = new Set(['owner', 'you', 'bạn', 'user'])
 
-// Other people get colors of their own: with several people in a room, one
-// amber for everyone made every human the same voice again.
+// Other people get a faint hue of their own: with several people in a room,
+// one neutral for everyone made every human the same voice again.
 const FOLKS: Look[] = [
-  { badge: 'bg-teal-500 text-white', name: 'text-teal-300', ring: 'ring-teal-500/40', soft: 'bg-teal-500/10' },
-  { badge: 'bg-pink-500 text-white', name: 'text-pink-300', ring: 'ring-pink-500/40', soft: 'bg-pink-500/10' },
-  { badge: 'bg-lime-600 text-white', name: 'text-lime-300', ring: 'ring-lime-500/40', soft: 'bg-lime-500/10' },
-  { badge: 'bg-cyan-600 text-white', name: 'text-cyan-300', ring: 'ring-cyan-500/40', soft: 'bg-cyan-500/10' },
+  { h: 190, c: 0.045 },
+  { h: 150, c: 0.045 },
+  { h: 320, c: 0.045 },
+  { h: 80, c: 0.045 },
 ]
 
 function hash(id: string): number {
@@ -35,7 +41,7 @@ function hash(id: string): number {
   return h
 }
 
-/** The look of an author. You are always amber; other people a color each. */
+/** The look of an author. You are the neutral one; other people a faint hue each. */
 export function agentLook(id: string, isPerson = false): Look {
   if (isPerson || PEOPLE.has(id)) {
     const me = usePeople.getState().meID
@@ -71,7 +77,8 @@ export function AgentAvatar({ id, person = false, size = 'md' }: { id: string; p
   const full = person && people[id] ? people[id].display_name || people[id].username || id : name
   return (
     <span title={name}
-      className={`inline-grid place-items-center shrink-0 font-semibold ${size === 'lg' ? '' : 'rounded-full'} ${dim} ${l.badge}`}>
+      style={{ '--av-h': l.h, '--av-c': l.c } as CSSProperties}
+      className={`av-badge inline-grid place-items-center shrink-0 font-semibold ${size === 'lg' ? '' : person || PEOPLE.has(id) ? 'rounded-full' : 'rounded-md'} ${dim}`}>
       {mark(id, person, full)}
     </span>
   )
@@ -85,7 +92,8 @@ export function AgentName({ id, person = false, size = 'md' }: { id: string; per
   return (
     <span className="inline-flex items-center gap-1.5 min-w-0">
       <AgentAvatar id={id} person={person} size={size} />
-      <span className={`truncate font-semibold ${size === 'sm' ? 'text-[11px]' : 'text-[13px]'} ${l.name}`}>
+      <span style={{ '--av-h': l.h, '--av-c': l.c } as CSSProperties}
+        className={`av-name truncate font-semibold ${size === 'sm' ? 'text-[11px]' : 'text-[13px]'}`}>
         {person ? personName(id, people, meID) : id}
       </span>
     </span>

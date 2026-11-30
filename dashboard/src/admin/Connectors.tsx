@@ -65,15 +65,15 @@ export default function ConnectorsButton({ call, channelID, projectName, compact
         onClick={() => { setOpen(true); void reload() }}
         title={enabled.length ? `Connectors: ${enabled.map(c => c.title).join(', ')}` : 'Connectors — Stripe, email, Google, AI…'}
         aria-label="Connectors"
-        className="relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs cursor-pointer
-          text-gray-300 ring-1 ring-gray-700 bg-gray-900/60 hover:bg-gray-800 hover:text-gray-100 transition-colors duration-150
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        className="relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] cursor-pointer
+          text-fg-muted ring-1 ring-line-strong bg-surface hover:bg-surface-hover hover:text-fg transition-colors duration-150
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
       >
         <PlugIcon className="h-3.5 w-3.5" />
-        <span className={compact ? 'hidden @xl:inline' : 'hidden md:inline'}>Connectors</span>
+        <span className={compact ? 'hidden @4xl:inline' : 'hidden md:inline'}>Connectors</span>
         {enabled.length > 0 && (
-          <span className={`min-w-4 h-4 px-1 grid place-items-center rounded-full text-[10px] font-semibold
-            ${missing ? 'bg-amber-500/25 text-amber-200' : 'bg-sky-500/20 text-sky-200'}`}>{enabled.length}</span>
+          <span className={`min-w-4 h-4 px-1 hidden @md:grid place-items-center rounded-full text-[10px] font-semibold
+            ${missing ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>{enabled.length}</span>
         )}
       </button>
       {open && (
