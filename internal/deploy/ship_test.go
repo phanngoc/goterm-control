@@ -278,3 +278,56 @@ func TestAPreviewKeepsNoDomainAndNoDatabase(t *testing.T) {
 		t.Errorf("prod = %+v", prod)
 	}
 }
+
+// A commit that cannot produce the site on its own is not published from a
+// clean checkout: a served folder git never held, or a build that reads
+// files git ignores, would go out broken and look like a success.
+func TestACommitThatCannotStandAloneIsPublishedFromTheFolder(t *testing.T) {
+	// Served folder never committed, nothing builds it.
+	a := t.TempDir()
+	gitT(t, a, "init", "-q", "-b", "main")
+	write(t, filepath.Join(a, Manifest), `{"deploy":{"static":"public"}}`)
+	gitT(t, a, "add", "-A")
+	gitT(t, a, "commit", "-q", "-m", "one")
+	write(t, filepath.Join(a, "public", "index.html"), "site")
+	var log bytes.Buffer
+	src, err := PrepareSource(context.Background(), a, SourceOptions{CacheDir: filepath.Join(t.TempDir(), "c"), Static: "public"}, &log)
+	if err != nil || src.Mode != SourceWorkdir || !strings.Contains(src.Note, "public") {
+		t.Fatalf("untracked static: %+v, %v\n%s", src, err, log.String())
+	}
+	// The same folder with a build command is the build's job: a commit build.
+	src, err = PrepareSource(context.Background(), a, SourceOptions{CacheDir: filepath.Join(t.TempDir(), "c"), Static: "public", HasBuild: true}, io.Discard)
+	if err != nil || src.Mode != SourceCommit {
+		t.Fatalf("static with a build: %+v, %v", src, err)
+	}
+
+	// A build that reads ignored inputs. The usual ignored folders do not count.
+	b := t.TempDir()
+	gitT(t, b, "init", "-q", "-b", "main")
+	write(t, filepath.Join(b, Manifest), `{"deploy":{"static":"dist","build":"make"}}`)
+	write(t, filepath.Join(b, ".gitignore"), "node_modules\ndist\n.env\nclips/\ndata/app.db\n")
+	gitT(t, b, "add", "-A")
+	gitT(t, b, "commit", "-q", "-m", "one")
+	write(t, filepath.Join(b, "node_modules", "x", "index.js"), "")
+	write(t, filepath.Join(b, "dist", "index.html"), "")
+	write(t, filepath.Join(b, ".env"), "K=1")
+	write(t, filepath.Join(b, "data", "app.db"), "")
+	o := SourceOptions{CacheDir: filepath.Join(t.TempDir(), "c"), Static: "dist", HasBuild: true, Outputs: []string{"data/app.db"}}
+	src, err = PrepareSource(context.Background(), b, o, io.Discard)
+	if err != nil || src.Mode != SourceCommit {
+		t.Fatalf("only expected files ignored: %+v, %v", src, err)
+	}
+	write(t, filepath.Join(b, "clips", "a.mp4"), "video")
+	o.CacheDir = filepath.Join(t.TempDir(), "c")
+	src, err = PrepareSource(context.Background(), b, o, io.Discard)
+	if err != nil || src.Mode != SourceWorkdir || !strings.Contains(src.Note, "clips/") {
+		t.Fatalf("ignored build input: %+v, %v", src, err)
+	}
+	// Named explicitly (a push, a rollback's rebuild), the commit is what is built.
+	o.Commit = gitT(t, b, "rev-parse", "HEAD")
+	log.Reset()
+	src, err = PrepareSource(context.Background(), b, o, &log)
+	if err != nil || src.Mode != SourceCommit || !strings.Contains(log.String(), "warning") {
+		t.Fatalf("explicit commit: %+v, %v\n%s", src, err, log.String())
+	}
+}

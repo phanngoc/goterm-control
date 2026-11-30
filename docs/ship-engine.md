@@ -56,6 +56,13 @@ dependencies survive; the working folder is never touched.
 - The database file is data, not source: it is always the project folder's.
 - A folder that is not a git checkout, or whose `bomclaw.json` was never
   committed, is published as it is — and the log says why.
+- So is a project whose commit cannot produce the site on its own: it serves
+  a folder git does not hold and has no build command, or it has ignored
+  files beyond the usual (dependencies, build output, caches, `.env`, the
+  database) that its build may read. A clean checkout of such a project
+  publishes a broken site that looks like a success, so its folder is
+  published instead and the room is told what was missing. Commit those
+  files to get commit builds, or set `"source": "workdir"` to say it is meant.
 - `--commit <sha>` publishes another commit.
 
 ## Health gate and rollback

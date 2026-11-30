@@ -531,7 +531,23 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 
 	// Build from the commit, unless the project or the request says the
 	// folder as it is.
+	// What a clean checkout is expected to lack: the database (data, taken
+	// from the project folder) and its folder of journals.
+	outputs := []string{}
+	if spec.Database != nil {
+		outputs = append(outputs, spec.Database.File)
+		if dir := filepath.Dir(spec.Database.File); dir != "." {
+			outputs = append(outputs, dir)
+		}
+	}
+	static := ""
+	if spec.Static != "" {
+		static = filepath.Join(spec.Cwd, spec.Static)
+	}
 	src, err := deploy.PrepareSource(ctx, c.Workspace, deploy.SourceOptions{
+		Static:   static,
+		HasBuild: spec.Build != "",
+		Outputs:  outputs,
 		Commit:   d.Commit,
 		Workdir:  d.Commit == "" && (d.AllowDirty || spec.Source == deploy.SourceWorkdir),
 		CacheDir: m.buildDir(c.ID, d.Slot),

@@ -49,6 +49,14 @@ type SourceOptions struct {
 	Workdir bool
 	// CacheDir holds this project's checkout (one per slot).
 	CacheDir string
+	// Static is the built folder, relative to the project, and HasBuild
+	// whether a build command produces it. A project that publishes a folder
+	// git does not hold, with nothing to build it, cannot come from a commit.
+	Static   string
+	HasBuild bool
+	// Outputs are paths, relative to the project, that are expected to be
+	// outside git: the built folder, the database file.
+	Outputs []string
 	// Fetch is run before resolving Commit when the commit is not here yet
 	// (a push GitHub told us about): arguments to `git fetch`.
 	Fetch []string
@@ -124,6 +132,25 @@ func PrepareSource(ctx context.Context, projectDir string, o SourceOptions, log 
 		}
 		step("source: the project folder as it is — %s is not committed, so a clean checkout would not know how to publish. Commit it to publish from commits.", Manifest)
 		return src, nil
+	}
+
+	// A commit is only publishable on its own when the checkout holds what
+	// the publish needs. Two projects on the machine this was written for did
+	// not: one serves a folder that was never committed, the other builds its
+	// site from video clips git ignores. A clean checkout of either publishes
+	// a broken site that looks like a success — so when HEAD was asked for
+	// implicitly, such a project is published from its folder, and told why.
+	if o.Commit == "" {
+		if why := needsWorkdir(ctx, projectDir, rel, full, o); why != "" {
+			src.Note = why + " nên publish từ thư mục làm việc"
+			if head.Dirty > 0 {
+				src.Note += fmt.Sprintf(" (kèm %d file chưa commit)", head.Dirty)
+			}
+			step("source: the project folder as it is — %s. A clean checkout of %s would publish a broken site. Commit what the publish needs, or set \"source\": \"workdir\" to say this is intended.", why, head.Short)
+			return src, nil
+		}
+	} else if why := needsWorkdir(ctx, projectDir, rel, full, o); why != "" {
+		step("warning: %s — this commit is built from a clean checkout regardless, and may be missing them", why)
 	}
 
 	if o.CacheDir == "" {
@@ -293,4 +320,87 @@ func RemoteRepo(ctx context.Context, dir string) string {
 		}
 	}
 	return ""
+}
+
+// expectedIgnored are names a clean checkout is supposed to lack: installed
+// dependencies, build output, caches, local settings.
+var expectedIgnored = map[string]bool{
+	"node_modules": true, "dist": true, "build": true, "out": true, ".next": true, ".nuxt": true, ".output": true,
+	".svelte-kit": true, ".astro": true, ".vercel": true, ".wrangler": true, ".turbo": true, ".cache": true,
+	".parcel-cache": true, "coverage": true, "__pycache__": true, ".pytest_cache": true, ".mypy_cache": true,
+	".ruff_cache": true, ".venv": true, "venv": true, ".DS_Store": true, ".idea": true, ".vscode": true,
+	"tmp": true, ".tmp": true, "logs": true, ".claude": true, ".bomclaw-installed": true, "target": true,
+	".gradle": true, ".terraform": true, "Thumbs.db": true,
+}
+
+func expectedPath(p string, outputs []string) bool {
+	p = strings.Trim(filepath.ToSlash(p), "/")
+	for _, o := range outputs {
+		o = strings.Trim(filepath.ToSlash(o), "/")
+		if o != "" && (p == o || strings.HasPrefix(p, o+"/") || strings.HasPrefix(o, p+"/")) {
+			return true
+		}
+	}
+	for _, part := range strings.Split(p, "/") {
+		if expectedIgnored[part] || strings.HasPrefix(part, ".env") {
+			return true
+		}
+	}
+	for _, suffix := range []string{".log", ".pyc", ".tsbuildinfo", ".swp", ".sqlite-wal", ".sqlite-shm", ".db-wal", ".db-shm"} {
+		if strings.HasSuffix(p, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// needsWorkdir says, in words for the room, why a commit of this project
+// cannot be published on its own — or "" when it can.
+func needsWorkdir(ctx context.Context, projectDir, rel, commit string, o SourceOptions) string {
+	// A served folder git does not hold, and nothing that builds it.
+	if o.Static != "" && !o.HasBuild {
+		in := filepath.ToSlash(filepath.Join(rel, o.Static))
+		tracked, _ := gitOut(ctx, projectDir, "ls-tree", "-r", "--name-only", commit, "--", ":/"+in)
+		if strings.TrimSpace(tracked) == "" {
+			n := 0
+			_ = walkFiles(filepath.Join(projectDir, o.Static), func(os.FileInfo) { n++ })
+			if n > 0 {
+				return fmt.Sprintf("thư mục %s chưa nằm trong git và không có lệnh build", o.Static)
+			}
+		}
+	}
+	// Ignored files that are not the usual dependencies, output and caches:
+	// inputs a build reads that a checkout would not have.
+	out, err := gitOut(ctx, projectDir, "status", "--porcelain", "--ignored", "--", ".")
+	if err != nil {
+		return ""
+	}
+	prefix := ""
+	if rel != "." {
+		prefix = filepath.ToSlash(rel) + "/"
+	}
+	var missing []string
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "!! ") {
+			continue
+		}
+		p := strings.Trim(strings.TrimPrefix(line, "!! "), "\"")
+		p = strings.TrimPrefix(p, prefix)
+		if expectedPath(p, append(o.Outputs, o.Static)) {
+			continue
+		}
+		missing = append(missing, p)
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	show := missing
+	if len(show) > 3 {
+		show = show[:3]
+	}
+	more := ""
+	if len(missing) > len(show) {
+		more = fmt.Sprintf(" và %d mục khác", len(missing)-len(show))
+	}
+	return fmt.Sprintf("dự án có file ngoài git mà bản build có thể cần (%s%s)", strings.Join(show, ", "), more)
 }
