@@ -553,7 +553,7 @@ func (v *Vercel) Deploy(ctx context.Context, r Resolved, opt Options, log io.Wri
 	} else {
 		if r.Build != "" {
 			step("build: %s", r.Build)
-			if err := ExecRunner(ctx, r.WorkDir, connectors.BuildEnv(vars), log, "sh", "-c", r.Build); err != nil {
+			if err := ExecRunner(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 				return nil, fmt.Errorf("build failed: %w", err)
 			}
 		}

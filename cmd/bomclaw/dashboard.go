@@ -116,10 +116,16 @@ func runDashboard(args []string) {
 	previews := gateway.NewPreviewManager(coordDB)
 	defer previews.StopAll()
 
+	// The ship engine: this process serves the deploy queue, watches PROD
+	// and answers GitHub. Others (an agent's tool, the CLI) only enqueue.
+	envs := gateway.NewEnvManager(coordDB, previews)
+	envs.OnFinish = append(envs.OnFinish, envs.CommentPreview)
+	go envs.Work(ctx)
+
 	deps := gateway.Deps{
 		InviteMail:   inviteMailer(authMgr),
 		Preview:      previews,
-		Envs:         gateway.NewEnvManager(coordDB, previews),
+		Envs:         envs,
 		Coord:        coordDB,
 		AgentID:      cfg.Agent.ID,
 		AgentName:    cfg.Agent.Name,
@@ -168,6 +174,9 @@ func runDashboard(args []string) {
 	oauth := gateway.ConnectorsOAuthHandler(deps, authMgr)
 	srv.Handle(connectors.StartPath, oauth)
 	srv.Handle(connectors.CallbackPath, oauth)
+	// GitHub posts pushes and pull requests here. No login: every request
+	// is signed with the machine's webhook secret (internal/gateway/shiphook.go).
+	srv.Handle(gateway.GitHubHookPath, envs.GitHubHook())
 	if h := cfg.Gateway.Auth.PublicHost; h != "" {
 		gateway.SaveOrigin(coordDB.Path(), "https://"+h)
 	}

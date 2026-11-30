@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -195,11 +196,17 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 			Description: "Build and publish a project to PROD — the dashboard's Publish button. Runs its build, uploads, " +
 				"attaches its domain, and announces the result in the project's room. Takes minutes; answers when done " +
 				"with the live URL and the end of the log. with_database REPLACES the PROD tables with the local file: " +
-				"only when the person asked for it. dry_run builds and checks without publishing.",
+				"only when the person asked for it. dry_run builds and checks without publishing. What is published is the " +
+				"last COMMIT (a clean checkout), not uncommitted edits — commit first, or pass include_uncommitted. If the " +
+				"project declares a health check and the new version fails it, PROD is returned to the previous version " +
+				"and this reports the failure. Deployments queue: one at a time per project, across people and agents.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"project":       projectArg,
 				"dry_run":       map[string]any{"type": "boolean", "description": "Build and check only; nothing is published"},
-				"with_database": map[string]any{"type": "boolean", "description": "Also upload the local database — replaces PROD data"},
+				"with_database": map[string]any{"type": "boolean", "description": "Also upload the local database — replaces PROD data (a backup of PROD's is kept first)"},
+				"include_uncommitted": map[string]any{"type": "boolean",
+					"description": "Publish the folder as it is, uncommitted files included. Default false: a clean checkout of HEAD is published, so commit your work first"},
+				"commit": map[string]any{"type": "string", "description": "Publish this commit instead of HEAD"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 				c, err := mcpProject(db, raw)
@@ -207,37 +214,198 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 					return "", err
 				}
 				var a struct {
-					DryRun       bool `json:"dry_run"`
-					WithDatabase bool `json:"with_database"`
+					DryRun             bool   `json:"dry_run"`
+					WithDatabase       bool   `json:"with_database"`
+					IncludeUncommitted bool   `json:"include_uncommitted"`
+					Commit             string `json:"commit"`
 				}
 				_ = json.Unmarshal(raw, &a)
-				by := coord.Member{Kind: coord.MemberAgent, ID: agent}
-				if agent == "" {
-					by = coord.Member{Kind: coord.MemberAgent, ID: "bomclaw"}
-				}
-				if _, err := envs.DeployBy(c.ID, deploy.Options{DryRun: a.DryRun, WithDB: a.WithDatabase}, by); err != nil {
+				by := mcpActor(agent)
+				d, err := envs.Enqueue(gateway.ShipRequest{ChannelID: c.ID, By: by, Trigger: "agent",
+					DryRun: a.DryRun, WithDB: a.WithDatabase, AllowDirty: a.IncludeUncommitted, Commit: strings.TrimSpace(a.Commit)})
+				if err != nil {
 					return "", err
 				}
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
-				defer cancel()
-				v, err := envs.Wait(wctx, c.ID)
-				tail := lastLines(envs.Logs(c.ID), 30)
+				return awaitDeployment(ctx, envs, d, "Published")
+			},
+		},
+		{
+			Name: "publish_history",
+			Description: "A project's deployments, newest first: id, status, what (publish, rollback, preview), the commit, who " +
+				"asked and how, health check, URL. Use it to see what is live, why a publish failed, and which id to roll back to.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"project": projectArg,
+				"limit":   map[string]any{"type": "integer", "description": "How many (default 10)"},
+			}},
+			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+				c, err := mcpProject(db, raw)
 				if err != nil {
-					return tail, err
+					return "", err
 				}
-				if v.Error != "" {
-					return tail, fmt.Errorf("publish failed: %s", v.Error)
+				var a struct {
+					Limit int `json:"limit"`
 				}
-				switch {
-				case a.DryRun:
-					return "Dry run passed — nothing was published.\n\n" + tail, nil
-				case v.Result != nil && v.Result.URL != "":
-					return fmt.Sprintf("Published %s → %s (announced in the room).\n\n%s", c.ID, v.Result.URL, tail), nil
+				_ = json.Unmarshal(raw, &a)
+				if a.Limit <= 0 {
+					a.Limit = 10
 				}
-				return "Published (announced in the room).\n\n" + tail, nil
+				list, err := db.ListDeployments(coord.DeploymentFilter{ChannelID: c.ID, Limit: a.Limit})
+				if err != nil {
+					return "", err
+				}
+				if len(list) == 0 {
+					return "No deployments of " + c.ID + " yet.", nil
+				}
+				var b strings.Builder
+				for _, d := range list {
+					b.WriteString(describeDeployment(&d) + "\n")
+				}
+				return b.String(), nil
+			},
+		},
+		{
+			Name:        "publish_logs",
+			Description: "The output of one deployment (default: the newest): build, upload, health check, and the error if it failed.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"project": projectArg,
+				"id":      map[string]any{"type": "string", "description": "Deployment id (dep_…) from publish_history; default the newest"},
+				"lines":   map[string]any{"type": "integer", "description": "How many lines from the end (default 80)"},
+			}},
+			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+				c, err := mcpProject(db, raw)
+				if err != nil {
+					return "", err
+				}
+				var a struct {
+					ID    string `json:"id"`
+					Lines int    `json:"lines"`
+				}
+				_ = json.Unmarshal(raw, &a)
+				if a.Lines <= 0 {
+					a.Lines = 80
+				}
+				if a.ID == "" {
+					list, err := db.ListDeployments(coord.DeploymentFilter{ChannelID: c.ID, Limit: 1})
+					if err != nil || len(list) == 0 {
+						return "No deployments of " + c.ID + " yet.", err
+					}
+					a.ID = list[0].ID
+				}
+				d, err := db.GetDeployment(a.ID)
+				if err != nil {
+					return "", err
+				}
+				if d.ChannelID != c.ID {
+					return "", fmt.Errorf("%s is not a deployment of %s", a.ID, c.ID)
+				}
+				return describeDeployment(d) + "\n\n" + lastLines(envs.LogOf(d.ID), a.Lines), nil
+			},
+		},
+		{
+			Name: "publish_rollback",
+			Description: "Return PROD to an earlier version — the one before what is live, or the deployment named by id " +
+				"(from publish_history). Where the provider kept that version it is switched back in seconds, otherwise its " +
+				"commit is rebuilt. Announced in the project's room. Use it when a publish broke PROD; say what you rolled back and why.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"project": projectArg,
+				"id":      map[string]any{"type": "string", "description": "Deployment to return to (dep_…); default: the last good one before the live version"},
+			}},
+			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+				c, err := mcpProject(db, raw)
+				if err != nil {
+					return "", err
+				}
+				var a struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(raw, &a)
+				d, err := envs.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Kind: coord.DeployKindRollback,
+					By: mcpActor(agent), Trigger: "agent", TargetID: strings.TrimSpace(a.ID)})
+				if err != nil {
+					return "", err
+				}
+				return awaitDeployment(ctx, envs, d, "Rolled back")
 			},
 		},
 	}
+}
+
+func mcpActor(agent string) coord.Member {
+	if agent == "" {
+		agent = "bomclaw"
+	}
+	return coord.Member{Kind: coord.MemberAgent, ID: agent}
+}
+
+// awaitDeployment follows a queued deployment to its end and says how it
+// went, with the end of its log.
+func awaitDeployment(ctx context.Context, envs *gateway.EnvManager, d *coord.Deployment, done string) (string, error) {
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	final, err := envs.Await(wctx, d.ID)
+	tail := lastLines(envs.LogOf(d.ID), 30)
+	if err != nil {
+		return tail, fmt.Errorf("deployment %s is still %s: %w (publish_logs follows it)", d.ID, final.Status, err)
+	}
+	if final.Status != coord.DeploySucceeded {
+		return tail, fmt.Errorf("deployment %s %s: %s", final.ID, final.Status, final.Error)
+	}
+	head := fmt.Sprintf("%s %s (deployment %s", done, final.ChannelID, final.ID)
+	if final.Commit != "" {
+		head += ", commit " + shortCommit(final.Commit)
+	}
+	head += ")"
+	switch {
+	case final.DryRun:
+		head = "Dry run passed — nothing was published."
+	case final.URL != "":
+		head += " → " + final.URL + " (announced in the room)."
+	default:
+		head += " (announced in the room)."
+	}
+	if final.Health != "" {
+		head += "\nHealth check: " + final.Health
+	}
+	return head + "\n\n" + tail, nil
+}
+
+func shortCommit(c string) string {
+	if len(c) > 7 {
+		return c[:7]
+	}
+	return c
+}
+
+// describeDeployment is one ledger row on one line.
+func describeDeployment(d *coord.Deployment) string {
+	what := d.Kind
+	if d.Slot != "" {
+		what += " " + d.Slot
+	}
+	if d.DryRun {
+		what += " (dry run)"
+	}
+	line := fmt.Sprintf("%s  %-9s %s", d.ID, d.Status, what)
+	if d.Commit != "" {
+		line += "  " + shortCommit(d.Commit)
+		if d.Source == deploy.SourceWorkdir && d.Dirty > 0 {
+			line += fmt.Sprintf("+%d uncommitted", d.Dirty)
+		}
+	}
+	if d.Subject != "" {
+		line += " " + strconv.Quote(d.Subject)
+	}
+	line += fmt.Sprintf("  by %s via %s  %s", d.ActorID, d.Trigger, d.Created)
+	if d.Health != "" {
+		line += "  health: " + d.Health
+	}
+	if d.URL != "" {
+		line += "  " + d.URL
+	}
+	if d.Error != "" {
+		line += "  error: " + d.Error
+	}
+	return line
 }
 
 // mcpProject finds the project a tool call is about.

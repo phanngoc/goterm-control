@@ -22,7 +22,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
-	"github.com/ngocp/goterm-control/internal/connectors"
 )
 
 // An app with a server on AWS: its image in ECR, run on Fargate by an ECS
@@ -217,7 +216,7 @@ func (a *AWS) deployApp(ctx context.Context, r Resolved, opt Options, log io.Wri
 	vars := projectConnectors(r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
-		if err := ExecRunner(ctx, r.WorkDir, connectors.BuildEnv(vars), log, "sh", "-c", r.Build); err != nil {
+		if err := ExecRunner(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 			return nil, fmt.Errorf("build failed: %w", err)
 		}
 	}

@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/connectors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,6 +76,68 @@ type Spec struct {
 	// Database is uploaded only when asked (deploy --with-db): it REPLACES
 	// the production tables.
 	Database *Database `json:"database,omitempty"`
+
+	// Install prepares a clean checkout before Build ("npm ci"). Guessed
+	// from the lockfile when empty; "none" to skip.
+	Install string `json:"install,omitempty"`
+	// Source is what a publish carries: "commit" (the default — a clean
+	// checkout of HEAD, so a half-finished edit never reaches PROD) or
+	// "workdir" (the project folder as it is).
+	Source string `json:"source,omitempty"`
+	// Health is how PROD is checked after a publish, and watched afterwards.
+	Health *Health `json:"health,omitempty"`
+	// Auto publishes when the branch is pushed to GitHub. Off unless declared.
+	Auto *Auto `json:"auto,omitempty"`
+	// Previews gives every pull request its own copy, removed when it closes.
+	Previews bool `json:"previews,omitempty"`
+	// Notify is which events are said in the project's room: start, success,
+	// failure, rollback, down, up. Default: all but start.
+	Notify []string `json:"notify,omitempty"`
+}
+
+// Health is the check a live version has to pass.
+type Health struct {
+	// Path is requested on the live URL. Default "/".
+	Path string `json:"path,omitempty"`
+	// Status is the answer that counts as healthy. Default: any 2xx or 3xx.
+	Status int `json:"status,omitempty"`
+	// Contains is text the answer's body must include. Optional.
+	Contains string `json:"contains,omitempty"`
+	// Timeout is how long, in seconds, a new version gets to become
+	// healthy. Default 60.
+	Timeout int `json:"timeout,omitempty"`
+	// Rollback returns PROD to the last good version when the check fails.
+	// Default true; say false to keep the broken version up for a look.
+	Rollback *bool `json:"rollback,omitempty"`
+	// Monitor keeps checking after the publish and says in the room when
+	// PROD stops answering. Default true.
+	Monitor *bool `json:"monitor,omitempty"`
+}
+
+// AutoRollback reports whether a failed check undoes the publish.
+func (h *Health) AutoRollback() bool { return h != nil && (h.Rollback == nil || *h.Rollback) }
+
+// Monitored reports whether PROD is watched after the publish.
+func (h *Health) Monitored() bool { return h != nil && (h.Monitor == nil || *h.Monitor) }
+
+// Auto is publish-on-push.
+type Auto struct {
+	// Branch is the branch whose pushes publish. Default: the repository's
+	// default branch.
+	Branch string `json:"branch,omitempty"`
+}
+
+// Notifies reports whether an event is said in the room.
+func (s *Spec) Notifies(event string) bool {
+	if s == nil || len(s.Notify) == 0 {
+		return event != "start"
+	}
+	for _, e := range s.Notify {
+		if e == event || e == "all" {
+			return true
+		}
+	}
+	return false
 }
 
 // Database is the project's data, local in DEV and hosted in PROD.
@@ -88,6 +151,10 @@ type Database struct {
 	Name string `json:"name,omitempty"`
 	// Binding is what a Main script calls it (env.DB). Default "DB".
 	Binding string `json:"binding,omitempty"`
+	// Backup keeps copies of the PROD database on this machine: "daily" or
+	// "weekly". A copy is always taken before an upload replaces it,
+	// whatever this says.
+	Backup string `json:"backup,omitempty"`
 }
 
 var dnsUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -145,6 +212,21 @@ func Parse(raw []byte) (*Spec, error) {
 	if err := prov.Validate(s); err != nil {
 		return nil, fmt.Errorf("%s: %w", Manifest, err)
 	}
+	switch s.Source {
+	case "", "commit", "workdir":
+	default:
+		return nil, fmt.Errorf("%s: deploy.source %q must be \"commit\" or \"workdir\"", Manifest, s.Source)
+	}
+	if h := s.Health; h != nil && h.Path != "" && !strings.HasPrefix(h.Path, "/") {
+		return nil, fmt.Errorf("%s: deploy.health.path %q must start with /", Manifest, h.Path)
+	}
+	if d := s.Database; d != nil {
+		switch d.Backup {
+		case "", "daily", "weekly":
+		default:
+			return nil, fmt.Errorf("%s: deploy.database.backup %q must be \"daily\" or \"weekly\"", Manifest, d.Backup)
+		}
+	}
 	return s, nil
 }
 
@@ -182,6 +264,28 @@ type Resolved struct {
 	DBFile     string // absolute; "" without a database
 	DBName     string
 	DBBinding  string
+	// BuildVars are extra NAME=value pairs for the build's environment, and
+	// Vars extra values for the running app: the project's own variables for
+	// the environment being published (see envvars.go).
+	BuildVars []string
+	Vars      []connectors.Var
+	// Preview marks a copy that is not PROD: it keeps no domain and touches
+	// no production database.
+	Preview bool
+}
+
+// ForSlot is r as the copy a slot names: PROD for "", else a preview under
+// its own name, without PROD's domain or database.
+func (r Resolved) ForSlot(slot string) Resolved {
+	if slot == "" {
+		return r
+	}
+	r.Name = DefaultName(r.Name + "-" + slot)
+	r.Domain, r.Spec.Domain = "", ""
+	r.Database, r.Spec.Database = nil, nil
+	r.DBFile, r.DBName, r.DBBinding = "", "", ""
+	r.Preview = true
+	return r
 }
 
 // Resolve fills defaults for the channel whose project this is.

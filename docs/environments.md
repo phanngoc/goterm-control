@@ -81,6 +81,10 @@ writes this section.
 
 ## Deploying
 
+Every deploy goes through the [ship engine](ship-engine.md): one queue and one
+history for the button, the agents, the CLI, pipelines and GitHub; a clean
+checkout of the commit; a health gate with rollback.
+
 ```bash
 bomclaw env deploy <channel> --dry-run   # build, print the wrangler config, send nothing (no credentials needed)
 bomclaw env deploy <channel>             # build and publish the site

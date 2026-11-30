@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ago } from './format'
+import ShipPane from './ShipPane'
 import {
   CloudIcon, Dot, devState, devVersion, host, prodState, prodVersion, projectState, shortVer, toneClass,
   type DBStatus, type EnvStatus,
@@ -30,6 +31,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   const [err, setErr] = useState<string | null>(null)
   const [logs, setLogs] = useState('')
   const [withDB, setWithDB] = useState(false)
+  const [dirty, setDirty] = useState(false)
   const [copied, setCopied] = useState(false)
   const logBox = useRef<HTMLPreElement>(null)
 
@@ -50,9 +52,9 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   useEffect(() => { void load() }, [load])
   // Follow a running deploy closely; otherwise refresh now and then.
   useEffect(() => {
-    const t = setInterval(load, st?.deploy?.running ? 1500 : 15000)
+    const t = setInterval(load, st?.deploy?.running || (st?.queued ?? 0) > 0 ? 1500 : 15000)
     return () => clearInterval(t)
-  }, [load, st?.deploy?.running])
+  }, [load, st?.deploy?.running, st?.queued])
   useEffect(() => {
     if (logBox.current) logBox.current.scrollTop = logBox.current.scrollHeight
   }, [logs])
@@ -65,7 +67,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   const deploy = async (dryRun: boolean) => {
     if (!dryRun && withDB && !confirm('Tải database local lên sẽ THAY THẾ toàn bộ bảng trên PROD. Tiếp tục?')) return
     try {
-      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB })
+      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB, allow_dirty: dirty })
       setErr(null)
       await load()
     } catch (e: any) {
@@ -82,6 +84,8 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   }
 
   const running = !!st?.deploy?.running
+  const uncommitted = st?.dev.git?.dirty ?? 0
+  const fromCommit = !!st?.dev.git && st?.spec?.source !== 'workdir'
   const p = st?.prod
   const b = st?.dev.build
   const g = st?.dev.git
@@ -154,6 +158,14 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                       <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer">
                         <input type="checkbox" checked={withDB} onChange={e => setWithDB(e.target.checked)} className="accent-orange-400" />
                         kèm database <span className="text-orange-300">(thay thế bảng PROD)</span>
+                      </label>
+                    )}
+                    {fromCommit && uncommitted > 0 && (
+                      <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer"
+                        title="Mặc định chỉ publish commit mới nhất (bản checkout sạch). Tick để publish cả thư mục đang sửa.">
+                        <input type="checkbox" checked={dirty} onChange={e => setDirty(e.target.checked)} className="accent-amber-400" />
+                        kèm {uncommitted} file chưa commit
+                        {!dirty && <span className="text-amber-300">(đang để lại)</span>}
                       </label>
                     )}
                     {st.deploy && !running && (
@@ -265,7 +277,22 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
             </section>
           </div>
 
-          {logs && (
+          {st?.health?.status && (
+            <div className={`flex items-center gap-2 rounded-lg ring-1 px-3 py-2 text-xs ${
+              st.health.status === 'down' ? 'ring-red-500/40 bg-red-500/10 text-red-300' : 'ring-gray-800 text-gray-400'}`}>
+              <Dot tone={st.health.status === 'down' ? 'bad' : 'ok'} size="h-1.5 w-1.5" />
+              {st.health.status === 'down'
+                ? <>PROD không trả lời health check{st.health.since && <> từ {ago(st.health.since)}</>} — {st.health.error}</>
+                : <>Health check của PROD đang ổn{st.health.checked_at && <> · kiểm tra {ago(st.health.checked_at)}</>}</>}
+            </div>
+          )}
+
+          {st?.declared && (
+            <ShipPane call={call} channelID={channelID} busy={running || (st.queued ?? 0) > 0}
+              hasDatabase={!!st.spec?.database} onChanged={load} />
+          )}
+
+          {logs && running && (
             <pre ref={logBox} className="max-h-72 overflow-auto rounded-xl bg-black/60 ring-1 ring-gray-800 p-3 text-[11px] leading-relaxed font-mono text-gray-300 whitespace-pre-wrap">
               {logs}
             </pre>

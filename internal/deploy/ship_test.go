@@ -1,0 +1,280 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func gitT(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A commit build is a clean checkout beside the project: the folder being
+// edited is not touched, ignored files it needs come along, and the same
+// checkout is reused for the next commit.
+func TestPrepareSourceChecksOutTheCommitAndLeavesTheFolderAlone(t *testing.T) {
+	proj := t.TempDir()
+	gitT(t, proj, "init", "-q", "-b", "main")
+	write(t, filepath.Join(proj, Manifest), `{"deploy":{"static":"dist"}}`)
+	write(t, filepath.Join(proj, "app.js"), "v1")
+	write(t, filepath.Join(proj, ".gitignore"), ".env\nnode_modules\n")
+	gitT(t, proj, "add", "-A")
+	gitT(t, proj, "commit", "-q", "-m", "one")
+	first := gitT(t, proj, "rev-parse", "HEAD")
+	write(t, filepath.Join(proj, "app.js"), "half-edited")
+	write(t, filepath.Join(proj, ".env"), "KEY=1")
+
+	cache := filepath.Join(t.TempDir(), "builds", "prod")
+	var log bytes.Buffer
+	src, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.Mode != SourceCommit || src.Commit != first || src.Dirty == 0 || !strings.Contains(src.Note, "KHÔNG lên PROD") {
+		t.Fatalf("source = %+v\n%s", src, log.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(src.Dir, "app.js")); string(b) != "v1" {
+		t.Errorf("the checkout holds %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(proj, "app.js")); string(b) != "half-edited" {
+		t.Errorf("the project folder was changed: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(src.Dir, ".env")); string(b) != "KEY=1" {
+		t.Errorf("the untracked .env did not come along: %q", b)
+	}
+
+	// The next commit reuses the checkout: what the last build installed stays.
+	write(t, filepath.Join(src.Dir, "node_modules", "kept"), "x")
+	gitT(t, proj, "commit", "-q", "-am", "two")
+	second := gitT(t, proj, "rev-parse", "HEAD")
+	src2, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache}, io.Discard)
+	if err != nil || src2.Commit != second || src2.Dir != src.Dir {
+		t.Fatalf("second = %+v, %v", src2, err)
+	}
+	if _, err := os.Stat(filepath.Join(src.Dir, "node_modules", "kept")); err != nil {
+		t.Error("the reused checkout lost its node_modules")
+	}
+	// An older commit by name: a rollback's rebuild.
+	back, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache, Commit: first}, io.Discard)
+	if err != nil || back.Commit != first {
+		t.Fatalf("back = %+v, %v", back, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(back.Dir, "app.js")); string(b) != "v1" {
+		t.Errorf("rebuilt checkout holds %q", b)
+	}
+	if _, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache, Commit: "deadbeef"}, io.Discard); err == nil {
+		t.Error("an unknown commit was accepted")
+	}
+	// Asked for the folder, it is the folder.
+	wd, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache, Workdir: true}, io.Discard)
+	if err != nil || wd.Mode != SourceWorkdir || wd.Dir != proj {
+		t.Fatalf("workdir = %+v, %v", wd, err)
+	}
+}
+
+// A project inside a bigger repository is built from its own folder of the
+// checkout.
+func TestPrepareSourceHandlesAProjectInsideARepository(t *testing.T) {
+	repo := t.TempDir()
+	gitT(t, repo, "init", "-q", "-b", "main")
+	proj := filepath.Join(repo, "apps", "site")
+	write(t, filepath.Join(proj, Manifest), `{"deploy":{"static":"dist"}}`)
+	gitT(t, repo, "add", "-A")
+	gitT(t, repo, "commit", "-q", "-m", "one")
+	cache := filepath.Join(t.TempDir(), "prod")
+	src, err := PrepareSource(context.Background(), proj, SourceOptions{CacheDir: cache}, io.Discard)
+	if err != nil || src.Mode != SourceCommit || src.Dir != filepath.Join(cache, "apps", "site") {
+		t.Fatalf("source = %+v, %v", src, err)
+	}
+	if _, err := os.Stat(filepath.Join(src.Dir, Manifest)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Dependencies are installed once per lockfile, not once per deploy.
+func TestInstallRunsOnlyWhenTheLockfileChanged(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "package-lock.json"), `{"v":1}`)
+	r := Resolved{Spec: Spec{Build: "npm run build"}, WorkDir: dir}
+	var ran []string
+	run := func(_ context.Context, _ string, _ []string, _ io.Writer, name string, args ...string) error {
+		ran = append(ran, args[len(args)-1])
+		return nil
+	}
+	for i := 0; i < 2; i++ {
+		if err := Install(context.Background(), r, run, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ran) != 1 || ran[0] != "npm ci" {
+		t.Fatalf("ran %v, want npm ci once", ran)
+	}
+	write(t, filepath.Join(dir, "package-lock.json"), `{"v":2}`)
+	_ = Install(context.Background(), r, run, io.Discard)
+	if len(ran) != 2 {
+		t.Errorf("a changed lockfile did not reinstall: %v", ran)
+	}
+	r.Install = "none"
+	_ = Install(context.Background(), r, run, io.Discard)
+	r.Install, r.Build = "", ""
+	_ = Install(context.Background(), r, run, io.Discard) // nothing to build, nothing to install
+	if len(ran) != 2 {
+		t.Errorf("installed when told not to: %v", ran)
+	}
+}
+
+// The gate waits for a version that is still starting, and gives up on one
+// that never answers.
+func TestWaitHealthyWaitsThenGivesUp(t *testing.T) {
+	old := HealthInterval
+	HealthInterval = 10 * time.Millisecond
+	defer func() { HealthInterval = old }()
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		if atomic.AddInt32(&hits, 1) < 3 {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"status":"ok"}`)
+	}))
+	defer srv.Close()
+	note, err := WaitHealthy(context.Background(), srv.URL, &Health{Path: "/healthz", Timeout: 2, Contains: `"ok"`}, io.Discard)
+	if err != nil || !strings.HasPrefix(note, "ok") || atomic.LoadInt32(&hits) != 3 {
+		t.Fatalf("note %q err %v hits %d", note, err, hits)
+	}
+	if _, err := WaitHealthy(context.Background(), srv.URL, &Health{Path: "/healthz", Timeout: 1, Contains: "never"}, io.Discard); err == nil {
+		t.Error("a page without the expected text passed")
+	}
+	if _, err := WaitHealthy(context.Background(), srv.URL, &Health{Path: "/missing", Timeout: 1}, io.Discard); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Errorf("a 404 passed: %v", err)
+	}
+	if note, err := WaitHealthy(context.Background(), srv.URL, nil, io.Discard); err != nil || note != "" {
+		t.Error("no health declared should check nothing")
+	}
+}
+
+func TestEnvStoreScopesAndMasks(t *testing.T) {
+	s := EnvStoreBeside(filepath.Join(t.TempDir(), "coord.db"))
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.Set("ch_a", EnvVar{Name: "KEY", Value: "shared-value-123", Secret: true}, false))
+	must(s.Set("ch_a", EnvVar{Name: "KEY", Value: "prod-value-456", Scope: ScopeProd, Secret: true}, false))
+	must(s.Set("ch_b", EnvVar{Name: "OTHER", Value: "x"}, false))
+	if err := s.Set("ch_a", EnvVar{Name: "1BAD", Value: "x"}, false); err == nil {
+		t.Error("a bad name was accepted")
+	}
+	if err := s.Set("ch_a", EnvVar{Name: "OK", Value: "x", Scope: "staging"}, false); err == nil {
+		t.Error("a bad scope was accepted")
+	}
+	prod, _ := s.For("ch_a", ScopeProd)
+	dev, _ := s.For("ch_a", ScopeDev)
+	if len(prod) != 1 || prod[0].Value != "prod-value-456" || len(dev) != 1 || dev[0].Value != "shared-value-123" {
+		t.Fatalf("prod %+v dev %+v", prod, dev)
+	}
+	// A screen that only has the mask can change a flag without losing the value.
+	must(s.Set("ch_a", EnvVar{Name: "KEY", Scope: ScopeProd, Secret: true, Build: true}, true))
+	prod, _ = s.For("ch_a", ScopeProd)
+	if prod[0].Value != "prod-value-456" || !prod[0].Build {
+		t.Errorf("after a flag edit: %+v", prod[0])
+	}
+	if m := prod[0].Masked(); strings.Contains(m.Value, "prod-value") {
+		t.Errorf("mask leaks: %q", m.Value)
+	}
+	info, err := os.Stat(s.path)
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Errorf("store mode %v, %v", info.Mode(), err)
+	}
+	must(s.Unset("ch_a", "KEY", ScopeProd))
+	if prod, _ = s.For("ch_a", ScopeProd); len(prod) != 1 || prod[0].Value != "shared-value-123" {
+		t.Errorf("after unset: %+v", prod)
+	}
+}
+
+// Cloudflare's rollback routes all traffic to the version asked for; a
+// preview's Worker can be deleted and PROD's cannot.
+func TestCloudflareRollbackAndDestroy(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.URL.Path+" "+string(b))
+		fmt.Fprint(w, `{"success":true,"result":{"subdomain":"acct"}}`)
+	}))
+	defer srv.Close()
+	c := NewClient(Creds{Token: "t", AccountID: "acc"})
+	c.Base = srv.URL
+	cf := &Cloudflare{Client: c}
+	r := Resolved{Spec: Spec{Name: "phim"}}
+	res, err := cf.Rollback(context.Background(), r, "ver-1", RollbackMessage("abc1234"), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.URL != "https://phim.acct.workers.dev" {
+		t.Errorf("url %q", res.URL)
+	}
+	if len(got) == 0 || !strings.HasPrefix(got[0], "POST /accounts/acc/workers/scripts/phim/deployments") ||
+		!strings.Contains(got[0], `"version_id":"ver-1"`) || !strings.Contains(got[0], `"percentage":100`) ||
+		!strings.Contains(got[0], "bomclaw git abc1234") {
+		t.Errorf("rollback sent %v", got)
+	}
+	if commitIn(RollbackMessage("abc1234")) != "abc1234" {
+		t.Error("a rolled-back PROD could not say which commit it runs")
+	}
+	if err := cf.Destroy(context.Background(), r, io.Discard); err == nil {
+		t.Fatal("PROD's Worker was deleted")
+	}
+	got = nil
+	if err := cf.Destroy(context.Background(), r.ForSlot("pr-3"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "DELETE /accounts/acc/workers/scripts/phim-pr-3") {
+		t.Errorf("destroy sent %v", got)
+	}
+}
+
+func TestAPreviewKeepsNoDomainAndNoDatabase(t *testing.T) {
+	s := &Spec{Name: "phim", Static: "dist", Domain: "phim.bomclaw.org", Database: &Database{Engine: "sqlite", File: "app.db"}}
+	r := s.Resolve("/p", "ch_phim").ForSlot("pr-12")
+	if r.Name != "phim-pr-12" || r.Domain != "" || r.Database != nil || r.DBName != "" || !r.Preview {
+		t.Errorf("preview = %+v", r)
+	}
+	if prod := s.Resolve("/p", "ch_phim").ForSlot(""); prod.Preview || prod.Domain == "" {
+		t.Errorf("prod = %+v", prod)
+	}
+}

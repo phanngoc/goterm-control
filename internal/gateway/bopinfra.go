@@ -8,7 +8,6 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/coord"
-	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/infra"
 )
 
@@ -77,36 +76,43 @@ func truthy(v any) bool {
 
 // runDeploy publishes a project to PROD through the same EnvManager the
 // Publish button uses — same providers, same credentials, same announcement
-// in the project's room. with: project, with_db, dry_run. Outputs: url.
+// in the project's room — and the same queue, so a pipeline and a person
+// cannot publish one project at once. with: project, with_db, dry_run,
+// commit, include_uncommitted, rollback. Outputs: deployment, url, commit,
+// version, health.
 func runDeploy(ctx context.Context, deps Deps, c bop.RunnerCall) (map[string]any, error) {
 	room, err := projectRoom(deps.Coord, c.Workspace, c.With["project"])
 	if err != nil {
 		return nil, err
 	}
-	opts := deploy.Options{WithDB: truthy(c.With["with_db"]), DryRun: truthy(c.With["dry_run"])}
-	fmt.Fprintf(c.Log, "publishing %s (%s)%s\n", room.Name, room.ID, map[bool]string{true: " — dry run"}[opts.DryRun])
-	if _, err := deps.Envs.DeployBy(room.ID, opts, member(c.Actor)); err != nil {
+	req := ShipRequest{ChannelID: room.ID, Trigger: "pipeline", By: member(c.Actor),
+		WithDB: truthy(c.With["with_db"]), DryRun: truthy(c.With["dry_run"]),
+		AllowDirty: truthy(c.With["include_uncommitted"])}
+	if s, _ := c.With["commit"].(string); strings.TrimSpace(s) != "" {
+		req.Commit = strings.TrimSpace(s)
+	}
+	if truthy(c.With["rollback"]) {
+		req.Kind = coord.DeployKindRollback
+	}
+	fmt.Fprintf(c.Log, "publishing %s (%s)%s\n", room.Name, room.ID, map[bool]string{true: " — dry run"}[req.DryRun])
+	d, err := deps.Envs.Enqueue(req)
+	if err != nil {
 		return nil, err
 	}
-	job, err := deps.Envs.Wait(ctx, room.ID)
-	if log := deps.Envs.Logs(room.ID); log != "" {
+	d, err = deps.Envs.Await(ctx, d.ID)
+	if log := deps.Envs.LogOf(d.ID); log != "" {
 		fmt.Fprint(c.Log, log)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if job == nil {
-		return nil, fmt.Errorf("deploy of %s vanished", room.ID)
+	if d.Status != coord.DeploySucceeded {
+		return nil, fmt.Errorf("%s", firstNonEmptyStr(d.Error, d.Status))
 	}
-	if job.Error != "" {
-		return nil, fmt.Errorf("%s", job.Error)
-	}
-	out := map[string]any{"project": room.ID}
-	if job.Result != nil {
-		out["url"] = job.Result.URL
-		out["dry_run"] = job.Result.DryRun
-	}
-	return out, nil
+	// The ledger is the record of what shipped; a pipeline's record (a
+	// release) mirrors it through these outputs.
+	return map[string]any{"project": room.ID, "deployment": d.ID, "url": d.URL, "commit": d.Commit,
+		"version": d.VersionID, "health": d.Health, "dry_run": d.DryRun}, nil
 }
 
 // runInfra restarts, stops or starts the pm2 apps running inside a project's

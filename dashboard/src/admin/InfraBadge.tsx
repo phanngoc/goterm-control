@@ -18,7 +18,14 @@ export interface EnvStatus {
   project_dir?: string
   declared: boolean
   error?: string
-  spec?: { static?: string; build?: string; domain?: string; name?: string; spa?: boolean; database?: { engine: string; file: string } }
+  spec?: {
+    static?: string; build?: string; domain?: string; name?: string; spa?: boolean; database?: { engine: string; file: string }
+    source?: string; health?: { path?: string }; auto?: { branch?: string }; previews?: boolean
+  }
+  // queued: deployments of this project waiting or running (the ship engine).
+  queued?: number
+  // health: PROD as the monitor last saw it, when a health check is declared.
+  health?: { status: string; fails: number; since?: string; checked_at?: string; error?: string }
   dev: {
     preview?: { declared: boolean; state?: string; url?: string; kind?: string }
     build?: { static_dir?: string; built: boolean; built_at?: string; files: number; database?: DBStatus }
