@@ -148,9 +148,18 @@ var DetachedMethods = map[string]bool{
 	"preview.stop":   true,
 	"preview.logs":   true,
 
-	"env.status": true,
-	"env.deploy": true,
-	"env.logs":   true,
+	"env.status":   true,
+	"env.deploy":   true,
+	"env.logs":     true,
+	"env.history":  true,
+	"env.rollback": true,
+	"env.cancel":   true,
+	"env.vars":     true,
+	"env.setvar":   true,
+	"env.unsetvar": true,
+	"env.backups":  true,
+	"env.backup":   true,
+	"env.github":   true,
 
 	"cloud.status": true,
 

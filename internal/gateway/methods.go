@@ -382,7 +382,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleScheduleRun(deps, params)
 		case "preview.status", "preview.start", "preview.stop", "preview.logs":
 			return handlePreview(deps, method, params)
-		case "env.status", "env.deploy", "env.logs":
+		case "env.status", "env.deploy", "env.logs", "env.history", "env.rollback", "env.cancel",
+			"env.vars", "env.setvar", "env.unsetvar", "env.backups", "env.backup", "env.github":
 			return handleEnv(ctx, deps, method, params)
 		case "cloud.status":
 			return handleCloud(ctx, deps, params)

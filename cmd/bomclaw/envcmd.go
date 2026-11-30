@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -87,36 +88,231 @@ func runEnv(args []string) {
 	case "deploy":
 		fs := flag.NewFlagSet("env deploy", flag.ExitOnError)
 		dbPath := dbFlag(fs)
-		withDB := fs.Bool("with-db", false, "Also upload the local database — REPLACES the PROD tables")
+		withDB := fs.Bool("with-db", false, "Also upload the local database — REPLACES the PROD tables (PROD's is backed up first)")
 		dry := fs.Bool("dry-run", false, "Build and say what would be published; send nothing to the provider")
+		dirty := fs.Bool("dirty", false, "Publish the folder as it is, uncommitted files included (default: a clean checkout of HEAD)")
+		commit := fs.String("commit", "", "Publish this commit instead of HEAD")
 		id, _ := parseLeading(fs, rest)
-		c := envProject(*dbPath, id)
-		spec, err := deploy.Read(c.Workspace)
-		if err != nil || spec == nil {
-			fmt.Fprintf(os.Stderr, "env deploy: %s declares no PROD environment (bomclaw env init %s --static dist) %v\n", c.ID, c.ID, orEmpty(err))
-			os.Exit(1)
-		}
-		r := spec.Resolve(c.Workspace, c.ID)
-		prov, err := deploy.For(spec.Target)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Trigger: "cli", By: cliActor(),
+			WithDB: *withDB, DryRun: *dry, AllowDirty: *dirty, Commit: *commit})
+		envFollow(m, d, err, "env deploy")
+
+	case "rollback":
+		fs := flag.NewFlagSet("env rollback", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		to := fs.String("to", "", "Deployment to return to (dep_…); default: the last good one before the live version")
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Kind: coord.DeployKindRollback, Trigger: "cli",
+			By: cliActor(), TargetID: *to})
+		envFollow(m, d, err, "env rollback")
+
+	case "history":
+		fs := flag.NewFlagSet("env history", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		limit := fs.Int("n", 15, "How many")
+		asJSON := fs.Bool("json", false, "Print as JSON")
+		id, _ := parseLeading(fs, rest)
+		c, _, done := envEngine(*dbPath, id)
+		db := openCoord(*dbPath)
+		list, err := db.ListDeployments(coord.DeploymentFilter{ChannelID: c.ID, Limit: *limit})
+		db.Close()
+		done()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "env deploy: %v\n", err)
+			fmt.Fprintf(os.Stderr, "env history: %v\n", err)
 			os.Exit(1)
 		}
-		if ok, hint := prov.Connected(); !ok && !*dry {
-			fmt.Fprintf(os.Stderr, "env deploy: %s\n", hint)
+		if *asJSON {
+			b, _ := json.MarshalIndent(list, "", "  ")
+			fmt.Println(string(b))
+			return
+		}
+		if len(list) == 0 {
+			fmt.Printf("%s has no deployments yet\n", c.ID)
+		}
+		for i := range list {
+			fmt.Println(describeDeployment(&list[i]))
+		}
+
+	case "logs":
+		fs := flag.NewFlagSet("env logs", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		dep := fs.String("id", "", "Deployment (dep_…); default: the newest")
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		if *dep == "" {
+			fmt.Print(m.Logs(c.ID))
+			return
+		}
+		fmt.Print(m.LogOf(*dep))
+
+	case "cancel":
+		fs := flag.NewFlagSet("env cancel", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		dep := fs.String("id", "", "Deployment to cancel (dep_…)")
+		id, _ := parseLeading(fs, rest)
+		_, m, done := envEngine(*dbPath, id)
+		defer done()
+		d, err := m.Cancel(*dep)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "env cancel: %v\n", err)
 			os.Exit(1)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		fmt.Println(describeDeployment(d))
+
+	case "vars":
+		fs := flag.NewFlagSet("env vars", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		vars, err := m.Vars.List(c.ID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "env vars: %v\n", err)
+			os.Exit(1)
+		}
+		if len(vars) == 0 {
+			fmt.Printf("%s has no variables of its own (bomclaw env set %s NAME=value --scope prod)\n", c.ID, c.ID)
+		}
+		for _, v := range vars {
+			v = v.Masked()
+			when := ""
+			if v.Build {
+				when += " build"
+			}
+			if v.Runtime {
+				when += " runtime"
+			}
+			fmt.Printf("%-8s %s=%s  [%s]\n", v.Scope, v.Name, v.Value, strings.TrimSpace(when))
+		}
+
+	case "set":
+		fs := flag.NewFlagSet("env set", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		scope := fs.String("scope", "all", "Which environment: all, dev, preview, prod")
+		build := fs.Bool("build", false, "Available to the build (compiled into the bundle — public)")
+		runtime := fs.Bool("runtime", false, "Handed to the running app (default when --build is not given)")
+		secret := fs.Bool("secret", false, "Mask it on screen")
+		id, args := parseMixed(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		if len(args) == 0 {
+			fmt.Fprintln(os.Stderr, "env set: give NAME=value")
+			os.Exit(1)
+		}
+		for _, kv := range args {
+			name, value, ok := strings.Cut(kv, "=")
+			if !ok {
+				fmt.Fprintf(os.Stderr, "env set: %q is not NAME=value\n", kv)
+				os.Exit(1)
+			}
+			v := deploy.EnvVar{Name: name, Value: value, Scope: *scope, Build: *build, Runtime: *runtime, Secret: *secret, UpdatedBy: cliActor().ID}
+			if err := m.Vars.Set(c.ID, v, false); err != nil {
+				fmt.Fprintf(os.Stderr, "env set: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("set %s for %s (%s)\n", name, c.ID, *scope)
+		}
+		fmt.Println("DEV picks it up when the preview restarts; PROD on the next publish.")
+
+	case "unset":
+		fs := flag.NewFlagSet("env unset", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		scope := fs.String("scope", "", "Only this environment's value; default: every scope")
+		id, args := parseMixed(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		for _, name := range args {
+			if err := m.Vars.Unset(c.ID, name, *scope); err != nil {
+				fmt.Fprintf(os.Stderr, "env unset: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("unset %s\n", name)
+		}
+
+	case "backup":
+		fs := flag.NewFlagSet("env backup", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		res, err := prov.Deploy(ctx, r, deploy.Options{WithDB: *withDB, DryRun: *dry}, os.Stdout)
+		f, err := m.Backup(ctx, c.ID, os.Stdout)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "env deploy: %v\n", err)
+			fmt.Fprintf(os.Stderr, "env backup: %v\n", err)
 			os.Exit(1)
 		}
-		if res.DryRun {
-			os.RemoveAll(strings.TrimSuffix(res.ConfigPath, "/wrangler.json"))
-		} else if res.URL != "" {
-			fmt.Printf("\nPROD: %s\n", res.URL)
+		fmt.Printf("kept %s (%d KB)\n", f.Path, f.Bytes/1024)
+
+	case "backups":
+		fs := flag.NewFlagSet("env backups", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		id, _ := parseLeading(fs, rest)
+		c, _, done := envEngine(*dbPath, id)
+		defer done()
+		list := deploy.Backups(filepath.Join(filepath.Dir(coordPath(*dbPath)), "backups", deploy.DefaultName(c.ID)))
+		if len(list) == 0 {
+			fmt.Printf("no copies of %s's PROD database are kept yet (bomclaw env backup %s)\n", c.ID, c.ID)
+		}
+		for _, f := range list {
+			fmt.Printf("%s  %6d KB  %s\n", f.Name, f.Bytes/1024, f.At)
+		}
+
+	case "restore":
+		fs := flag.NewFlagSet("env restore", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		yes := fs.Bool("yes", false, "Really replace PROD's database")
+		id, args := parseMixed(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		if len(args) != 1 {
+			fmt.Fprintf(os.Stderr, "env restore: name one backup (bomclaw env backups %s)\n", c.ID)
+			os.Exit(1)
+		}
+		if !*yes {
+			fmt.Fprintf(os.Stderr, "env restore REPLACES %s's PROD database with %s (what is there now is backed up first). Pass --yes to do it.\n", c.ID, args[0])
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		if err := m.Restore(ctx, c.ID, args[0], os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "env restore: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("restored")
+
+	case "github":
+		fs := flag.NewFlagSet("env github", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		install := fs.Bool("install", false, "Create (or update) the webhook on the repository")
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		info := m.GitHub(ctx, c.ID)
+		fmt.Printf("repository:   %s\nwebhook URL:  %s\nsecret:       %s\nevents:       push, pull_request (content type application/json)\n",
+			orDefault(info.Repo, "(the folder is not a GitHub checkout)"), orDefault(info.WebhookURL, "(unknown)"), info.Secret)
+		fmt.Printf("auto-deploy:  %v%s\npreviews:     %v%s\n", info.Auto, map[bool]string{true: " (branch " + orDefault(info.Branch, "default") + ")"}[info.Auto],
+			info.Previews, map[bool]string{true: "", false: " — the provider cannot host them"}[info.PreviewsSupported || !info.Previews])
+		if info.Note != "" {
+			fmt.Println(info.Note)
+		}
+		if !info.Auto && !info.Previews {
+			fmt.Printf("Nothing happens on a push until %s says so: \"deploy\": {\"auto\": {\"branch\": \"main\"}, \"previews\": true}\n", deploy.Manifest)
+		}
+		if *install {
+			msg, err := m.InstallHook(ctx, c.ID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "env github: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(msg)
 		}
 
 	default:
@@ -298,9 +494,26 @@ Cloudflare DNS when the Cloudflare token can edit it.
                               [--provider fly --dockerfile Dockerfile --port 3000 --region sin]
                               [--provider aws --static dist | --dockerfile Dockerfile]
                               [--provider vercel --static dist | --framework nextjs]
-  deploy <channel>            Build and publish PROD. --dry-run sends nothing;
-                              --with-db also uploads the local database, which
-                              REPLACES the PROD tables — never implied.
+  deploy <channel>            Build and publish PROD, through the same queue the
+                              Publish button uses. Publishes a clean checkout of
+                              HEAD; --dirty takes the folder as it is, --commit
+                              another commit. --dry-run sends nothing; --with-db
+                              also uploads the local database, which REPLACES the
+                              PROD tables (after backing PROD's up) — never implied.
+  history <channel>           Every publish, rollback and preview, newest first
+  logs    <channel> [--id]    A deployment's output
+  rollback <channel> [--to]   Return PROD to the version before, or to a deployment
+  cancel  <channel> --id      Stop a queued or running deployment
+  vars | set | unset          The project's own variables per environment:
+                              set <channel> NAME=value --scope dev|preview|prod|all
+                              [--build] [--runtime] [--secret]
+  backup | backups | restore  Copies of the PROD database kept on this machine
+  github  <channel>           The webhook for publish-on-push and PR previews
+                              (--install creates it on the repository)
+
+bomclaw.json "deploy" also takes: "health": {"path": "/"} (a new version that
+does not answer is rolled back), "auto": {"branch": "main"} (publish on push),
+"previews": true (a copy per pull request), "source": "workdir".
 
 Credentials, in the gateway's .env:
   cloudflare  CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
@@ -309,4 +522,96 @@ Credentials, in the gateway's .env:
               this machine's AWS CLI profile; docker installed for Dockerfile apps
   vercel      VERCEL_TOKEN (VERCEL_TEAM_ID optional)
 <channel> is ch_<name> or <name>; defaults to $BOMCLAW_PROJECT.`)
+}
+
+// envEngine opens the ship engine for a project, as this process: it enqueues
+// into the same ledger the dashboard serves, and runs its own deployment only
+// when no dashboard is serving the queue.
+func envEngine(dbPath, id string) (*coord.Channel, *gateway.EnvManager, func()) {
+	c := envProject(dbPath, id)
+	db := openCoord(dbPath)
+	return c, gateway.NewEnvManager(db, nil), func() { db.Close() }
+}
+
+func coordPath(dbPath string) string {
+	if dbPath != "" {
+		return dbPath
+	}
+	return coord.DefaultPath()
+}
+
+// cliActor is who a command acts as: the agent whose shell this is, else the
+// operator.
+func cliActor() coord.Member {
+	if a := strings.TrimSpace(os.Getenv("BOMCLAW_AGENT_ID")); a != "" {
+		return coord.Member{Kind: coord.MemberAgent, ID: a}
+	}
+	return coord.Member{Kind: coord.MemberUser, ID: coord.OwnerUserID}
+}
+
+// envFollow prints a deployment's log as it grows and exits non-zero when it
+// does not succeed.
+func envFollow(m *gateway.EnvManager, d *coord.Deployment, err error, what string) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
+		os.Exit(1)
+	}
+	fmt.Printf("%s queued\n", d.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	stop := make(chan struct{})
+	printed := make(chan struct{})
+	go func() {
+		defer close(printed)
+		seen := 0
+		flush := func() {
+			if text := m.LogOf(d.ID); len(text) > seen {
+				fmt.Print(text[seen:])
+				seen = len(text)
+			} else if len(text) < seen {
+				seen = len(text) // the stored log was trimmed at its head
+			}
+		}
+		for {
+			select {
+			case <-stop:
+				flush()
+				return
+			case <-time.After(500 * time.Millisecond):
+				flush()
+			}
+		}
+	}()
+	final, err := m.Await(ctx, d.ID)
+	close(stop)
+	<-printed
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
+		os.Exit(1)
+	}
+	if final.Status != coord.DeploySucceeded {
+		fmt.Fprintf(os.Stderr, "\n%s: %s %s — %s\n", what, final.ID, final.Status, final.Error)
+		os.Exit(1)
+	}
+	if final.URL != "" && !final.DryRun {
+		fmt.Printf("\nPROD: %s\n", final.URL)
+	}
+}
+
+// parseMixed is parseLeading for commands that take more words after the
+// channel: flags may come between or after them (env set room A=1 --scope prod).
+func parseMixed(fs *flag.FlagSet, args []string) (first string, rest []string) {
+	var words []string
+	for {
+		fs.Parse(args)
+		if fs.NArg() == 0 {
+			break
+		}
+		words = append(words, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if len(words) == 0 {
+		return "", nil
+	}
+	return words[0], words[1:]
 }

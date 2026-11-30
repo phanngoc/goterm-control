@@ -134,7 +134,7 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 	vars := projectConnectors(r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
-		if err := run(ctx, r.WorkDir, connectors.BuildEnv(vars), log, "sh", "-c", r.Build); err != nil {
+		if err := run(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 			return nil, fmt.Errorf("build failed: %w", err)
 		}
 	}
@@ -263,7 +263,19 @@ func projectConnectors(r Resolved, step func(string, ...any)) []connectors.Var {
 	for id, why := range missing {
 		step("connectors: %s is enabled but not connected (%s) — the app runs without it", id, why)
 	}
+	if len(r.Vars) > 0 || len(r.BuildVars) > 0 {
+		step("variables: %d for the running app, %d for the build", len(r.Vars), len(r.BuildVars))
+	}
+	// The project's own variables go last: Worker secrets, Fly secrets and
+	// Vercel env are all set by name, so a later one replaces a connector's.
+	vars = append(vars, r.Vars...)
 	return vars
+}
+
+// buildEnv is the environment a build runs with: the connectors' public
+// values, then the project's own build-time variables, which win on a clash.
+func buildEnv(r Resolved, vars []connectors.Var) []string {
+	return append(connectors.BuildEnv(vars), r.BuildVars...)
 }
 
 func hasSecret(vars []connectors.Var) bool {

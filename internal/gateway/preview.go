@@ -260,7 +260,13 @@ func (m *PreviewManager) Start(channelID string) (PreviewStatus, error) {
 		return PreviewStatus{}, err
 	}
 	vars, note := projectConnectorEnv(root)
-	cmd, script := PreviewCommand(spec, dir, channelID, port, connectors.ServerEnv(vars)...)
+	// The connectors' values, then the project's own DEV variables, which
+	// win on a clash (deploy.EnvStore).
+	extra := connectors.ServerEnv(vars)
+	if m.coord != nil {
+		extra = append(extra, deploy.EnvStoreBeside(m.coord.Path()).DevEnv(channelID)...)
+	}
+	cmd, script := PreviewCommand(spec, dir, channelID, port, extra...)
 	logs := &ringLog{max: previewLogBytes}
 	cmd.Stdout, cmd.Stderr = logs, logs
 	fmt.Fprintf(logs, "$ %s\n  (cwd %s, PORT=%d, BASE_PATH=%s)\n", script, dir, port, basePath(channelID))

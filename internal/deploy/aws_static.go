@@ -24,7 +24,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 
-	"github.com/ngocp/goterm-control/internal/connectors"
 )
 
 // A static site on AWS: a private S3 bucket behind a CloudFront distribution.
@@ -163,7 +162,7 @@ func (a *AWS) deployStatic(ctx context.Context, r Resolved, opt Options, log io.
 	vars := projectConnectors(r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
-		if err := ExecRunner(ctx, r.WorkDir, connectors.BuildEnv(vars), log, "sh", "-c", r.Build); err != nil {
+		if err := ExecRunner(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 			return nil, fmt.Errorf("build failed: %w", err)
 		}
 	}

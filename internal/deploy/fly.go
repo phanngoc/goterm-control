@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ngocp/goterm-control/internal/connectors"
 	"io"
 	"net/http"
 	"net/url"
@@ -254,7 +253,7 @@ func (f *Fly) Deploy(ctx context.Context, r Resolved, opt Options, log io.Writer
 	vars := projectConnectors(r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
-		if err := run(ctx, r.WorkDir, connectors.BuildEnv(vars), log, "sh", "-c", r.Build); err != nil {
+		if err := run(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 			return nil, fmt.Errorf("build failed: %w", err)
 		}
 	}
