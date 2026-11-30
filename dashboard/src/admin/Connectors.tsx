@@ -70,7 +70,7 @@ export default function ConnectorsButton({ call, channelID, projectName, compact
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
       >
         <PlugIcon className="h-3.5 w-3.5" />
-        <span className={compact ? 'hidden @4xl:inline' : 'hidden md:inline'}>Connectors</span>
+        <span className={compact ? 'hidden @6xl:inline' : 'hidden md:inline'}>Connectors</span>
         {enabled.length > 0 && (
           <span className={`min-w-4 h-4 px-1 hidden @md:grid place-items-center rounded-full text-[10px] font-semibold
             ${missing ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>{enabled.length}</span>

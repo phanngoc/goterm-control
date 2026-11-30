@@ -513,14 +513,16 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       <div className={tool ? 'hidden' : 'isolate flex-1 min-w-0 overflow-x-clip flex flex-col bg-surface'}>
         {/* A container, so the header answers to its own width: opening a
             thread halves the column, and the window size says nothing about
-            that. Narrow, the actions drop their words and keep their icons;
+            that. Narrow, the actions drop their words and keep their icons
+            (words only from @6xl: with every label the row is about 1000px
+            wide, and at @4xl it pushed the members off the edge);
             the room's name truncates instead of running under them. */}
         <header className="@container relative h-12 px-3 border-b border-line bg-surface flex items-center gap-1.5 @md:gap-2 @3xl:gap-2.5 min-w-0 overflow-x-clip">
           <button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
             className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-hover md:hidden">☰</button>
           <div className="flex-1 flex items-baseline gap-2 min-w-[3.5rem]">
             <span className="text-[15px] text-fg font-bold truncate shrink-0 max-w-full" title={current?.name}>{current?.kind === 'channel' && <span className="text-fg-subtle font-normal"># </span>}{current?.name ?? '—'}</span>
-            {current?.purpose && <span className="text-xs text-fg-subtle truncate min-w-0 hidden @4xl:block">{current.purpose}</span>}
+            {current?.purpose && <span className="text-xs text-fg-subtle truncate min-w-0 hidden @6xl:block">{current.purpose}</span>}
           </div>
 
           {/* What the project runs on — the one thing a glance at a project
@@ -552,7 +554,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 className={`${pill.replace('inline-flex', 'hidden @md:inline-flex')}`}
               >
                 <CodeIcon className="h-3.5 w-3.5" />
-                <span className="hidden @4xl:inline">Code</span>
+                <span className="hidden @6xl:inline">Code</span>
                 <span className="hidden @3xl:inline text-[10px] px-1 rounded bg-surface-hover text-fg-muted">Agent</span>
               </a>
             )}
@@ -567,7 +569,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 className={pill}
               >
                 <BookIcon className="h-3.5 w-3.5" />
-                <span className="hidden @4xl:inline">Wiki</span>
+                <span className="hidden @6xl:inline">Wiki</span>
               </button>
             )}
             {operator && current && (() => {
@@ -577,7 +579,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                   {primary && (
                     <a href={primary.url} target="_blank" rel="noopener noreferrer" title={`Mở ${primary.repo} trên GitHub`}
                       className="h-full flex items-center gap-1.5 pl-2.5 pr-2 rounded-l-full font-mono cursor-pointer transition-colors duration-200 hover:text-fg hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg">
-                      <GitHubMark className="h-3.5 w-3.5" /><span className="hidden @4xl:inline">{primary.repo.split('/')[1]}</span>
+                      <GitHubMark className="h-3.5 w-3.5" /><span className="hidden @6xl:inline max-w-[9rem] truncate">{primary.repo.split('/')[1]}</span>
                     </a>
                   )}
                   <button
@@ -600,7 +602,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 className={pill}
               >
                 <SignalIcon className="h-3.5 w-3.5" />
-                <span className="hidden @4xl:inline">Gateways</span>
+                <span className="hidden @6xl:inline">Gateways</span>
                 {roomGateways.length > 0 && (
                   // Amber when one is paused: a destination that has quietly
                   // stopped carrying is worth seeing without opening the panel.

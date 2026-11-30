@@ -124,7 +124,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
         {running
           ? <span className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin" aria-hidden />
           : <GlobeIcon className="h-3.5 w-3.5" />}
-        <span className={compact ? 'hidden @4xl:inline' : ''}>{label}</span>
+        <span className={compact ? 'hidden @6xl:inline' : ''}>{label}</span>
         {live && !running && <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" title="đang live" aria-hidden />}
       </button>
 

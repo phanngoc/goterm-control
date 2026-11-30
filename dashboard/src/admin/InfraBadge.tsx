@@ -212,8 +212,8 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
         <span className={`${c.text} whitespace-nowrap hidden @md:inline`}>
           {err ? 'lỗi' : (
             <>
-              <span className="@4xl:hidden">{prod.tone === 'live' ? 'live' : prod.short}</span>
-              <span className="hidden @4xl:inline">{prod.tone === 'live' ? 'PROD live' : prod.label}</span>
+              <span className="@6xl:hidden">{prod.tone === 'live' ? 'live' : prod.short}</span>
+              <span className="hidden @6xl:inline">{prod.tone === 'live' ? 'PROD live' : prod.label}</span>
             </>
           )}
         </span>
