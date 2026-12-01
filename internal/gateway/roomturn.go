@@ -139,6 +139,16 @@ func (t *RoomTurn) OpenTask() {
 			log.Printf("room turn: task record for %s: %v", t.root.ID, err)
 			return
 		}
+		// The conversation the work is happening in, written down while the
+		// turn is alive: a restart hands the task to the queue with nobody
+		// left to say which session to resume.
+		if t.resume != nil {
+			if ref := t.resume(); ref.SessionID != "" {
+				if err := t.deps.Coord.SetSessionRef(task.ID, t.deps.AgentID, task.Attempts, ref); err != nil {
+					log.Printf("room turn: session of %s: %v", task.ID, err)
+				}
+			}
+		}
 		t.mu.Lock()
 		t.task = task
 		t.mu.Unlock()

@@ -272,3 +272,132 @@ func TestOnlyTheLiveClaimGetsItsAttemptBack(t *testing.T) {
 		}
 	}
 }
+
+// openTurn is a room turn that became a card: a mention answered with a tool,
+// its run open under the agent's name.
+func openTurn(t *testing.T, db *DB, agent string) *Task {
+	t.Helper()
+	p, err := db.CreateProject("phim", "phim ngắn", OwnerUserID, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := db.PostMessage(NewChannelMessage{
+		ChannelID: p.ID, AuthorKind: MemberUser, AuthorID: OwnerUserID, Body: "@" + agent + " đăng video lên",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.OpenMentionTask(*m, agent, "trace-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// 2026-12-01: four cards sat in the Queued column, the oldest for two weeks.
+// Each was a room turn a restart had cut off. The restart put it back as
+// "submitted" — and no runner may claim a turn's record, so nothing ever ran.
+func TestARestartHandsACutOffTurnToTheQueue(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw2")
+	task := openTurn(t, db, "bomclaw2")
+	if before, _ := db.UnreadMentions(MemberAgent, "bomclaw2", 10); len(before) != 1 {
+		t.Fatalf("%d unread mention(s) before the restart, want the one being answered", len(before))
+	}
+
+	freed, err := db.ReleaseInterruptedRuns("bomclaw2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(freed) != 1 || freed[0] != task.ID {
+		t.Fatalf("freed %v, want the turn that was in flight", freed)
+	}
+
+	got, err := db.ClaimTask("bomclaw2")
+	if err != nil {
+		t.Fatalf("the turn went back to the queue where nothing can claim it: %v", err)
+	}
+	if got.ID != task.ID {
+		t.Fatalf("claimed %s", got.ID)
+	}
+	if !got.HandedOff() {
+		t.Error("claimed, but still a turn's record: its follow-ups would go to a thread nobody is answering")
+	}
+	if !strings.Contains(got.Checkpoint, "restarted") {
+		t.Errorf("checkpoint %q does not say why this run is picking up someone else's work", got.Checkpoint)
+	}
+	// The queue answers it now; the mention must not be answered again too.
+	unread, err := db.UnreadMentions(MemberAgent, "bomclaw2", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) != 0 {
+		t.Errorf("%d mention(s) still unread — the turn would run a second time beside the task", len(unread))
+	}
+}
+
+// Rows an earlier version left behind, and turns whose gateway was killed
+// before it could say anything: fresh ones run, old ones are closed.
+func TestStrandedTurnsAreQueuedWhileFreshAndClosedWhenOld(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw2")
+	fresh := openTurn(t, db, "bomclaw2")
+	old := openTurn(t, db, "bomclaw2")
+	dead := openTurn(t, db, "bomclaw2")
+
+	// The shape the old requeue left: submitted, never handed off.
+	for _, id := range []string{fresh.ID, old.ID} {
+		if _, err := db.conn.Exec(`UPDATE tasks SET state = ?, attempts = 0, lease_until = ? WHERE id = ?`,
+			TaskSubmitted, ts(time.Now().Add(-time.Minute)), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.conn.Exec(`UPDATE tasks SET updated_at = ? WHERE id = ?`,
+		ts(time.Now().Add(-14*24*time.Hour)), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	// And one still "working" a day after its turn died.
+	if _, err := db.conn.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`,
+		ts(time.Now().Add(-time.Hour)), dead.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	queued, closed, err := db.ReapStrandedMentions(MentionStaleAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 1 || queued[0] != fresh.ID {
+		t.Errorf("queued %v, want only the fresh one", queued)
+	}
+	if len(closed) != 2 {
+		t.Errorf("closed %v, want the two-week-old one and the dead one", closed)
+	}
+	got, err := db.ClaimTask("bomclaw2")
+	if err != nil || got.ID != fresh.ID {
+		t.Fatalf("claim = %v, %v; want the fresh turn", got, err)
+	}
+	for _, id := range []string{old.ID, dead.ID} {
+		c, _ := db.GetTask(id)
+		if c.State != TaskFailed || c.FailReason != FailInterrupted {
+			t.Errorf("%s is %s/%s, want failed/interrupted", id, c.State, c.FailReason)
+		}
+	}
+
+	// A turn that is simply running is nobody's to reap.
+	live := openTurn(t, db, "bomclaw2")
+	if q, c, _ := db.ReapStrandedMentions(MentionStaleAfter); len(q)+len(c) != 0 {
+		t.Errorf("reaped a running turn (%s): queued %v closed %v", live.ID, q, c)
+	}
+
+	// Brought back by a person, a closed one runs from the queue.
+	if err := db.ResumeTask(old.ID, "owner", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishTask(got.ID, "bomclaw2", TaskCompleted, "xong", got.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	again, err := db.ClaimTask("bomclaw2")
+	if err != nil || again.ID != old.ID {
+		t.Fatalf("after resume, claim = %v, %v; want the resumed turn", again, err)
+	}
+}

@@ -281,6 +281,19 @@ func (r *Runner) sweep() {
 	} else if len(ids) > 0 {
 		log.Printf("taskrunner: closed %d orphan run(s) as lost: %v", len(ids), ids)
 	}
+	// Room turns cut off mid-work: no runner may claim a record, so without
+	// this they wait in the queue column for good.
+	if queued, closed, err := r.db.ReapStrandedMentions(coord.MentionStaleAfter); err != nil {
+		log.Printf("taskrunner: stranded room turns: %v", err)
+	} else {
+		if len(queued) > 0 {
+			log.Printf("taskrunner: queued %d room turn(s) cut off by a restart: %v", len(queued), queued)
+			r.Poke()
+		}
+		if len(closed) > 0 {
+			log.Printf("taskrunner: closed %d room turn(s) cut off long ago: %v", len(closed), closed)
+		}
+	}
 	r.wakeParents()
 	r.sweepVerifications()
 }
