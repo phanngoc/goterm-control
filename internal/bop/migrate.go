@@ -24,6 +24,7 @@ var schemaOrder = []string{
 	"workflow",   // v9 State Machine Engine
 	"automation", // v10 automation rules
 	"links",      // v11 links to rooms, tasks and messages
+	"hooks",      // v12 inbound webhooks
 }
 
 var steps = map[string][]string{}

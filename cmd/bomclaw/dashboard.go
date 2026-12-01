@@ -177,6 +177,8 @@ func runDashboard(args []string) {
 	// GitHub posts pushes and pull requests here. No login: every request
 	// is signed with the machine's webhook secret (internal/gateway/shiphook.go).
 	srv.Handle(gateway.GitHubHookPath, envs.GitHubHook())
+	// Inbound business webhooks: the hook's secret is the credential, no login.
+	srv.Handle(gateway.BOPHookPrefix, gateway.BOPHookHandler(deps))
 	if h := cfg.Gateway.Auth.PublicHost; h != "" {
 		gateway.SaveOrigin(coordDB.Path(), "https://"+h)
 	}

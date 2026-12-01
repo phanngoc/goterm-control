@@ -37,6 +37,7 @@ var bopMethods = []string{
 	"bop.rules.list", "bop.rules.define", "bop.rules.delete", "bop.rules.runs", "bop.rules.trigger",
 	"bop.links.list", "bop.links.add", "bop.links.remove", "bop.links.records",
 	"bop.records.post", "bop.records.task",
+	"bop.records.import", "bop.hooks.list", "bop.hooks.define", "bop.hooks.delete",
 }
 
 func init() {
@@ -88,6 +89,8 @@ type bopParams struct {
 	Kind       string                `json:"kind"`
 	Limit      int                   `json:"limit"`
 	Offset     int                   `json:"offset"`
+	Rows       []map[string]string   `json:"rows"`
+	Import     bop.ImportOptions     `json:"import"`
 }
 
 func handleBOP(ctx context.Context, deps Deps, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -248,6 +251,18 @@ func bopCall(s *bop.Store, a bop.Actor, method string, p bopParams) (any, error)
 		}
 		return s.SetRecordAccess(a, p.ID, p.Grants)
 
+	case "bop.records.import":
+		return s.ImportRecords(a, p.Object, p.Rows, p.Import)
+	case "bop.hooks.list":
+		return s.Hooks(a)
+	case "bop.hooks.define":
+		h, err := spec[bop.HookSpec](p.Spec)
+		if err != nil {
+			return nil, err
+		}
+		return s.DefineHook(a, h)
+	case "bop.hooks.delete":
+		return nil, s.DeleteHook(a, p.Slug)
 	case "bop.rules.list":
 		return s.Rules(a)
 	case "bop.rules.define":

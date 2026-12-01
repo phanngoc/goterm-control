@@ -57,7 +57,7 @@ type Config struct {
 	// Timeout caps ONE run. 0 (the default) = no cap: a run lasts as long as the
 	// work does, kept alive by its lease. The cap used to be 15 minutes and cut
 	// long jobs (film renders) mid-way, every run, until attempts ran out.
-	Timeout  time.Duration
+	Timeout time.Duration
 	// Concurrency is how many tasks this agent runs at once (default 1). Chat
 	// keeps its own lane regardless; this only widens the task lane, so a long
 	// task no longer holds up a short one queued behind it (design P3).

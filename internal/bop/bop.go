@@ -44,8 +44,8 @@ func invalid(format string, a ...any) error {
 // Actor is who performs an operation, inside one workspace.
 type Actor struct {
 	Workspace string
-	// Kind is "user", "agent" or "system". System is for installers and
-	// tests; it may do anything.
+	// Kind is "user", "agent", "hook" (an inbound webhook, ID = its slug) or
+	// "system". System is for installers and tests; it may do anything.
 	Kind string
 	ID   string
 	// Role is the actor's workspace role: owner, admin or member.
@@ -69,7 +69,7 @@ func (a Actor) check() error {
 		return fmt.Errorf("%w: no workspace", ErrForbidden)
 	}
 	switch a.Kind {
-	case "user", "agent", "system":
+	case "user", "agent", "hook", "system":
 	default:
 		return fmt.Errorf("%w: unknown actor kind %q", ErrForbidden, a.Kind)
 	}

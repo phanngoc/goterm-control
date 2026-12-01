@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Chip, ago, btn, btnPrimary, field } from './fields'
 import { errText, type Call, type Rule, type RuleAction, type RuleRun, type Schema } from './types'
+import RuleBuilder from './RuleBuilder'
+import HooksPane from './HooksPane'
 
 // Automation rules, Jira-style: when this happens to a record, if it
 // matches, do these steps. Each rule reads as a sentence, so a person can
@@ -62,9 +64,10 @@ export default function AutomationPane({ call, schema, onChanged, onOpenRecord }
   const [rules, setRules] = useState<Rule[]>(schema.rules ?? [])
   const [runs, setRuns] = useState<RuleRun[]>([])
   const [only, setOnly] = useState('')
-  const [editing, setEditing] = useState<string | null>(null)
-  const [text, setText] = useState('')
+  const [editing, setEditing] = useState<Rule | null>(null)
+  const [isNew, setIsNew] = useState(false)
   const [err, setErr] = useState('')
+  const [tab, setTab] = useState<'rules' | 'hooks'>('rules')
 
   const load = useCallback(async () => {
     try {
@@ -85,10 +88,22 @@ export default function AutomationPane({ call, schema, onChanged, onOpenRecord }
     setErr('')
     try { await call('bop.rules.define', { spec: r }); await load(); onChanged(); return true } catch (e) { setErr(errText(e)); return false }
   }
-  const edit = (r?: Rule) => { setEditing(r?.slug ?? ''); setText(JSON.stringify(r ?? EXAMPLE, null, 2)) }
+  const edit = (r?: Rule) => {
+    setIsNew(!r)
+    setEditing(r ?? { ...EXAMPLE, slug: '', name: '', object: schema.objects[0]?.slug ?? EXAMPLE.object, when: { event: 'record.created' }, do: [] })
+  }
+  void EXAMPLE
+
+  if (tab === 'hooks') return (
+    <div className="space-y-4">
+      <Tabs tab={tab} setTab={setTab} />
+      <HooksPane call={call} schema={schema} />
+    </div>
+  )
 
   return (
     <div className="space-y-5">
+      <Tabs tab={tab} setTab={setTab} />
       <p className="text-sm text-gray-400 max-w-3xl">
         Rule chạy khi record thay đổi hoặc theo lịch. Rule có thể sửa record, chạy pipeline, gửi tin vào room và giao task cho agent.
         Task của agent kết thúc thì rule khác có thể đi tiếp. Rule không tự gọi lại chính nó, và một chuỗi rule dừng ở độ sâu 3.
@@ -100,21 +115,7 @@ export default function AutomationPane({ call, schema, onChanged, onOpenRecord }
         <button type="button" className={btnPrimary} onClick={() => edit()}>+ Rule</button>
       </div>
 
-      {editing !== null && (
-        <form className="rounded-lg ring-1 ring-gray-700 p-3 space-y-2" onSubmit={async e => {
-          e.preventDefault()
-          let r: Rule
-          try { r = JSON.parse(text) } catch (x) { setErr('JSON không hợp lệ: ' + errText(x)); return }
-          if (await save(r)) setEditing(null)
-        }}>
-          <div className="text-xs text-gray-400">
-            Template: <code>$record.x</code>, <code>{'${record.title}'}</code>, <code>{'${event.to}'}</code>, <code>{'${event.amount.from}'}</code>, <code>$jobs.&lt;id&gt;.&lt;output&gt;</code>.
-            Bước: <code>set</code> · <code>clear</code> · <code>transition</code> · <code>create</code> · <code>pipeline</code> · <code>uses</code> (<code>post</code>, <code>task</code>, <code>http</code>).
-          </div>
-          <textarea id="bop-rule-json" aria-label="Rule JSON" spellCheck={false} className={field + ' font-mono text-xs min-h-72'} value={text} onChange={e => setText(e.target.value)} />
-          <div className="flex gap-2"><button type="submit" className={btnPrimary}>Lưu</button><button type="button" className={btn} onClick={() => setEditing(null)}>Huỷ</button></div>
-        </form>
-      )}
+      {editing && <RuleBuilder key={editing.slug || 'new'} schema={schema} initial={editing} isNew={isNew} onSave={save} onCancel={() => setEditing(null)} />}
 
       <ul className="space-y-2">
         {rules.length === 0 && <li className="text-sm text-gray-500">Chưa có rule nào.</li>}
@@ -162,6 +163,15 @@ export default function AutomationPane({ call, schema, onChanged, onOpenRecord }
           ))}
         </ul>
       </section>
+    </div>
+  )
+}
+
+function Tabs({ tab, setTab }: { tab: 'rules' | 'hooks'; setTab: (t: 'rules' | 'hooks') => void }) {
+  return (
+    <div className="flex gap-1.5" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === 'rules'} className={btn + (tab === 'rules' ? ' bg-gray-800' : '')} onClick={() => setTab('rules')}>⚡ Rules</button>
+      <button type="button" role="tab" aria-selected={tab === 'hooks'} className={btn + (tab === 'hooks' ? ' bg-gray-800' : '')} onClick={() => setTab('hooks')}>🔗 Webhook vào</button>
     </div>
   )
 }
