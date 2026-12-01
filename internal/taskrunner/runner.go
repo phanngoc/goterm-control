@@ -5,7 +5,7 @@
 // source of truth — a missed doorbell only costs latency, never the task. That
 // is why the poll exists at all rather than relying on the peer to notify.
 //
-// A task is many runs. Each claim is one run, capped by Config.Timeout; how the
+// A task is many runs. Each claim is one run (no time cap unless Config.Timeout is set); how the
 // run ended (its liveness) is recorded on task_runs, and coord.FinishRun decides
 // what that means for the task — done, call me back, blocked, or failed. What
 // the agent wrote down (`bomclaw task progress`) and the CLI session it used
@@ -54,7 +54,10 @@ type Config struct {
 	AgentID  string
 	Model    string
 	Interval time.Duration // how often to look for work; 0 disables polling
-	Timeout  time.Duration // hard cap on ONE run; the task itself has no cap
+	// Timeout caps ONE run. 0 (the default) = no cap: a run lasts as long as the
+	// work does, kept alive by its lease. The cap used to be 15 minutes and cut
+	// long jobs (film renders) mid-way, every run, until attempts ran out.
+	Timeout  time.Duration
 	// Concurrency is how many tasks this agent runs at once (default 1). Chat
 	// keeps its own lane regardless; this only widens the task lane, so a long
 	// task no longer holds up a short one queued behind it (design P3).
@@ -125,8 +128,8 @@ func New(db *coord.DB, llm chat.Client, rec *trace.Recorder, cfg Config) *Runner
 	if db == nil || llm == nil || cfg.Interval <= 0 {
 		return nil
 	}
-	if cfg.Timeout <= 0 {
-		cfg.Timeout = 15 * time.Minute
+	if cfg.Timeout < 0 {
+		cfg.Timeout = 0
 	}
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 1
@@ -209,8 +212,12 @@ func (r *Runner) Start(ctx context.Context) {
 	if r == nil {
 		return
 	}
+	runCap := "none"
+	if r.cfg.Timeout > 0 {
+		runCap = r.cfg.Timeout.String()
+	}
 	log.Printf("taskrunner: claiming tasks for %s every %s (run cap %s, %d at a time)",
-		r.cfg.AgentID, r.cfg.Interval, r.cfg.Timeout, r.cfg.Concurrency)
+		r.cfg.AgentID, r.cfg.Interval, runCap, r.cfg.Concurrency)
 	go func() {
 		defer close(r.done)
 		ticker := time.NewTicker(r.cfg.Interval)
@@ -266,8 +273,9 @@ func (r *Runner) sweep() {
 	} else if len(ids) > 0 {
 		log.Printf("taskrunner: opened %d task(s) whose assignee is gone: %v", len(ids), ids)
 	}
-	// Nothing live can be older than one run cap plus one lease; anything
-	// still "running" past that has no process behind it.
+	// A live run keeps its task's lease fresh, and ReapOrphanRuns never touches
+	// a run whose lease is still held — so with no run cap, one lease of age is
+	// enough to call a run with no lease behind it lost.
 	if ids, err := r.db.ReapOrphanRuns(r.cfg.Timeout + coord.DefaultLease); err != nil {
 		log.Printf("taskrunner: reap orphan runs: %v", err)
 	} else if len(ids) > 0 {
@@ -395,6 +403,14 @@ func (r *Runner) claimAndRun(ctx context.Context) bool {
 	return true
 }
 
+// withRunCap bounds a run by cap; cap <= 0 means no bound (only cancellation).
+func withRunCap(ctx context.Context, cap time.Duration) (context.Context, context.CancelFunc) {
+	if cap <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, cap)
+}
+
 func orAny(s, fallback string) string {
 	if s == "" {
 		return fallback
@@ -403,7 +419,7 @@ func orAny(s, fallback string) string {
 }
 
 func (r *Runner) execute(ctx context.Context, task *coord.Task) {
-	timeoutCtx, cancelTimeout := context.WithTimeout(ctx, r.cfg.Timeout)
+	timeoutCtx, cancelTimeout := withRunCap(ctx, r.cfg.Timeout)
 	defer cancelTimeout()
 	// Layered so losing the lease can stop the work and say why. The cause is
 	// what tells `classify` the difference between this and a shutdown.
@@ -1021,13 +1037,18 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		}
 	}
 
-	minutes := int(budget.Round(time.Minute) / time.Minute)
-	if minutes < 1 {
-		minutes = 1
+	timing := "There is no time limit on this run: keep working until the task is done. If you must stop " +
+		"before it is done (waiting on something, or a natural checkpoint in very long work)"
+	if budget > 0 {
+		minutes := int(budget.Round(time.Minute) / time.Minute)
+		if minutes < 1 {
+			minutes = 1
+		}
+		timing = fmt.Sprintf("You have about %d minutes for this run. The task itself is not limited: if you are not done "+
+			"when time is getting short", minutes)
 	}
 	fmt.Fprintf(&b, "\n## How this works\n\n"+
-		"You have about %d minutes for this run. The task itself is not limited: if you are not done "+
-		"when time is getting short, record where you are with\n\n"+
+		"%s, record where you are with\n\n"+
 		"    bomclaw task progress --id %s --note \"<what is done, what is left, anything the next run must know>\"\n\n"+
 		"and stop. The system will call you back with that note and your conversation. Do NOT loop on your "+
 		"own, and do NOT create a task to continue your own work — write progress and return.\n\n"+
@@ -1069,7 +1090,7 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"%s"+
 		"The final reply is the deliverable, not a plan — do not ask follow-up questions, there is nobody "+
 		"waiting to answer them; use `task block` instead.",
-		minutes, t.ID, t.ID, coord.MaxOpenChildren, t.Depth, coord.MaxDepth, t.ID,
+		timing, t.ID, t.ID, coord.MaxOpenChildren, t.Depth, coord.MaxDepth, t.ID,
 		t.ID, t.ID, t.ID, t.ID, acceptanceClause(t))
 	return b.String()
 }

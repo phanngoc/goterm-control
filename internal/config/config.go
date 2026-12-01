@@ -116,7 +116,7 @@ func (c CoordConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 type TasksConfig struct {
 	AutoClaim           bool `yaml:"auto_claim"`
 	PollIntervalSeconds int  `yaml:"poll_interval_seconds"` // default 60
-	TimeoutMinutes      int  `yaml:"timeout_minutes"`       // default 15
+	TimeoutMinutes      int  `yaml:"timeout_minutes"`       // cap on one task run; 0 (default) = no cap
 	Concurrency         int  `yaml:"concurrency"`           // default 1: tasks run at once (chat has its own lane)
 
 	// MaxPerContext caps how many tasks one tree may hold, finished ones
@@ -485,9 +485,6 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Tasks.PollIntervalSeconds == 0 {
 		cfg.Tasks.PollIntervalSeconds = 60
-	}
-	if cfg.Tasks.TimeoutMinutes == 0 {
-		cfg.Tasks.TimeoutMinutes = 15
 	}
 	if cfg.Tasks.Concurrency == 0 {
 		cfg.Tasks.Concurrency = 1
