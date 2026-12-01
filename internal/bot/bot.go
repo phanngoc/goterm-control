@@ -339,6 +339,9 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 
 	// Typing indicator (sendChatAction keepalive loop per chat)
 	execTTL := time.Duration(cfg.Claude.ExecutionTimeout) * time.Minute
+	if execTTL <= 0 {
+		execTTL = 6 * time.Hour // no turn limit: keep "typing…" up for long turns; Stop ends it anyway
+	}
 	typing := NewTypingIndicator(api, cfg.Telegram.Indicator, execTTL)
 
 	executor := tools.New(tools.ExecutorConfig{
