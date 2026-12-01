@@ -2,6 +2,7 @@ package coord
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -73,19 +74,33 @@ func (db *DB) ReleaseInterruptedRuns(agentID string) ([]string, error) {
 		// A task that has already moved on — canceled by a person, reclaimed
 		// elsewhere — is not ours to touch either, and the run row above is the
 		// whole correction it needed.
+		// A mention record — a room turn that became a card (mentiontasks.go)
+		// — is not claimable while it is a record: ClaimTask skips it until
+		// it has been handed to the queue. Requeueing one as it was left it
+		// "submitted" where nothing could ever pick it up: the board showed
+		// work waiting and no runner would touch it. So the restart hands it
+		// off the way running out of time does: pinned to this agent, counted
+		// as a continuation, with a note saying where it stopped.
 		res, err := db.conn.Exec(`UPDATE tasks SET
-				state       = ?,
-				lease_until = ?,
-				attempts    = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
-				updated_at  = ?
+				state         = ?,
+				lease_until   = ?,
+				attempts      = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
+				assigned_to   = CASE WHEN kind = 'mention' AND continuations = 0 THEN ? ELSE assigned_to END,
+				checkpoint    = CASE WHEN kind = 'mention' AND continuations = 0 AND checkpoint = '' THEN ? ELSE checkpoint END,
+				continuations = CASE WHEN kind = 'mention' AND continuations = 0 THEN 1 ELSE continuations END,
+				updated_at    = ?
 			WHERE id = ? AND state = ? AND claimed_by = ? AND attempts = ?`,
-			TaskSubmitted, ts(now.Add(-time.Second)), ts(now), o.taskID, TaskWorking, agentID, o.attempt)
+			TaskSubmitted, ts(now.Add(-time.Second)), agentID, interruptedTurnNote, ts(now),
+			o.taskID, TaskWorking, agentID, o.attempt)
 		if err != nil {
 			return freed, fmt.Errorf("requeue %s: %w", o.taskID, err)
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue
 		}
+		// The queue answers it now, so the turn must not run a second time
+		// when the mention is swept again.
+		db.settleMention(o.taskID, agentID)
 		// Said in the history, because "why did this stop for ten minutes" is
 		// exactly the question the board could not answer.
 		_ = db.appendEvent(o.taskID, agentID, TaskWorking, TaskSubmitted,
@@ -93,4 +108,104 @@ func (db *DB) ReleaseInterruptedRuns(agentID string) ([]string, error) {
 		freed = append(freed, o.taskID)
 	}
 	return freed, nil
+}
+
+// MentionStaleAfter is how long a cut-off room turn is still worth running by
+// itself; the same day a mention stays answerable.
+const MentionStaleAfter = 24 * time.Hour
+
+// interruptedTurnNote is the checkpoint a room turn carries into the queue
+// when its gateway restarted under it.
+const interruptedTurnNote = "The gateway restarted while this was being worked on in the thread; this run continues it. " +
+	"Check what is already done before redoing anything, finish the job, then reply as you would have " +
+	"in the thread — your reply is posted there."
+
+// settleMention marks the mention behind a mention task as read for agent:
+// once the task is in the queue, the queue answers it.
+func (db *DB) settleMention(taskID, agentID string) {
+	var kind, ctxID string
+	if err := db.conn.QueryRow(`SELECT kind, context_id FROM tasks WHERE id = ?`, taskID).Scan(&kind, &ctxID); err != nil {
+		return
+	}
+	if kind != KindMention || !strings.HasPrefix(ctxID, "mention_") {
+		return
+	}
+	_, _ = db.MarkMentionsRead(MemberAgent, agentID, []string{strings.TrimPrefix(ctxID, "mention_")})
+}
+
+// ReapStrandedMentions deals with mention records nothing can move.
+//
+// A record is closed by the turn that opened it. When that turn is gone — the
+// gateway was killed, or an earlier version requeued the record without
+// handing it off — the row stays "submitted" or "working" for good: no runner
+// may claim a record (ClaimTask), and no turn is coming back for it. Four of
+// them sat in the Queued column for up to two weeks on 2026-12-01.
+//
+// One still fresh goes into the queue, as a restart now does at once. One
+// older than staleAfter is closed: whoever asked has moved on, and running a
+// two-week-old "continue" out of nowhere would be worse than saying it never
+// ran. Closed as failed, so `task resume` can still bring it back.
+func (db *DB) ReapStrandedMentions(staleAfter time.Duration) (queued, closed []string, err error) {
+	now := time.Now()
+	rows, err := db.conn.Query(`SELECT id, state, claimed_by, updated_at FROM tasks
+		WHERE kind = ? AND continuations = 0
+		  AND (state = ? OR (state = ? AND lease_until <= ?))`,
+		KindMention, TaskSubmitted, TaskWorking, ts(now))
+	if err != nil {
+		return nil, nil, fmt.Errorf("stranded mentions: %w", err)
+	}
+	type row struct{ id, state, holder, updated string }
+	var found []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.state, &r.holder, &r.updated); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		found = append(found, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, r := range found {
+		// A working record's lease is a day long, so one that lapsed is stale
+		// by construction.
+		stale := r.state == TaskWorking || parseTS(r.updated).Before(now.Add(-staleAfter))
+		if stale {
+			res, err := db.conn.Exec(`UPDATE tasks SET state = ?, fail_reason = ?, result = ?, updated_at = ?
+				WHERE id = ? AND state = ? AND continuations = 0`,
+				TaskFailed, FailInterrupted,
+				"the turn working on this was cut off by a restart and never resumed", ts(now), r.id, r.state)
+			if err != nil {
+				return queued, closed, fmt.Errorf("close stranded %s: %w", r.id, err)
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				continue
+			}
+			_, _ = db.conn.Exec(`UPDATE task_runs SET liveness = ?, ended_at = ? WHERE task_id = ? AND liveness = ?`,
+				RunLost, ts(now), r.id, RunRunning)
+			_ = db.appendEvent(r.id, "system", r.state, TaskFailed,
+				"its turn was cut off and never resumed; closed — `task resume` runs it from the queue")
+			closed = append(closed, r.id)
+		} else {
+			res, err := db.conn.Exec(`UPDATE tasks SET continuations = 1, lease_until = ?,
+					checkpoint = CASE WHEN checkpoint = '' THEN ? ELSE checkpoint END, updated_at = ?
+				WHERE id = ? AND state = ? AND continuations = 0`,
+				ts(now), interruptedTurnNote, ts(now), r.id, TaskSubmitted)
+			if err != nil {
+				return queued, closed, fmt.Errorf("queue stranded %s: %w", r.id, err)
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				continue
+			}
+			_ = db.appendEvent(r.id, "system", TaskSubmitted, TaskSubmitted,
+				"its turn was cut off by a restart; handed to the task queue")
+			queued = append(queued, r.id)
+		}
+		if r.holder != "" {
+			db.settleMention(r.id, r.holder)
+		}
+	}
+	return queued, closed, nil
 }

@@ -62,6 +62,10 @@ type Handler struct {
 	// onTurn is: bot must not import gateway.
 	onChannelReply func(channelID string, wake []string)
 
+	// onTaskAnswer, when set, is told that a reply to a task's notice put the
+	// task back in the queue (taskreply.go).
+	onTaskAnswer func(task *coord.Task)
+
 	// onTurn, when set, is told when any turn on any channel starts and ends.
 	// The gateway uses it to push a refresh to open dashboards; without it a
 	// browser showing the shared session never learns Telegram moved it.
@@ -145,6 +149,11 @@ func (h *Handler) Handle(update tgbotapi.Update) {
 	// everything that runs a turn — because a reply that quotes nothing of
 	// ours must still mean what it has always meant: talk to the agent.
 	if h.channelReply(msg) {
+		return
+	}
+	// A reply to a "needs you" notice is the answer the task is waiting for.
+	if handled, say := h.taskAnswer(msg); handled {
+		h.sendText(msg.Chat.ID, say)
 		return
 	}
 

@@ -42,6 +42,7 @@ const (
 	FailExhausted              = "exhausted"               // max_attempts of runtime failures
 	FailContinuationsExhausted = "continuations-exhausted" // ran max_continuations times without finishing
 	FailEmptyExhausted         = "empty-exhausted"         // kept returning nothing
+	FailInterrupted            = "interrupted"             // a room turn cut off by a restart and never resumed
 )
 
 // DefaultMaxContinuations bounds how many "not done yet" runs a task may take.
@@ -836,7 +837,10 @@ func (db *DB) ResumeTask(taskID, byAgent string, more int) error {
 	// Guarded on the state we read, so two operators clicking Resume grant the
 	// allowance once rather than twice.
 	now := ts(time.Now())
-	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, fail_reason = '', lease_until = ?, updated_at = ?, `+set+`
+	// A mention record brought back by a person is queued work from here on:
+	// left at zero continuations it would be "submitted" and unclaimable.
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, fail_reason = '', lease_until = ?, updated_at = ?,
+			continuations = CASE WHEN kind = 'mention' AND continuations = 0 THEN 1 ELSE continuations END, `+set+`
 		WHERE id = ? AND state = ?`, TaskSubmitted, now, now, more, taskID, fromState)
 	if err != nil {
 		return fmt.Errorf("resume task: %w", err)

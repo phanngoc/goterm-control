@@ -549,7 +549,9 @@ func runGateway(args []string) {
 				return
 			}
 			if tgBot != nil {
-				_ = tgBot.Notify(stuckMessage(&t))
+				// Remembered by its message id, so replying to it on the
+				// phone answers the task (bot/taskreply.go).
+				_ = tgBot.NotifyTask(t.ID, stuckMessage(&t)+"\n\n↩️ Hoặc *reply* tin này bằng câu trả lời — task sẽ chạy tiếp.")
 			}
 			// And in the room it came from, for whoever reads there instead.
 			if root, _, err := coordDB.TaskThread(t.ID); err == nil && root != "" {
@@ -710,6 +712,9 @@ func runGateway(args []string) {
 	var transports []gateway.ChannelTransport
 	if tgBot != nil && cfg.Telegram.Polling() {
 		transports = append(transports, gateway.NewTelegramTransport(tgBot.Handler()))
+		tgBot.Handler().SetTaskAnswerListener(func(t *coord.Task) {
+			gateway.NotifyAgents(coordDB, t.AssignedTo, "", "about an answer to "+t.ID)
+		})
 		tgBot.Handler().SetChannelReplyListener(func(channelID string, wake []string) {
 			for _, who := range wake {
 				gateway.NotifyAgents(coordDB, who, "", "about a mention in "+channelID)
