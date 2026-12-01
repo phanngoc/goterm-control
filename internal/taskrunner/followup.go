@@ -73,7 +73,7 @@ func (r *Runner) claimFollowUpAndStart(ctx context.Context) bool {
 
 // answerFollowUp runs one turn in a finished task's session.
 func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *coord.Task) {
-	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
+	runCtx, cancel := withRunCap(ctx, r.cfg.Timeout)
 	defer cancel()
 
 	sess := session.New(taskChatID)
