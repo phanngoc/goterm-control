@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import ViewRender from './ViewRender'
 import RecordDrawer, { EditValues } from './RecordDrawer'
 import AutomationPane from './AutomationPane'
+import ImportDialog from './ImportDialog'
 import { btn, btnPrimary, field } from './fields'
 import { errText, type AppT, type BObject, type Call, type Hit, type Installed, type Schema, type View, type ViewResult } from './types'
 
@@ -11,9 +12,12 @@ import { errText, type AppT, type BObject, type Call, type Hit, type Installed, 
 // Everything comes from bop.* and respects the caller's permissions there —
 // nothing here decides who may see what.
 
-type Sel = { kind: 'view' | 'object' | 'list'; slug: string; layout?: View['layout'] }
+type Sel = { kind: 'view' | 'object' | 'list'; slug: string; layout?: View['layout']; groupBy?: string; metric?: string }
 
-const LAYOUT_LABEL: Record<View['layout'], string> = { table: 'Bảng', board: 'Board', timeline: 'Timeline', dashboard: 'Dashboard' }
+const LAYOUT_LABEL: Record<View['layout'], string> = { table: 'Bảng', board: 'Board', timeline: 'Timeline', dashboard: 'Biểu đồ' }
+/** Attributes a chart can group by: bounded sets of values. */
+const GROUPABLE = ['select', 'status', 'checkbox', 'record', 'user', 'rating']
+const NUMERIC = ['number', 'currency', 'rating']
 
 export default function BusinessPane({ call, canManage, openID, onOpenID, onOpenRoom, onOpenTask }: {
   call: Call; canManage: boolean
@@ -26,6 +30,7 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
   const [res, setRes] = useState<ViewResult | null>(null)
   const setOpenID = onOpenID
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [err, setErr] = useState('')
   const [tick, setTick] = useState(0)
   const refresh = useCallback(() => setTick(t => t + 1), [])
@@ -46,11 +51,14 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
     if (sel.kind === 'list') return { slug: 'list_view', name: sel.slug, layout: 'table', query: { list: sel.slug, limit: 200 }, config: {} }
     const wf = schema.workflows?.find(w => w.object === sel.slug)
     const layout = sel.layout ?? 'table'
-    return {
-      slug: 'object_view', name: sel.slug, layout,
-      query: { object: sel.slug, limit: 200 },
-      config: layout === 'board' && wf ? { group_by: wf.attribute } : {},
+    const o = schema.objects.find(x => x.slug === sel.slug)
+    let config: View['config'] = layout === 'board' && wf ? { group_by: wf.attribute } : {}
+    if (layout === 'dashboard') {
+      const group = sel.groupBy ?? wf?.attribute ?? o?.attributes.find(a => GROUPABLE.includes(a.type))?.slug
+      const [op, attr] = (sel.metric ?? 'count').split(':')
+      config = { ...(group ? { group_by: group } : {}), metrics: op === 'count' ? [{ op: 'count' }] : [{ op: 'count' }, { op, attr }] }
     }
+    return { slug: 'object_view', name: sel.slug, layout, query: { object: sel.slug, limit: 200 }, config }
   }, [schema, sel])
 
   useEffect(() => {
@@ -95,7 +103,7 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
           {schema.lists.map(l => <Item key={l.slug} on={sel?.kind === 'list' && sel.slug === l.slug} onClick={() => setSel({ kind: 'list', slug: l.slug })} label={l.name} />)}
         </Group>}
         {canManage && <Group title="Quản trị">
-          <Item on={sel?.slug === '__rules'} onClick={() => setSel({ kind: 'view', slug: '__rules' })} label="Automation" hint={schema.rules?.length ? String(schema.rules.length) : undefined} />
+          <Item on={sel?.slug === '__rules'} onClick={() => setSel({ kind: 'view', slug: '__rules' })} label="Automation · Webhook" hint={schema.rules?.length ? String(schema.rules.length) : undefined} />
           <Item on={sel?.slug === '__apps'} onClick={() => setSel({ kind: 'view', slug: '__apps' })} label="Cài thêm app" />
         </Group>}
       </nav>
@@ -116,13 +124,37 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
               {special ? special : view?.name === sel?.slug && obj ? (list?.name ?? obj.plural) : view?.name}
               {res && !special && <span className="ml-2 text-sm font-normal text-gray-500 tabular-nums">{res.total}</span>}
             </h2>
-            {hasWorkflow && (['table', 'board'] as const).map(l => (
+            {sel?.kind === 'object' && !special && (hasWorkflow ? ['table', 'board', 'dashboard'] as const : ['table', 'dashboard'] as const).map(l => (
               <button key={l} type="button" className={btn + ((sel?.layout ?? 'table') === l ? ' bg-gray-800' : '')}
                 onClick={() => setSel(s => s && { ...s, layout: l })}>{LAYOUT_LABEL[l]}</button>
             ))}
             <Search call={call} onOpen={setOpenID} />
+            {obj && !special && !list && <button type="button" className={btn} onClick={() => setImporting(true)}>⬆ Nhập CSV</button>}
             {obj && !special && <button type="button" className={btnPrimary} onClick={() => setCreating(true)}>+ {obj.singular}</button>}
           </div>
+
+          {sel?.kind === 'object' && sel.layout === 'dashboard' && obj && view && !special && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400" data-testid="chart-controls">
+              Nhóm theo
+              <select id="chart-group" className={field + ' w-auto py-0.5 text-xs'} value={view.config.group_by ?? ''} onChange={e => setSel(s => s && { ...s, groupBy: e.target.value })}>
+                {obj.attributes.filter(a => GROUPABLE.includes(a.type)).map(a => <option key={a.slug} value={a.slug}>{a.name}</option>)}
+              </select>
+              đo
+              <select id="chart-metric" className={field + ' w-auto py-0.5 text-xs'} value={sel.metric ?? 'count'} onChange={e => setSel(s => s && { ...s, metric: e.target.value })}>
+                <option value="count">số lượng</option>
+                {obj.attributes.filter(a => NUMERIC.includes(a.type)).flatMap(a => [
+                  <option key={'sum' + a.slug} value={`sum:${a.slug}`}>tổng {a.name}</option>,
+                  <option key={'avg' + a.slug} value={`avg:${a.slug}`}>trung bình {a.name}</option>,
+                ])}
+              </select>
+              {canManage && <button type="button" className={btn} onClick={async () => {
+                const name = window.prompt?.('Tên báo cáo', `${obj.plural} theo ${obj.attributes.find(a => a.slug === view.config.group_by)?.name ?? ''}`)
+                if (!name) return
+                const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'v_$1').slice(0, 40) || 'bao_cao'
+                try { await call('bop.views.save', { view: { ...view, slug, name } }); await loadSchema(); setSel({ kind: 'view', slug }) } catch (e) { setErr(errText(e)) }
+              }}>💾 Lưu thành view</button>}
+            </div>
+          )}
 
           {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
 
@@ -146,6 +178,12 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
                 setCreating(false); refresh(); setOpenID(r.id)
               } catch (e) { setErr(errText(e)) }
             }} />
+        </Modal>
+      )}
+
+      {importing && obj && (
+        <Modal title={`Nhập CSV vào ${obj.plural}`} onClose={() => setImporting(false)}>
+          <ImportDialog call={call} obj={obj} onDone={refresh} onClose={() => setImporting(false)} />
         </Modal>
       )}
 

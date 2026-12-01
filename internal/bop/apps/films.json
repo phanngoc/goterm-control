@@ -1,0 +1,53 @@
+{
+  "slug": "films",
+  "name": "Film studio",
+  "version": "1",
+  "description": "Phim ngắn từ ý tưởng tới khi đăng: kịch bản → render → QA → owner duyệt → đã đăng. Chỉ một người (không phải agent) mới bấm được Đăng. Lượt xem theo dõi trên chính record.",
+  "objects": [
+    {"slug": "film", "singular": "Film", "plural": "Films", "title_attr": "title", "attributes": [
+      {"slug": "title", "name": "Tên phim", "type": "text", "required": true},
+      {"slug": "film_id", "name": "Mã phim", "type": "text", "unique": true},
+      {"slug": "series", "name": "Series", "type": "text"},
+      {"slug": "topic", "name": "Chủ đề", "type": "select", "config": {"options": [
+        {"value": "math", "label": "Toán"}, {"value": "physics", "label": "Vật lý"}, {"value": "science", "label": "Khoa học"},
+        {"value": "economy", "label": "Kinh tế"}, {"value": "psychology", "label": "Tâm lý"}, {"value": "other", "label": "Khác"}]}},
+      {"slug": "duration", "name": "Thời lượng (s)", "type": "number"},
+      {"slug": "youtube", "name": "YouTube", "type": "url"},
+      {"slug": "published_on", "name": "Ngày đăng", "type": "date"},
+      {"slug": "views", "name": "Lượt xem", "type": "number"},
+      {"slug": "task", "name": "Task", "type": "text"},
+      {"slug": "notes", "name": "Ghi chú", "type": "long_text"}
+    ]}
+  ],
+  "workflows": [
+    {"slug": "film_flow", "object": "film", "attribute": "status", "initial": "idea",
+     "states": [
+       {"key": "idea", "name": "Ý tưởng", "category": "todo"},
+       {"key": "script", "name": "Kịch bản", "category": "in_progress"},
+       {"key": "render", "name": "Render", "category": "in_progress"},
+       {"key": "review", "name": "Chờ duyệt", "category": "in_progress"},
+       {"key": "published", "name": "Đã đăng", "category": "done",
+        "on_enter": [{"type": "set", "attribute": "published_on", "value": "$today"}]},
+       {"key": "dropped", "name": "Bỏ", "category": "done"}
+     ],
+     "transitions": [
+       {"key": "write", "name": "Viết kịch bản", "from": ["idea"], "to": "script"},
+       {"key": "render", "name": "Render", "from": ["script", "review"], "to": "render"},
+       {"key": "submit", "name": "Gửi duyệt", "from": ["render"], "to": "review", "guards": {"required": ["duration"]}},
+       {"key": "publish", "name": "Đăng", "from": ["review"], "to": "published", "fields": ["youtube"],
+        "guards": {"actors": ["user"], "required": ["youtube"]}},
+       {"key": "backfill", "name": "Đánh dấu đã đăng (phim cũ)", "from": ["idea", "script", "render", "review"], "to": "published",
+        "fields": ["youtube", "published_on"], "guards": {"roles": ["owner", "admin"], "actors": ["user"], "required": ["youtube"]}},
+       {"key": "drop", "name": "Bỏ", "from": ["idea", "script", "render", "review"], "to": "dropped"}
+     ]}
+  ],
+  "views": [
+    {"slug": "film_board", "name": "Bảng phim", "layout": "board", "query": {"object": "film", "filter": {"attr": "status", "op": "neq", "value": "dropped"}},
+     "config": {"group_by": "status"}},
+    {"slug": "published_films", "name": "Phim đã đăng", "layout": "table", "query": {"object": "film",
+     "filter": {"attr": "status", "op": "eq", "value": "published"}, "sort": [{"attr": "published_on", "dir": "desc"}]},
+     "config": {"columns": ["title", "series", "duration", "published_on", "views", "youtube"]}},
+    {"slug": "views_by_topic", "name": "Lượt xem theo chủ đề", "layout": "dashboard", "query": {"object": "film"},
+     "config": {"group_by": "topic", "metrics": [{"op": "count"}, {"op": "sum", "attr": "views"}]}}
+  ]
+}

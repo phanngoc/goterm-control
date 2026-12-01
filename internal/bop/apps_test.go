@@ -9,7 +9,7 @@ import (
 func TestAllTemplatesInstallTogetherTwice(t *testing.T) {
 	s := open(t)
 	apps, err := Templates()
-	if err != nil || len(apps) != 4 {
+	if err != nil || len(apps) != 6 {
 		t.Fatalf("templates: %v %d", err, len(apps))
 	}
 	for round := 0; round < 2; round++ { // idempotent
@@ -20,7 +20,7 @@ func TestAllTemplatesInstallTogetherTwice(t *testing.T) {
 		}
 	}
 	installed, _ := s.InstalledApps(member)
-	if len(installed) != 4 {
+	if len(installed) != 6 {
 		t.Fatalf("installed: %+v", installed)
 	}
 	// CRM and Support share Company: both its inverses are there.

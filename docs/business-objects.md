@@ -165,6 +165,8 @@ an error, not ignored. Bundled in `internal/bop/apps/`:
 | `support` | Jira: ticket workflow with a required resolution, an admin-only close, reopen |
 | `hrm` | leave requests an agent may draft and submit but only a person approves (`actors: [user]`) |
 | `release` | GitHub Actions: approve → `ship` pipeline (deploy → smoke `if:` URL) → live / failed |
+| `games` | the game portfolio: domain, repo, genre, where it is hosted |
+| `films` | short films idea → script → render → review → published; only a person publishes; views per topic |
 
 ## Surfaces
 
@@ -209,6 +211,33 @@ templates — `$record.x`, `${record.title}`, `${event.to}`,
 - **Schedules** sweep every `if`-matching record (200 max) per period; a
   compare-and-set on `next_at` keeps two processes from both sweeping.
 
+## Getting data in: import and webhooks
+
+`import.go`, `hooks.go`, `internal/gateway/bophook.go`. With typing as the only
+way in, bop.db stayed empty; these are the two doors Attio opens first.
+
+- **Import** (`ImportRecords`, RPC `bop.records.import`, `bomclaw bop import
+  <object> <file.csv|json> [--upsert <attr>] [--dry-run]`, the dashboard's
+  "Nhập CSV"). Rows are text; columns match attributes by slug or name; cells
+  are converted by type (`1.234.567 ₫`, `05/11/2026`, `vip; late`, a select's
+  label, a record by its title). Each row is an ordinary create/update — same
+  validation, permissions, events and rules. `--upsert` updates the record
+  whose attribute equals the row's; a dry run writes each row and rolls it
+  back, so it reports exactly what the real import will refuse. Status
+  attributes owned by a workflow are ignored: only a transition moves them.
+- **Webhooks** (`hooks` table, v12; RPC `bop.hooks.*`; `POST /bop/hooks/<id>`
+  on the dashboard process with `X-Bop-Secret`, `Authorization: Bearer` or a
+  `secret` form field). JSON or a plain HTML form; `{"values": {...}}` or the
+  values themselves; upserts like an import. The secret is shown once and
+  stored hashed; a wrong id and a wrong secret are the same 404. A hook writes
+  as actor `hook:<slug>` — on the timeline, matched by rules, and outside any
+  guard that requires `actors: [user]`. Only owners and admins define hooks.
+- **Rule builder.** Rules are edited as a form (Khi · Nếu · Thì) that converts
+  to and from the JSON; a rule the form cannot express (nested `if`, another
+  runner) opens on the JSON tab.
+- **Charts.** An object's "Biểu đồ" layout groups by any bounded attribute and
+  measures count / sum / avg of a number; "Lưu thành view" keeps it.
+
 ## Links: records, rooms, tasks, messages (hybrid human + agent)
 
 `links.go`, `brief.go`, `internal/gateway/bopcoord.go`. bop.db holds what a
@@ -247,4 +276,5 @@ timeline as `agent:<id>`. Guards stay the tool for "a person must decide"
 
 ## Not yet
 
-- A visual rule builder (rules are JSON, described as sentences).
+- Email/calendar sync into people and companies (the Gmail connector exists).
+- A public REST API with API keys (webhooks cover writes from outside).

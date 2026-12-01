@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -39,6 +40,13 @@ const bopUsage = `Usage: bomclaw bop [--workspace <id>] <command> …
   rule-runs [<slug>]           what rules did, newest first
   rule-trigger <slug> <record> run a rule on a record now, to try it
   rule-delete <slug>
+  import <object> <file.csv|file.json> [--upsert <attr>] [--dry-run]
+                               create/update records from a CSV (header row =
+                               attribute slugs or names) or a JSON array of objects
+  hooks                        inbound webhooks
+  hook-define '<json>'         e.g. '{"slug":"site","object":"lead","upsert_by":"email"}'
+                               (prints the secret once; "rotate":true makes a new one)
+  hook-delete <slug>
   links <record>               the record's rooms, tasks and messages
   link <record> <kind> <ref>   link it (kind: room, task, message)
   unlink <record> <kind> <ref>
@@ -200,6 +208,43 @@ func bopCommand(s *bop.Store, a bop.Actor, cmd string, args []string) (any, erro
 			return nil, err
 		}
 		return s.Run(a, args[0])
+	case "import":
+		if err := need(args, 2, "import <object> <file.csv|file.json> [--upsert <attr>] [--dry-run]"); err != nil {
+			return nil, err
+		}
+		var opt bop.ImportOptions
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--upsert":
+				if i+1 < len(args) {
+					opt.UpsertBy = args[i+1]
+					i++
+				}
+			case "--dry-run":
+				opt.DryRun = true
+			}
+		}
+		rows, err := readImportFile(args[1])
+		if err != nil {
+			return nil, err
+		}
+		return s.ImportRecords(a, args[0], rows, opt)
+	case "hooks":
+		return s.Hooks(a)
+	case "hook-define":
+		if err := need(args, 1, "hook-define '<json>'"); err != nil {
+			return nil, err
+		}
+		var h bop.HookSpec
+		if err := jsonArg(args, 0, &h); err != nil {
+			return nil, err
+		}
+		return s.DefineHook(a, h)
+	case "hook-delete":
+		if err := need(args, 1, "hook-delete <slug>"); err != nil {
+			return nil, err
+		}
+		return nil, s.DeleteHook(a, args[0])
 	case "rules":
 		return s.Rules(a)
 	case "rule":
@@ -259,4 +304,65 @@ func bopCommand(s *bop.Store, a bop.Actor, cmd string, args []string) (any, erro
 		return map[string]int{"ran": s.RunPending(context.Background(), "cli")}, nil
 	}
 	return nil, fmt.Errorf("unknown command %q\n\n%s", cmd, bopUsage)
+}
+
+// readImportFile reads a CSV (first row = header) or a JSON array of objects
+// into text rows, the form ImportRecords converts by attribute type.
+func readImportFile(path string) ([]map[string]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	b = []byte(strings.TrimPrefix(string(b), "\ufeff")) // Excel's BOM
+	if strings.HasSuffix(strings.ToLower(path), ".json") {
+		var list []map[string]any
+		if err := json.Unmarshal(b, &list); err != nil {
+			return nil, fmt.Errorf("%s: want a JSON array of objects: %w", path, err)
+		}
+		rows := make([]map[string]string, 0, len(list))
+		for _, o := range list {
+			r := map[string]string{}
+			for k, v := range o {
+				switch x := v.(type) {
+				case nil:
+				case string:
+					r[k] = x
+				case []any:
+					parts := make([]string, 0, len(x))
+					for _, p := range x {
+						parts = append(parts, fmt.Sprint(p))
+					}
+					r[k] = strings.Join(parts, ";")
+				default:
+					r[k] = fmt.Sprint(x)
+				}
+			}
+			rows = append(rows, r)
+		}
+		return rows, nil
+	}
+	cr := csv.NewReader(strings.NewReader(string(b)))
+	cr.FieldsPerRecord = -1
+	if first := strings.SplitN(string(b), "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
+		cr.Comma = ';' // Excel in a Vietnamese locale
+	}
+	all, err := cr.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(all) < 2 {
+		return nil, fmt.Errorf("%s: no data rows under the header", path)
+	}
+	head := all[0]
+	rows := make([]map[string]string, 0, len(all)-1)
+	for _, rec := range all[1:] {
+		r := map[string]string{}
+		for i, v := range rec {
+			if i < len(head) && head[i] != "" {
+				r[head[i]] = v
+			}
+		}
+		rows = append(rows, r)
+	}
+	return rows, nil
 }

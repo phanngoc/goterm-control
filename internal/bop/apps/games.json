@@ -1,0 +1,29 @@
+{
+  "slug": "games",
+  "name": "Game portfolio",
+  "version": "1",
+  "description": "Các game đang chạy: domain, repo, thể loại, nơi host. Gắn với app Releases để ship một game từ chính record của nó.",
+  "objects": [
+    {"slug": "game", "singular": "Game", "plural": "Games", "title_attr": "name", "attributes": [
+      {"slug": "name", "name": "Tên", "type": "text", "required": true},
+      {"slug": "game_id", "name": "Mã game", "type": "text", "unique": true},
+      {"slug": "url", "name": "Chơi tại", "type": "url"},
+      {"slug": "repo", "name": "Repo", "type": "url"},
+      {"slug": "genre", "name": "Thể loại", "type": "select", "config": {"options": [
+        {"value": "puzzle", "label": "Giải đố", "color": "violet"}, {"value": "action", "label": "Hành động", "color": "red"},
+        {"value": "arcade", "label": "Arcade", "color": "orange"}, {"value": "casual", "label": "Casual", "color": "green"}]}},
+      {"slug": "mode", "name": "Chế độ", "type": "select", "config": {"options": [
+        {"value": "offline", "label": "Chơi đơn"}, {"value": "online", "label": "Online realtime"}]}},
+      {"slug": "hosting", "name": "Host", "type": "select", "config": {"options": [
+        {"value": "cloudflare", "label": "Cloudflare"}, {"value": "mac", "label": "Mac (tunnel)"}]}},
+      {"slug": "project", "name": "Project room", "type": "text"},
+      {"slug": "notes", "name": "Ghi chú", "type": "long_text"}
+    ]}
+  ],
+  "views": [
+    {"slug": "all_games", "name": "Tất cả game", "layout": "table", "query": {"object": "game", "sort": [{"attr": "genre"}, {"attr": "name"}]},
+     "config": {"columns": ["name", "genre", "mode", "url", "hosting"]}},
+    {"slug": "games_by_genre", "name": "Game theo thể loại", "layout": "dashboard", "query": {"object": "game"},
+     "config": {"group_by": "genre", "metrics": [{"op": "count"}]}}
+  ]
+}
