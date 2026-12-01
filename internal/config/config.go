@@ -328,7 +328,7 @@ type ClaudeConfig struct {
 	MaxTokens        int    `yaml:"max_tokens"`
 	SystemPrompt     string `yaml:"system_prompt"`
 	Workspace        string `yaml:"workspace"`         // working directory for claude CLI subprocess
-	ExecutionTimeout int    `yaml:"execution_timeout"` // minutes; max time for a single request (default: 20)
+	ExecutionTimeout int    `yaml:"execution_timeout"` // minutes; max time for a single chat request. 0 (default) = no limit
 }
 
 // ModelsConfig defines available models and custom providers.
@@ -517,8 +517,8 @@ func Load(path string) (*Config, error) {
 		home, _ := os.UserHomeDir()
 		cfg.Claude.Workspace = home + cfg.Claude.Workspace[1:]
 	}
-	if cfg.Claude.ExecutionTimeout == 0 {
-		cfg.Claude.ExecutionTimeout = 20
+	if cfg.Claude.ExecutionTimeout < 0 {
+		cfg.Claude.ExecutionTimeout = 0
 	}
 	if cfg.Tools.ShellTimeout == 0 {
 		cfg.Tools.ShellTimeout = 60

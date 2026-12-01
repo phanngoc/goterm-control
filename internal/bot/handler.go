@@ -552,10 +552,18 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 	sess.MarkRunning(truncateLabel(text, 60))
 	defer sess.MarkIdle()
 
-	// Configurable timeout prevents a stuck Claude CLI from blocking the queue
-	// lane forever. The user can still /cancel manually for shorter waits.
+	// No time limit by default (claude.execution_timeout: 0): a long job —
+	// a deploy, a migration, a whole feature — used to be cut at 20 minutes
+	// mid-work. A stuck turn is stopped with /cancel, or by a new message
+	// (sess.Cancel above). A positive execution_timeout still caps a turn.
 	execTimeout := time.Duration(h.cfg.Claude.ExecutionTimeout) * time.Minute
-	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if execTimeout > 0 {
+		ctx, cancel = context.WithTimeout(context.Background(), execTimeout)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	sess.SetCancel(cancel)
 
 	resolvedModel := h.resolver.Resolve(chatID)
