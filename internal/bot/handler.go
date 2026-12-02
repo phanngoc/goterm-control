@@ -162,6 +162,11 @@ func (h *Handler) Handle(update tgbotapi.Update) {
 	if h.channelReply(msg) {
 		return
 	}
+	// A reply to an approval notice is the yes or the no.
+	if handled, say := h.approvalAnswer(msg); handled {
+		h.sendText(msg.Chat.ID, say)
+		return
+	}
 	// A reply to a "needs you" notice is the answer the task is waiting for.
 	if handled, say := h.taskAnswer(msg); handled {
 		h.sendText(msg.Chat.ID, say)

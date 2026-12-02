@@ -2,7 +2,9 @@ package bot
 
 import (
 	"context"
+
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/approvals"
 	"log"
 	"path/filepath"
 	"strings"
@@ -180,9 +182,16 @@ func NewChatClientWithPool(cfg *config.Config, executor *tools.Executor, pool *c
 	// apply only while the turn is inside it.
 	workspace := cfg.Claude.Workspace
 	c, err := chat.Resolve(api, chat.Deps{
-		SystemPrompt:   cfg.Claude.SystemPrompt,
-		SystemExtra:    func(turn string) string { return SkillIndex(workspace, turn) + fsguard.PromptNote() },
-		Plugins:        func(turn string) *plugins.Kit { return plugins.Load(workspace, turn) },
+		SystemPrompt: cfg.Claude.SystemPrompt,
+		SystemExtra:  func(turn string) string { return SkillIndex(workspace, turn) + fsguard.PromptNote() },
+		// The approval gate rides in the same kit: with rules configured,
+		// every turn's shell commands pass it first (internal/approvals).
+		Plugins: func(turn string) *plugins.Kit {
+			return approvals.Guard(plugins.Load(workspace, turn), approvals.Policy{
+				Rules: cfg.Security.Approvals.Rules, TTL: cfg.Security.Approvals.TTLMinutes,
+				DB: cfg.Coord.Path,
+			})
+		},
 		Workspace:      workspace,
 		Executor:       executor,
 		Pool:           pool,

@@ -92,6 +92,25 @@ Rotation and the soft-threshold memory flush run from a background sweeper while
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `allowed_user_ids` | list | `[]` | Telegram user ID whitelist. Empty = allow everyone. |
+| `approvals.rules` | list | `[]` | Shell commands that need a person's yes before an agent may run them. Each rule is a `name` and a `match` (a regular expression searched for in the command). Empty gates nothing. |
+| `approvals.ttl_minutes` | int | `30` | How long a yes is good for. It covers one run of the exact command that was asked about. |
+
+#### Approvals
+
+The agents' CLIs run with permission checks off. `security.approvals.rules` puts the commands you choose behind an approval: a hook that runs before every shell command refuses a matching one, files a request, and tells you on Telegram and in the dashboard's **Chờ bạn** pane. Reply `ok` to the Telegram notice (anything else refuses, and is the reason the agent is told), press the button in the pane, or run `bomclaw approve yes <id>`.
+
+```yaml
+security:
+  approvals:
+    ttl_minutes: 30
+    rules:
+      - name: "push to main"
+        match: 'git\s+push\b.*\b(main|master)\b'
+      - name: "deploy to production"
+        match: '\b(vercel|wrangler|fly)\b.*(--prod|\bdeploy\b)'
+```
+
+A yes is for one command by one agent, once. A request made from a task that then parks itself on you is released by the answer. It is a seatbelt, not a sandbox: a pattern matches text, so an agent that put the same command in a script would not be caught — the refusal tells it not to, and the hook log (`<workspace>/.bomclaw/hooks.log`) records every refusal.
 
 ### `tools`
 

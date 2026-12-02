@@ -149,6 +149,8 @@ func main() {
 		runInfra(os.Args[2:])
 	case "hook":
 		runHook(os.Args[2:])
+	case "approve":
+		runApprove(os.Args[2:])
 	case "artifact":
 		runArtifact(os.Args[2:])
 	case "wiki":
@@ -654,6 +656,7 @@ func runGateway(args []string) {
 
 	deps := gateway.Deps{
 		InviteMail:    inviteMailer(authMgr),
+		ApprovalTTL:   time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Sessions:      sessions,
 		Resolver:      resolver,
 		Provider:      provider,
@@ -872,6 +875,9 @@ func runGateway(args []string) {
 			runner.Poke()
 			mentions.Poke()
 			forwards.Poke()
+			// The approval gate rings this bell too, from inside the agent's
+			// CLI, when it files a request somebody has to be told about.
+			tgBot.PokeApprovals()
 		})))
 	}
 
@@ -888,6 +894,9 @@ func runGateway(args []string) {
 		// children to kill — and they were the ones leaving orphans, because
 		// this defer used to sit inside the polling branch.
 		defer tgBot.Shutdown()
+		// Approval requests this agent's turns file are announced by its own
+		// bot. Costs nothing when no rule is configured: nothing is ever filed.
+		tgBot.WatchApprovals(ctx)
 	}
 	if tgBot != nil && cfg.Telegram.Polling() {
 		go func() {

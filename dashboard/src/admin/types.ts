@@ -521,3 +521,14 @@ export interface Waiting {
   thread_root?: string
   since: string
 }
+
+// A command an agent may not run until a person says yes (coord.Approval).
+export interface Approval {
+  id: string
+  agent_id: string
+  rule: string
+  command: string
+  task_id?: string
+  state: 'pending' | 'approved' | 'denied' | 'used'
+  created_at: string
+}

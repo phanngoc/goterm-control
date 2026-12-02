@@ -55,6 +55,14 @@ func (db *DB) Stats() (*Stats, error) {
 		return nil, fmt.Errorf("waiting on a person: %w", err)
 	}
 
+	// A command waiting for a yes is waiting on a person too.
+	var approvals int
+	if err := db.conn.QueryRow(`SELECT count(*) FROM approvals WHERE state = ? AND created_at >= ?`,
+		ApprovalPending, ts(time.Now().Add(-24*time.Hour))).Scan(&approvals); err != nil {
+		return nil, fmt.Errorf("pending approvals: %w", err)
+	}
+	s.WaitingOnPerson += approvals
+
 	if err := db.conn.QueryRow(
 		`SELECT count(*) FROM agent_messages WHERE read_at = ''`).Scan(&s.UnreadMsgs); err != nil {
 		return nil, fmt.Errorf("unread: %w", err)

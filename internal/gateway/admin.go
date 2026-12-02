@@ -158,6 +158,53 @@ func handleInboxList(ctx context.Context, deps Deps) (json.RawMessage, error) {
 	return json.Marshal(list)
 }
 
+// handleApprovalsList is the other half of what is waiting on a person: the
+// commands an agent may not run until somebody says yes (coord/approvals.go).
+// Operator only — approving a command is deciding what runs on this machine.
+func handleApprovalsList(deps Deps) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	list, err := deps.Coord.PendingApprovals(100)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(list)
+}
+
+type approvalDecideParams struct {
+	ID      string `json:"id"`
+	Approve bool   `json:"approve"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// handleApprovalDecide records the yes or the no, and wakes the task that
+// was parked on it, if one was.
+func handleApprovalDecide(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p approvalDecideParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	if p.ID == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	by := coord.OwnerUserID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	a, task, err := deps.Coord.ResolveApproval(p.ID, p.Approve, by, p.Reason, time.Now(), deps.ApprovalTTL)
+	if err != nil {
+		return nil, err
+	}
+	if task != nil {
+		go NotifyAgents(deps.Coord, task.AssignedTo, "", "about a decided approval")
+	}
+	return json.Marshal(map[string]any{"approval": a, "released_task": task})
+}
+
 type taskIDParams struct {
 	ID string `json:"id"`
 }

@@ -323,3 +323,39 @@ func TestTheInboxIsScopedToWhatTheCallerCanRead(t *testing.T) {
 		t.Errorf("an answered question is still in the inbox: %v", got)
 	}
 }
+
+// Approving a command is deciding what runs on this machine: the operator's,
+// from the dashboard as from Telegram. A member is refused — they answer
+// questions in their rooms, not the gate.
+func TestApprovalsAreDecidedByTheOperator(t *testing.T) {
+	f := newWSFixture(t)
+	a, _, _, err := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", "", time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"approvals.list", "approvals.decide"} {
+		if _, err := f.as(f.an, m, map[string]any{"id": a.ID, "approve": true}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s by a workspace owner: %v, want forbidden", m, err)
+		}
+		if !DetachedMethods[m] {
+			t.Errorf("%s is not served by the dashboard process", m)
+		}
+	}
+	raw, err := f.as(f.op, "approvals.list", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []coord.Approval
+	if err := json.Unmarshal(raw, &list); err != nil || len(list) != 1 || list[0].ID != a.ID {
+		t.Fatalf("pending = %+v %v", list, err)
+	}
+	if _, err := f.as(f.op, "approvals.decide", map[string]any{"id": a.ID, "approve": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, allowed, _, _ := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", "", time.Now(), 0); !allowed {
+		t.Fatal("the operator's yes did not open the gate")
+	}
+	if _, err := f.as(f.op, "approvals.decide", map[string]any{"id": a.ID, "approve": false}); err == nil {
+		t.Fatal("an approval was decided twice from the dashboard")
+	}
+}

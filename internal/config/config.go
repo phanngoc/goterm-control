@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/models"
 
@@ -385,8 +386,20 @@ type IndicatorConfig struct {
 }
 
 type SecurityConfig struct {
-	AllowedUserIDs []int64       `yaml:"allowed_user_ids"`
-	FSGuard        FSGuardConfig `yaml:"fs_guard"`
+	AllowedUserIDs []int64         `yaml:"allowed_user_ids"`
+	FSGuard        FSGuardConfig   `yaml:"fs_guard"`
+	Approvals      ApprovalsConfig `yaml:"approvals"`
+}
+
+// ApprovalsConfig puts chosen shell commands behind a person's yes. Empty —
+// the default — gates nothing and installs nothing; see internal/approvals.
+type ApprovalsConfig struct {
+	// Rules name the commands: a regular expression searched for in each
+	// shell command an agent is about to run.
+	Rules []approvals.Rule `yaml:"rules"`
+	// TTLMinutes is how long a yes is good for (default 30). It covers one
+	// run of the exact command that was asked about.
+	TTLMinutes int `yaml:"ttl_minutes"`
 }
 
 // FSGuardConfig fences the agents' CLIs off the folders macOS guards with TCC,
@@ -630,6 +643,11 @@ const (
 func (c *Config) Validate() error {
 	if c.Telegram.Token == "" {
 		return fmt.Errorf("telegram.token is required (set TELEGRAM_TOKEN env var or config)")
+	}
+	// A rule that cannot match is a gate that never closes; better to refuse
+	// to start than to run with a gate the operator believes is there.
+	if err := approvals.Validate(c.Security.Approvals.Rules); err != nil {
+		return err
 	}
 	// The provider and the model have to agree, because the model's API is what
 	// actually selects the backend (chat.Resolve). NewResolver falls back to the

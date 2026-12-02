@@ -317,6 +317,16 @@ security:
     enabled: true        # unset = on
     allow: []            # take a folder off the list, e.g. ["~/Downloads"]
     deny: []             # add one, e.g. ["/Volumes"]
+  # Shell commands that need your yes before an agent may run them. Empty —
+  # the default — gates nothing. You are asked on Telegram (reply "ok") and
+  # in the dashboard under "Chờ bạn"; a yes covers one run of that command.
+  # approvals:
+  #   ttl_minutes: 30
+  #   rules:
+  #     - name: "push to main"
+  #       match: 'git\s+push\b.*\b(main|master)\b'
+  #     - name: "deploy to production"
+  #       match: '\b(vercel|wrangler|fly)\b.*(--prod|\bdeploy\b)'
 
 tools:
   shell_timeout: 60      # default shell command timeout in seconds

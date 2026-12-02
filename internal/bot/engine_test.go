@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/execution"
 	"github.com/ngocp/goterm-control/internal/memory"
 	"github.com/ngocp/goterm-control/internal/models"
+	"github.com/ngocp/goterm-control/internal/msgqueue"
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/storage"
 	"github.com/ngocp/goterm-control/internal/trace"
@@ -602,4 +604,66 @@ func TestACancelledTurnTakesNothingMore(t *testing.T) {
 	}
 	close(unwound)
 	<-done
+}
+
+// tgReply is a Telegram message sent in reply to message id of.
+func tgReply(chatID int64, of int, text string) *tgbotapi.Message {
+	return &tgbotapi.Message{
+		Chat: &tgbotapi.Chat{ID: chatID}, Text: text,
+		ReplyToMessage: &tgbotapi.Message{MessageID: of},
+	}
+}
+
+// The yes is given where the question arrived: a reply to the notice. "ok"
+// opens the gate once; anything else is a no, and is the reason the agent
+// hears. A reply to anything else is none of the gate's business.
+func TestAReplyToAnApprovalNoticeDecidesIt(t *testing.T) {
+	f := newEngineFixture(t, &funcClient{}, memory.Config{})
+	f.h.coord, f.h.agentID = f.cdb, "a1"
+	f.h.queue = msgqueue.New(time.Hour, func(int64, string) {})
+	t.Cleanup(f.h.queue.Close)
+	now := time.Now()
+
+	file := func(cmd string, notice int) *coord.Approval {
+		t.Helper()
+		a, _, _, err := f.cdb.CheckApproval("a1", "push to main", cmd, "", now, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.cdb.SetMeta(approvalNoticeKey("a1", notice), a.ID); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+
+	if handled, _ := f.h.approvalAnswer(tgReply(1, 999, "ok")); handled {
+		t.Fatal("a reply to some other message was taken as an approval")
+	}
+
+	yes := file("git push origin main", 101)
+	handled, say := f.h.approvalAnswer(tgReply(1, 101, "OK."))
+	if !handled || !strings.Contains(say, "Đã duyệt") {
+		t.Fatalf("handled=%v say=%q", handled, say)
+	}
+	if _, allowed, _, _ := f.cdb.CheckApproval("a1", "push to main", "git push origin main", "", now.Add(time.Minute), 0); !allowed {
+		t.Fatal("replying ok did not open the gate")
+	}
+	if got, _ := f.cdb.GetApproval(yes.ID); got.DecidedBy != coord.OwnerUserID {
+		t.Errorf("decided by %q", got.DecidedBy)
+	}
+
+	no := file("git push --force origin main", 102)
+	handled, say = f.h.approvalAnswer(tgReply(1, 102, "khoan, chưa review"))
+	if !handled || !strings.Contains(say, "từ chối") {
+		t.Fatalf("handled=%v say=%q", handled, say)
+	}
+	got, _ := f.cdb.GetApproval(no.ID)
+	if got.State != coord.ApprovalDenied || got.Reason != "khoan, chưa review" {
+		t.Fatalf("a hesitant reply left the request %s (%q) — only a clear yes may open the gate", got.State, got.Reason)
+	}
+
+	// Answered already: said so, not decided again.
+	if handled, say := f.h.approvalAnswer(tgReply(1, 102, "ok")); !handled || !strings.Contains(say, "đã được trả lời") {
+		t.Fatalf("a second answer: handled=%v say=%q", handled, say)
+	}
 }

@@ -124,6 +124,7 @@ func runDashboard(args []string) {
 
 	deps := gateway.Deps{
 		InviteMail:   inviteMailer(authMgr),
+		ApprovalTTL:  time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Preview:      previews,
 		Envs:         envs,
 		Coord:        coordDB,
