@@ -518,3 +518,88 @@ func TestABackendWithoutSteeringQueuesAsBefore(t *testing.T) {
 		t.Fatal("steered through a backend that has no Steer")
 	}
 }
+
+// A flush that ran and failed is not retried by the sweeper. It used to be,
+// every minute: a model turn on the whole session each time, with every
+// incoming message waiting behind it. The rotation goes ahead without the
+// notes, as the inline rotation always has.
+func TestAFailedRotationFlushIsNotRetriedForever(t *testing.T) {
+	llm := &funcClient{send: func(_ int, _ context.Context, _ *session.Session, _ chat.StreamCallbacks) error {
+		return fmt.Errorf("claude error: You've hit your limit")
+	}}
+	f := newEngineFixture(t, llm, memory.Config{Enabled: true, SoftThresholdTokens: 100_000, FlushTimeout: 5 * time.Second})
+	if err := f.h.memory.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	f.h.cfg.Session.Reset.DailyAt = "04:00"
+	sess := liveSession(f, 7, 50_000)
+	now := time.Now()
+	morning := time.Date(now.Year(), now.Month(), now.Day(), 4, 1, 0, 0, now.Location()).AddDate(0, 0, 1)
+	for i := 0; i < 10; i++ {
+		f.h.sweepChat(7, morning.Add(time.Duration(i)*time.Minute))
+	}
+	if llm.calls != 1 {
+		t.Fatalf("ten sweeps ran %d flush turns, want one attempt", llm.calls)
+	}
+	if sess.GetSessionID() != "" {
+		t.Fatal("the session was left un-rotated after its flush failed")
+	}
+}
+
+// The sweeper resets the session it flushed. A /new during the flush makes a
+// different session the active one, and that one must be left alone.
+func TestTheSweeperResetsTheSessionItFlushed(t *testing.T) {
+	f, llm := sweepFixture(t)
+	f.h.cfg.Session.Reset.DailyAt = "04:00"
+	old := liveSession(f, 7, 50_000)
+	var fresh *session.Session
+	llm.send = func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		// Mid-flush, the person starts a new session.
+		var err error
+		if fresh, err = f.sess.NewSession(7); err != nil {
+			return err
+		}
+		fresh.SetSessionID("s-fresh")
+		cb.OnText("NO_REPLY")
+		sess.IncrementMessages()
+		return nil
+	}
+	f.h.sweepChat(7, time.Now().AddDate(0, 0, 2))
+	if old.GetSessionID() != "" {
+		t.Error("the flushed session was not reset")
+	}
+	if fresh == nil || fresh.GetSessionID() != "s-fresh" {
+		t.Fatal("the session opened during the flush was wiped instead")
+	}
+}
+
+// "cancel", then the new instruction straight after. The cancelled turn's
+// process is still alive for a moment; the instruction must not be written
+// into it and acknowledged as handed over. It waits for a turn of its own.
+func TestACancelledTurnTakesNothingMore(t *testing.T) {
+	midTurn := make(chan struct{})
+	unwound := make(chan struct{})
+	llm := &funcClient{steer: func(*session.Session, string) bool { return true }}
+	llm.send = func(_ int, ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		sess.SetSessionID("s1")
+		cb.OnToolCall("Bash", `{"command":"long job"}`)
+		close(midTurn)
+		<-ctx.Done()
+		<-unwound // the process takes a moment to die
+		return ctx.Err()
+	}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = f.h.RunTurn(context.Background(), sess, 1, "m", "a long job", &recordingSink{})
+	}()
+	<-midTurn
+	sess.Cancel()
+	if f.h.SteerTurn(sess, "do this instead") {
+		t.Error("a line was handed to a turn that had just been cancelled")
+	}
+	close(unwound)
+	<-done
+}

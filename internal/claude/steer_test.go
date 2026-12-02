@@ -168,3 +168,63 @@ func TestNoPromptCanWaitOnAHostThatIsNotThere(t *testing.T) {
 		t.Fatalf("args = %s", args)
 	}
 }
+
+// A line the person was told had been handed to the turn must not vanish
+// because that attempt died: the attempt that replaces it carries the line.
+func TestASteeredLineSurvivesTheAttemptDying(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a sh script")
+	}
+	dir := t.TempDir()
+	prompts := filepath.Join(dir, "prompts")
+	marker := filepath.Join(dir, "died-once")
+	// First run: start a tool, read the steered line, then get killed before
+	// answering. Second run: answer whatever prompt it was given.
+	script := `#!/bin/sh
+text() { printf '%s' "$1" | sed -n 's/.*"content":"\(.*\)"}}$/\1/p'; }
+read -r first
+text "$first" >> ` + prompts + `; echo >> ` + prompts + `
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+if [ ! -f ` + marker + ` ]; then
+  touch ` + marker + `
+  echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x"}}]}}'
+  read -r second
+  exit 143
+fi
+echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+cat > /dev/null
+`
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	c := New("", nil)
+	sess := session.New(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	steered := false
+	err := c.SendMessage(ctx, sess, "m", "deploy to staging", "", chat.StreamCallbacks{
+		OnToolCall: func(string, string) {
+			if !steered {
+				steered = c.Steer(sess, "production, not staging")
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !steered {
+		t.Fatal("the first attempt refused the line")
+	}
+	got, _ := os.ReadFile(prompts)
+	lines := strings.Split(strings.TrimSpace(string(got)), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("the turn was not retried:\n%s", got)
+	}
+	retry := strings.Join(lines[1:], "\n")
+	if !strings.Contains(retry, "production, not staging") {
+		t.Fatalf("the retry was launched without the line the person had added:\n%s", retry)
+	}
+}

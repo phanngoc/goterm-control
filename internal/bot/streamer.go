@@ -29,6 +29,12 @@ type Streamer struct {
 	mu    sync.Mutex
 	buf   strings.Builder
 	dirty bool
+	// unsent counts the answer text written since the last flush. A forced
+	// flush is for a lot of new text landing at once; it has to be measured
+	// from the last flush, not from the start of the message — the buffer is
+	// the whole message and never shrinks, so "the buffer is big" was true of
+	// every Write after the first 1200 characters.
+	unsent int
 
 	// Reasoning lane: separate message for thinking content (openclaw lane system)
 	reasonBuf   strings.Builder
@@ -113,7 +119,8 @@ func (s *Streamer) Write(chunk string) {
 	if answerText != "" {
 		s.buf.WriteString(answerText)
 		s.dirty = true
-		if len([]rune(s.buf.String())) >= maxCoalesceChars {
+		s.unsent += len([]rune(answerText))
+		if s.unsent >= maxCoalesceChars {
 			forceFlush = true
 		}
 	}
@@ -222,6 +229,7 @@ func (s *Streamer) flush() {
 
 	s.dirty = false
 	s.reasonDirty = false
+	s.unsent = 0
 	s.inflight = true
 	s.mu.Unlock()
 

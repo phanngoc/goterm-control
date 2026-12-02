@@ -206,3 +206,22 @@ func TestMemoryIsOfferedOnResumeForTheNextCompaction(t *testing.T) {
 		t.Fatalf("a resumed turn was launched without the memory it was given: %s", args)
 	}
 }
+
+// When a stream breaks, the CLI falls back to a whole response, and the block
+// that arrives is not a continuation of the deltas already handed on. The
+// block is the answer: it must reach the person in full, whatever fragment
+// was shown before it.
+func TestABlockThatIsNotWhatWasStreamedIsStillDelivered(t *testing.T) {
+	fakeCLI(t,
+		`{"type":"system","subtype":"init","session_id":"s1"}`,
+		`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}},"parent_tool_use_id":null}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello wor"}},"parent_tool_use_id":null}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Here is the complete answer."}]},"parent_tool_use_id":null}`,
+		`{"type":"result","is_error":false,"result":"Here is the complete answer."}`,
+	)
+	var text strings.Builder
+	send(t, New("", nil), session.New(1), chat.StreamCallbacks{OnText: func(s string) { text.WriteString(s) }})
+	if !strings.HasSuffix(text.String(), "Here is the complete answer.") {
+		t.Fatalf("the answer was lost: the person saw %q", text.String())
+	}
+}

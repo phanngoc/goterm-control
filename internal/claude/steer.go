@@ -36,7 +36,13 @@ type liveTurn struct {
 	// when a result leaves none.
 	pending map[string]bool
 	closed  bool
+	// steered is every message after the first, in the order written, so
+	// what an attempt that died never answered can be handed to the next.
+	steered []steeredLine
+	opened  bool
 }
+
+type steeredLine struct{ id, text string }
 
 // userLine is one message on the CLI's stream-json input.
 type userLine struct {
@@ -66,7 +72,24 @@ func (t *liveTurn) send(text string) bool {
 		return false
 	}
 	t.pending[line.UUID] = true
+	if t.opened {
+		t.steered = append(t.steered, steeredLine{line.UUID, text})
+	}
+	t.opened = true // the first message is the prompt itself
 	return true
+}
+
+// unanswered is what was steered in and no result has answered.
+func (t *liveTurn) unanswered() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for _, l := range t.steered {
+		if t.pending[l.id] {
+			out = append(out, l.text)
+		}
+	}
+	return out
 }
 
 // settle takes a result line's word for which messages it answered and

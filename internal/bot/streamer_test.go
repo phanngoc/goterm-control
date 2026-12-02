@@ -1,9 +1,16 @@
 package bot
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 func TestBuildToolStatusLine_HeadOnly(t *testing.T) {
@@ -203,5 +210,34 @@ func TestSendFormatted_OverflowDropsToolLine(t *testing.T) {
 		if strings.Contains(c, "🔧") {
 			t.Errorf("chunk %d contains tool line after fix: %q", i, c)
 		}
+	}
+}
+
+// An answer now arrives as hundreds of small deltas. The forced flush is for
+// a lot of text landing at once; measured against the whole message — which
+// only grows — it fired on every delta past the first 1200 characters: 167
+// edits for one 2700-character answer, each one blocking the CLI's reader.
+func TestAStreamedAnswerDoesNotEditOncePerDelta(t *testing.T) {
+	var edits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/editMessageText") {
+			edits.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ok":true,"result":{"message_id":42,"date":1,"chat":{"id":1,"type":"private"}}}`)
+	}))
+	defer srv.Close()
+	bot := &tgbotapi.BotAPI{Token: "t", Client: srv.Client(), Buffer: 100}
+	bot.SetAPIEndpoint(srv.URL + "/bot%s/%s")
+
+	s := NewStreamer(bot, 1, 42)
+	for i := 0; i < 300; i++ { // 2700 characters, well inside one message
+		s.Write(fmt.Sprintf("word%04d ", i))
+	}
+	s.Finalize()
+	// Two forced flushes (at 1200 and 2400 new characters) and the final one;
+	// the ticker may add one or two on a slow machine.
+	if n := edits.Load(); n > 8 {
+		t.Fatalf("300 deltas made %d message edits", n)
 	}
 }
