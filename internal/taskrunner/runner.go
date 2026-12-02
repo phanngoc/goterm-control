@@ -511,10 +511,17 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		}
 	}
 
-	// Same rule as the chat lane: only a brand-new session. A resumed one
-	// already carries this, and injecting it again pollutes the context.
+	// Same rule as the chat lane: a brand-new session, or a backend that
+	// renders its system prompt again later in a conversation and so can use
+	// memory on a resumed one (chat.SystemPromptRefresher). Any other resumed
+	// session already carries this, and injecting it again pollutes the
+	// context.
 	memoryContext := ""
-	if !resumed && r.cfg.Memory.Enabled() {
+	refreshes := false
+	if rf, ok := r.llm.(chat.SystemPromptRefresher); ok {
+		refreshes = rf.RefreshesSystemPrompt()
+	}
+	if (!resumed || refreshes) && r.cfg.Memory.Enabled() {
 		memoryContext = r.cfg.Memory.BuildContext(time.Now())
 	}
 	span.SetInputs(prompt)
@@ -569,6 +576,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 			progress.Thinking(chunk)
 			slog.Thinking(chunk)
 		},
+		OnPhase: func(name string, start, end time.Time, note string) {
+			call.Mark(name, start, end, note)
+		},
 		OnToolResult: func(name string, res tools.ToolResult) {
 			slog.ToolResult(name, res.Output, res.IsError)
 		},
@@ -595,7 +605,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	})
 	in, out := sess.Tokens()
 	cr, cw, cost := sess.Usage()
-	call.SetUsage(coord.Usage{CacheRead: cr, CacheWrite: cw, CostUSD: cost})
+	call.SetUsage(coord.Usage{CacheRead: cr, CacheWrite: cw, CostUSD: cost, Context: sess.LastContextTokens()})
 	call.EndWithTokens(reply.String(), sendErr, in, out)
 
 	// What did the agent do to the task while it ran? Its own commands

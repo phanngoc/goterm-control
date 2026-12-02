@@ -30,6 +30,13 @@ type CLIProvider struct {
 	// the cwd, and file searches root there — a launchd-inherited cwd of "/"
 	// would skip the deny rules and scan TCC-protected folders.
 	workspace string
+	// settingSources is the CLI's --setting-sources; see isolationArgs.
+	settingSources string
+}
+
+// SetSettingSources names the settings files a one-shot call loads.
+func (p *CLIProvider) SetSettingSources(sources string) {
+	p.settingSources = strings.TrimSpace(sources)
 }
 
 // NewCLIProvider creates a provider whose CLI subprocesses run in workspace.
@@ -61,7 +68,11 @@ func (p *CLIProvider) Stream(ctx context.Context, params agent.StreamParams) (<-
 		"--model", params.Model,
 		"--mcp-config", emptyMCPConfig,
 		"--strict-mcp-config",
+		// One prompt in, one answer out: nothing ever resumes these, and
+		// without this every session title left a conversation file behind.
+		"--no-session-persistence",
 	}
+	args = append(args, isolationArgs(p.settingSources, "")...)
 
 	// Always carry the file-access guard so the CLI's own tools stay out of
 	// TCC-protected folders (same rule as the bot path in client.go).
@@ -167,6 +178,8 @@ func lastUserMessage(messages []agent.Message) string {
 
 func init() {
 	chat.RegisterTitler(models.APIClaudeCLI, func(d chat.Deps) agent.ModelProvider {
-		return NewCLIProvider(d.Workspace)
+		p := NewCLIProvider(d.Workspace)
+		p.SetSettingSources(d.SettingSources)
+		return p
 	})
 }
