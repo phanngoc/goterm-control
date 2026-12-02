@@ -123,3 +123,30 @@ func (db *DB) MarkReminded(taskID string, now time.Time) (bool, error) {
 	n, _ := res.RowsAffected()
 	return n > 0, nil
 }
+
+// The return leg of a hand-off.
+//
+// An agent that hands work to a peer with `task new --to` got nothing back:
+// the result went to the owner and into the thread, where an agent's line
+// wakes nobody — rightly, as a rule, since a report is an answer and not a
+// summons. But it left the delegating agent with no way to wait for a peer
+// except to restructure the work as a sub-task, and "do your part, then I
+// integrate" is most of what two agents in one room are for.
+//
+// So the agent that opens the task may ask to be called back. It is opt-in and
+// per task: the default stays "the result is posted, nobody is woken".
+
+func taskReturnKey(taskID string) string { return "task_return:" + taskID }
+
+// SetTaskReturn records that agentID wants to be named when taskID finishes.
+func (db *DB) SetTaskReturn(taskID, agentID string) error {
+	if taskID == "" || agentID == "" {
+		return fmt.Errorf("coord: a return leg needs a task and an agent")
+	}
+	return db.SetMeta(taskReturnKey(taskID), agentID)
+}
+
+// TaskReturn is the agent to name when taskID finishes, or "".
+func (db *DB) TaskReturn(taskID string) string {
+	return db.Meta(taskReturnKey(taskID))
+}

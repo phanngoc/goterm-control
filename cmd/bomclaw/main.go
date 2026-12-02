@@ -591,6 +591,13 @@ func runGateway(args []string) {
 		if tgBot != nil {
 			report.SetNotify(tgBot.Notify)
 		}
+		// An agent that asked to be called back with a result (task new
+		// --wake-me) is rung now rather than at its next poll.
+		report.SetWake(func(agents []string) {
+			for _, who := range agents {
+				gateway.NotifyAgents(coordDB, who, "", "about a result it asked to be called back with")
+			}
+		})
 		report.Start(ctx)
 	}
 

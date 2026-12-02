@@ -442,7 +442,10 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		"The --thread is what keeps the work attached to this conversation: the thread shows "+
 		"the task it produced, and the result is posted back here when it finishes, so nobody "+
 		"has to watch the board for an answer they asked for in a room. The board is for work; "+
-		"this room is for talking about it.\n\n", key)
+		"this room is for talking about it. If YOU need that result to carry on here — you are "+
+		"handing a part to a peer with `--to` and will put the pieces together — add `--wake-me`: "+
+		"you are named in this thread when it finishes. Without it the result is posted and nobody "+
+		"is woken, which is right whenever the person can take it from there.\n\n", key)
 	b.WriteString("The --acceptance is what turns a task into a goal, and it is worth the thirty " +
 		"seconds. Write the criteria as the person would judge them — numbered, checkable, in " +
 		"their words rather than yours. They are what the agent doing the work is measured " +

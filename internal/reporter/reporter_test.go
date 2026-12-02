@@ -471,3 +471,93 @@ func TestACancelIsNotAnnouncedToWhoeverCanceledIt(t *testing.T) {
 		t.Fatalf("the cancel is still owed a report: %v", pending)
 	}
 }
+
+// The return leg. An agent that handed a part of the job to a peer and asked
+// to be called back is named in the thread when the peer's task finishes — so
+// it picks the result up and carries on, instead of the result landing in a
+// thread where an agent's line wakes nobody. Without the ask, that stays true.
+func TestAHandOffCanAskToBeCalledBack(t *testing.T) {
+	for _, asked := range []bool{false, true} {
+		db := openDB(t)
+		for _, id := range []string{"a1", "a2"} {
+			if err := db.RegisterAgent(coord.Agent{ID: id, DisplayName: id, WSAddr: "ws://127.0.0.1:0/ws"}); err != nil {
+				t.Fatalf("register %s: %v", id, err)
+			}
+		}
+		root, _, err := db.PostMessage(coord.NewChannelMessage{
+			ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+			Body: "@a2 dựng trang landing, nhờ a1 phần API",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// a2 answered that line, then handed the API to a1.
+		if _, err := db.MarkMentionsRead(coord.MemberAgent, "a2", []string{root.ID}); err != nil {
+			t.Fatal(err)
+		}
+		task := delegate(t, db, "API cho landing", coord.TaskCompleted, "3 endpoint, test xanh")
+		if err := db.BindThreadToTask(root.ID, task.ID); err != nil {
+			t.Fatal(err)
+		}
+		if asked {
+			if err := db.SetTaskReturn(task.ID, "a2"); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var rung []string
+		var got collector
+		r := New(db, Config{AgentID: "a2"})
+		r.SetNotify(got.add)
+		r.SetWake(func(agents []string) { rung = append(rung, agents...) })
+		r.Tick()
+
+		waiting, err := db.UnreadMentions(coord.MemberAgent, "a2", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !asked {
+			if len(waiting) != 0 || len(rung) != 0 {
+				t.Fatalf("nobody asked to be called back, yet a2 was named (%d) and rung (%v)", len(waiting), rung)
+			}
+			continue
+		}
+		if len(waiting) != 1 || waiting[0].AuthorID != "a1" || !strings.Contains(waiting[0].Body, "3 endpoint, test xanh") {
+			t.Fatalf("a2 asked to be called back and has %+v waiting, want a1's result", waiting)
+		}
+		if coord.ThreadKey(waiting[0]) != root.ID {
+			t.Errorf("the result came back outside the thread it was asked in")
+		}
+		if len(rung) != 1 || rung[0] != "a2" {
+			t.Errorf("rung %v, want a2", rung)
+		}
+	}
+}
+
+// An agent that does its own task is not called back to itself.
+func TestTheReturnLegDoesNotWakeTheAgentThatDidTheWork(t *testing.T) {
+	db := openDB(t)
+	for _, id := range []string{"a1", "a2"} {
+		if err := db.RegisterAgent(coord.Agent{ID: id, DisplayName: id, WSAddr: "ws://127.0.0.1:0/ws"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, _, _ := db.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: "việc này",
+	})
+	task := delegate(t, db, "tự làm", coord.TaskCompleted, "xong")
+	if err := db.BindThreadToTask(root.ID, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetTaskReturn(task.ID, "a1"); err != nil { // a1 is who ran it
+		t.Fatal(err)
+	}
+	var got collector
+	r := New(db, Config{AgentID: "a2"})
+	r.SetNotify(got.add)
+	r.SetWake(func(agents []string) { t.Errorf("rang %v", agents) })
+	r.Tick()
+	if waiting, _ := db.UnreadMentions(coord.MemberAgent, "a1", 10); len(waiting) != 0 {
+		t.Fatalf("the doer was summoned by its own report: %+v", waiting)
+	}
+}
