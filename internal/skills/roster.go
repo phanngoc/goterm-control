@@ -38,6 +38,10 @@ type Peer struct {
 	Model     string
 	Workspace string
 	Online    bool
+	// Busy is what it is working on right now, in a few words; "" when idle.
+	// An agent choosing who to hand a piece to should know that one of the
+	// candidates is twenty minutes into something else.
+	Busy string
 }
 
 // Roster describes the other agents to one agent, skills included. Empty when
@@ -52,6 +56,9 @@ func Roster(peers []Peer) string {
 		backend := p.Provider
 		if p.Model != "" {
 			backend = fmt.Sprintf("%s · %s", p.Provider, p.Model)
+		}
+		if p.Online && p.Busy != "" {
+			state = "online · busy: " + p.Busy
 		}
 		line := fmt.Sprintf("- **%s** — %s (%s)", p.ID, backend, state)
 		if known := describe(p.Workspace); known != "" {

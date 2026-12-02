@@ -150,3 +150,13 @@ func (db *DB) SetTaskReturn(taskID, agentID string) error {
 func (db *DB) TaskReturn(taskID string) string {
 	return db.Meta(taskReturnKey(taskID))
 }
+
+// WorkingOn is the title of a task agentID is running right now, or "" when it
+// holds none. For the roster one agent is shown of the others.
+func (db *DB) WorkingOn(agentID string) string {
+	var title string
+	_ = db.conn.QueryRow(`SELECT title FROM tasks
+		WHERE claimed_by = ? AND state = ? AND lease_until > ?
+		ORDER BY updated_at DESC LIMIT 1`, agentID, TaskWorking, ts(time.Now())).Scan(&title)
+	return title
+}

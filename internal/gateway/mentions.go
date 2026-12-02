@@ -214,6 +214,18 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		return
 	}
 
+	// Mail about a task this agent is running right now belongs to that run:
+	// the runner hands it to the turn in flight (taskrunner.steerTaskMail).
+	// Answering it here as well would be a second, separate conversation
+	// about the same line. Left unread — if the run ends before taking it,
+	// the next sweep finds the task idle and answers it as before.
+	if m.TaskID != "" {
+		if t, err := w.deps.Coord.GetTask(m.TaskID); err == nil &&
+			t.State == coord.TaskWorking && t.ClaimedBy == w.deps.AgentID {
+			return
+		}
+	}
+
 	key := coord.ThreadKey(m)
 	mem, err := w.deps.Coord.GetThreadSession(key, w.deps.AgentID)
 	if err != nil {
@@ -636,6 +648,7 @@ func (w *MentionWatcher) roster() string {
 		peers = append(peers, skills.Peer{
 			ID: a.ID, Provider: a.Provider, Model: a.Model,
 			Workspace: a.Workspace, Online: a.Online,
+			Busy: truncateLine(w.deps.Coord.WorkingOn(a.ID), 60),
 		})
 	}
 	list := skills.Roster(peers)

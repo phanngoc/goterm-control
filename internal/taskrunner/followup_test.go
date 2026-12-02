@@ -245,3 +245,45 @@ func TestALineTheRunCannotTakeWaitsForTheNextRun(t *testing.T) {
 		t.Fatalf("a line the run refused was marked %s — it would never be read", fs[0].State)
 	}
 }
+
+// What a peer writes about a task reaches the run that is working on it,
+// instead of waiting in the inbox for the next run to open it.
+func TestPeerMailAboutARunningTaskReachesTheRun(t *testing.T) {
+	old := steerPoll
+	steerPoll = 20 * time.Millisecond
+	t.Cleanup(func() { steerPoll = old })
+
+	db := testDB(t)
+	for _, id := range []string{"a1", "a2"} {
+		if err := db.RegisterAgent(coord.Agent{ID: id, DisplayName: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "a1", AssignedTo: "a2", Title: "client cho API"})
+	llm := &steerableLLM{accept: true}
+	llm.reply, llm.delay = "xong, dùng /v2", 400*time.Millisecond
+	llm.hook = func(ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) {
+		if _, err := db.SendMessage("a1", "a2", created.ID, "API đã chuyển sang /v2"); err != nil {
+			t.Error(err)
+		}
+		// And a line that is about nothing in particular stays in the inbox.
+		if _, err := db.SendMessage("a1", "a2", "", "chiều nay họp nhé"); err != nil {
+			t.Error(err)
+		}
+	}
+	r := newRunner(db, llm)
+	if !r.claimAndRun(context.Background()) {
+		t.Fatal("no work")
+	}
+	got := llm.got()
+	if len(got) != 1 || !strings.Contains(got[0], "API đã chuyển sang /v2") || !strings.Contains(got[0], "a1") {
+		t.Fatalf("the run was handed %q, want the peer's line about this task", got)
+	}
+	if strings.Contains(got[0], "họp") {
+		t.Errorf("mail that is not about the task was pushed into it: %q", got[0])
+	}
+	left, _ := db.Inbox("a2", true, 10)
+	if len(left) != 1 || left[0].TaskID != "" {
+		t.Fatalf("unread after the run = %+v, want only the unrelated line", left)
+	}
+}

@@ -1463,3 +1463,66 @@ func TestReachingTheThreadCapIsSaidOnce(t *testing.T) {
 		t.Fatalf("the thread was told about the cap %d times, want exactly once", notices)
 	}
 }
+
+// Mail about a task this agent is running belongs to that run, which takes it
+// in mid-turn. The room watcher answering it as well made two conversations
+// out of one line; it leaves the line alone until the task is no longer
+// running.
+func TestMailAboutARunningTaskIsLeftForItsRun(t *testing.T) {
+	turn := &recordingTurn{reply: "ok", newID: "sess-1"}
+	deps, cdb := mentionTestDeps(t, turn)
+	task, err := cdb.CreateTask(coord.NewTask{CreatedBy: "bomclaw", AssignedTo: "bomclaw2", Title: "client cho API"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cdb.ClaimTask("bomclaw2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cdb.SendMessage("bomclaw", "bomclaw2", task.ID, "API đã chuyển sang /v2"); err != nil {
+		t.Fatal(err)
+	}
+	w := NewMentionWatcher(deps)
+	w.sweep(context.Background())
+	if turn.count() != 0 {
+		t.Fatalf("the watcher answered mail that belongs to a running task (%d turns)", turn.count())
+	}
+	if left, _ := cdb.UnreadMentions(coord.MemberAgent, "bomclaw2", 10); len(left) != 1 {
+		t.Fatalf("the line was consumed although nobody read it: %+v", left)
+	}
+
+	// The task ends without its run having taken the line: now it is the
+	// watcher's to answer.
+	c, _ := cdb.GetTask(task.ID)
+	if err := cdb.FinishTask(task.ID, "bomclaw2", coord.TaskCompleted, "xong", c.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	w.sweep(context.Background())
+	if turn.count() != 1 {
+		t.Fatalf("once the task was over the line was still not answered (%d turns)", turn.count())
+	}
+}
+
+// An agent choosing who to bring in is told which of the others is in the
+// middle of something.
+func TestTheRosterSaysWhoIsBusy(t *testing.T) {
+	turn := &recordingTurn{reply: "ok", newID: "sess-1"}
+	deps, cdb := mentionTestDeps(t, turn)
+	if _, err := cdb.CreateTask(coord.NewTask{CreatedBy: "owner", AssignedTo: "bomclaw", Title: "dựng landing page"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cdb.ClaimTask("bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cdb.Heartbeat("bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: "@bomclaw2 ai rảnh?",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	NewMentionWatcher(deps).sweep(context.Background())
+	if !strings.Contains(turn.prompts[0], "busy: dựng landing page") {
+		t.Fatalf("the roster does not say bomclaw is busy:\n%s", turn.prompts[0])
+	}
+}

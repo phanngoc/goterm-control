@@ -933,6 +933,7 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Se
 				return
 			}
 			r.steerFollowUps(taskID, sess)
+			r.steerTaskMail(taskID, sess)
 		}
 	}
 }
