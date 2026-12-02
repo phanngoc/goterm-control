@@ -158,3 +158,13 @@ func TestTurnsAreLaunchedWithStreamingInput(t *testing.T) {
 		t.Fatalf("args = %s", args)
 	}
 }
+
+// With stdin open the CLI treats this process as its host, and would wait on
+// it to answer a permission prompt. Nobody answers those here, so none may be
+// asked.
+func TestNoPromptCanWaitOnAHostThatIsNotThere(t *testing.T) {
+	args := strings.Join(buildArgs("m", "", true, ""), " ")
+	if !strings.Contains(args, "--permission-prompts none") {
+		t.Fatalf("args = %s", args)
+	}
+}

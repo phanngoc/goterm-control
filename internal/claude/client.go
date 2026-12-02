@@ -519,6 +519,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		own := ev.ParentToolUseID == ""
 
 		switch ev.Type {
+		case "control_request":
+			// The CLI asking its host for a decision. Nothing here answers
+			// those, so one that still arrives is the reason a turn stalls —
+			// worth a line in the log to find it by.
+			log.Printf("claude: unanswered control request from the CLI: %.300s", line)
+
 		case "stream_event":
 			if ev.Event == nil {
 				continue
@@ -729,6 +735,11 @@ func buildArgs(model, sessionID string, isNew bool, systemPrompt string) []strin
 		"--verbose",
 		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
+		// Nobody is on the other end to answer a permission prompt. With
+		// stream-json input the CLI would otherwise address one to its host
+		// — this process — and wait on stdin for an answer that never comes.
+		// Bypass mode decides everything else exactly as before.
+		"--permission-prompts", "none",
 		"--model", model,
 		// Disable user MCP servers to prevent Serena/etc. startup browser popups.
 		"--mcp-config", emptyMCPConfig,
