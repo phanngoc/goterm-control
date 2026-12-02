@@ -67,6 +67,12 @@ func runApprove(args []string) {
 		dbPath := dbFlag(fs)
 		note := fs.String("note", "", "Why — shown to the agent")
 		by := fs.String("by", coord.OwnerUserID, "Who is deciding")
+		// A person's command. An agent that could say yes to its own request
+		// would not be behind a gate at all.
+		if os.Getenv("BOMCLAW_AGENT_ID") != "" || os.Getenv("BOMCLAW_TASK_ID") != "" || os.Getenv(approvals.PolicyEnv) != "" {
+			fmt.Fprintln(os.Stderr, "approve: this is the person's decision, and cannot be made from inside an agent's turn.")
+			os.Exit(1)
+		}
 		id, _ := parseLeading(fs, args[1:])
 		if id == "" {
 			approveUsage()
@@ -74,15 +80,22 @@ func runApprove(args []string) {
 		}
 		db := openCoord(*dbPath)
 		defer db.Close()
-		a, task, err := db.ResolveApproval(id, args[0] == "yes", *by, *note, time.Now(), 0)
+		a, task, wake, err := db.ResolveApproval(id, args[0] == "yes", *by, *note, time.Now(), 0)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "approve: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("%s %s: %s\n", a.ID, a.State, a.Command)
-		if task != nil {
+		switch {
+		case task != nil:
 			fmt.Printf("%s is back in the queue with the answer.\n", task.ID)
-			gateway.NotifyAgents(db, task.AssignedTo, "", "about a decided approval")
+		case len(wake) > 0:
+			fmt.Printf("%s was told in the thread it asked from.\n", a.AgentID)
+		default:
+			fmt.Printf("%s asked from its chat with you: tell it there to run the command again.\n", a.AgentID)
+		}
+		for _, who := range wake {
+			gateway.NotifyAgents(db, who, "", "about a decided approval")
 		}
 	default:
 		approveUsage()
@@ -128,7 +141,8 @@ func approveCheck(stdin io.Reader, stdout io.Writer, dbPath string) int {
 		return 1
 	}
 	defer db.Close()
-	d, told, err := approvals.Check(db, policy, agent, strings.TrimSpace(os.Getenv("BOMCLAW_TASK_ID")), command, time.Now())
+	d, told, err := approvals.Check(db, policy, agent, strings.TrimSpace(os.Getenv("BOMCLAW_TASK_ID")),
+		strings.TrimSpace(os.Getenv("BOMCLAW_MENTION_ID")), command, time.Now())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "approve check: %v\n", err)
 		return 1

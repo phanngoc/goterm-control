@@ -1158,7 +1158,9 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"and stop. The system will call you back with that note and your conversation. Do NOT loop on your "+
 		"own, and do NOT create a task to continue your own work — write progress and return.\n\n"+
 		"Work a peer could do in parallel can be split off: `bomclaw task sub --parent %s --title \"<piece>\" "+
-		"[--body ...] [--to <agent>]` (at most %d unfinished at once, depth %d of %d here), then "+
+		"--body \"<everything whoever takes it needs>\" --acceptance \"<how they know it is done; "+
+		"`check: <command>` lines where a command can settle it>\" [--to <agent>]` "+
+		"(at most %d unfinished at once, depth %d of %d here), then "+
 		"`bomclaw task block --id %s --on children` and stop. You are called back with every child's result "+
 		"once they have all finished.\n\n"+
 		"Two things that sound alike and are not. Do NOT create a task to carry on your own turn — "+

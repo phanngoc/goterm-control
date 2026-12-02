@@ -7,6 +7,7 @@ import (
 	"log"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -48,10 +49,19 @@ func runChecks(ctx context.Context, dir string, commands []string, gated func(st
 				continue
 			}
 		}
-		results = append(results, runCheck(ctx, dir, command))
+		res := runCheck(ctx, dir, command)
+		results = append(results, res)
+		if res.Problem == problemInterrupted {
+			// The gateway is going down. Starting the next check now would
+			// leave it running with nobody to read its verdict.
+			break
+		}
 	}
 	return results
 }
+
+// problemInterrupted marks a check that was cut short rather than finished.
+const problemInterrupted = "was interrupted"
 
 func runCheck(ctx context.Context, dir, command string) coord.CheckResult {
 	res := coord.CheckResult{Command: command}
@@ -87,11 +97,17 @@ func runCheck(ctx context.Context, dir, command string) coord.CheckResult {
 	case ctx.Err() == context.DeadlineExceeded:
 		res.Problem = "did not finish in " + checkTimeout.String()
 	case ctx.Err() != nil:
-		res.Problem = "was interrupted"
+		res.Problem = problemInterrupted
 	case errors.As(err, &exit) && exit.ExitCode() < 0:
 		// Ended by a signal, not by its own verdict: the gateway going down
 		// kills everything it started. That says nothing about the work.
-		res.Problem = "was interrupted"
+		res.Problem = problemInterrupted
+	case errors.As(err, &exit) && (exit.ExitCode() == 127 || exit.ExitCode() == 126):
+		// The shell could not run it at all: no such command here, or not
+		// executable. That is a statement about this machine — or about a
+		// criterion that began "Check:" and was a sentence, not a command —
+		// and not about the work. Left to the reader.
+		res.Skipped = "the shell could not run it here (exit " + strconv.Itoa(exit.ExitCode()) + ")"
 	case errors.As(err, &exit):
 		res.ExitCode = exit.ExitCode()
 	case err != nil:
@@ -112,6 +128,13 @@ func tail(s string, n int) string {
 // machine already settled. It runs in the background: a test suite must not
 // hold up the sweep that claims work and wakes parents.
 func (r *Runner) verifyWithChecks(goal coord.Task, commands []string, peers []coord.Agent) {
+	// The agent that did the work runs its checks: they need the tools it
+	// built and tested with, and the three gateways do not share a PATH. A
+	// peer's "pytest: command not found" would send back work that is fine.
+	// A peer steps in only when the doer is not there to do it.
+	if did := goal.ClaimedBy; did != "" && did != r.cfg.AgentID && agentOnline(peers, did) {
+		return
+	}
 	dir := r.db.WorkFolder(goal)
 	if dir == "" {
 		// Not work done in a project folder: there is nowhere agreed to run
@@ -131,9 +154,19 @@ func (r *Runner) verifyWithChecks(goal coord.Task, commands []string, peers []co
 	go func() {
 		defer r.runs.Done()
 		log.Printf("taskrunner: %s declared done — running its %d check(s) in %s", goal.ID, len(commands), dir)
-		results := runChecks(context.Background(), dir, commands, r.cfg.Gated)
+		// Tied to the runner's own life: when its loop ends, so do its checks.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-r.done:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		results := runChecks(ctx, dir, commands, r.cfg.Gated)
 		for _, res := range results {
-			if res.Problem == "was interrupted" {
+			if res.Problem == problemInterrupted {
 				// Shutting down. An interrupted check proves nothing; give
 				// the claim back so the next gateway up runs them again.
 				if err := r.db.ReleaseChecks(goal.ID); err != nil {
@@ -170,4 +203,13 @@ func (r *Runner) openVerification(goal coord.Task, peers []coord.Agent, passed [
 		return
 	}
 	log.Printf("taskrunner: %s → %s reads it against its criteria", goal.ID, v.AssignedTo)
+}
+
+func agentOnline(agents []coord.Agent, id string) bool {
+	for _, a := range agents {
+		if a.ID == id {
+			return a.Online
+		}
+	}
+	return false
 }

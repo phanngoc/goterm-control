@@ -195,14 +195,17 @@ func handleApprovalDecide(ctx context.Context, deps Deps, params json.RawMessage
 	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
 		by = me.Username
 	}
-	a, task, err := deps.Coord.ResolveApproval(p.ID, p.Approve, by, p.Reason, time.Now(), deps.ApprovalTTL)
+	a, task, wake, err := deps.Coord.ResolveApproval(p.ID, p.Approve, by, p.Reason, time.Now(), deps.ApprovalTTL)
 	if err != nil {
 		return nil, err
 	}
-	if task != nil {
-		go NotifyAgents(deps.Coord, task.AssignedTo, "", "about a decided approval")
+	for _, who := range wake {
+		go NotifyAgents(deps.Coord, who, "", "about a decided approval")
 	}
-	return json.Marshal(map[string]any{"approval": a, "released_task": task})
+	// carried says whether the answer reached the turn that asked. When it
+	// did not — the ask came from the person's own chat with the agent — the
+	// pane says so, and the person tells the agent there.
+	return json.Marshal(map[string]any{"approval": a, "released_task": task, "carried": task != nil || len(wake) > 0})
 }
 
 type taskIDParams struct {
@@ -495,6 +498,14 @@ func handleTaskUnblock(ctx context.Context, deps Deps, params json.RawMessage) (
 	by := deps.AgentID
 	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
 		by = me.Username
+	}
+	// The operator answering a task that is waiting on an approval has
+	// answered the approval: it is the same question, asked twice. Only the
+	// operator — a member may answer the task, never the gate.
+	if me := auth.IdentityFrom(ctx); me == nil || me.PlatformAdmin {
+		if _, err := deps.Coord.AnswerApprovalsOf(p.ID, by, p.Note, time.Now(), deps.ApprovalTTL); err != nil {
+			return nil, err
+		}
 	}
 	if err := deps.Coord.UnblockTask(p.ID, by, p.Note); err != nil {
 		return nil, err

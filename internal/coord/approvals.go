@@ -44,7 +44,10 @@ type Approval struct {
 	Rule      string    `json:"rule"`
 	Command   string    `json:"command"`
 	TaskID    string    `json:"task_id,omitempty"`
-	State     string    `json:"state"`
+	// Thread is the room line the asking turn was answering, when it was a
+	// room turn: where the answer has to go back to.
+	Thread string `json:"thread,omitempty"`
+	State  string `json:"state"`
 	Reason    string    `json:"reason,omitempty"` // the person's words, when they gave any
 	DecidedBy string    `json:"decided_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -59,6 +62,7 @@ const approvalsSchema = `CREATE TABLE IF NOT EXISTS approvals (
 		command      TEXT NOT NULL,
 		command_hash TEXT NOT NULL,              -- what "the same command" means
 		task_id      TEXT NOT NULL DEFAULT '',
+		thread       TEXT NOT NULL DEFAULT '',   -- the room line the asking turn was answering
 		state        TEXT NOT NULL DEFAULT 'pending',
 		reason       TEXT NOT NULL DEFAULT '',
 		decided_by   TEXT NOT NULL DEFAULT '',
@@ -68,12 +72,12 @@ const approvalsSchema = `CREATE TABLE IF NOT EXISTS approvals (
 		expires_at   TEXT NOT NULL DEFAULT ''
 	) STRICT`
 
-const approvalCols = `id, agent_id, rule, command, task_id, state, reason, decided_by, created_at, decided_at, expires_at`
+const approvalCols = `id, agent_id, rule, command, task_id, thread, state, reason, decided_by, created_at, decided_at, expires_at`
 
 func scanApproval(s scanner) (*Approval, error) {
 	var a Approval
 	var created, decided, expires string
-	if err := s.Scan(&a.ID, &a.AgentID, &a.Rule, &a.Command, &a.TaskID, &a.State, &a.Reason,
+	if err := s.Scan(&a.ID, &a.AgentID, &a.Rule, &a.Command, &a.TaskID, &a.Thread, &a.State, &a.Reason,
 		&a.DecidedBy, &created, &decided, &expires); err != nil {
 		return nil, err
 	}
@@ -81,12 +85,33 @@ func scanApproval(s scanner) (*Approval, error) {
 	return &a, nil
 }
 
-// commandHash is what makes two commands "the same": the text, with runs of
-// whitespace collapsed. Anything else that differs is a different command and
-// needs its own yes.
+// NormalizeCommand is a shell command as the gate reads it: line
+// continuations joined and runs of whitespace collapsed, so that
+// "git push \<newline> origin main" is the command it is and not two lines
+// a pattern cannot see across.
+func NormalizeCommand(command string) string {
+	command = strings.ReplaceAll(command, "\\\r\n", " ")
+	command = strings.ReplaceAll(command, "\\\n", " ")
+	return strings.Join(strings.Fields(command), " ")
+}
+
+// commandHash is what makes two commands "the same": the normalized text.
+// Anything else that differs is a different command and needs its own yes.
 func commandHash(command string) string {
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(command), " ")))
+	sum := sha256.Sum256([]byte(NormalizeCommand(command)))
 	return hex.EncodeToString(sum[:])
+}
+
+// yesWords are the answers that approve. Everything else refuses: a gate
+// should need a clear yes, and "hmm, wait" must not open it.
+var yesWords = map[string]bool{
+	"ok": true, "oke": true, "okay": true, "yes": true, "y": true, "duyệt": true, "duyet": true,
+	"đồng ý": true, "dong y": true, "chạy đi": true, "chay di": true, "👍": true, "approve": true, "approved": true,
+}
+
+// IsYes reports whether a person's answer is a plain yes.
+func IsYes(answer string) bool {
+	return yesWords[strings.ToLower(strings.Trim(strings.TrimSpace(answer), " .!"))]
 }
 
 // ErrNoApproval means there is no such request.
@@ -99,7 +124,17 @@ var ErrNoApproval = errors.New("coord: no such approval")
 // other. Otherwise allowed is false and the request says why: pending (just
 // filed, or still waiting) or denied. fresh reports a request filed by this
 // call, which is the moment somebody has to be told.
+//
+// A request belongs to the work it was made in: the same command from the
+// same agent in another task is another request. Otherwise a yes given for
+// one piece of work could be spent, inside its half hour, by any other.
 func (db *DB) CheckApproval(agentID, rule, command, taskID string, now time.Time, ttl time.Duration) (a *Approval, allowed, fresh bool, err error) {
+	return db.CheckApprovalIn(agentID, rule, command, taskID, "", now, ttl)
+}
+
+// CheckApprovalIn is CheckApproval for a turn answering a room line: thread
+// is that line, recorded so the answer can be carried back to it.
+func (db *DB) CheckApprovalIn(agentID, rule, command, taskID, thread string, now time.Time, ttl time.Duration) (a *Approval, allowed, fresh bool, err error) {
 	if ttl <= 0 {
 		ttl = DefaultApprovalTTL
 	}
@@ -112,8 +147,8 @@ func (db *DB) CheckApproval(agentID, rule, command, taskID string, now time.Time
 
 	// The latest request for this command that still counts.
 	row := tx.QueryRow(`SELECT `+approvalCols+` FROM approvals
-		WHERE agent_id = ? AND command_hash = ? AND state IN (?, ?, ?)
-		ORDER BY created_at DESC LIMIT 1`, agentID, hash, ApprovalPending, ApprovalApproved, ApprovalDenied)
+		WHERE agent_id = ? AND command_hash = ? AND task_id = ? AND state IN (?, ?, ?)
+		ORDER BY created_at DESC LIMIT 1`, agentID, hash, taskID, ApprovalPending, ApprovalApproved, ApprovalDenied)
 	a, err = scanApproval(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -149,10 +184,10 @@ func (db *DB) CheckApproval(agentID, rule, command, taskID string, now time.Time
 
 	a = &Approval{
 		ID: "ap_" + uuid.NewString()[:8], AgentID: agentID, Rule: rule, Command: command,
-		TaskID: taskID, State: ApprovalPending, CreatedAt: now,
+		TaskID: taskID, Thread: thread, State: ApprovalPending, CreatedAt: now,
 	}
-	if _, err := tx.Exec(`INSERT INTO approvals (id, agent_id, rule, command, command_hash, task_id, state, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, a.AgentID, a.Rule, a.Command, hash, a.TaskID, a.State, ts(now)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO approvals (id, agent_id, rule, command, command_hash, task_id, thread, state, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, a.AgentID, a.Rule, a.Command, hash, a.TaskID, a.Thread, a.State, ts(now)); err != nil {
 		return nil, false, false, fmt.Errorf("file approval: %w", err)
 	}
 	return a, false, true, tx.Commit()
@@ -254,32 +289,99 @@ func (db *DB) UnannouncedApprovals(agentID string, now time.Time) ([]Approval, e
 }
 
 // ResolveApproval records a person's answer and carries it to where the
-// agent is waiting. A request made from inside a task that has since parked
-// itself on a person is that task's question: answering the request answers
-// the task, which goes back in the queue with the decision as its note. It
-// returns the task it released, or nil when the request had none waiting.
-func (db *DB) ResolveApproval(id string, approve bool, by, reason string, now time.Time, ttl time.Duration) (*Approval, *Task, error) {
-	a, err := db.DecideApproval(id, approve, by, reason, now, ttl)
+// agent is waiting, which is one of three places:
+//
+//   - a task that has parked itself on a person: answering the request
+//     answers the task, which goes back in the queue with the decision as its
+//     note — pinned to the agent that asked, because the yes is that agent's;
+//   - a room thread the asking turn was answering: the decision is posted
+//     there, addressed to the agent, so the conversation that asked is the
+//     one that goes on — in its own folder, with its own context;
+//   - neither, when the ask came from the person's own chat with the agent:
+//     the caller carries it (the bot does, into that chat).
+//
+// It returns the task it released, if any, and the agents to ring.
+func (db *DB) ResolveApproval(id string, approve bool, by, reason string, now time.Time, ttl time.Duration) (a *Approval, released *Task, wake []string, err error) {
+	a, err = db.DecideApproval(id, approve, by, reason, now, ttl)
 	if err != nil {
-		return a, nil, err
+		return a, nil, nil, err
 	}
-	if a.TaskID == "" {
-		return a, nil, nil
-	}
-	t, err := db.GetTask(a.TaskID)
-	if err != nil || t.State != TaskBlocked || t.BlockedOn != BlockedOnHuman {
-		return a, nil, nil
-	}
-	note := fmt.Sprintf("Approved (%s): run this exact command now — the approval covers one run and lapses at %s.\n%s",
+	verdict := fmt.Sprintf("Approved (%s): run this exact command now — the approval covers one run and lapses at %s.\n%s",
 		a.ID, a.ExpiresAt.Local().Format("15:04"), a.Command)
 	if !approve {
-		note = fmt.Sprintf("Refused (%s): do not run `%s`.", a.ID, a.Command)
+		verdict = fmt.Sprintf("Refused (%s): do not run `%s`.", a.ID, a.Command)
 		if a.Reason != "" {
-			note += " Reason: " + a.Reason
+			verdict += " Reason: " + a.Reason
 		}
 	}
-	if err := db.UnblockTask(t.ID, by, note); err != nil {
-		return a, nil, err
+
+	if a.TaskID != "" {
+		if t, terr := db.GetTask(a.TaskID); terr == nil && t.State == TaskBlocked && t.BlockedOn == BlockedOnHuman {
+			// The yes is for this agent. A task anyone may claim would go to
+			// whoever is free, be refused, and ask all over again.
+			if _, err := db.conn.Exec(`UPDATE tasks SET assigned_to = ? WHERE id = ? AND assigned_to = ''`,
+				a.AgentID, t.ID); err != nil {
+				return a, nil, nil, fmt.Errorf("pin %s to %s: %w", t.ID, a.AgentID, err)
+			}
+			if err := db.UnblockTask(t.ID, by, verdict); err != nil {
+				return a, nil, nil, err
+			}
+			t.AssignedTo = a.AgentID
+			return a, t, []string{a.AgentID}, nil
+		}
 	}
-	return a, t, nil
+	if a.Thread != "" {
+		if m, merr := db.getMessage(a.Thread); merr == nil {
+			_, named, perr := db.PostMessage(NewChannelMessage{
+				ChannelID: m.ChannelID, ThreadRoot: ThreadKey(*m),
+				AuthorKind: MemberUser, AuthorID: OwnerUserID, Body: verdict,
+				Notify: []Member{{Kind: MemberAgent, ID: a.AgentID}},
+			})
+			if perr != nil {
+				return a, nil, nil, perr
+			}
+			return a, nil, named, nil
+		}
+	}
+	return a, nil, nil, nil
+}
+
+// AnswerApprovalsOf settles the requests a task is waiting on with the
+// person's answer to the task itself. The agent parks its task with the same
+// question the request asks, so the person is asked twice; answering either
+// must be answering both — otherwise "ok" to the task wakes an agent that is
+// refused again and parks again. A plain yes approves; anything else is the
+// reason for a no.
+//
+// For callers that speak for the operator only: a workspace member answering
+// a task, or an agent unblocking its own, must not reach this.
+func (db *DB) AnswerApprovalsOf(taskID, by, answer string, now time.Time, ttl time.Duration) (int, error) {
+	rows, err := db.conn.Query(`SELECT id FROM approvals WHERE task_id = ? AND state = ?`, taskID, ApprovalPending)
+	if err != nil {
+		return 0, fmt.Errorf("approvals of %s: %w", taskID, err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	yes := IsYes(answer)
+	reason := ""
+	if !yes {
+		reason = answer
+	}
+	for _, id := range ids {
+		if _, err := db.DecideApproval(id, yes, by, reason, now, ttl); err != nil {
+			return 0, err
+		}
+	}
+	return len(ids), nil
 }

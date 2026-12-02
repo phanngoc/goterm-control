@@ -359,3 +359,57 @@ func TestApprovalsAreDecidedByTheOperator(t *testing.T) {
 		t.Fatal("an approval was decided twice from the dashboard")
 	}
 }
+
+// A member answers questions. A task parked on its own sub-tasks is not one,
+// and releasing it early is not theirs to do. Nor is the gate: a member's
+// answer to a task leaves its approval exactly as it was.
+func TestAMemberAnswersQuestionsAndNothingElse(t *testing.T) {
+	f := newWSFixture(t)
+	parked, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "viewer", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	c, _ := f.deps.Coord.ClaimTask("bomclaw")
+	if err := f.deps.Coord.BlockTask(c.ID, "bomclaw", c.Attempts, coord.BlockedOnChildren, "waiting for two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": parked.ID, "note": "thôi chạy đi"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a member released a task waiting on its sub-tasks: %v", err)
+	}
+
+	gated, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "ship", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	c, _ = f.deps.Coord.ClaimTask("bomclaw")
+	a, _, _, err := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", gated.ID, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "Duyệt chạy: git push origin main ?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": gated.ID, "note": "ok"}); err != nil {
+		t.Fatalf("a member could not answer a question in their room: %v", err)
+	}
+	if got, _ := f.deps.Coord.GetApproval(a.ID); got.State != coord.ApprovalPending {
+		t.Fatalf("a member's \"ok\" to the task left the approval %s — the gate is the operator's", got.State)
+	}
+
+	// The operator's answer to the same kind of task does open it.
+	again, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "ship 2", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	for {
+		c, err = f.deps.Coord.ClaimTask("bomclaw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ID == again.ID {
+			break
+		}
+		_ = f.deps.Coord.FinishTask(c.ID, "bomclaw", coord.TaskCompleted, "xong", c.Attempts)
+	}
+	b, _, _, _ := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", again.ID, time.Now(), 0)
+	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "Duyệt chạy: git push origin main ?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.op, "tasks.unblock", map[string]any{"id": again.ID, "note": "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.deps.Coord.GetApproval(b.ID); got.State != coord.ApprovalApproved {
+		t.Fatalf("the operator's \"ok\" to the task left the approval %s", got.State)
+	}
+}

@@ -88,9 +88,12 @@ func (r *Runner) steerTaskMail(taskID string, sess *session.Session) {
 	var b strings.Builder
 	var ids []string
 	for i := len(all) - 1; i >= 0; i-- { // oldest first
-		if m := all[i]; m.TaskID == taskID {
+		// Mail only: a line in a direct room between agents. A request in a
+		// project room that carries this task has a turn of its own.
+		if m := all[i]; m.TaskID == taskID && strings.HasPrefix(m.ChannelID, "dm_") {
 			if len(ids) == 0 {
-				b.WriteString("[A peer wrote this about the task while you were working on it. Take it into account now.]\n")
+				fmt.Fprintf(&b, "[A peer wrote this about the task while you were working on it. Take it into account now. "+
+					"If it asks you something, answer it: `bomclaw msg --to <peer> --task %s \"<answer>\"`.]\n", taskID)
 			}
 			fmt.Fprintf(&b, "- %s: %s\n", m.FromAgent, strings.TrimSpace(m.Body))
 			ids = append(ids, m.ID)

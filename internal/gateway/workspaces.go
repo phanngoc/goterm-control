@@ -95,10 +95,20 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 			return fmt.Errorf("%w: tasks.list needs a channel_id you can read", ErrForbidden)
 		}
 		return requireRoom(deps, id, p.ChannelID)
-	case "tasks.get", "tasks.unblock":
-		// Answering a task is speaking in its room: whoever can read the
-		// room the work belongs to can say what it was waiting to hear.
+	case "tasks.get":
 		return requireTask(deps, id, p.ID)
+	case "tasks.unblock":
+		// Answering a task is speaking in its room: whoever can read the
+		// room the work belongs to can say what it was waiting to hear. Only
+		// that — a task waiting on its own sub-tasks is not a question, and
+		// releasing it early is the operator's call.
+		if err := requireTask(deps, id, p.ID); err != nil {
+			return err
+		}
+		if t, err := deps.Coord.GetTask(p.ID); err != nil || t.State != coord.TaskBlocked || t.BlockedOn != coord.BlockedOnHuman {
+			return fmt.Errorf("%w: that task is not waiting on a person", ErrForbidden)
+		}
+		return nil
 	case "tasks.create":
 		if p.ParentID != "" {
 			if err := requireTask(deps, id, p.ParentID); err != nil {

@@ -22,6 +22,7 @@ export default function InboxPane({ call, onOpenTask, onOpenThread }: {
   // they were typing into another card.
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [sending, setSending] = useState<string>('')
+  const [note, setNote] = useState<string>('')
 
   const load = useCallback(async () => {
     try {
@@ -41,9 +42,14 @@ export default function InboxPane({ call, onOpenTask, onOpenThread }: {
     if (sending) return
     setSending(id)
     try {
-      await call('approvals.decide', { id, approve, reason: approve ? undefined : (drafts[id] || '').trim() || undefined })
+      const res = await call('approvals.decide', { id, approve, reason: approve ? undefined : (drafts[id] || '').trim() || undefined })
       setDrafts(d => { const next = { ...d }; delete next[id]; return next })
       setApprovals(list => list.filter(a => a.id !== id))
+      // The answer is carried to the task or thread that asked. An ask made
+      // from the person's own chat with the agent has neither: say so.
+      setNote(approve && res && res.carried === false
+        ? `Đã duyệt ${id}. Agent hỏi từ chat riêng với bạn — nhắn nó ở đó để chạy lại lệnh.`
+        : '')
     } catch (e: any) {
       setErr(String(e?.message ?? e))
     } finally {
@@ -84,6 +90,10 @@ export default function InboxPane({ call, onOpenTask, onOpenThread }: {
 
         {err && (
           <div className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-xs text-red-300">{err}</div>
+        )}
+
+        {note && (
+          <div className="rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 px-3 py-2 text-xs text-amber-200">{note}</div>
         )}
 
         {approvals.map(a => (

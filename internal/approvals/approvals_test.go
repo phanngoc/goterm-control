@@ -34,6 +34,8 @@ func TestOnlyTheCommandsARuleNamesAreGated(t *testing.T) {
 		"vercel deploy --prod --yes":             "deploy to production",
 		"vercel deploy":                          "",
 		"echo 'never git push to main directly'": "push to main", // a pattern cannot read intent; the rule is the operator's to tighten
+		"git push \\\n  origin main":             "push to main", // a continued line is one command
+		"npx vercel \\\n --prod":                 "deploy to production",
 	} {
 		r, gated := Matching(testRules, cmd)
 		if got := r.Name; got != want || gated != (want != "") {
@@ -97,13 +99,13 @@ func TestTheGateAnswersTheAgent(t *testing.T) {
 	now := time.Now()
 
 	// Not gated: no opinion, nothing filed.
-	d, told, err := Check(db, p, "bomclaw", "", "git status", now)
+	d, told, err := Check(db, p, "bomclaw", "", "", "git status", now)
 	if err != nil || d.Decision != "" || told != nil {
 		t.Fatalf("an ungated command got %+v told=%v err=%v", d, told, err)
 	}
 
 	// Gated, inside a task: refused, filed, and the agent is told to park.
-	d, told, err = Check(db, p, "bomclaw", "t_42", "git push origin main", now)
+	d, told, err = Check(db, p, "bomclaw", "t_42", "", "git push origin main", now)
 	if err != nil || d.Decision != "deny" || told == nil {
 		t.Fatalf("first try: %+v told=%v err=%v", d, told, err)
 	}
@@ -113,29 +115,29 @@ func TestTheGateAnswersTheAgent(t *testing.T) {
 		}
 	}
 	// Asking again files nothing new and pages nobody again.
-	if _, again, _ := Check(db, p, "bomclaw", "t_42", "git push origin main", now.Add(time.Minute)); again != nil {
+	if _, again, _ := Check(db, p, "bomclaw", "t_42", "", "git push origin main", now.Add(time.Minute)); again != nil {
 		t.Fatal("a retry filed a second request")
 	}
 
-	if _, _, err := db.ResolveApproval(told.ID, true, "ngoc", "", now.Add(2*time.Minute), 0); err != nil {
+	if _, _, _, err := db.ResolveApproval(told.ID, true, "ngoc", "", now.Add(2*time.Minute), 0); err != nil {
 		t.Fatal(err)
 	}
-	if d, _, _ := Check(db, p, "bomclaw", "t_42", "git push origin main", now.Add(3*time.Minute)); d.Decision != "" {
+	if d, _, _ := Check(db, p, "bomclaw", "t_42", "", "git push origin main", now.Add(3*time.Minute)); d.Decision != "" {
 		t.Fatalf("an approved command was still refused: %+v", d)
 	}
-	if d, _, _ := Check(db, p, "bomclaw", "t_42", "git push origin main", now.Add(4*time.Minute)); d.Decision != "deny" {
+	if d, _, _ := Check(db, p, "bomclaw", "t_42", "", "git push origin main", now.Add(4*time.Minute)); d.Decision != "deny" {
 		t.Fatal("one yes let the command through twice")
 	}
 
 	// In a conversation there is no task to park: the agent is told to say so.
-	d, told, _ = Check(db, p, "bomclaw", "", "vercel deploy --prod", now)
+	d, told, _ = Check(db, p, "bomclaw", "", "", "vercel deploy --prod", now)
 	if !strings.Contains(d.Reason, "then stop") || strings.Contains(d.Reason, "task block") {
 		t.Errorf("a chat turn was told to park a task it does not have:\n%s", d.Reason)
 	}
-	if _, _, err := db.ResolveApproval(told.ID, false, "ngoc", "chưa review xong", now.Add(time.Minute), 0); err != nil {
+	if _, _, _, err := db.ResolveApproval(told.ID, false, "ngoc", "chưa review xong", now.Add(time.Minute), 0); err != nil {
 		t.Fatal(err)
 	}
-	d, _, _ = Check(db, p, "bomclaw", "", "vercel deploy --prod", now.Add(2*time.Minute))
+	d, _, _ = Check(db, p, "bomclaw", "", "", "vercel deploy --prod", now.Add(2*time.Minute))
 	if d.Decision != "deny" || !strings.Contains(d.Reason, "chưa review xong") || !strings.Contains(d.Reason, "refused") {
 		t.Fatalf("after a no the agent was told: %+v", d)
 	}
@@ -154,7 +156,7 @@ func TestApprovingReleasesTheTaskThatAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	_, told, err := Check(db, Policy{Rules: testRules}, "bomclaw", task.ID, "git push origin main", now)
+	_, told, err := Check(db, Policy{Rules: testRules}, "bomclaw", task.ID, "", "git push origin main", now)
 	if err != nil || told == nil {
 		t.Fatalf("check: %v %v", told, err)
 	}
@@ -162,7 +164,7 @@ func TestApprovingReleasesTheTaskThatAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, released, err := db.ResolveApproval(told.ID, true, "ngoc", "", now.Add(time.Minute), 0)
+	_, released, _, err := db.ResolveApproval(told.ID, true, "ngoc", "", now.Add(time.Minute), 0)
 	if err != nil || released == nil || released.ID != task.ID {
 		t.Fatalf("released = %+v %v, want the task that asked", released, err)
 	}

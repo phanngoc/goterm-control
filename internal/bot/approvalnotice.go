@@ -77,13 +77,6 @@ func (b *Bot) announceApprovals() {
 	}
 }
 
-// yesWords are the replies that approve. Everything else refuses: a gate
-// should need a clear yes, and "hmm, wait" must not open it.
-var yesWords = map[string]bool{
-	"ok": true, "oke": true, "okay": true, "yes": true, "y": true, "duyệt": true, "duyet": true,
-	"đồng ý": true, "dong y": true, "chạy đi": true, "chay di": true, "👍": true, "approve": true, "approved": true,
-}
-
 // approvalAnswer treats a reply to an approval notice as the decision.
 // handled is false for every other message.
 func (h *Handler) approvalAnswer(msg *tgbotapi.Message) (handled bool, say string) {
@@ -98,12 +91,12 @@ func (h *Handler) approvalAnswer(msg *tgbotapi.Message) (handled bool, say strin
 	if id == "" {
 		return false, ""
 	}
-	approve := yesWords[strings.ToLower(strings.Trim(answer, " .!"))]
+	approve := coord.IsYes(answer)
 	reason := ""
 	if !approve {
 		reason = answer
 	}
-	a, task, err := h.coord.ResolveApproval(id, approve, coord.OwnerUserID, reason, time.Now(), h.approvalTTL())
+	a, task, wake, err := h.coord.ResolveApproval(id, approve, coord.OwnerUserID, reason, time.Now(), h.approvalTTL())
 	if err != nil {
 		if a != nil {
 			return true, fmt.Sprintf("ℹ️ Yêu cầu này đã được trả lời rồi (`%s`).", a.State)
@@ -113,19 +106,30 @@ func (h *Handler) approvalAnswer(msg *tgbotapi.Message) (handled bool, say strin
 	if task != nil && h.onTaskAnswer != nil {
 		h.onTaskAnswer(task)
 	}
+	if task == nil && len(wake) > 0 && h.onChannelReply != nil {
+		// Carried into the thread that asked; ring whoever it named.
+		h.onChannelReply("", wake)
+	}
 	switch {
 	case !approve:
-		return true, "⛔ Đã từ chối. Agent sẽ được báo lý do khi nó thử lại."
+		return true, "⛔ Đã từ chối. Agent được báo lý do."
 	case task != nil:
 		return true, fmt.Sprintf("✅ Đã duyệt — *%s* chạy tiếp và được phép chạy lệnh đó một lần.", task.Title)
-	default:
-		// Asked from a conversation: there is no task to wake, so the yes is
-		// carried into the conversation as its next line.
+	case len(wake) > 0:
+		return true, "✅ Đã duyệt — đã báo agent trong thread nó hỏi; nó chạy lại lệnh đó ở đúng chỗ đó."
+	case a.AgentID == h.agentID:
+		// Asked from the person's own chat with this agent: this chat is the
+		// conversation that asked, so the yes is its next line.
 		h.queue.Submit(msg.Chat.ID, fmt.Sprintf("[đã duyệt %s] Chạy lại đúng lệnh này, một lần: %s", a.ID, a.Command))
 		return true, "✅ Đã duyệt — đã báo agent chạy lại lệnh đó."
+	default:
+		return true, "✅ Đã duyệt. Nhắn agent ở nơi nó hỏi để nó chạy lại lệnh đó."
 	}
 }
 
 func (h *Handler) approvalTTL() time.Duration {
+	if h.cfg == nil {
+		return 0 // the default
+	}
 	return time.Duration(h.cfg.Security.Approvals.TTLMinutes) * time.Minute
 }

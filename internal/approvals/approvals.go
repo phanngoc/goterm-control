@@ -61,13 +61,19 @@ func Validate(rules []Rule) error {
 }
 
 // Matching returns the first rule a command falls under.
+//
+// The command is read the way the shell will read it, not the way it was
+// typed: a backslash at the end of a line continues the command, and a
+// pattern's "." does not cross a newline — "git push \<newline> origin main"
+// walked straight past a rule for pushing to main.
 func Matching(rules []Rule, command string) (Rule, bool) {
+	flat := coord.NormalizeCommand(command)
 	for _, r := range rules {
 		re, err := regexp.Compile(r.Match)
 		if err != nil {
 			continue // Validate refused it at start; a hook does not crash on it
 		}
-		if re.MatchString(command) {
+		if re.MatchString(flat) || re.MatchString(command) {
 			return r, true
 		}
 	}
@@ -115,13 +121,15 @@ func PolicyFromEnv() (Policy, error) {
 // Check answers one shell command: let it through, or refuse it and say what
 // the agent should do instead. told is the request a person has to hear
 // about, when this call filed one.
-func Check(db *coord.DB, p Policy, agentID, taskID, command string, now time.Time) (d plugins.HookDecision, told *coord.Approval, err error) {
+//
+// thread is the room line the turn is answering, when it is a room turn.
+func Check(db *coord.DB, p Policy, agentID, taskID, thread, command string, now time.Time) (d plugins.HookDecision, told *coord.Approval, err error) {
 	rule, gated := Matching(p.Rules, command)
 	if !gated {
 		return plugins.HookDecision{}, nil, nil
 	}
 	ttl := time.Duration(p.TTL) * time.Minute
-	a, allowed, fresh, err := db.CheckApproval(agentID, rule.Name, command, taskID, now, ttl)
+	a, allowed, fresh, err := db.CheckApprovalIn(agentID, rule.Name, command, taskID, thread, now, ttl)
 	if err != nil {
 		return d, nil, err
 	}

@@ -74,7 +74,16 @@ func TestAGoalsChecksRunBeforeAnybodyReadsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := New(db, &stubLLM{}, nil, Config{AgentID: "a3", Model: "m", Interval: time.Hour, VerifyGoals: true})
+	// The peer's gateway leaves the checks to the agent that did the work:
+	// they need the tools it built with, and gateways do not share a PATH.
+	peer := New(db, &stubLLM{}, nil, Config{AgentID: "a3", Model: "m", Interval: time.Hour, VerifyGoals: true})
+	peer.sweepVerifications()
+	peer.runs.Wait()
+	if kids, _ := db.Children(goal.ID); len(kids) != 0 {
+		t.Fatalf("a peer ran the checks of work it did not do: %+v", kids)
+	}
+
+	r := New(db, &stubLLM{}, nil, Config{AgentID: "a2", Model: "m", Interval: time.Hour, VerifyGoals: true})
 	r.sweepVerifications()
 	r.runs.Wait()
 
@@ -173,5 +182,45 @@ func TestACheckBehindAnApprovalRuleIsNotRun(t *testing.T) {
 	}
 	if out := coord.FormatChecks(results); !strings.Contains(out, "not run") {
 		t.Errorf("the reader is not told the check was left to them:\n%s", out)
+	}
+}
+
+// "pytest: command not found" on this gateway, or a criterion that began
+// "Check:" and was a sentence: the shell could not run it, which says nothing
+// about the work. It is left to the reader, and does not send the goal back.
+func TestACommandTheShellCannotRunIsNotAVerdict(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the checks here are sh one-liners")
+	}
+	results := runChecks(context.Background(), t.TempDir(), []string{
+		"no-such-tool-xyz --version",
+		"old files are removed",
+		"true",
+	}, nil)
+	for _, r := range results[:2] {
+		if r.Skipped == "" || !r.Passed() {
+			t.Errorf("%q was recorded as %+v, want it left to the reader", r.Command, r)
+		}
+	}
+	if !coord.ChecksPassed(results) {
+		t.Fatal("a command this machine could not run sent the goal back")
+	}
+}
+
+// Shutdown kills the check in flight. The ones after it are not started: they
+// would run with nobody left to read the verdict.
+func TestChecksStopWhenOneIsInterrupted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the checks here are sh one-liners")
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	results := runChecks(ctx, dir, []string{"sleep 5", "touch started-anyway"}, nil)
+	if len(results) != 1 || results[0].Problem != problemInterrupted {
+		t.Fatalf("results = %+v, want the one interrupted check", results)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started-anyway")); err == nil {
+		t.Fatal("a check was started after the one before it was interrupted")
 	}
 }
