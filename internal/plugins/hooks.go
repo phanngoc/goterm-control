@@ -92,6 +92,13 @@ var hookBin = func() string {
 	return exe
 }
 
+// HookBin is the path of the dispatcher binary, for a caller that adds a
+// hook of its own to a turn's kit and has it run this same build.
+func HookBin() string { return hookBin() }
+
+// ShellQuote quotes s for the shell a hook's Run line is given to.
+func ShellQuote(s string) string { return shellQuote(s) }
+
 func (k *Kit) eventTimeout(event string) int {
 	total := 0
 	for _, h := range k.Hooks {

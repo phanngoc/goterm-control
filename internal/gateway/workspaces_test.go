@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,50 +242,174 @@ func TestWorkspaceRolesAndInvites(t *testing.T) {
 	}
 }
 
-// The inbox is every question on the machine, and answering one speaks for
-// whoever was asked. That is the operator's until the workspace model says who
-// else may: a member gets a refusal, not somebody else's questions.
-func TestTheInboxIsTheOperators(t *testing.T) {
+// The inbox is one list, cut to what the caller may see. The operator sees
+// every question on the machine. A member sees the questions of the rooms
+// they can read, can answer those, and gets nothing of another workspace's —
+// nor of work filed under no room, which is the operator's own.
+func TestTheInboxIsScopedToWhatTheCallerCanRead(t *testing.T) {
 	f := newWSFixture(t)
-	created, err := f.deps.Coord.CreateTask(coord.NewTask{Title: "deploy", CreatedBy: "owner", AssignedTo: "bomclaw"})
-	if err != nil {
-		t.Fatal(err)
+	ask := func(channel, title, question string) *coord.Task {
+		t.Helper()
+		created, err := f.deps.Coord.CreateTask(coord.NewTask{Title: title, CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: channel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.deps.Coord.ClaimTask("bomclaw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", question); err != nil {
+			t.Fatal(err)
+		}
+		return created
 	}
-	c, err := f.deps.Coord.ClaimTask("bomclaw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "production hay staging?"); err != nil {
-		t.Fatal(err)
+	machine := ask("", "deploy gateway", "restart cả ba gateway bây giờ?")
+	acme := ask(f.acmeGe, "landing Acme", "production hay staging?")
+	beta := ask(f.betaGe, "landing Beta", "giữ logo cũ không?")
+
+	inbox := func(who *auth.Identity) map[string]bool {
+		t.Helper()
+		raw, err := f.as(who, "inbox.list", nil)
+		if err != nil {
+			t.Fatalf("inbox.list as %s: %v", who.Username, err)
+		}
+		var list []coord.Waiting
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, w := range list {
+			got[w.Task.ID] = true
+		}
+		return got
 	}
 
-	for _, who := range []*auth.Identity{f.an, f.binh, f.chi} {
-		if _, err := f.as(who, "inbox.list", nil); !errors.Is(err, ErrForbidden) {
-			t.Errorf("inbox.list by %s: %v, want forbidden", who.Username, err)
+	if got := inbox(f.op); len(got) != 3 {
+		t.Fatalf("the operator sees %d of 3 questions", len(got))
+	}
+	for _, who := range []*auth.Identity{f.an, f.binh} {
+		got := inbox(who)
+		if len(got) != 1 || !got[acme.ID] {
+			t.Fatalf("%s (Acme) sees %v, want only Acme's question", who.Username, got)
 		}
 	}
-	raw, err := f.as(f.op, "inbox.list", nil)
-	if err != nil {
-		t.Fatalf("operator: %v", err)
-	}
-	var list []coord.Waiting
-	if err := json.Unmarshal(raw, &list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 || list[0].Task.ID != created.ID || list[0].Question != "production hay staging?" {
-		t.Fatalf("inbox = %+v, want the one question", list)
+	if got := inbox(f.chi); len(got) != 1 || !got[beta.ID] {
+		t.Fatalf("chi (Beta) sees %v, want only Beta's question", got)
 	}
 	if !DetachedMethods["inbox.list"] {
 		t.Error("inbox.list is not served by the dashboard process, so the pane dies with agent 1")
 	}
 
-	// Answered from the pane, it is gone and the task is back in the queue.
-	if _, err := f.as(f.op, "tasks.unblock", map[string]any{"id": created.ID, "note": "staging trước"}); err != nil {
+	// A member answers what they can see — and only that.
+	for _, id := range []string{machine.ID, beta.ID} {
+		if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": id, "note": "làm đi"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("binh answered %s, which is not in a room of theirs: %v", id, err)
+		}
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": acme.ID, "note": "staging trước"}); err != nil {
+		t.Fatalf("binh could not answer a question in their own room: %v", err)
+	}
+	after, err := f.deps.Coord.GetTask(acme.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ = f.as(f.op, "inbox.list", nil)
-	_ = json.Unmarshal(raw, &list)
-	if len(list) != 0 {
-		t.Fatalf("still waiting after the answer: %+v", list)
+	if after.State != coord.TaskSubmitted {
+		t.Fatalf("the answered task is %s, want it back in the queue", after.State)
+	}
+	if !strings.Contains(after.Checkpoint, "Answer from binh: staging trước") {
+		t.Errorf("the answer is not recorded under who gave it: %q", after.Checkpoint)
+	}
+	if got := inbox(f.an); len(got) != 0 {
+		t.Errorf("an answered question is still in the inbox: %v", got)
+	}
+}
+
+// Approving a command is deciding what runs on this machine: the operator's,
+// from the dashboard as from Telegram. A member is refused — they answer
+// questions in their rooms, not the gate.
+func TestApprovalsAreDecidedByTheOperator(t *testing.T) {
+	f := newWSFixture(t)
+	a, _, _, err := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", "", time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"approvals.list", "approvals.decide"} {
+		if _, err := f.as(f.an, m, map[string]any{"id": a.ID, "approve": true}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s by a workspace owner: %v, want forbidden", m, err)
+		}
+		if !DetachedMethods[m] {
+			t.Errorf("%s is not served by the dashboard process", m)
+		}
+	}
+	raw, err := f.as(f.op, "approvals.list", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []coord.Approval
+	if err := json.Unmarshal(raw, &list); err != nil || len(list) != 1 || list[0].ID != a.ID {
+		t.Fatalf("pending = %+v %v", list, err)
+	}
+	if _, err := f.as(f.op, "approvals.decide", map[string]any{"id": a.ID, "approve": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, allowed, _, _ := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", "", time.Now(), 0); !allowed {
+		t.Fatal("the operator's yes did not open the gate")
+	}
+	if _, err := f.as(f.op, "approvals.decide", map[string]any{"id": a.ID, "approve": false}); err == nil {
+		t.Fatal("an approval was decided twice from the dashboard")
+	}
+}
+
+// A member answers questions. A task parked on its own sub-tasks is not one,
+// and releasing it early is not theirs to do. Nor is the gate: a member's
+// answer to a task leaves its approval exactly as it was.
+func TestAMemberAnswersQuestionsAndNothingElse(t *testing.T) {
+	f := newWSFixture(t)
+	parked, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "viewer", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	c, _ := f.deps.Coord.ClaimTask("bomclaw")
+	if err := f.deps.Coord.BlockTask(c.ID, "bomclaw", c.Attempts, coord.BlockedOnChildren, "waiting for two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": parked.ID, "note": "thôi chạy đi"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("a member released a task waiting on its sub-tasks: %v", err)
+	}
+
+	gated, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "ship", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	c, _ = f.deps.Coord.ClaimTask("bomclaw")
+	a, _, _, err := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", gated.ID, time.Now(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "Duyệt chạy: git push origin main ?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": gated.ID, "note": "ok"}); err != nil {
+		t.Fatalf("a member could not answer a question in their room: %v", err)
+	}
+	if got, _ := f.deps.Coord.GetApproval(a.ID); got.State != coord.ApprovalPending {
+		t.Fatalf("a member's \"ok\" to the task left the approval %s — the gate is the operator's", got.State)
+	}
+
+	// The operator's answer to the same kind of task does open it.
+	again, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "ship 2", CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: f.acmeGe})
+	for {
+		c, err = f.deps.Coord.ClaimTask("bomclaw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ID == again.ID {
+			break
+		}
+		_ = f.deps.Coord.FinishTask(c.ID, "bomclaw", coord.TaskCompleted, "xong", c.Attempts)
+	}
+	b, _, _, _ := f.deps.Coord.CheckApproval("bomclaw", "push to main", "git push origin main", again.ID, time.Now(), 0)
+	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "Duyệt chạy: git push origin main ?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.op, "tasks.unblock", map[string]any{"id": again.ID, "note": "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.deps.Coord.GetApproval(b.ID); got.State != coord.ApprovalApproved {
+		t.Fatalf("the operator's \"ok\" to the task left the approval %s", got.State)
 	}
 }

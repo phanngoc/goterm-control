@@ -179,6 +179,14 @@ func runTask(args []string) {
 			fmt.Fprintln(os.Stderr, "task sub: --parent is required")
 			os.Exit(1)
 		}
+		// The piece is handed to an agent that has none of this conversation,
+		// and comes back as a few hundred characters. What tells either side
+		// it is finished has to be written down at the handover.
+		if strings.TrimSpace(*acceptance) == "" {
+			fmt.Fprintln(os.Stderr, "task sub: --acceptance is required: say how whoever claims this knows it is done — "+
+				"numbered and checkable, and `check: <command>` on a line of its own where a command can settle it.")
+			os.Exit(1)
+		}
 		var inputIDs []string
 		for _, id := range strings.Split(*inputs, ",") {
 			if id = strings.TrimSpace(id); id != "" {

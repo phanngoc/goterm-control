@@ -145,7 +145,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const roomAgents = members.length ? wsBots : (operator ? agentIDs : [])
 
   // Business is the workspace's own data: every member has it.
-  const tools = (operator ? TOOL_ORDER : ['workspace', 'business'] as Pane[]).map(key => ({
+  const tools = (operator ? TOOL_ORDER : ['inbox', 'workspace', 'business'] as Pane[]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined
       : key === 'inbox' ? data?.stats.waiting_on_person || undefined
@@ -165,9 +165,10 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
           <StatusBar />
         </div>
       )}
-      {operator && pane === 'inbox' && (
+      {pane === 'inbox' && (
         <InboxPane call={call}
-          onOpenTask={id => { onTaskId(id); onPane('tasks') }}
+          // The board is the operator's; a member answers from here.
+          onOpenTask={operator ? (id => { onTaskId(id); onPane('tasks') }) : undefined}
           onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }} />
       )}
       {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}

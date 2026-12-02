@@ -32,6 +32,10 @@ type Deps struct {
 	// when no SMTP is configured: the link is then copied by hand.
 	InviteMail func(to, workspace, inviter, token string) error
 
+	// ApprovalTTL is how long a yes given from the dashboard is good for
+	// (security.approvals.ttl_minutes); zero means the default.
+	ApprovalTTL time.Duration
+
 	Sessions     *session.Manager
 	Resolver     *models.Resolver
 	Provider     agent.ModelProvider
@@ -249,7 +253,11 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "traces.get":
 			return handleTraceGet(deps, params)
 		case "inbox.list":
-			return handleInboxList(deps)
+			return handleInboxList(ctx, deps)
+		case "approvals.list":
+			return handleApprovalsList(deps)
+		case "approvals.decide":
+			return handleApprovalDecide(ctx, deps, params)
 		case "tasks.list":
 			return handleTasksList(deps, params)
 		case "tasks.get":
@@ -263,7 +271,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "tasks.resume":
 			return handleTaskResume(deps, params)
 		case "tasks.unblock":
-			return handleTaskUnblock(deps, params)
+			return handleTaskUnblock(ctx, deps, params)
 		case "tasks.log":
 			return handleTaskLog(deps, params)
 		case "tasks.followup":

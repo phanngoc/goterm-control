@@ -128,6 +128,13 @@ func (db *DB) reworkRounds(t *Task) (int, error) {
 // Better to leave the goal plainly unverified than to stamp it with a check
 // worth nothing.
 func (db *DB) OpenVerification(goal Task, peers []Agent) (*Task, error) {
+	return db.OpenVerificationAfterChecks(goal, peers, nil)
+}
+
+// OpenVerificationAfterChecks is OpenVerification for a goal whose own checks
+// have been run and passed (checks.go): the reader is told what a machine has
+// already settled, so it is not asked to settle it again.
+func (db *DB) OpenVerificationAfterChecks(goal Task, peers []Agent, passed []CheckResult) (*Task, error) {
 	checker := pickChecker(goal, peers, db.Judge())
 	if checker == "" {
 		return nil, nil
@@ -140,7 +147,7 @@ func (db *DB) OpenVerification(goal Task, peers []Agent) (*Task, error) {
 		CreatedBy:  "system",
 		AssignedTo: checker,
 		Title:      "Verify: " + goal.Title,
-		Body:       verifyBody(goal, db.workFolder(goal)),
+		Body:       verifyBody(goal, db.workFolder(goal), passed),
 		// One look, not a job. A verification that needs five runs to decide
 		// is a verification that has started doing the work itself.
 		MaxContinuations: 2,
@@ -235,7 +242,7 @@ func (db *DB) workFolder(goal Task) string {
 	return c.Workspace
 }
 
-func verifyBody(goal Task, folder string) string {
+func verifyBody(goal Task, folder string, passed []CheckResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Another agent finished this goal and declared it done. Read the work against "+
 		"the criteria below and say whether it meets them. You did not do this work and you are "+
@@ -256,6 +263,12 @@ func verifyBody(goal Task, folder string) string {
 	// folder, so it has to be told where the work is.
 	if folder != "" {
 		fmt.Fprintf(&b, "The work is in `%s`.\n", folder)
+	}
+	if len(passed) > 0 {
+		b.WriteString("\nThe criteria's own checks were run by the system just now, in that folder:\n" +
+			FormatChecks(passed) +
+			"Take the ones that passed as settled and do not run them again. What is left is everything " +
+			"no command above covers — and any check marked not run, which is yours to judge without running it.\n")
 	}
 	b.WriteString("\nCheck by running, wherever a command can settle it: the tests, the build, " +
 		"the linter, a request to the URL that was supposed to work. Run it yourself — do not take the " +

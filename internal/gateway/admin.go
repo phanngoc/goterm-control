@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
@@ -128,10 +130,12 @@ func handleTasksList(deps Deps, params json.RawMessage) (json.RawMessage, error)
 }
 
 // handleInboxList answers "what is waiting for me?": every task blocked on a
-// person, longest-waiting first (coord/inbox.go). Operator only for now — a
-// member answering a task is a question of who may speak for whom that the
-// workspace model has not settled, so it is not in memberMethods.
-func handleInboxList(deps Deps) (json.RawMessage, error) {
+// person, longest-waiting first (coord/inbox.go).
+//
+// The operator sees all of it. A workspace member sees the questions of the
+// rooms they can read — the same line tasks.get draws — and never a task
+// filed under no room, which is the operator's own.
+func handleInboxList(ctx context.Context, deps Deps) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -139,7 +143,69 @@ func handleInboxList(deps Deps) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if me := auth.IdentityFrom(ctx); me != nil && !me.PlatformAdmin {
+		mine := list[:0:0]
+		for _, w := range list {
+			if w.Task.ChannelID == "" {
+				continue
+			}
+			if ok, err := deps.Coord.CanReadChannel(w.Task.ChannelID, me.AccountID); err == nil && ok {
+				mine = append(mine, w)
+			}
+		}
+		list = mine
+	}
 	return json.Marshal(list)
+}
+
+// handleApprovalsList is the other half of what is waiting on a person: the
+// commands an agent may not run until somebody says yes (coord/approvals.go).
+// Operator only — approving a command is deciding what runs on this machine.
+func handleApprovalsList(deps Deps) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	list, err := deps.Coord.PendingApprovals(100)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(list)
+}
+
+type approvalDecideParams struct {
+	ID      string `json:"id"`
+	Approve bool   `json:"approve"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// handleApprovalDecide records the yes or the no, and wakes the task that
+// was parked on it, if one was.
+func handleApprovalDecide(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p approvalDecideParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	if p.ID == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	by := coord.OwnerUserID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	a, task, wake, err := deps.Coord.ResolveApproval(p.ID, p.Approve, by, p.Reason, time.Now(), deps.ApprovalTTL)
+	if err != nil {
+		return nil, err
+	}
+	for _, who := range wake {
+		go NotifyAgents(deps.Coord, who, "", "about a decided approval")
+	}
+	// carried says whether the answer reached the turn that asked. When it
+	// did not — the ask came from the person's own chat with the agent — the
+	// pane says so, and the person tells the agent there.
+	return json.Marshal(map[string]any{"approval": a, "released_task": task, "carried": task != nil || len(wake) > 0})
 }
 
 type taskIDParams struct {
@@ -409,7 +475,7 @@ type taskUnblockParams struct {
 // The note is the instruction, not a comment: UnblockTask appends it to the
 // task's checkpoint, which taskPrompt feeds into the next run, so it is what
 // the agent actually reads when it picks the work back up.
-func handleTaskUnblock(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleTaskUnblock(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -427,7 +493,21 @@ func handleTaskUnblock(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := deps.Coord.UnblockTask(p.ID, deps.AgentID, p.Note); err != nil {
+	// The answer is recorded under the name of whoever gave it: with several
+	// people in a workspace, "the owner said" is no longer always true.
+	by := deps.AgentID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	// The operator answering a task that is waiting on an approval has
+	// answered the approval: it is the same question, asked twice. Only the
+	// operator — a member may answer the task, never the gate.
+	if me := auth.IdentityFrom(ctx); me == nil || me.PlatformAdmin {
+		if _, err := deps.Coord.AnswerApprovalsOf(p.ID, by, p.Note, time.Now(), deps.ApprovalTTL); err != nil {
+			return nil, err
+		}
+	}
+	if err := deps.Coord.UnblockTask(p.ID, by, p.Note); err != nil {
 		return nil, err
 	}
 

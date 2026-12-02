@@ -5,6 +5,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -86,6 +87,11 @@ func (h *Handler) taskAnswer(msg *tgbotapi.Message) (handled bool, say string) {
 		// than run as a prompt: the reply was meant for the task.
 		return true, fmt.Sprintf("ℹ️ *%s* không còn chờ trả lời nữa (đang `%s`). "+
 			"Nếu muốn nhắn thêm, gửi tin thường cho bot.", task.Title, task.State)
+	}
+	// A task parked on an approval asks the same thing the approval notice
+	// does. Answering this one answers that one too.
+	if _, err := h.coord.AnswerApprovalsOf(task.ID, coord.OwnerUserID, answer, time.Now(), h.approvalTTL()); err != nil {
+		log.Printf("task answer: approvals of %s: %v", task.ID, err)
 	}
 	if err := h.coord.UnblockTask(task.ID, coord.OwnerUserID, answer); err != nil {
 		return true, "⚠️ Không chuyển được câu trả lời cho `" + task.ID + "`: " + err.Error()

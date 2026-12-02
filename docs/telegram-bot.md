@@ -43,6 +43,7 @@ The bot starts polling Telegram automatically when a token is configured.
 | `/model <name>` | Switch model for this session |
 | `/model default` | Reset to the default model |
 | `/status` | Show session info, token usage, queue depth |
+| *(reply)* | Reply `ok` to a 🔐 approval notice to let that command run once; reply anything else to refuse it with that reason. |
 | `/waiting` | List every task an agent has stopped to ask you about. Reply to any of the listed messages to answer that task. |
 | `/reset` | Clear conversation history |
 | `/cancel` | Cancel the current in-flight request |

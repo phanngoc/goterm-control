@@ -214,6 +214,21 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		return
 	}
 
+	// Mail about a task this agent is running right now belongs to that run:
+	// the runner hands it to the turn in flight (taskrunner.steerTaskMail).
+	// Answering it here as well would be a second, separate conversation
+	// about the same line. Left unread — if the run ends before taking it,
+	// the next sweep finds the task idle and answers it as before.
+	//
+	// Only mail — a line in a direct room between agents. A request in a
+	// project room that carries its task is a conversation of its own.
+	if m.TaskID != "" && strings.HasPrefix(m.ChannelID, "dm_") {
+		if t, err := w.deps.Coord.GetTask(m.TaskID); err == nil &&
+			t.State == coord.TaskWorking && t.ClaimedBy == w.deps.AgentID {
+			return
+		}
+	}
+
 	key := coord.ThreadKey(m)
 	mem, err := w.deps.Coord.GetThreadSession(key, w.deps.AgentID)
 	if err != nil {
@@ -451,7 +466,9 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		"their words rather than yours. They are what the agent doing the work is measured " +
 		"against, what it re-reads each time it gathers a round of results and decides whether " +
 		"to split the remainder or finish, and what a peer reads it against at the end. A task " +
-		"without them finishes when somebody says it is finished.\n\n" +
+		"without them finishes when somebody says it is finished. Where a command can settle a " +
+		"criterion, put it on a line of its own as `check: <command>` — it is run in the project " +
+		"folder when the work is declared done, and a failing one sends the work back by itself.\n\n" +
 		"You are not agreeing to do it yourself by opening it: any agent may claim it, and the " +
 		"one that does will split what it cannot do alone.\n")
 	return b.String()
@@ -634,6 +651,7 @@ func (w *MentionWatcher) roster() string {
 		peers = append(peers, skills.Peer{
 			ID: a.ID, Provider: a.Provider, Model: a.Model,
 			Workspace: a.Workspace, Online: a.Online,
+			Busy: truncateLine(w.deps.Coord.WorkingOn(a.ID), 60),
 		})
 	}
 	list := skills.Roster(peers)

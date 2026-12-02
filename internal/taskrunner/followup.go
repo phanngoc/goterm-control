@@ -72,6 +72,42 @@ func (r *Runner) steerFollowUps(taskID string, sess *session.Session) {
 	log.Printf("taskrunner: %s: %d line(s) from the owner went into the running turn", taskID, len(ids))
 }
 
+// steerTaskMail hands what a peer wrote about this task (`bomclaw msg --task`)
+// to the run that is working on it. Until this, mail was read once, at the
+// start of a run: a peer's "the API moved to /v2" sent a minute in was read
+// by the next run, after this one had built against /v1.
+func (r *Runner) steerTaskMail(taskID string, sess *session.Session) {
+	st, ok := r.llm.(chat.Steerer)
+	if !ok {
+		return
+	}
+	all, err := r.db.Inbox(r.cfg.AgentID, true, 50)
+	if err != nil {
+		return
+	}
+	var b strings.Builder
+	var ids []string
+	for i := len(all) - 1; i >= 0; i-- { // oldest first
+		// Mail only: a line in a direct room between agents. A request in a
+		// project room that carries this task has a turn of its own.
+		if m := all[i]; m.TaskID == taskID && strings.HasPrefix(m.ChannelID, "dm_") {
+			if len(ids) == 0 {
+				fmt.Fprintf(&b, "[A peer wrote this about the task while you were working on it. Take it into account now. "+
+					"If it asks you something, answer it: `bomclaw msg --to <peer> --task %s \"<answer>\"`.]\n", taskID)
+			}
+			fmt.Fprintf(&b, "- %s: %s\n", m.FromAgent, strings.TrimSpace(m.Body))
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 || !st.Steer(sess, b.String()) {
+		return
+	}
+	if _, err := r.db.MarkRead(r.cfg.AgentID, ids); err != nil {
+		log.Printf("taskrunner: %s: mark steered mail read: %v", taskID, err)
+	}
+	log.Printf("taskrunner: %s: %d line(s) from a peer went into the running turn", taskID, len(ids))
+}
+
 // claimFollowUpAndStart answers one follow-up on a finished task, if this
 // agent ran one and a slot is free. Same shape as claimAndStart.
 func (r *Runner) claimFollowUpAndStart(ctx context.Context) bool {

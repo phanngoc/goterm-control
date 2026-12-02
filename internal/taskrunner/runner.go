@@ -73,6 +73,11 @@ type Config struct {
 	// on a person this long. 0 disables.
 	RemindAfter time.Duration
 
+	// Gated reports the approval rule a shell command falls under, if any
+	// (security.approvals). A goal's own checks never run such a command.
+	// Nil when nothing is gated.
+	Gated func(command string) (rule string, gated bool)
+
 	// Memory is the agent's own MEMORY.md and daily notes. Nil-safe.
 	//
 	// It was missing here, and only here. Chat and channel mentions both run
@@ -933,6 +938,7 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Se
 				return
 			}
 			r.steerFollowUps(taskID, sess)
+			r.steerTaskMail(taskID, sess)
 		}
 	}
 }
@@ -1073,7 +1079,11 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 			"restatement of the title. They are what you are measured against, what you re-read "+
 			"between rounds of work to decide whether you are finished, and what a peer reads "+
 			"this against at the end. You can only write them once, so write the bar you would "+
-			"be willing to be held to.\n", t.ID)
+			"be willing to be held to.\n\n"+
+			"Where a command can settle a criterion, say so on a line of its own — "+
+			"`check: go test ./...`, `check: curl -sf http://localhost:3000/health`. Those lines are "+
+			"run in the project folder when you declare the goal done; one that exits non-zero sends "+
+			"the work back to you with its output before any reader is asked.\n", t.ID)
 	}
 	if t.Body != "" {
 		b.WriteString("\n")
@@ -1148,7 +1158,9 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"and stop. The system will call you back with that note and your conversation. Do NOT loop on your "+
 		"own, and do NOT create a task to continue your own work — write progress and return.\n\n"+
 		"Work a peer could do in parallel can be split off: `bomclaw task sub --parent %s --title \"<piece>\" "+
-		"[--body ...] [--to <agent>]` (at most %d unfinished at once, depth %d of %d here), then "+
+		"--body \"<everything whoever takes it needs>\" --acceptance \"<how they know it is done; "+
+		"`check: <command>` lines where a command can settle it>\" [--to <agent>]` "+
+		"(at most %d unfinished at once, depth %d of %d here), then "+
 		"`bomclaw task block --id %s --on children` and stop. You are called back with every child's result "+
 		"once they have all finished.\n\n"+
 		"Two things that sound alike and are not. Do NOT create a task to carry on your own turn — "+
@@ -1239,18 +1251,13 @@ func (r *Runner) sweepVerifications() {
 			peers = nil
 		}
 		for _, g := range goals {
-			v, err := r.db.OpenVerification(g, peers)
-			if err != nil {
-				log.Printf("taskrunner: verify %s: %v", g.ID, err)
+			// Criteria that say how to settle themselves are settled by
+			// running them, before anybody is asked to read (checks.go).
+			if commands := coord.Checks(g.Acceptance); len(commands) > 0 {
+				r.verifyWithChecks(g, commands, peers)
 				continue
 			}
-			if v == nil {
-				// Nobody else to ask. Said once per goal rather than every
-				// sweep would need a marker; this is rare enough to repeat.
-				log.Printf("taskrunner: %s finished with criteria but there is no peer to check it", g.ID)
-				continue
-			}
-			log.Printf("taskrunner: %s → %s reads it against its criteria", g.ID, v.AssignedTo)
+			r.openVerification(g, peers, nil)
 		}
 	}
 
