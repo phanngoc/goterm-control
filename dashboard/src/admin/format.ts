@@ -47,6 +47,10 @@ export const RUN_COLORS: Record<string, { bar: string; text: string; chip: strin
   // there is no model in it, so it is deliberately the quiet one on a list
   // where every other row is work an agent did.
   command: { bar: 'bg-slate-400', text: 'text-slate-300', chip: 'bg-slate-500/20 text-slate-300 ring-slate-500/40' },
+  // Time that is neither a tool nor a model call: waiting for a lane, the CLI
+  // starting, the wait for a first token. Orange, because it is the part of a
+  // turn worth shrinking.
+  phase:  { bar: 'bg-orange-400',  text: 'text-orange-300',  chip: 'bg-orange-500/15 text-orange-300 ring-orange-500/30' },
 }
 
 export function runColor(type: string) {

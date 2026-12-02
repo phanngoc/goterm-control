@@ -15,8 +15,21 @@ layout: default
 ### Added
 - **Workspaces & accounts (Slack-style)** — signup/login by username or email, invite links, workspace switcher, Workspace pane (people, bots, invites, roles), people named in rooms and mentionable by username. Operator vs workspace roles; members cannot reach the machine. `bomclaw user …`, `bomclaw workspace …`, `gateway.auth.signup`. Password reset by email, emailed invites, two-factor sign-in (TOTP + recovery codes) and Sign in with Google. See [Workspaces](workspaces.html). (#286)
 
+- **Answers stream as they are written** — text deltas from the Claude CLI reach Telegram, the dashboard and rooms as they arrive, instead of a block at a time.
+- **Traces name the time before the first output** — `queue`, `cli-start` and `first-token` phases, the memory-flush turn, and each model call's real context size (`runs.context_tokens`).
+- `claude.setting_sources`, `claude.effort`, `session.reset.max_context_tokens`. See [Configuration](configuration.html).
+
 ### Changed
+- **Agent turns no longer load the operator's own Claude Code setup.** `claude.setting_sources` defaults to `project,local`, so `~/.claude/CLAUDE.md`, user hooks and user plugins stay out of agent turns (59k → 23k prompt tokens for an empty prompt where this was measured). If your agents relied on something in your user settings — an `effortLevel`, say — set it in `config.yaml` (`claude.effort`) or restore `user,project,local`.
+- **Session rotation and memory flushes run while a chat is quiet**, from a background sweeper, instead of in front of the next message.
+- **A rework is verified again.** The follow-up a rejected verification opens is read by a peer when it finishes; after two rounds that still fall short the next follow-up waits on a person, with the checker's words as the question.
 - Dashboard logins move to the shared coord database; the old single account is imported as the operator (`owner`). Sign in once again after upgrading.
+
+### Fixed
+- **An agent's `@peer` in a room reply now wakes the peer.** The reply is written over the agent's progress line, and only a freshly posted message recorded mentions — the peer was rung with nothing to find.
+- The "context is large, save notes" flush fired on the first turn of every session: it compared against a figure summed over every request of the turn. It uses the last request's size.
+- The dashboard's stop now stops a turn the dashboard started.
+- A session whose conversation the provider no longer has starts a new one instead of failing every turn until `/reset`.
 
 ## Latest release
 

@@ -1,6 +1,6 @@
 // Mirrors internal/coord — keep field names in sync with the Go json tags.
 
-export type RunType = 'chain' | 'llm' | 'tool' | 'memory' | 'task' | 'command'
+export type RunType = 'chain' | 'llm' | 'tool' | 'memory' | 'task' | 'command' | 'phase'
 export type RunStatus = 'pending' | 'success' | 'error'
 
 export interface Run {
@@ -25,6 +25,9 @@ export interface Run {
   model?: string
   provider?: string
   tags?: string
+  // The conversation's size at a model call's last request; absent when the
+  // backend did not report it.
+  context_tokens?: number
   depth: number
 }
 
