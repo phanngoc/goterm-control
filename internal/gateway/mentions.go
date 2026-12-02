@@ -451,7 +451,9 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		"their words rather than yours. They are what the agent doing the work is measured " +
 		"against, what it re-reads each time it gathers a round of results and decides whether " +
 		"to split the remainder or finish, and what a peer reads it against at the end. A task " +
-		"without them finishes when somebody says it is finished.\n\n" +
+		"without them finishes when somebody says it is finished. Where a command can settle a " +
+		"criterion, put it on a line of its own as `check: <command>` — it is run in the project " +
+		"folder when the work is declared done, and a failing one sends the work back by itself.\n\n" +
 		"You are not agreeing to do it yourself by opening it: any agent may claim it, and the " +
 		"one that does will split what it cannot do alone.\n")
 	return b.String()

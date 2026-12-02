@@ -1073,7 +1073,11 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 			"restatement of the title. They are what you are measured against, what you re-read "+
 			"between rounds of work to decide whether you are finished, and what a peer reads "+
 			"this against at the end. You can only write them once, so write the bar you would "+
-			"be willing to be held to.\n", t.ID)
+			"be willing to be held to.\n\n"+
+			"Where a command can settle a criterion, say so on a line of its own — "+
+			"`check: go test ./...`, `check: curl -sf http://localhost:3000/health`. Those lines are "+
+			"run in the project folder when you declare the goal done; one that exits non-zero sends "+
+			"the work back to you with its output before any reader is asked.\n", t.ID)
 	}
 	if t.Body != "" {
 		b.WriteString("\n")
@@ -1239,18 +1243,13 @@ func (r *Runner) sweepVerifications() {
 			peers = nil
 		}
 		for _, g := range goals {
-			v, err := r.db.OpenVerification(g, peers)
-			if err != nil {
-				log.Printf("taskrunner: verify %s: %v", g.ID, err)
+			// Criteria that say how to settle themselves are settled by
+			// running them, before anybody is asked to read (checks.go).
+			if commands := coord.Checks(g.Acceptance); len(commands) > 0 {
+				r.verifyWithChecks(g, commands, peers)
 				continue
 			}
-			if v == nil {
-				// Nobody else to ask. Said once per goal rather than every
-				// sweep would need a marker; this is rare enough to repeat.
-				log.Printf("taskrunner: %s finished with criteria but there is no peer to check it", g.ID)
-				continue
-			}
-			log.Printf("taskrunner: %s → %s reads it against its criteria", g.ID, v.AssignedTo)
+			r.openVerification(g, peers, nil)
 		}
 	}
 
