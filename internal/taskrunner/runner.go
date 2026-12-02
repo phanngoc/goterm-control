@@ -1183,9 +1183,17 @@ func (r *Runner) sweepVerifications() {
 			log.Printf("taskrunner: follow up %s: %v", v.ID, err)
 			continue
 		}
-		if f != nil {
-			log.Printf("taskrunner: %s rejected → %s for %s", v.ID, f.ID, f.AssignedTo)
+		if f == nil {
+			continue
 		}
+		if f.State == coord.TaskBlocked && f.BlockedOn == coord.BlockedOnHuman {
+			// Sent back coord.MaxReworkRounds times and still short: the next
+			// move is a person's, and they have to be told it is waiting.
+			log.Printf("taskrunner: %s rejected again → %s waits on a person", v.ID, f.ID)
+			r.stuck(*f)
+			continue
+		}
+		log.Printf("taskrunner: %s rejected → %s for %s", v.ID, f.ID, f.AssignedTo)
 	}
 }
 

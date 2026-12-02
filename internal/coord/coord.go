@@ -797,6 +797,12 @@ func (db *DB) migrate() error {
 	if err := db.migrateWorkspaces(); err != nil {
 		return err
 	}
+	// When re-reading reworks began on this database; see NeedsVerification.
+	// Stamped once, by whichever gateway opens it first with that code.
+	if _, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
+		reworkVerifySinceKey, ts(time.Now())); err != nil {
+		return fmt.Errorf("stamp %s: %w", reworkVerifySinceKey, err)
+	}
 	_, err := db.conn.Exec(
 		`INSERT INTO meta (key, value) VALUES ('schema_version', ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
