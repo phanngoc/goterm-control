@@ -71,6 +71,18 @@ type Client interface {
 	Name() string
 }
 
+// Steerer is a Client that can hand a message to a turn already in flight.
+//
+// Steer delivers text to the turn running on sess, to be read at the model's
+// next step — after the tool calls it is waiting on, before it goes on — and
+// answered together with what it was already doing. It reports false when
+// there is no turn to hand it to: nothing is running on sess, or the turn has
+// given its last answer. The caller then does what it did before there was
+// steering, which is queue the message for a turn of its own.
+type Steerer interface {
+	Steer(sess *session.Session, text string) bool
+}
+
 // TurnSink is where a turn's output goes as it happens — the one part of a turn
 // that knows which channel it is talking to. Telegram edits a message in place;
 // the dashboard pushes WebSocket events. Everything else about a turn (trace,

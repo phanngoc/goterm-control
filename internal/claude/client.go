@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -51,6 +52,8 @@ type Client struct {
 	// isolationArgs.
 	settingSources string
 	effort         string
+	// live maps a session id to its turn in flight, for Steer (steer.go).
+	live sync.Map
 }
 
 // New creates a Claude client backed by the claude CLI subprocess.
@@ -177,6 +180,9 @@ type streamEvent struct {
 	// TTFTMs is the CLI's own time-to-first-token for the call, on the
 	// message_start stream event.
 	TTFTMs int `json:"ttft_ms,omitempty"`
+	// UserMessageUUIDs, on a result line, are the input messages that result
+	// answers (steer.go).
+	UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
 }
 
 // cliStreamEvent is the raw API event the CLI forwards with
@@ -391,8 +397,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		cmd.Dir = dir
 	}
 
-	// Pass user message via stdin (safe for arbitrary text).
-	cmd.Stdin = strings.NewReader(userText)
+	// The prompt goes in on stdin, as a stream-json message, and stdin stays
+	// open for as long as the turn can still be told something (steer.go).
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("stdin pipe: %w", err)
+	}
 
 	// Remove ANTHROPIC_API_KEY so the CLI uses its own OAuth subscription,
 	// then let the chosen account override that: an API-key account puts one
@@ -426,6 +436,19 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 	defer execution.Track(cmd)()
 	spawned := time.Now()
+
+	turn := &liveTurn{stdin: stdin, pending: map[string]bool{}}
+	defer turn.abort()
+	if !turn.send(userText) {
+		// The CLI went away before reading its prompt. Whatever it has to
+		// say about why is on stderr and in its exit status, below.
+		log.Printf("claude: could not hand the prompt to the CLI")
+	}
+	c.live.Store(sess.ID, turn)
+	defer c.live.Delete(sess.ID)
+	// finished is set once the last result is in and stdin is closed: from
+	// there the process only has to exit, and how it exits no longer matters.
+	finished := false
 
 	// Drain stderr concurrently; join it before examining diagnostics or returning.
 	waited := false
@@ -542,7 +565,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				readyAt = time.Now()
 				phase(chat.PhaseCLIStart, spawned, readyAt, "")
 			}
-			if ev.SessionID != "" && isNewSession {
+			if ev.SessionID != "" && isNewSession && sess.GetSessionID() != ev.SessionID {
 				sess.SetSessionID(ev.SessionID)
 				log.Printf("claude: session_id=%s", ev.SessionID)
 			}
@@ -638,6 +661,17 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				<-stderrDone
 				return cliError(sessionID, ev.Result, ev.Errors, stderrText.String())
 			}
+			if turn.settle(ev.UserMessageUUIDs) {
+				finished = true
+				// Closing stdin is what tells the CLI to exit, and it does,
+				// within a second. One that does not must not hold the lane.
+				stuck := time.AfterFunc(exitGrace, func() { _ = execution.KillGroup(cmd.Process) })
+				defer stuck.Stop()
+			} else if cb.OnText != nil {
+				// A message arrived too late to be part of that answer; the
+				// CLI answers it next, in this same process.
+				cb.OnText("\n\n")
+			}
 		}
 	}
 
@@ -648,7 +682,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	<-stderrDone
 	waitErr := cmd.Wait()
 	waited = true
-	if waitErr != nil {
+	if waitErr != nil && !finished {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -656,6 +690,10 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 	return nil
 }
+
+// exitGrace is how long the CLI has to exit once its last answer is in and
+// its stdin is closed.
+const exitGrace = 15 * time.Second
 
 // fsGuardPrompt keeps the CLI's own file tools (Glob, Grep, Bash find …)
 // away from macOS TCC-protected folders. The gateway runs headless under
@@ -684,6 +722,9 @@ func thinkingDisplay() string {
 func buildArgs(model, sessionID string, isNew bool, systemPrompt string) []string {
 	args := []string{
 		"-p",
+		// Input as a stream too, so stdin can stay open and a turn in flight
+		// can be told something (steer.go).
+		"--input-format", "stream-json",
 		"--output-format", "stream-json",
 		"--verbose",
 		"--include-partial-messages",
