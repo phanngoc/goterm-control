@@ -42,25 +42,49 @@ const (
 	// gateways opening three follow-ups for one rejection — the same idiom as
 	// MarkReported and ClaimSchedule.
 	VerifyFollowedUp = "followed-up"
+
+	// MaxReworkRounds is how many times a goal may be sent back and fixed
+	// before the next step is a person's. Two: the first fix answers what the
+	// reader found, the second answers a misunderstanding of the first. A
+	// third round is two agents disagreeing about what the criteria mean, and
+	// neither of them wrote the criteria.
+	MaxReworkRounds = 2
+
+	// reworkVerifySinceKey is the meta row holding when re-reading reworks
+	// began on this database. Reworks finished before it are left alone.
+	reworkVerifySinceKey = "rework_verify_since"
 )
 
-// NeedsVerification lists goals that have finished and not yet been read.
+// NeedsVerification lists work that has finished and not yet been read.
 //
 // A goal here is a root task, completed, carrying criteria. Children are out:
 // their bar belongs to their parent, which already saw it when it woke.
 // Verifications are out, or the system would verify its own verifying.
+//
+// A rework is in. It is the follow-up a rejection opened (its parent is that
+// verification), and its "done" is the one declaration with a known reason to
+// doubt it: a peer just found this very work short. Leaving it unread made the
+// rejection path end exactly where the check was needed most. Reworks that
+// finished before this began (reworkVerifySinceKey) stay as they were —
+// reading a month-old fix now would reopen work nobody is waiting for.
 func (db *DB) NeedsVerification(limit int) ([]Task, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 10
 	}
+	since := db.Meta(reworkVerifySinceKey)
+	if since == "" {
+		since = ts(time.Now()) // unstamped: no rework is old enough to trust
+	}
 	rows, err := db.conn.Query(`SELECT `+taskCols+` FROM tasks g
-		WHERE g.parent_id = ''
-		  AND g.state = ?
+		WHERE g.state = ?
 		  AND g.acceptance <> ''
 		  AND g.kind <> ?
+		  AND (g.parent_id = ''
+		       OR (g.updated_at >= ? AND EXISTS (
+		             SELECT 1 FROM tasks p WHERE p.id = g.parent_id AND p.kind = ?)))
 		  AND NOT EXISTS (SELECT 1 FROM tasks v WHERE v.parent_id = g.id AND v.kind = ?)
 		ORDER BY g.updated_at
-		LIMIT ?`, TaskCompleted, KindVerify, KindVerify, limit)
+		LIMIT ?`, TaskCompleted, KindVerify, since, KindVerify, KindVerify, limit)
 	if err != nil {
 		return nil, fmt.Errorf("goals awaiting verification: %w", err)
 	}
@@ -74,6 +98,25 @@ func (db *DB) NeedsVerification(limit int) ([]Task, error) {
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// reworkRounds counts how many times the work t belongs to has already been
+// sent back: the reworks on the chain from t up to its goal, t included.
+func (db *DB) reworkRounds(t *Task) (int, error) {
+	rounds := 0
+	// A chain is goal → verify → rework → verify → …; the bound is only a
+	// guard against a parent loop that should not exist.
+	for hops := 0; t.ParentID != "" && hops < 4*MaxReworkRounds+8; hops++ {
+		parent, err := db.GetTask(t.ParentID)
+		if err != nil {
+			return 0, err
+		}
+		if parent.Kind == KindVerify && t.Kind != KindVerify {
+			rounds++
+		}
+		t = parent
+	}
+	return rounds, nil
 }
 
 // OpenVerification creates the reading task for one goal, assigned to a peer
@@ -271,16 +314,49 @@ func (db *DB) FollowUpRejection(v Task, now time.Time) (*Task, error) {
 		"Fix what is missing; do not start the work over.\n\nAccepted when:\n%s",
 		strings.TrimSpace(v.Result), goal.ID, goal.Acceptance)
 
-	return db.CreateTask(NewTask{
+	rounds, err := db.reworkRounds(goal)
+	if err != nil {
+		return nil, err
+	}
+	follow, err := db.CreateTask(NewTask{
 		ContextID:  goal.ContextID,
 		ChannelID:  goal.ChannelID,
 		ParentID:   v.ID,
 		CreatedBy:  "system",
 		AssignedTo: assigned,
-		Title:      "Rework: " + goal.Title,
+		Title:      "Rework: " + strings.TrimPrefix(goal.Title, "Rework: "),
 		Body:       body,
 		Acceptance: goal.Acceptance,
 	})
+	if err != nil || rounds < MaxReworkRounds {
+		return follow, err
+	}
+	// Sent back MaxReworkRounds times and still short. Another lap would be
+	// two agents arguing about what the criteria mean; the person who wrote
+	// them decides. The follow-up is opened already waiting on that answer.
+	question := fmt.Sprintf("“%s” đã sửa %d vòng mà kiểm tra vẫn chưa đạt: %s\n"+
+		"Sửa tiếp theo hướng nào, chấp nhận như hiện tại, hay dừng?",
+		strings.TrimPrefix(goal.Title, "Rework: "), rounds, truncateRunes(strings.Join(strings.Fields(v.Result), " "), 300))
+	return db.parkOnPerson(follow.ID, body, question, now)
+}
+
+// parkOnPerson moves a task nobody has claimed yet straight to waiting on a
+// person, with the one line they are asked. For work the system opens that it
+// already knows an agent should not start alone.
+func (db *DB) parkOnPerson(taskID, note, question string, now time.Time) (*Task, error) {
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = ?, checkpoint = ?, question = ?, updated_at = ?
+		WHERE id = ? AND state = ? AND claimed_by = ''`,
+		TaskBlocked, BlockedOnHuman, note, strings.TrimSpace(question), ts(now), taskID, TaskSubmitted)
+	if err != nil {
+		return nil, fmt.Errorf("park %s on a person: %w", taskID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, fmt.Errorf("coord: %s was claimed before it could be parked", taskID)
+	}
+	if err := db.appendEvent(taskID, "system", TaskSubmitted, TaskBlocked, "blocked on "+BlockedOnHuman+": "+truncateNote(question)); err != nil {
+		return nil, err
+	}
+	return db.GetTask(taskID)
 }
 
 // SetAcceptance writes the bar a task is judged against, once.

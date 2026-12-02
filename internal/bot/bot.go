@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -39,6 +40,8 @@ type Bot struct {
 	queue     *msgqueue.Queue
 	indicator *NameIndicator
 	typing    *TypingIndicator
+	// stopSweeper ends the session housekeeping loop (rotation.go).
+	stopSweeper context.CancelFunc
 }
 
 // Handler exposes the turn engine so the gateway can run dashboard messages
@@ -136,7 +139,7 @@ func TitleBackend(cfg *config.Config, resolver *models.Resolver) (agent.ModelPro
 		return anthropicClient.New(cfg.Claude.APIKey), titleModel
 	}
 	api := modelAPI(cfg)
-	p := chat.ResolveTitler(api, chat.Deps{Workspace: cfg.Claude.Workspace})
+	p := chat.ResolveTitler(api, chat.Deps{Workspace: cfg.Claude.Workspace, SettingSources: cfg.Claude.SettingSources})
 	if p == nil {
 		log.Printf("titler: no one-shot backend for %s — sessions keep their default names", api)
 		return nil, titleModel
@@ -177,12 +180,14 @@ func NewChatClientWithPool(cfg *config.Config, executor *tools.Executor, pool *c
 	// apply only while the turn is inside it.
 	workspace := cfg.Claude.Workspace
 	c, err := chat.Resolve(api, chat.Deps{
-		SystemPrompt: cfg.Claude.SystemPrompt,
-		SystemExtra:  func(turn string) string { return SkillIndex(workspace, turn) + fsguard.PromptNote() },
-		Plugins:      func(turn string) *plugins.Kit { return plugins.Load(workspace, turn) },
-		Workspace:    workspace,
-		Executor:     executor,
-		Pool:         pool,
+		SystemPrompt:   cfg.Claude.SystemPrompt,
+		SystemExtra:    func(turn string) string { return SkillIndex(workspace, turn) + fsguard.PromptNote() },
+		Plugins:        func(turn string) *plugins.Kit { return plugins.Load(workspace, turn) },
+		Workspace:      workspace,
+		Executor:       executor,
+		Pool:           pool,
+		SettingSources: cfg.Claude.SettingSources,
+		Effort:         cfg.Claude.Effort,
 	})
 	if err != nil {
 		// Unreachable through config, which validates against the same
@@ -422,15 +427,23 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 	queue := msgqueue.New(800*time.Millisecond, handler.executeMessage)
 	handler.queue = queue
 
+	// Session housekeeping in the quiet moments (rotation.go). The owner's
+	// private chats are known up front — a private chat's id is the user's —
+	// so the first message after a restart need not be the one that pays for
+	// yesterday's flush.
+	sweepCtx, stopSweeper := context.WithCancel(context.Background())
+	handler.StartSweeper(sweepCtx, cfg.Security.AllowedUserIDs)
+
 	return &Bot{
-		api:       api,
-		handler:   handler,
-		cfg:       cfg,
-		sessions:  sessions,
-		engine:    engine,
-		queue:     queue,
-		indicator: indicator,
-		typing:    typing,
+		api:         api,
+		handler:     handler,
+		cfg:         cfg,
+		sessions:    sessions,
+		engine:      engine,
+		queue:       queue,
+		indicator:   indicator,
+		typing:      typing,
+		stopSweeper: stopSweeper,
 	}, nil
 }
 
@@ -463,6 +476,9 @@ func (b *Bot) Run() {
 // repo's CLAUDE.md documents — an orphaned `claude -p --resume` keeps the long
 // poll, and the next gateway to start is refused by a bot it cannot see.
 func (b *Bot) Shutdown() {
+	if b.stopSweeper != nil {
+		b.stopSweeper() // no housekeeping turn may start on the way down
+	}
 	if n := execution.KillSpawned(); n > 0 {
 		log.Printf("bot: killed %d CLI process group(s) still running", n)
 	}

@@ -1,0 +1,412 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ngocp/goterm-control/internal/chat"
+	"github.com/ngocp/goterm-control/internal/config"
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/execution"
+	"github.com/ngocp/goterm-control/internal/memory"
+	"github.com/ngocp/goterm-control/internal/models"
+	"github.com/ngocp/goterm-control/internal/session"
+	"github.com/ngocp/goterm-control/internal/storage"
+	"github.com/ngocp/goterm-control/internal/trace"
+	"github.com/ngocp/goterm-control/internal/transcript"
+)
+
+// funcClient is a chat.Client whose turn is whatever the test says.
+type funcClient struct {
+	mu      sync.Mutex
+	calls   int
+	memory  []string // the memoryContext each call was handed
+	resumed []string // the provider session each call resumed
+	send    func(call int, ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) error
+	refresh bool
+}
+
+func (c *funcClient) Name() string                { return "stub" }
+func (c *funcClient) RefreshesSystemPrompt() bool { return c.refresh }
+func (c *funcClient) SendMessage(ctx context.Context, sess *session.Session, modelID,
+	userText, memoryContext string, cb chat.StreamCallbacks) error {
+	c.mu.Lock()
+	c.calls++
+	n := c.calls
+	c.memory = append(c.memory, memoryContext)
+	c.resumed = append(c.resumed, sess.GetSessionID())
+	c.mu.Unlock()
+	return c.send(n, ctx, sess, cb)
+}
+
+type engineFixture struct {
+	h    *Handler
+	cdb  *coord.DB
+	rec  *trace.Recorder
+	sess *session.Manager
+}
+
+func newEngineFixture(t *testing.T, llm chat.Client, mem memory.Config) *engineFixture {
+	t.Helper()
+	dir := t.TempDir()
+	sdb, err := storage.Open(filepath.Join(dir, "goterm.db"))
+	if err != nil {
+		t.Fatalf("storage: %v", err)
+	}
+	t.Cleanup(func() { sdb.Close() })
+	cdb, err := coord.Open(filepath.Join(dir, "coord.db"))
+	if err != nil {
+		t.Fatalf("coord: %v", err)
+	}
+	t.Cleanup(func() { cdb.Close() })
+	rec := trace.New(cdb, "a1")
+	sessions := session.NewManager(storage.NewSessionStore(sdb))
+	if mem.Dir == "" {
+		mem.Dir = dir
+	}
+	cfg := &config.Config{}
+	cfg.Session.Reset.DailyAt = "off"
+	h := &Handler{
+		sessions:   sessions,
+		llm:        llm,
+		cfg:        cfg,
+		engine:     execution.NewEngine(execution.Hooks{}, 3),
+		transcript: transcript.NewWriter(filepath.Join(dir, "transcripts")),
+		messages:   storage.NewMessageStore(sdb),
+		memory:     memory.NewManager(mem),
+		resolver:   models.NewResolver("", nil),
+		trace:      rec,
+		agentID:    "a1",
+	}
+	return &engineFixture{h: h, cdb: cdb, rec: rec, sess: sessions}
+}
+
+func (f *engineFixture) runs(t *testing.T, traceID string) []coord.Run {
+	t.Helper()
+	f.rec.Close() // drain the async writer
+	runs, err := f.cdb.GetTrace(traceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs
+}
+
+// "Where did the first five seconds go" had no answer: the trace had the turn,
+// the model call and the tools, and a gap in front of the first tool. Now the
+// wait for a lane, the CLI coming up and the wait for the first token are
+// spans of their own, and the model call says how big the conversation was.
+func TestATraceNamesTheTimeBeforeTheFirstOutput(t *testing.T) {
+	llm := &funcClient{send: func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		t0 := time.Now()
+		cb.OnPhase(chat.PhaseCLIStart, t0, t0.Add(40*time.Millisecond), "")
+		cb.OnPhase(chat.PhaseFirstToken, t0.Add(40*time.Millisecond), t0.Add(90*time.Millisecond), "ttft_ms=50")
+		cb.OnText("ok")
+		sess.SetSessionID("s1")
+		sess.SetLastContextTokens(22807)
+		sess.IncrementMessages()
+		return nil
+	}}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+
+	if _, err := f.h.RunTurn(context.Background(), sess, 1, "m", "hi", &recordingSink{}); err != nil {
+		t.Fatal(err)
+	}
+	runs := f.runs(t, sess.CurrentTrace())
+
+	byName := map[string]coord.Run{}
+	for _, r := range runs {
+		byName[r.Name] = r
+	}
+	for _, name := range []string{phaseQueue, chat.PhaseCLIStart, chat.PhaseFirstToken} {
+		r, ok := byName[name]
+		if !ok {
+			t.Fatalf("no %q span in the trace: %+v", name, names(runs))
+		}
+		if r.RunType != coord.RunTypePhase || r.Status != coord.StatusSuccess {
+			t.Errorf("%s recorded as %s/%s, want a finished phase", name, r.RunType, r.Status)
+		}
+	}
+	if got := byName[chat.PhaseFirstToken]; got.Outputs != "ttft_ms=50" || got.DurationMS < 40 || got.DurationMS > 60 {
+		t.Errorf("first-token span = %dms %q, want the 50ms the provider reported", got.DurationMS, got.Outputs)
+	}
+	// The phases hang off the model call they belong to, the queue off the turn.
+	if llmRun := byName["stub"]; byName[chat.PhaseCLIStart].ParentRunID != llmRun.ID {
+		t.Errorf("cli-start is not under the model call")
+	} else if llmRun.ContextTokens != 22807 {
+		t.Errorf("model call records context = %d tokens, want 22807", llmRun.ContextTokens)
+	}
+	if byName[phaseQueue].ParentRunID != byName["turn"].ID {
+		t.Errorf("the queue wait is not under the turn")
+	}
+}
+
+func names(runs []coord.Run) []string {
+	var out []string
+	for _, r := range runs {
+		out = append(out, r.RunType+":"+r.Name)
+	}
+	return out
+}
+
+// The dashboard's stop button calls sess.Cancel. Only a Telegram turn had
+// registered a cancel function, so stopping a turn the dashboard itself
+// started did nothing. Any turn can be stopped through its session now.
+func TestAnyTurnCanBeStoppedThroughItsSession(t *testing.T) {
+	started := make(chan struct{})
+	llm := &funcClient{send: func(_ int, ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		cb.OnText("working…")
+		close(started)
+		<-ctx.Done() // a turn that would never end by itself
+		return ctx.Err()
+	}}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+
+	done := make(chan *execution.RunResult, 1)
+	go func() {
+		r, _ := f.h.RunTurn(context.Background(), sess, 1, "m", "a long job", &recordingSink{})
+		done <- r
+	}()
+	<-started
+	sess.Cancel()
+
+	select {
+	case r := <-done:
+		if r == nil || r.Status != execution.RunCanceled {
+			t.Fatalf("result = %+v, want canceled", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sess.Cancel did not stop a turn started through RunTurn")
+	}
+}
+
+// A session whose conversation the provider no longer has failed every turn
+// until someone typed /reset. It starts a new conversation instead — once —
+// carrying what a new session always carries, and says that it did.
+func TestALostConversationStartsANewOneInsteadOfFailingForever(t *testing.T) {
+	llm := &funcClient{}
+	llm.send = func(call int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		if sess.GetSessionID() == "gone" {
+			return fmt.Errorf("%w: No conversation found with session ID: gone", chat.ErrSessionNotFound)
+		}
+		sess.SetSessionID("fresh")
+		cb.OnText("here is your answer")
+		sess.IncrementMessages()
+		return nil
+	}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+	sess.SetSessionID("gone")
+	sess.SetAccount("old-account")
+
+	sink := &recordingSink{}
+	r, err := f.h.RunTurn(context.Background(), sess, 1, "m", "còn đó không?", sink)
+	if err != nil || r.Status != execution.RunSuccess {
+		t.Fatalf("turn = %+v %v, want it to succeed on a new conversation", r, err)
+	}
+	if llm.calls != 2 || llm.resumed[1] != "" {
+		t.Fatalf("calls resumed %q, want a second call on a new conversation", llm.resumed)
+	}
+	if sess.GetSessionID() != "fresh" {
+		t.Errorf("session still points at %q", sess.GetSessionID())
+	}
+	if sess.GetAccount() != "" {
+		t.Errorf("the pin to %q survived although the conversation it pointed at is gone", sess.GetAccount())
+	}
+	if out := sink.text.String(); !strings.Contains(out, "phiên mới") || !strings.Contains(out, "here is your answer") {
+		t.Errorf("the person was shown %q — want the answer and a line saying a new conversation was started", out)
+	}
+	if strings.Contains(sink.text.String(), "❌") {
+		t.Errorf("the recovered turn still reported an error: %q", sink.text.String())
+	}
+}
+
+// It recovers once. A provider that keeps saying the conversation is missing
+// is reporting something else, and the turn has to end rather than loop.
+func TestALostConversationIsRetriedOnlyOnce(t *testing.T) {
+	llm := &funcClient{send: func(_ int, _ context.Context, sess *session.Session, _ chat.StreamCallbacks) error {
+		return fmt.Errorf("%w: still missing", chat.ErrSessionNotFound)
+	}}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+	sess.SetSessionID("gone")
+	r, _ := f.h.RunTurn(context.Background(), sess, 1, "m", "hi", &recordingSink{})
+	if llm.calls != 2 || r.Status != execution.RunFailed {
+		t.Fatalf("calls = %d, status = %s; want two calls and a failed turn", llm.calls, r.Status)
+	}
+}
+
+// Memory is handed over on a resumed session only to a backend that can use
+// it there, and never with the recent history: that is already in the
+// conversation, and saying it twice is how old topics take over a new one.
+func TestMemoryOnResumeIsOnlyForBackendsThatRenderAgain(t *testing.T) {
+	answer := func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		sess.SetSessionID("s1")
+		cb.OnText("ok")
+		sess.IncrementMessages()
+		return nil
+	}
+	for _, refresh := range []bool{false, true} {
+		llm := &funcClient{send: answer, refresh: refresh}
+		f := newEngineFixture(t, llm, memory.Config{Enabled: true})
+		if err := f.h.memory.Bootstrap(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.memory.AppendNote(time.Now(), "owner prefers pnpm"); err != nil {
+			t.Fatal(err)
+		}
+		sess := f.sess.Get(1)
+		for i := 0; i < 2; i++ {
+			if _, err := f.h.RunTurn(context.Background(), sess, 1, "m", "hi", &recordingSink{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, second := llm.memory[0], llm.memory[1]
+		if !strings.Contains(first, "owner prefers pnpm") {
+			t.Fatalf("refresh=%v: the first turn carried no memory", refresh)
+		}
+		if got := strings.Contains(second, "owner prefers pnpm"); got != refresh {
+			t.Errorf("refresh=%v: memory on the resumed turn = %v", refresh, got)
+		}
+		if strings.Contains(second, "Recent Conversation History") {
+			t.Errorf("refresh=%v: the resumed turn was handed history again: %q", refresh, second)
+		}
+	}
+}
+
+// sweepFixture is an engine whose flushes are counted rather than run.
+func sweepFixture(t *testing.T) (*engineFixture, *funcClient) {
+	t.Helper()
+	llm := &funcClient{send: func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		cb.OnText("NO_REPLY")
+		sess.IncrementMessages()
+		return nil
+	}}
+	f := newEngineFixture(t, llm, memory.Config{Enabled: true, SoftThresholdTokens: 100_000, FlushTimeout: 5 * time.Second})
+	if err := f.h.memory.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	return f, llm
+}
+
+// liveSession is a chat session the provider knows, last active at.
+func liveSession(f *engineFixture, chatID int64, contextTokens int) *session.Session {
+	sess := f.sess.Get(chatID)
+	sess.SetSessionID("s-live")
+	sess.IncrementMessages()
+	sess.SetLastContextTokens(contextTokens)
+	f.h.noteChat(chatID)
+	return sess
+}
+
+// The morning flush used to run in front of the first message of the day.
+// The sweeper does it while nobody is waiting, so that message starts on a
+// fresh session straight away.
+func TestTheDailyRotationHappensBeforeAnyoneAsks(t *testing.T) {
+	f, llm := sweepFixture(t)
+	f.h.cfg.Session.Reset.DailyAt = "04:00"
+	sess := liveSession(f, 7, 50_000)
+
+	// Yesterday evening's session, looked at this morning.
+	now := time.Now()
+	morning := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, now.Location()).AddDate(0, 0, 1)
+	f.h.sweepChat(7, morning)
+
+	if llm.calls != 1 {
+		t.Fatalf("the sweep ran %d flush turns, want 1", llm.calls)
+	}
+	if sess.GetSessionID() != "" {
+		t.Fatal("the session was flushed but not reset")
+	}
+	// And the message that arrives next has nothing left to wait for.
+	if f.h.rotateIfDue(7, morning) {
+		t.Error("the first message of the day still rotated the session itself")
+	}
+	if llm.calls != 1 {
+		t.Errorf("a second flush ran in front of the message (%d calls)", llm.calls)
+	}
+}
+
+// Housekeeping never starts on a chat that has a turn, whichever channel the
+// turn came from: a reset under a running turn cuts its conversation off.
+func TestTheSweeperLeavesABusyChatAlone(t *testing.T) {
+	f, llm := sweepFixture(t)
+	f.h.cfg.Session.Reset.DailyAt = "04:00"
+	sess := liveSession(f, 7, 50_000)
+	tomorrow := time.Now().AddDate(0, 0, 2)
+
+	done := f.h.beginTurn(7) // a dashboard turn, say: it never calls MarkRunning
+	f.h.sweepChat(7, tomorrow)
+	if llm.calls != 0 || sess.GetSessionID() == "" {
+		t.Fatalf("the sweeper flushed (%d) or reset a chat with a turn in flight", llm.calls)
+	}
+	done()
+	f.h.sweepChat(7, tomorrow)
+	if llm.calls != 1 || sess.GetSessionID() != "" {
+		t.Fatalf("once the turn was over the chat was still not rotated (flushes=%d)", llm.calls)
+	}
+}
+
+// Saving notes at the soft threshold waits for a quiet moment, and runs once.
+func TestTheThresholdFlushWaitsForQuiet(t *testing.T) {
+	f, llm := sweepFixture(t)
+	sess := liveSession(f, 7, 150_000)
+	f.h.sweeping.Store(true)
+
+	f.h.sweepChat(7, time.Now()) // the turn only just ended
+	if llm.calls != 0 {
+		t.Fatalf("flushed %d times while the conversation was still warm", llm.calls)
+	}
+	f.h.sweepChat(7, time.Now().Add(flushQuiet+time.Second))
+	if llm.calls != 1 || !sess.IsMemoryFlushed() {
+		t.Fatalf("after %s of quiet: flushes=%d flushed=%v, want one", flushQuiet, llm.calls, sess.IsMemoryFlushed())
+	}
+	if sess.GetSessionID() == "" {
+		t.Error("the threshold flush reset the session; it only saves notes")
+	}
+	f.h.sweepChat(7, time.Now().Add(time.Hour))
+	if llm.calls != 1 {
+		t.Errorf("the threshold flush ran again (%d)", llm.calls)
+	}
+}
+
+// A session past max_context_tokens is rotated — after the chat has been
+// quiet for a while, never under a conversation, and not at all unless asked.
+func TestAnOversizedSessionIsRotatedOnlyWhenQuiet(t *testing.T) {
+	f, llm := sweepFixture(t)
+	sess := liveSession(f, 7, 480_000)
+	sess.MarkMemoryFlushed() // its threshold flush is long done
+	later := time.Now().Add(sizeRotateQuiet + time.Minute)
+
+	f.h.sweepChat(7, later)
+	if llm.calls != 0 || sess.GetSessionID() == "" {
+		t.Fatal("rotated by size although max_context_tokens is not set")
+	}
+
+	f.h.cfg.Session.Reset.MaxContextTokens = 300_000
+	f.h.sweepChat(7, time.Now().Add(time.Minute))
+	if llm.calls != 0 || sess.GetSessionID() == "" {
+		t.Fatal("rotated by size a minute after the last turn")
+	}
+	f.h.sweepChat(7, later)
+	if llm.calls != 1 || sess.GetSessionID() != "" {
+		t.Fatalf("an oversized, quiet session was not rotated (flushes=%d)", llm.calls)
+	}
+}
+
+// A chat nobody has spoken in has no session to keep fresh, and looking must
+// not create one.
+func TestTheSweeperDoesNotInventSessions(t *testing.T) {
+	f, _ := sweepFixture(t)
+	f.h.noteChat(99)
+	f.h.sweepChat(99, time.Now())
+	if id := f.sess.ActiveSessionID(99); id != "" {
+		t.Fatalf("sweeping an unknown chat created session %s", id)
+	}
+}

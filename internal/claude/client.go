@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
 
@@ -46,6 +47,10 @@ type Client struct {
 	plugins   func(workspace string) *plugins.Kit
 	workspace string // working directory for the CLI subprocess
 	pool      *credentials.Pool
+	// settingSources and effort become --setting-sources and --effort; see
+	// isolationArgs.
+	settingSources string
+	effort         string
 }
 
 // New creates a Claude client backed by the claude CLI subprocess.
@@ -103,6 +108,43 @@ func (c *Client) recordOutcome(acct credentials.Account, err error) {
 	}
 }
 
+// SetIsolation sets which settings files a turn loads and the effort it runs
+// at. Empty values leave the CLI's own defaults.
+func (c *Client) SetIsolation(settingSources, effort string) {
+	c.settingSources = strings.TrimSpace(settingSources)
+	c.effort = strings.TrimSpace(effort)
+}
+
+// RefreshesSystemPrompt tells the turn engine to hand this client memory on
+// every turn; see chat.SystemPromptRefresher.
+func (c *Client) RefreshesSystemPrompt() bool { return true }
+
+// isolationArgs keeps the operator's own Claude Code setup out of the agent's
+// turns.
+//
+// Without --setting-sources the CLI loads the user settings of whoever runs
+// the gateway: their ~/.claude/CLAUDE.md and everything it imports, their
+// hooks, their plugins, their effort level. Measured on the machine this was
+// written on (CLI 2.1.327): one empty prompt carried 59,191 prompt tokens with
+// the default sources and 22,727 with "project,local" — 36k tokens of a
+// personal coding framework in front of every agent turn, re-cached with
+// every new session, and a Stop hook of the operator's firing after each one.
+// The project and local files stay: a workspace's deny rules and a project's
+// own CLAUDE.md are the agent's business.
+//
+// Effort is the other thing the user settings were silently supplying, so it
+// has a setting of its own.
+func isolationArgs(settingSources, effort string) []string {
+	var args []string
+	if settingSources != "" {
+		args = append(args, "--setting-sources", settingSources)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	return args
+}
+
 // SetWorkspace sets the working directory for spawned CLI processes.
 func (c *Client) SetWorkspace(dir string) {
 	c.workspace = dir
@@ -129,23 +171,32 @@ type streamEvent struct {
 	Usage     *cliUsage   `json:"usage,omitempty"`
 	// Event is set on "stream_event" lines (--include-partial-messages).
 	Event *cliStreamEvent `json:"event,omitempty"`
+	// ParentToolUseID is set on lines that belong to a subagent the model
+	// started, and empty on the conversation's own.
+	ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
+	// TTFTMs is the CLI's own time-to-first-token for the call, on the
+	// message_start stream event.
+	TTFTMs int `json:"ttft_ms,omitempty"`
 }
 
 // cliStreamEvent is the raw API event the CLI forwards with
-// --include-partial-messages. Only thinking deltas are read from it: text
-// still arrives whole, per block, through the "assistant" lines.
+// --include-partial-messages: thinking and text deltas as the model writes
+// them. The whole block still arrives afterwards on an "assistant" line.
 type cliStreamEvent struct {
 	Type  string `json:"type"`
 	Delta *struct {
 		Type     string `json:"type"`
 		Thinking string `json:"thinking,omitempty"`
+		Text     string `json:"text,omitempty"`
 	} `json:"delta,omitempty"`
 	ContentBlock *struct {
 		Type string `json:"type"`
 	} `json:"content_block,omitempty"`
 }
 
-// cliUsage is the usage object on the final "result" event.
+// cliUsage is a usage object: on an "assistant" line it is that one API
+// call's, on the final "result" line it is the sum over every call of the
+// turn.
 type cliUsage struct {
 	InputTokens              int `json:"input_tokens"`
 	OutputTokens             int `json:"output_tokens"`
@@ -156,6 +207,16 @@ type cliUsage struct {
 type cliMessage struct {
 	Role    string     `json:"role"`
 	Content []cliBlock `json:"content"`
+	Usage   *cliUsage  `json:"usage,omitempty"`
+}
+
+// contextTokens is how much prompt one API call carried: everything the model
+// read, cached or not.
+func (u *cliUsage) contextTokens() int {
+	if u == nil {
+		return 0
+	}
+	return u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
 }
 
 type cliBlock struct {
@@ -291,17 +352,23 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	sessionID := sess.GetSessionID()
 	isNewSession := sessionID == ""
 
-	// Inject memory into system prompt for new sessions only.
-	// Resumed sessions already carry full conversation history in the CLI,
-	// so injecting memory again causes context pollution (e.g. old topics
-	// overriding the user's current intent).
+	// Memory rides in the system prompt, never in the conversation: put in
+	// front of a later message it reads as something the person just said,
+	// and old topics start overriding what they are asking now.
+	//
+	// On a resumed session the CLI replays the system prompt it recorded on
+	// the first request, whatever is passed here, so memory handed over again
+	// changes nothing — until the conversation is compacted, when the prompt
+	// is rendered afresh from this launch. Carrying memory then is what keeps
+	// a long session from losing it at exactly the point it lost its history.
 	systemPrompt := c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
-	if memoryContext != "" && isNewSession {
+	if memoryContext != "" {
 		systemPrompt += memoryContext
 	}
 
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
+	args = append(args, isolationArgs(c.settingSources, c.effort)...)
 	// Plugin hooks, when any plugin has them: claude runs `bomclaw hook`
 	// around each tool call. Absent otherwise, so nothing changes for a turn
 	// without hooks.
@@ -358,6 +425,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		return fmt.Errorf("start claude: %w", err)
 	}
 	defer execution.Track(cmd)()
+	spawned := time.Now()
 
 	// Drain stderr concurrently; join it before examining diagnostics or returning.
 	waited := false
@@ -384,6 +452,29 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 
 	pending := map[string]pendingCall{}
 
+	// Where the time before the first visible output went: the CLI coming up,
+	// then the model's first token. Reported once per invocation.
+	var readyAt time.Time
+	firstToken := false
+	phase := func(name string, start, end time.Time, note string) {
+		if cb.OnPhase != nil {
+			cb.OnPhase(name, start, end, note)
+		}
+	}
+
+	// streamed is what has already been handed on of the text block being
+	// written, delta by delta. The block arrives whole on an "assistant" line
+	// once it is finished; blockDone marks it consumed so a late delta of the
+	// same block is not said twice.
+	var streamed strings.Builder
+	blockDone := false
+
+	// lastContext is the prompt size of the conversation's latest API call —
+	// the real size of its context. The result line's usage cannot stand in
+	// for it: that one is summed over every call of the turn, so a turn of
+	// ten tool calls on a 60k context reads as 600k.
+	lastContext := 0
+
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 4*1024*1024), 4*1024*1024)
 
@@ -401,23 +492,56 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			continue
 		}
+		// A subagent's lines carry the id of the tool call that started it.
+		own := ev.ParentToolUseID == ""
 
 		switch ev.Type {
 		case "stream_event":
-			if ev.Event == nil || cb.OnThinking == nil {
+			if ev.Event == nil {
 				continue
 			}
-			switch {
-			case ev.Event.Type == "content_block_delta" && ev.Event.Delta != nil &&
-				ev.Event.Delta.Type == "thinking_delta" && ev.Event.Delta.Thinking != "":
-				cb.OnThinking(ev.Event.Delta.Thinking)
-			case ev.Event.Type == "content_block_stop":
+			switch ev.Event.Type {
+			case "message_start":
+				if own && !firstToken && !readyAt.IsZero() {
+					firstToken = true
+					phase(chat.PhaseFirstToken, readyAt, time.Now(), fmt.Sprintf("ttft_ms=%d", ev.TTFTMs))
+				}
+			case "content_block_start":
+				if own && ev.Event.ContentBlock != nil && ev.Event.ContentBlock.Type == "text" {
+					streamed.Reset()
+					blockDone = false
+				}
+			case "content_block_delta":
+				d := ev.Event.Delta
+				if d == nil {
+					continue
+				}
+				switch d.Type {
+				case "thinking_delta":
+					if d.Thinking != "" && cb.OnThinking != nil {
+						cb.OnThinking(d.Thinking)
+					}
+				case "text_delta":
+					// The answer as it is written, rather than a paragraph at
+					// a time once each block closes.
+					if own && !blockDone && d.Text != "" && cb.OnText != nil {
+						streamed.WriteString(d.Text)
+						cb.OnText(d.Text)
+					}
+				}
+			case "content_block_stop":
 				// A thinking block ended: break the paragraph so the next
 				// block does not run on from the last word of this one.
-				cb.OnThinking("")
+				if cb.OnThinking != nil {
+					cb.OnThinking("")
+				}
 			}
 
 		case "system":
+			if readyAt.IsZero() {
+				readyAt = time.Now()
+				phase(chat.PhaseCLIStart, spawned, readyAt, "")
+			}
 			if ev.SessionID != "" && isNewSession {
 				sess.SetSessionID(ev.SessionID)
 				log.Printf("claude: session_id=%s", ev.SessionID)
@@ -427,11 +551,27 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			if ev.Message == nil {
 				continue
 			}
+			if own {
+				if n := ev.Message.Usage.contextTokens(); n > 0 {
+					lastContext = n
+				}
+			}
 			for _, b := range ev.Message.Content {
 				switch b.Type {
 				case "text":
-					if b.Text != "" && cb.OnText != nil {
-						cb.OnText(b.Text)
+					text := b.Text
+					if own && streamed.Len() > 0 {
+						// Already said through its deltas; say only what the
+						// deltas missed, which is normally nothing.
+						text = strings.TrimPrefix(text, streamed.String())
+						if len(text) == len(b.Text) {
+							text = "" // not a continuation of what was streamed
+						}
+						streamed.Reset()
+						blockDone = true
+					}
+					if text != "" && cb.OnText != nil {
+						cb.OnText(text)
 					}
 				case "tool_use":
 					p := pendingCall{name: b.Name}
@@ -483,10 +623,14 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			if ev.Usage != nil {
 				sess.AddTokens(ev.Usage.InputTokens, ev.Usage.OutputTokens)
 				sess.AddUsage(ev.Usage.CacheReadInputTokens, ev.Usage.CacheCreationInputTokens, ev.TotalCostUSD)
-				// Context size proxy for the threshold memory flush: what the
-				// last call actually carried, including cached prompt tokens.
-				sess.SetLastContextTokens(ev.Usage.InputTokens +
-					ev.Usage.CacheReadInputTokens + ev.Usage.CacheCreationInputTokens)
+			}
+			// Context size, for the threshold memory flush and for rotation:
+			// what the last call actually carried. A CLI too old to report
+			// usage per call leaves only the turn's sum, which overstates it.
+			if lastContext > 0 {
+				sess.SetLastContextTokens(lastContext)
+			} else if ev.Usage != nil {
+				sess.SetLastContextTokens(ev.Usage.contextTokens())
 			}
 			if ev.IsError {
 				// Error results are terminal. Kill/wait even if the CLI leaves pipes open.
@@ -651,6 +795,7 @@ func init() {
 		c.SetWorkspace(d.Workspace)
 		c.SetPool(d.Pool)
 		c.SetSystemExtra(d.SystemExtra)
+		c.SetIsolation(d.SettingSources, d.Effort)
 		c.plugins = d.Plugins
 		return c
 	})

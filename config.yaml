@@ -126,6 +126,12 @@ claude:
   max_tokens: 8192
   workspace: "~/goterm-workspace"  # working directory for Claude CLI (default: ~/goterm-workspace)
   execution_timeout: 20            # max minutes per request (default: 20)
+  # Which Claude Code settings files an agent turn loads (--setting-sources).
+  # The default leaves out the user-level ones: your own ~/.claude/CLAUDE.md,
+  # hooks and plugins belong to your interactive sessions, not in front of
+  # every agent turn. "user,project,local" restores the CLI default.
+  # setting_sources: "project,local"
+  # effort: ""                     # --effort: low | medium | high | xhigh | max (empty = CLI default)
   system_prompt: |
     You are an AI assistant with full control over a Mac M1 computer. You help the user accomplish any task by:
     - Running shell commands and scripts (bash, python, node, etc.)
@@ -265,6 +271,7 @@ session:
   reset:
     daily_at: "04:00"    # rotate the session daily at this local time ("off" to disable)
     idle_minutes: 0      # rotate after this many idle minutes (0 = disabled)
+    # max_context_tokens: 0  # rotate a session grown past this, once the chat is quiet (0 = disabled)
   # Memory is flushed to disk before any automatic rotation, and recent
   # history is re-injected, so rotations are invisible to the user.
 

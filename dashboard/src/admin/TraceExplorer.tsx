@@ -257,8 +257,13 @@ function WaterfallRow({ run, t0, span, expanded, onToggle, onSearch }: {
           <span className="text-xs font-mono text-gray-400 tabular-nums w-16 text-right shrink-0">
             {ms(dur)}
           </span>
-          <span className="text-[11px] font-mono text-gray-600 tabular-nums w-14 text-right shrink-0">
-            {run.input_tokens + run.output_tokens > 0 ? tokens(run.input_tokens + run.output_tokens) : ''}
+          <span
+            className="text-[11px] font-mono text-gray-600 tabular-nums w-14 text-right shrink-0"
+            title={run.context_tokens ? `context: ${run.context_tokens.toLocaleString()} tokens at the last request` : undefined}
+          >
+            {run.context_tokens
+              ? `ctx ${tokens(run.context_tokens)}`
+              : run.input_tokens + run.output_tokens > 0 ? tokens(run.input_tokens + run.output_tokens) : ''}
           </span>
         </div>
 

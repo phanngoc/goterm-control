@@ -329,6 +329,19 @@ type ClaudeConfig struct {
 	SystemPrompt     string `yaml:"system_prompt"`
 	Workspace        string `yaml:"workspace"`         // working directory for claude CLI subprocess
 	ExecutionTimeout int    `yaml:"execution_timeout"` // minutes; max time for a single chat request. 0 (default) = no limit
+	// SettingSources is the CLI's --setting-sources: which Claude Code
+	// settings files (and the CLAUDE.md beside them) an agent turn loads.
+	// Default "project,local" — the workspace's and the project's own, and
+	// not the user-level ones, which belong to whoever runs the gateway:
+	// their personal CLAUDE.md, hooks and plugins have no business in front
+	// of every agent turn (36k of 59k prompt tokens, when this was measured).
+	// "user,project,local" restores the CLI's own default.
+	SettingSources string `yaml:"setting_sources"`
+	// Effort is the CLI's --effort (low | medium | high | xhigh | max) for
+	// chat and task turns. Empty leaves the CLI's default. It used to arrive
+	// through the user settings, silently; with those out of the turn it has
+	// to be said here.
+	Effort string `yaml:"effort"`
 }
 
 // ModelsConfig defines available models and custom providers.
@@ -404,6 +417,12 @@ type SessionConfig struct {
 type ResetConfig struct {
 	DailyAt     string `yaml:"daily_at"`     // "HH:MM" local time; "off" disables (default "04:00")
 	IdleMinutes int    `yaml:"idle_minutes"` // rotate after this much inactivity; 0 disables
+	// MaxContextTokens rotates a session whose conversation has grown past
+	// this many tokens, once the chat has been quiet for a while — never
+	// mid-conversation. 0 (default) disables. A session that only rotates
+	// daily can grow all day: one here reached 474k tokens, and after an hour
+	// idle a twelve-second reply re-cached all of it.
+	MaxContextTokens int `yaml:"max_context_tokens"`
 }
 
 // MemoryConfig controls the markdown-based persistent memory system.
@@ -519,6 +538,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Claude.ExecutionTimeout < 0 {
 		cfg.Claude.ExecutionTimeout = 0
+	}
+	if strings.TrimSpace(cfg.Claude.SettingSources) == "" {
+		cfg.Claude.SettingSources = "project,local"
 	}
 	if cfg.Tools.ShellTimeout == 0 {
 		cfg.Tools.ShellTimeout = 60

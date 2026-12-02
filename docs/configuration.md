@@ -51,6 +51,8 @@ tools:
 | `api_key` | string | `""` | API key. Auto-detected from Claude CLI or `ANTHROPIC_API_KEY` env var. |
 | `model` | string | `"claude-sonnet-4-6"` | Default model for new sessions. |
 | `system_prompt` | string | (built-in) | System prompt sent with every request. |
+| `setting_sources` | string | `"project,local"` | The Claude CLI's `--setting-sources`: which Claude Code settings files (and the `CLAUDE.md` beside them) an agent turn loads. The default leaves out the user-level ones, which belong to whoever runs the gateway — their personal `~/.claude/CLAUDE.md`, hooks and plugins. `"user,project,local"` restores the CLI's own default. |
+| `effort` | string | `""` | The Claude CLI's `--effort` (`low`, `medium`, `high`, `xhigh`, `max`) for chat and task turns. Empty leaves the CLI default. Set it if your user settings carried an `effortLevel` the agents were relying on. |
 
 ### `models`
 
@@ -79,6 +81,11 @@ models:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `data_dir` | string | `~/.goterm/data` | Directory for sessions and transcripts. |
+| `reset.daily_at` | string | `"04:00"` | Rotate each chat's session daily at this local time (`"off"` disables). Memory is flushed first. |
+| `reset.idle_minutes` | int | `0` | Rotate after this many idle minutes. `0` disables. |
+| `reset.max_context_tokens` | int | `0` | Rotate a session whose conversation has grown past this many tokens, once the chat has been quiet for 20 minutes. `0` disables. |
+
+Rotation and the soft-threshold memory flush run from a background sweeper while a chat is quiet, so nobody waits for them. A message that arrives before a sweep has (the first after a restart) still rotates inline.
 
 ### `security`
 

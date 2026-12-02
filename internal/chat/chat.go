@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/tools"
@@ -24,6 +25,35 @@ type StreamCallbacks struct {
 	// summarized thinking deltas, codex's reasoning items. An empty chunk
 	// marks the end of one thinking block. Nil to ignore.
 	OnThinking func(chunk string)
+	// OnPhase reports a stretch of the turn that is not a tool and not text,
+	// once it is over: the CLI starting up, the wait for the model's first
+	// token. It is what lets a trace say where the seconds before the first
+	// visible output went. note is free-form detail for the trace. Nil to
+	// ignore; a provider that cannot tell simply never calls it.
+	OnPhase func(name string, start, end time.Time, note string)
+}
+
+// Phase names a provider reports through StreamCallbacks.OnPhase.
+const (
+	// PhaseCLIStart is spawn to the CLI's first line: process start, sandbox,
+	// settings, MCP servers.
+	PhaseCLIStart = "cli-start"
+	// PhaseFirstToken is from the CLI being ready to the model's first token
+	// of the first call.
+	PhaseFirstToken = "first-token"
+)
+
+// SystemPromptRefresher is a Client whose system prompt can be rendered again
+// after the first turn, so cross-session memory is worth handing to it on
+// every turn rather than only the first.
+//
+// The Claude CLI records a conversation's system prompt on its first request
+// and replays that record on every resume — until the conversation is
+// compacted, when it renders the prompt afresh from whatever this launch was
+// given. A launch that carries no memory then leaves the rest of a long
+// session without it.
+type SystemPromptRefresher interface {
+	RefreshesSystemPrompt() bool
 }
 
 // Client is one turn of conversation against a CLI-backed model.

@@ -192,6 +192,29 @@ func (r *Recorder) insert(s *Span, parentID, name, runType string) {
 	})
 }
 
+// Mark records a finished stretch of s that had no call to wrap: time spent
+// waiting for a lane, the CLI starting, the wait for a first token. start and
+// end are when it happened, which may be before s itself was opened — a turn's
+// queue wait is over by the time there is a turn to hang it on.
+func (s *Span) Mark(name string, start, end time.Time, note string) {
+	if s == nil || s.rec == nil || end.Before(start) {
+		return
+	}
+	id := uuid.NewString()
+	c := &Span{
+		rec: s.rec, id: id, traceID: s.traceID,
+		dottedOrder: s.dottedOrder + "." + coord.DottedOrderSegment(start, id),
+		meta:        s.meta, startedAt: start,
+	}
+	s.rec.insert(c, s.id, name, coord.RunTypePhase)
+	rec := s.rec
+	rec.submit(func() {
+		if err := rec.db.EndRun(id, end, note, "", 0, 0); err != nil {
+			log.Printf("trace: end phase: %v", err)
+		}
+	})
+}
+
 // SetUsage records the call's cache tokens and cost on its run. Written when
 // the span ends, after the run's token counts.
 func (s *Span) SetUsage(u coord.Usage) {

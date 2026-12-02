@@ -2,11 +2,13 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -34,7 +36,7 @@ type MessageStore interface {
 // Handler processes Telegram updates.
 type Handler struct {
 	// roomTurns tees an owner turn into their Direct room (directmirror.go).
-	roomTurns RoomTurns
+	roomTurns  RoomTurns
 	bot        *tgbotapi.BotAPI
 	sessions   *session.Manager
 	llm        chat.Client // claude or codex CLI, chosen by cfg.Provider
@@ -74,6 +76,12 @@ type Handler struct {
 	// approvalRequests maps callbackData → channel to signal approval/cancel
 	approvalMu       sync.Mutex
 	approvalRequests map[string]chan bool
+
+	// Session housekeeping; see rotation.go.
+	sweeping atomic.Bool
+	chatsMu  sync.Mutex
+	chats    map[int64]*chatState
+	swept    map[int64]bool
 }
 
 func NewHandler(
@@ -472,9 +480,12 @@ func (h *Handler) flushMemoryWithModel(chatID int64, reason, modelID string) {
 // whichever one is active. /new needs that: it switches the chat to a fresh
 // session first and flushes the one it retired afterwards, so the flush has to
 // name its subject instead of asking the manager for it.
-func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, modelID string) {
+//
+// It reports whether a flush ran to the end. False covers both "nothing to
+// flush" and "it failed"; callers that care which ask shouldFlush first.
+func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, modelID string) bool {
 	if !h.shouldFlush(sess) {
-		return
+		return false
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), h.memory.FlushTimeout())
@@ -483,21 +494,34 @@ func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, mode
 	log.Printf("memory: flush start (chat=%d reason=%s)", chatID, reason)
 	start := time.Now()
 	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
-		return h.runFlush(ctx, sess, modelID)
+		return h.runFlush(ctx, sess, chatID, modelID, reason)
 	})
 	if err != nil {
 		log.Printf("memory: flush failed (chat=%d reason=%s): %v", chatID, reason, err)
-		return
+		return false
 	}
 	log.Printf("memory: flush done (chat=%d reason=%s took=%s)",
 		chatID, reason, time.Since(start).Truncate(time.Millisecond))
+	return true
 }
 
 // runFlush executes the silent flush turn. Nothing is streamed to Telegram;
 // the agent's reply (normally the NO_REPLY sentinel) is only logged.
-func (h *Handler) runFlush(ctx context.Context, sess *session.Session, modelID string) (*execution.RunResult, error) {
+//
+// It is a model turn like any other — on a large session one of the dearest of
+// the day — so it is traced like one. Untraced, a flush was time and tokens
+// that showed up nowhere but the log.
+func (h *Handler) runFlush(ctx context.Context, sess *session.Session, chatID int64, modelID, reason string) (*execution.RunResult, error) {
 	sess.MarkRunning("memory flush")
 	defer sess.MarkIdle()
+
+	span := h.trace.StartTrace("memory-flush", coord.RunTypeMemory, trace.Meta{
+		SessionID: sess.ID, ChatID: chatID, Model: modelID, Provider: h.llm.Name(),
+		Tags: trace.Tags("flush:" + reason),
+	})
+	span.SetInputs(reason)
+	inBefore, outBefore := sess.Tokens()
+	crBefore, cwBefore, costBefore := sess.Usage()
 
 	var reply strings.Builder
 	cb := chat.StreamCallbacks{
@@ -515,6 +539,11 @@ func (h *Handler) runFlush(ctx context.Context, sess *session.Session, modelID s
 	}
 	err := h.llm.SendMessage(ctx, sess, modelID, h.memory.FlushPrompt(time.Now()), "", cb)
 	result.EndedAt = time.Now()
+	inAfter, outAfter := sess.Tokens()
+	crAfter, cwAfter, costAfter := sess.Usage()
+	span.SetUsage(coord.Usage{CacheRead: crAfter - crBefore, CacheWrite: cwAfter - cwBefore,
+		CostUSD: costAfter - costBefore, Context: sess.LastContextTokens()})
+	span.EndWithTokens(reply.String(), err, inAfter-inBefore, outAfter-outBefore)
 	if err != nil {
 		result.Status = execution.RunFailed
 		result.Error = err
@@ -535,27 +564,27 @@ func (h *Handler) handleMessage(msg *tgbotapi.Message) {
 // executeMessage is the Queue callback that runs the full Claude pipeline.
 // Called by the queue after debouncing and collection.
 func (h *Handler) executeMessage(chatID int64, text string) {
+	received := time.Now()
 	h.indicator.Start()
 	h.typing.Start(chatID)
 	defer h.indicator.Done()
 	defer h.typing.Stop(chatID)
+	h.noteChat(chatID)
+	// Waits out a sweep's flush on this chat, then keeps the sweeper off it
+	// until the turn is over.
+	defer h.beginTurn(chatID)()
 
 	sess := h.sessions.Get(chatID)
-
-	// Cancel any in-flight request for this session
-	sess.Cancel()
 
 	// Daily/idle session rotation (openclaw pattern): flush memory, then
 	// reset so this message starts a fresh CLI session with re-injected
 	// context. Recent-history injection keeps the rotation invisible.
-	if sess.GetSessionID() != "" {
-		idle := time.Duration(h.cfg.Session.Reset.IdleMinutes) * time.Minute
-		if rotate, reason := memory.ShouldRotate(sess.LastActivity(), time.Now(), h.cfg.Session.Reset.DailyAt, idle); rotate {
-			log.Printf("session: rotating (chat=%d reason=%s)", chatID, reason)
-			h.flushMemory(chatID, reason)
-			h.sessions.Reset(chatID)
-		}
-	}
+	//
+	// Normally there is nothing to do here: the sweeper (rotation.go) rotated
+	// the session while nobody was waiting. This is what is left for the
+	// message that arrives before a sweep has — the first after a restart —
+	// and it is the one place a person still waits for a flush.
+	h.rotateIfDue(chatID, time.Now())
 
 	// Track live run state so /status can report what the agent is doing.
 	sess.MarkRunning(truncateLabel(text, 60))
@@ -563,8 +592,8 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 
 	// No time limit by default (claude.execution_timeout: 0): a long job —
 	// a deploy, a migration, a whole feature — used to be cut at 20 minutes
-	// mid-work. A stuck turn is stopped with /cancel, or by a new message
-	// (sess.Cancel above). A positive execution_timeout still caps a turn.
+	// mid-work. A stuck turn is stopped with /cancel. A positive
+	// execution_timeout still caps a turn.
 	execTimeout := time.Duration(h.cfg.Claude.ExecutionTimeout) * time.Minute
 	var ctx context.Context
 	var cancel context.CancelFunc
@@ -594,7 +623,7 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 	newSessionContext := h.NewSessionContext(sess)
 
 	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
-		return h.runClaude(ctx, sess, chatID, modelID, text, newSessionContext, NewStreamer(h.bot, chatID, placeholder))
+		return h.runClaude(ctx, sess, chatID, modelID, text, newSessionContext, NewStreamer(h.bot, chatID, placeholder), received)
 	})
 
 	if err != nil {
@@ -605,12 +634,13 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 	// Token-threshold memory flush: once the session context grows past the
 	// soft threshold, persist durable notes early. Fires at most once per
 	// session (flag cleared on reset); does not reset the session itself.
-	if h.memory.Enabled() {
-		if th := h.memory.SoftThresholdTokens(); th > 0 &&
-			sess.LastContextTokens() >= th && !sess.IsMemoryFlushed() {
-			sess.MarkMemoryFlushed()
-			h.flushMemory(chatID, "token-threshold")
-		}
+	//
+	// The sweeper does this once the chat has gone quiet, so the next message
+	// of a conversation in full flow does not queue behind a flush. Inline is
+	// only for a handler nothing is sweeping.
+	if !h.sweeping.Load() && h.thresholdFlushDue(sess) {
+		sess.MarkMemoryFlushed()
+		h.flushMemory(chatID, "token-threshold")
 	}
 }
 
@@ -636,20 +666,36 @@ type TurnSink = chat.TurnSink
 // The turn is queued on the chat's execution engine, so a web message and a
 // Telegram message for the same chat can never run concurrently.
 func (h *Handler) RunTurn(ctx context.Context, sess *session.Session, chatID int64, modelID, userText string, sink TurnSink) (*execution.RunResult, error) {
+	received := time.Now()
+	// After beginTurn, not before: a sweep may be resetting this very session,
+	// and what the turn carries depends on whether it is still a resumed one.
+	defer h.beginTurn(chatID)()
 	memoryContext := h.NewSessionContext(sess)
 	return h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
-		return h.runClaude(ctx, sess, chatID, modelID, userText, memoryContext, sink)
+		return h.runClaude(ctx, sess, chatID, modelID, userText, memoryContext, sink, received)
 	})
 }
 
 // NewSessionContext returns the memory and recent-history block injected into
 // a session's FIRST turn, or "" for a session the CLI already knows. A resumed
 // session carries its history itself; injecting again pollutes the context.
+//
+// One exception: a backend that renders its system prompt again later in a
+// conversation (chat.SystemPromptRefresher) is handed memory — never history —
+// on every turn, so that render has it.
 func (h *Handler) NewSessionContext(sess *session.Session) string {
 	if sess.GetSessionID() != "" {
+		if h.refreshesSystemPrompt() {
+			return h.memory.BuildContext(time.Now())
+		}
 		return ""
 	}
 	return h.memory.BuildContext(time.Now()) + h.buildHistoryContext(sess.ID, 8)
+}
+
+func (h *Handler) refreshesSystemPrompt() bool {
+	r, ok := h.llm.(chat.SystemPromptRefresher)
+	return ok && r.RefreshesSystemPrompt()
 }
 
 // TurnEvent announces that a session's conversation moved. "started" fires once
@@ -675,9 +721,17 @@ func (h *Handler) notifyTurn(sess *session.Session, chatID int64, phase string) 
 }
 
 // runClaude executes a single Claude CLI call with streaming, transcript recording, and memory extraction.
-func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID int64, modelID, userText, memoryContext string, streamer TurnSink) (*execution.RunResult, error) {
+//
+// received is when the message reached the turn engine; the gap to now is the
+// turn's wait for its lane and for one of the engine's slots.
+func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID int64, modelID, userText, memoryContext string, streamer TurnSink, received time.Time) (*execution.RunResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Whatever asked for this turn, the session can now stop it: /cancel on
+	// Telegram and the dashboard's stop both go through sess.Cancel. Before
+	// this only a Telegram turn registered itself, so the dashboard's stop
+	// did nothing to a turn the dashboard had started.
+	sess.SetCancel(cancel)
 
 	result := &execution.RunResult{
 		SessionID: sess.ID,
@@ -700,6 +754,9 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	})
 	turnSpan.SetInputs(userText)
 	sess.SetCurrentTrace(turnSpan.TraceID())
+	if !received.IsZero() {
+		turnSpan.Mark(phaseQueue, received, result.StartedAt, "")
+	}
 
 	// Collect transcript events
 	var events []transcript.Event
@@ -864,6 +921,11 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 				ts.NoteThinking(chunk)
 			}
 		},
+		OnPhase: func(name string, start, end time.Time, note string) {
+			spanMu.Lock()
+			defer spanMu.Unlock()
+			llmSpan.Mark(name, start, end, note)
+		},
 		OnToolResult: func(name string, toolResult tools.ToolResult) {
 			// Log to transcript only — tool results not shown to user
 			addEvent(transcript.Event{Type: transcript.EventToolResult, ToolName: name, Content: toolResult.Output, IsError: toolResult.IsError})
@@ -892,6 +954,7 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	currentText := userText
 	currentMemory := memoryContext
 	attempts := 0
+	freshStart := false
 	for {
 		textMu.Lock()
 		turnText.Reset()
@@ -914,8 +977,28 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		textMu.Unlock()
 		inAfter, outAfter := sess.Tokens()
 		crAfter, cwAfter, costAfter := sess.Usage()
-		call.SetUsage(coord.Usage{CacheRead: crAfter - crBefore, CacheWrite: cwAfter - cwBefore, CostUSD: costAfter - costBefore})
+		call.SetUsage(coord.Usage{CacheRead: crAfter - crBefore, CacheWrite: cwAfter - cwBefore,
+			CostUSD: costAfter - costBefore, Context: sess.LastContextTokens()})
 		call.EndWithTokens(reply, sendErr, inAfter-inBefore, outAfter-outBefore)
+
+		// The provider no longer has the conversation this session points at
+		// (its store was cleaned, or the account that held it is gone). Every
+		// turn would fail the same way until someone typed /reset; start a
+		// new conversation instead, once, and say so. What can be carried
+		// over is: memory and the recent history, as on any new session.
+		if errors.Is(sendErr, chat.ErrSessionNotFound) && !freshStart && ctx.Err() == nil {
+			freshStart = true
+			log.Printf("%s: session %s lost its conversation — starting a new one", h.llm.Name(), sess.ID)
+			sess.Reset()
+			h.sessions.MarkDirty()
+			currentMemory = h.NewSessionContext(sess)
+			note := "_↻ phiên trước không còn ở phía model — mở phiên mới, mang theo memory và các tin gần nhất_\n\n"
+			streamer.Write(note)
+			textMu.Lock()
+			assistantText.WriteString(note)
+			textMu.Unlock()
+			continue
+		}
 
 		if err := sendErr; err != nil {
 			if ctx.Err() != nil {
@@ -959,7 +1042,9 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		})
 
 		currentText = autoContinuePrompt
-		currentMemory = "" // memory injection is first-call only
+		if !h.refreshesSystemPrompt() {
+			currentMemory = "" // memory injection is first-call only
+		}
 		attempts++
 	}
 

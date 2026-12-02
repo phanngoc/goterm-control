@@ -26,7 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 20
+const schemaVersion = 21
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -645,6 +645,10 @@ var v14RunColumns = []struct{ name, decl string }{
 	{"cache_read_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	{"cache_write_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	{"cost_usd", "REAL NOT NULL DEFAULT 0"},
+	// v21: how big the conversation was at this call's last request. The two
+	// cache columns are summed over every request of the call, so a turn of
+	// ten tool calls on a 60k context reads as 600k there; this is the 60k.
+	{"context_tokens", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // score is a verification's grade of the goal it read, 1–10; 0 means none.
@@ -796,6 +800,12 @@ func (db *DB) migrate() error {
 	// v19: workspaces and the people in them; see workspaces.go.
 	if err := db.migrateWorkspaces(); err != nil {
 		return err
+	}
+	// When re-reading reworks began on this database; see NeedsVerification.
+	// Stamped once, by whichever gateway opens it first with that code.
+	if _, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
+		reworkVerifySinceKey, ts(time.Now())); err != nil {
+		return fmt.Errorf("stamp %s: %w", reworkVerifySinceKey, err)
 	}
 	_, err := db.conn.Exec(
 		`INSERT INTO meta (key, value) VALUES ('schema_version', ?)

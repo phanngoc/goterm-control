@@ -52,6 +52,10 @@ type Deps struct {
 	Workspace string
 	Executor  *tools.Executor   // claude runs tools in-process; others may ignore it
 	Pool      *credentials.Pool // nil means the ambient credentials
+	// SettingSources and Effort are the claude CLI's --setting-sources and
+	// --effort; see config.ClaudeConfig. Other backends ignore them.
+	SettingSources string
+	Effort         string
 }
 
 var (

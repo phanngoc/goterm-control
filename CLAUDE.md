@@ -73,3 +73,23 @@ passes `gateway.Authorize`; a new RPC a workspace member should reach must be
 added to `memberMethods` there AND to `DetachedMethods` in relay.go. Bots enter
 a workspace only via an operator (`bomclaw workspace add-agent`). Design:
 `docs/workspaces.md`.
+
+## Agent turns and the operator's own Claude Code setup
+
+A turn spawns the `claude` CLI under the operator's login, and until
+2026-12-02 it also loaded the operator's user-level settings: `~/.claude/CLAUDE.md`
+with everything it imports, user hooks, user plugins, `effortLevel`. Measured
+with CLI 2.1.327, an empty prompt carried 59,191 prompt tokens that way and
+22,727 with `--setting-sources project,local`, which is now the default
+(`claude.setting_sources`). Two things follow:
+
+- Anything an agent should always know goes in its `system_prompt`, its
+  workspace's project-level `CLAUDE.md`, or memory — not in `~/.claude`.
+- Effort no longer arrives through the user settings. `claude.effort` in each
+  agent's config says it; empty means the CLI default.
+
+The CLI records a conversation's system prompt on its first request and
+replays it on every resume until the conversation is compacted
+(`--system-prompt-snapshot`, on by default). So a skill, plugin or prompt
+change reaches a conversation that already exists only after its next
+compaction or rotation, whatever `--append-system-prompt` says on later turns.
