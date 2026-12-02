@@ -333,6 +333,7 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 		tgbotapi.BotCommand{Command: "model", Description: "Switch model (e.g. /model sonnet)"},
 		tgbotapi.BotCommand{Command: "memory", Description: "Show persistent memory"},
 		tgbotapi.BotCommand{Command: "remember", Description: "Save a note to memory"},
+		tgbotapi.BotCommand{Command: "waiting", Description: "What the agents are waiting on you for"},
 		tgbotapi.BotCommand{Command: "cancel", Description: "Cancel current request"},
 	)
 	if _, err := api.Request(commands); err != nil {

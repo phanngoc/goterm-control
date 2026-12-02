@@ -140,7 +140,7 @@ func (db *DB) OpenVerification(goal Task, peers []Agent) (*Task, error) {
 		CreatedBy:  "system",
 		AssignedTo: checker,
 		Title:      "Verify: " + goal.Title,
-		Body:       verifyBody(goal),
+		Body:       verifyBody(goal, db.workFolder(goal)),
 		// One look, not a job. A verification that needs five runs to decide
 		// is a verification that has started doing the work itself.
 		MaxContinuations: 2,
@@ -222,7 +222,20 @@ func (db *DB) SetScore(taskID string, score int) error {
 	return nil
 }
 
-func verifyBody(goal Task) string {
+// workFolder is where a goal's work was done, when it was done in a project:
+// the folder a checker has to stand in to run anything against it.
+func (db *DB) workFolder(goal Task) string {
+	if goal.ChannelID == "" {
+		return ""
+	}
+	c, err := db.GetChannel(goal.ChannelID)
+	if err != nil {
+		return ""
+	}
+	return c.Workspace
+}
+
+func verifyBody(goal Task, folder string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Another agent finished this goal and declared it done. Read the work against "+
 		"the criteria below and say whether it meets them. You did not do this work and you are "+
@@ -236,7 +249,20 @@ func verifyBody(goal Task) string {
 		fmt.Fprintf(&b, "\nWhat it reported:\n%s\n", truncateRunes(goal.Result, 2000))
 	}
 	fmt.Fprintf(&b, "\nRead what it actually produced, not only what it said about it: "+
-		"`bomclaw artifact list --task %s --tree` and `bomclaw task tree --id %s`.\n\n", goal.ID, goal.ID)
+		"`bomclaw artifact list --task %s --tree` and `bomclaw task tree --id %s`.\n", goal.ID, goal.ID)
+	// A reading is the weakest check there is. Where a command can settle a
+	// criterion, the command is the check: it does not share the doer's
+	// model, context or optimism. The checker stands in the tree's scratch
+	// folder, so it has to be told where the work is.
+	if folder != "" {
+		fmt.Fprintf(&b, "The work is in `%s`.\n", folder)
+	}
+	b.WriteString("\nCheck by running, wherever a command can settle it: the tests, the build, " +
+		"the linter, a request to the URL that was supposed to work. Run it yourself — do not take the " +
+		"report's word that it passed — and put each command and how it ended in your result, " +
+		"e.g. `go test ./... → pass (41 tests)` or `curl -sI <url> → 404`. A command that fails is a " +
+		"criterion not met, whatever the report says. Change nothing: you are checking the work, " +
+		"not finishing it.\n\n")
 	b.WriteString("Grade it 1–10 with --score, against the criteria and nothing else:\n" +
 		"  10 every criterion met, with evidence you checked; nothing to fix\n" +
 		"   8 met, with small things a careful reviewer would still mention\n" +

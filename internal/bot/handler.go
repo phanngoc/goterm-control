@@ -195,6 +195,7 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 				"• /new — start a new session\n"+
 				"• /reset — clear current session\n"+
 				"• /status — show session info\n"+
+				"• /waiting — what the agents are waiting on you for\n"+
 				"• /models — list available models\n"+
 				"• /model `<name>` — switch model\n"+
 				"• /memory — show persistent memory\n"+
@@ -221,6 +222,9 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 
 	case "status":
 		h.showStatus(chatID)
+
+	case "waiting":
+		h.showWaiting(chatID)
 
 	case "models":
 		h.handleModelsCommand(chatID)
@@ -483,12 +487,9 @@ func (h *Handler) flushMemoryWithModel(chatID int64, reason, modelID string) {
 // whichever one is active. /new needs that: it switches the chat to a fresh
 // session first and flushes the one it retired afterwards, so the flush has to
 // name its subject instead of asking the manager for it.
-//
-// It reports whether a flush ran to the end. False covers both "nothing to
-// flush" and "it failed"; callers that care which ask shouldFlush first.
-func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, modelID string) bool {
+func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, modelID string) flushOutcome {
 	if !h.shouldFlush(sess) {
-		return false
+		return flushNothing
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), h.memory.FlushTimeout())
@@ -496,17 +497,33 @@ func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, mode
 
 	log.Printf("memory: flush start (chat=%d reason=%s)", chatID, reason)
 	start := time.Now()
+	ran := false
 	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
+		ran = true
 		return h.runFlush(ctx, sess, chatID, modelID, reason)
 	})
 	if err != nil {
 		log.Printf("memory: flush failed (chat=%d reason=%s): %v", chatID, reason, err)
-		return false
+		if !ran {
+			return flushNeverRan
+		}
+		return flushFailed
 	}
 	log.Printf("memory: flush done (chat=%d reason=%s took=%s)",
 		chatID, reason, time.Since(start).Truncate(time.Millisecond))
-	return true
+	return flushDone
 }
+
+// flushOutcome is how a flush went, for the one caller that has to tell a
+// flush that failed from one that never got its turn.
+type flushOutcome int
+
+const (
+	flushNothing  flushOutcome = iota // nothing worth flushing
+	flushDone                         // the notes are written
+	flushFailed                       // the flush turn ran and failed
+	flushNeverRan                     // the lane was busy until the flush gave up waiting
+)
 
 // runFlush executes the silent flush turn. Nothing is streamed to Telegram;
 // the agent's reply (normally the NO_REPLY sentinel) is only logged.
@@ -703,6 +720,11 @@ func (h *Handler) refreshesSystemPrompt() bool {
 
 // turnHandle is a turn in flight, as SteerTurn needs it.
 type turnHandle struct {
+	// ctx is the turn's own context. Once it is done the turn is being torn
+	// down — cancelled, interrupted, timed out — and must take nothing more:
+	// its process may still be alive for a moment, and a line written to it
+	// then is a line nobody reads.
+	ctx context.Context
 	// note records a message handed to the turn: in its transcript, and
 	// wherever the turn is being watched.
 	note func(text string)
@@ -725,10 +747,14 @@ func (h *Handler) SteerTurn(sess *session.Session, text string) bool {
 		return false
 	}
 	v, live := h.turns.Load(sess.ID)
-	if !live || !st.Steer(sess, text) {
+	if !live {
 		return false
 	}
-	v.(*turnHandle).note(text)
+	handle := v.(*turnHandle)
+	if handle.ctx.Err() != nil || !st.Steer(sess, text) {
+		return false
+	}
+	handle.note(text)
 	if h.messages != nil {
 		if err := h.messages.Append(sess.ID, agent.Message{Role: "user", Content: text}); err != nil {
 			log.Printf("handler: message store steer error: %v", err)
@@ -1021,7 +1047,7 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	// From here the turn can be told something (SteerTurn). What it is told
 	// goes into the transcript where it happened, between the tool calls,
 	// rather than tacked on after the reply.
-	handle := &turnHandle{note: func(text string) {
+	handle := &turnHandle{ctx: ctx, note: func(text string) {
 		addEvent(transcript.Event{Type: transcript.EventUserMessage, Content: text})
 		if ss, ok := streamer.(chat.SteerSink); ok {
 			ss.NoteSteer(text)

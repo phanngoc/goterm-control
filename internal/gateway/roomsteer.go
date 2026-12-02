@@ -56,6 +56,20 @@ func (w *MentionWatcher) steerInto(cur *runningTurn, m coord.ChannelMessage) boo
 	if !ok {
 		return false
 	}
+	// The owner asked to stop this turn. The line that came with that is the
+	// start of the next turn, not a note for the one being killed: taken in
+	// here it would be marked read, the turn would die a moment later, and
+	// nothing would ever answer it.
+	//
+	// Two checks, because the interrupt is in one of two places: still queued,
+	// or already taken by the turn's own watcher — which raises its flag
+	// before taking it, so there is no moment when neither is true.
+	if cur.turn.interrupted.Load() {
+		return false
+	}
+	if task := cur.turn.Task(); task != nil && w.deps.Coord.WantsInterrupt(task.ID) {
+		return false
+	}
 	text := strings.TrimSpace(m.Body)
 	switch {
 	case cur.direct && w.isOwnerDirect(m):

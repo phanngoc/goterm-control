@@ -185,13 +185,21 @@ func (h *Handler) sweepChat(chatID int64, now time.Time) {
 	}
 	if rotate {
 		log.Printf("session: rotating (chat=%d reason=%s context=%d, while idle)", chatID, reason, sess.LastContextTokens())
-		// Reset only what was flushed. A flush that never got to run — the
-		// lane was busy with a turn from another channel — means this is not
-		// the quiet moment it looked like; the next sweep tries again.
-		if h.shouldFlush(sess) && !h.flushSession(chatID, sess, reason, h.currentModelID(chatID)) {
+		// A flush that never got its turn — the lane was busy with something
+		// that began after the check above — means this is not the quiet
+		// moment it looked like; the next sweep looks again, and nothing was
+		// spent. A flush that RAN and failed is different: retrying it is a
+		// model turn on the whole session every minute, with every incoming
+		// message waiting behind it, for notes that failed to save once
+		// already. Then the session is reset regardless, as the inline
+		// rotation always has — losing a flush must not block a rotation.
+		if h.flushSession(chatID, sess, reason, h.currentModelID(chatID)) == flushNeverRan {
 			return
 		}
-		h.sessions.Reset(chatID)
+		// The session that was flushed, not whichever is active by now: a
+		// /new during the flush must not get the fresh session wiped.
+		sess.Reset()
+		h.sessions.MarkDirty()
 		return
 	}
 

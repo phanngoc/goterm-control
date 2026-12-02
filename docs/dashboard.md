@@ -60,8 +60,10 @@ One screen, no top bar. The sidebar is the whole navigation:
   owner's Direct room with an agent is the same conversation as that agent's
   Telegram chat, both ways. This replaced the separate Chat and Sessions pages.
 - **+ dự án mới** — a new project room.
-- **Hệ thống** (folds away) — Tasks, Schedules, Status, Traces, Economics,
-  Notes, Plugins, Accounts, Kết nối, Infra, Settings. Picking one replaces the
+- **Hệ thống** (folds away) — Chờ bạn, Tasks, Schedules, Status, Traces, Economics,
+  Notes, Plugins, Accounts, Kết nối, Infra, Settings. **Chờ bạn** lists every
+  task an agent has stopped to ask about, with the question and a box to answer
+  from; its badge is how many are waiting. Picking one replaces the
   room on screen; the rooms stay in the sidebar, and picking a room goes back.
   Status is the agents' overview plus this gateway's health and the browser
   bridge (what the old Status tab showed).

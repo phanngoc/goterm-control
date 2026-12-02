@@ -99,12 +99,20 @@ func runTask(args []string) {
 		// `task sub` could set one, so the only tasks that could carry criteria
 		// were the ones nobody was opening a goal with.
 		acceptance := fs.String("acceptance", "", "How anyone knows this is done — the bar it is judged against")
+		wakeMe := fs.Bool("wake-me", false, "Name me in the thread when it finishes, so I pick the result up and carry on (needs --thread)")
 		fs.Parse(rest)
 
 		db := openCoord(*dbPath)
 		defer db.Close()
 
 		me := requireAgent(*agent)
+		// The return leg needs somewhere to come back to: the result is
+		// posted into the thread, and that post is what names the caller.
+		if *wakeMe && *thread == "" {
+			fmt.Fprintln(os.Stderr, "task new: --wake-me needs --thread: the result comes back as a line in that thread naming you. "+
+				"From inside a task, use `bomclaw task sub` and `task block --on children` instead — that is the same wait, for a task.")
+			os.Exit(1)
+		}
 		// Work opened from a conversation belongs to that conversation's
 		// project. Without this the board loses it the moment it is scoped.
 		channelID := *channel
@@ -142,6 +150,12 @@ func runTask(args []string) {
 				Body: fmt.Sprintf("Đã mở task %s cho việc này: %s", task.ID, *title),
 			}); err != nil {
 				fmt.Fprintf(os.Stderr, "task new: bound, but could not say so in the thread: %v\n", err)
+			}
+		}
+		if *wakeMe {
+			if err := db.SetTaskReturn(task.ID, me); err != nil {
+				fmt.Fprintf(os.Stderr, "task new: created %s but could not record the return leg: %v\n", task.ID, err)
+				os.Exit(1)
 			}
 		}
 		// Ring the agent that can take it. Failure is fine — its poll finds

@@ -468,3 +468,37 @@ func TestOldReworksAreNotDugUp(t *testing.T) {
 		t.Fatalf("a rework from before the cutoff was queued for reading: %+v", pending)
 	}
 }
+
+// A reading of somebody's report is the weakest check available. The checker
+// is asked to run what can be run and to cite it, and — because it stands in
+// the tree's scratch folder, not the project — is told where the work is.
+func TestTheCheckerIsToldToRunThingsAndWhereTheWorkIs(t *testing.T) {
+	db := verifyDB(t)
+	p, err := db.CreateProject("arcade", "", "owner", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := db.CreateTask(NewTask{
+		Title: "ship v2", CreatedBy: "owner", ChannelID: p.ID, Acceptance: "1) go test xanh",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := db.ClaimTask("bomclaw")
+	if err := db.FinishTask(c.ID, "bomclaw", TaskCompleted, "test đã xanh", c.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = db.GetTask(g.ID)
+	v, err := db.OpenVerification(*g, peers(t, db))
+	if err != nil || v == nil {
+		t.Fatalf("verification: %+v %v", v, err)
+	}
+	if !strings.Contains(v.Body, p.Workspace) {
+		t.Errorf("the checker is not told where the work is (%s):\n%s", p.Workspace, v.Body)
+	}
+	for _, want := range []string{"Run it yourself", "A command that fails is a criterion not met", "Change nothing"} {
+		if !strings.Contains(v.Body, want) {
+			t.Errorf("the checker's brief does not say %q", want)
+		}
+	}
+}

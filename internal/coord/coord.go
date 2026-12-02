@@ -26,7 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 21
+const schemaVersion = 22
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -656,6 +656,9 @@ var v14RunColumns = []struct{ name, decl string }{
 // is what a comparison between agents needs.
 var v14TaskColumns = []struct{ name, decl string }{
 	{"score", "INTEGER NOT NULL DEFAULT 0"},
+	// v22: when a task waiting on a person was asked about a second time;
+	// see inbox.go. Cleared when the task is unblocked.
+	{"reminded_at", "TEXT NOT NULL DEFAULT ''"},
 }
 
 var v10AgentColumns = []struct{ name, decl string }{

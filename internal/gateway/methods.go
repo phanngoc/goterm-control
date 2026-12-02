@@ -248,6 +248,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTracesList(deps, params)
 		case "traces.get":
 			return handleTraceGet(deps, params)
+		case "inbox.list":
+			return handleInboxList(deps)
 		case "tasks.list":
 			return handleTasksList(deps, params)
 		case "tasks.get":

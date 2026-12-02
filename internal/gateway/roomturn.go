@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
@@ -56,6 +57,11 @@ type RoomTurn struct {
 	// tracking is the card this turn opened in its project's room when it was
 	// asked privately (Direct room, Telegram) — see announceInProject.
 	tracking *coord.ChannelMessage
+
+	// interrupted is set the moment the owner's interrupt is seen, before it
+	// is taken off the queue: from then on nothing more may be steered into
+	// this turn (roomsteer.go), whatever the queue says.
+	interrupted atomic.Bool
 
 	// resume names the CLI session the turn ran in, once it has run. Set by a
 	// caller that owns the session; without it a turn that runs out of time
@@ -276,8 +282,9 @@ func oneLineOf(s string) string {
 // board. Only a turn that became a task can be interrupted: the interrupt is
 // addressed to the task.
 func (t *RoomTurn) WatchInterrupts(cancel context.CancelCauseFunc) {
+	every := steerPoll
 	go func() {
-		tick := time.NewTicker(steerPoll)
+		tick := time.NewTicker(every)
 		defer tick.Stop()
 		for {
 			select {
@@ -285,6 +292,7 @@ func (t *RoomTurn) WatchInterrupts(cancel context.CancelCauseFunc) {
 				return
 			case <-tick.C:
 				if task := t.Task(); task != nil && t.deps.Coord.WantsInterrupt(task.ID) {
+					t.interrupted.Store(true)
 					// The line itself is already in the thread as a mention;
 					// the next sweep answers it in the same session.
 					_, _ = t.deps.Coord.TakeFollowUps(task.ID, t.deps.AgentID)

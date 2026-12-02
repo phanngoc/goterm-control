@@ -59,9 +59,12 @@ type Reporter struct {
 	cfg Config
 
 	notify func(text string) error // deliver a line to the owner; nil = log only
-	now    func() time.Time        // test seam
-	poke   chan struct{}
-	work   sync.WaitGroup
+	// wake rings agents a report named — the return leg of a hand-off
+	// (coord.SetTaskReturn). Nil leaves them to their own poll.
+	wake func(agents []string)
+	now  func() time.Time // test seam
+	poke chan struct{}
+	work sync.WaitGroup
 }
 
 // New builds a reporter. It does nothing until Start.
@@ -81,6 +84,13 @@ func (r *Reporter) SetNotify(fn func(text string) error) {
 		return
 	}
 	r.notify = fn
+}
+
+// SetWake registers who rings the agents a report named.
+func (r *Reporter) SetWake(fn func(agents []string)) {
+	if r != nil {
+		r.wake = fn
+	}
 }
 
 // Poke asks for a tick now, so a result does not wait out the interval. Safe to
@@ -223,10 +233,23 @@ func (r *Reporter) reportToThread(t *coord.Task) {
 		author = r.cfg.AgentID
 	}
 	body := coord.Quiet(Format(t)) + r.artifactIndex(t)
-	if _, _, err := r.db.PostMessage(coord.NewChannelMessage{
-		ChannelID: channelID, ThreadRoot: rootID, AuthorID: author, Body: body,
-	}); err != nil {
+	msg := coord.NewChannelMessage{ChannelID: channelID, ThreadRoot: rootID, AuthorID: author, Body: body}
+	// The return leg: the agent that handed this work off asked to be called
+	// back with the result. That is the one report that is also a summons —
+	// asked for explicitly, per task, by the agent it wakes.
+	if back := r.db.TaskReturn(t.ID); back != "" && back != author {
+		msg.Notify = []coord.Member{{Kind: coord.MemberAgent, ID: back}}
+	}
+	_, named, err := r.db.PostMessage(msg)
+	if err != nil {
 		log.Printf("reporter: report %s into thread %s: %v", t.ID, rootID, err)
+		return
+	}
+	if len(named) > 0 {
+		log.Printf("reporter: %s is back for %v", t.ID, named)
+		if r.wake != nil {
+			r.wake(named)
+		}
 	}
 }
 

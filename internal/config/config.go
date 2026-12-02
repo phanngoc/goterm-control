@@ -150,6 +150,13 @@ type TasksConfig struct {
 	// nobody writes any it costs nothing and does nothing.
 	VerifyGoals bool `yaml:"verify_goals"`
 
+	// RemindAfterHours asks once more about a task that has waited on a person
+	// this long without an answer. 0 uses the default of 6; a negative value
+	// turns reminders off. One reminder per wait, never a series: a question
+	// worth asking is worth asking twice, and nagging is how a person learns
+	// to stop reading.
+	RemindAfterHours int `yaml:"remind_after_hours"`
+
 	// GoalExtensions is how many further budgets a goal may grant itself while
 	// its last round still produced something (default 3; set it to -1 to turn
 	// extending off and make the base budget the whole budget).
@@ -495,6 +502,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Coord.ArtifactRetentionDays == 0 {
 		cfg.Coord.ArtifactRetentionDays = 30
+	}
+	if cfg.Tasks.RemindAfterHours == 0 {
+		cfg.Tasks.RemindAfterHours = 6
 	}
 	if cfg.Tasks.RunsPerGoal == 0 {
 		cfg.Tasks.RunsPerGoal = 40

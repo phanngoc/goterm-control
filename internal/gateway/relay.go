@@ -59,6 +59,7 @@ var DetachedMethods = map[string]bool{
 	"traces.list": true,
 	"traces.get":  true,
 
+	"inbox.list":     true,
 	"tasks.list":     true,
 	"tasks.get":      true,
 	"tasks.create":   true,

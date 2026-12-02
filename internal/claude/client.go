@@ -257,7 +257,9 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	retriedCrash := false
 	for attempt := 0; ; attempt++ {
 		var emitted bool
-		err = c.sendOnce(ctx, sess, modelID, prompt, memoryContext, markEmitted(cb, &emitted), acct)
+		// What was steered into this attempt and never answered by it.
+		var unread []string
+		err = c.sendOnce(ctx, sess, modelID, prompt, memoryContext, markEmitted(cb, &emitted), acct, &unread)
 		if err == nil || ctx.Err() != nil || attempt >= maxTokenFailovers {
 			c.recordOutcome(acct, err)
 			return err
@@ -285,6 +287,12 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 				cb.OnText(fmt.Sprintf("\n\n↻ _lượt bị ngắt (%s), chạy tiếp trên %s_\n\n", shortReason(err), acct.Name))
 			}
 			prompt = continuePrompt(err)
+		}
+		// What the person added while the dead attempt was running, and that
+		// attempt never got to: they were told it had been handed over, so
+		// the attempt that replaces it has to carry it.
+		if len(unread) > 0 {
+			prompt += "\n\n[While that was running, the person also wrote:]\n- " + strings.Join(unread, "\n- ")
 		}
 	}
 }
@@ -354,7 +362,10 @@ func firstLine(err error) string {
 }
 
 // sendOnce runs one attempt of a turn under acct.
-func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID string, userText string, memoryContext string, cb StreamCallbacks, acct credentials.Account) (err error) {
+//
+// unread receives what was steered into the attempt and not answered by it,
+// which is only ever something when the attempt failed.
+func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID string, userText string, memoryContext string, cb StreamCallbacks, acct credentials.Account, unread *[]string) (err error) {
 	sessionID := sess.GetSessionID()
 	isNewSession := sessionID == ""
 
@@ -438,7 +449,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	spawned := time.Now()
 
 	turn := &liveTurn{stdin: stdin, pending: map[string]bool{}}
-	defer turn.abort()
+	defer func() {
+		turn.abort()
+		if unread != nil {
+			*unread = turn.unanswered()
+		}
+	}()
 	if !turn.send(userText) {
 		// The CLI went away before reading its prompt. Whatever it has to
 		// say about why is on stderr and in its exit status, below.
@@ -519,6 +535,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		own := ev.ParentToolUseID == ""
 
 		switch ev.Type {
+		case "control_request":
+			// The CLI asking its host for a decision. Nothing here answers
+			// those, so one that still arrives is the reason a turn stalls —
+			// worth a line in the log to find it by.
+			log.Printf("claude: unanswered control request from the CLI: %.300s", line)
+
 		case "stream_event":
 			if ev.Event == nil {
 				continue
@@ -586,9 +608,15 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 					if own && streamed.Len() > 0 {
 						// Already said through its deltas; say only what the
 						// deltas missed, which is normally nothing.
-						text = strings.TrimPrefix(text, streamed.String())
-						if len(text) == len(b.Text) {
-							text = "" // not a continuation of what was streamed
+						if rest, ok := strings.CutPrefix(text, streamed.String()); ok {
+							text = rest
+						} else {
+							// The finished block is not what was streamed —
+							// the CLI fell back to a whole response after a
+							// stream broke. The block is the answer; what was
+							// streamed stays above it as the false start it
+							// was. Losing the answer would be worse.
+							text = "\n\n" + text
 						}
 						streamed.Reset()
 						blockDone = true
@@ -729,6 +757,11 @@ func buildArgs(model, sessionID string, isNew bool, systemPrompt string) []strin
 		"--verbose",
 		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
+		// Nobody is on the other end to answer a permission prompt. With
+		// stream-json input the CLI would otherwise address one to its host
+		// — this process — and wait on stdin for an answer that never comes.
+		// Bypass mode decides everything else exactly as before.
+		"--permission-prompts", "none",
 		"--model", model,
 		// Disable user MCP servers to prevent Serena/etc. startup browser popups.
 		"--mcp-config", emptyMCPConfig,

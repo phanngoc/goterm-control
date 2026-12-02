@@ -12,14 +12,16 @@ var ErrNotFound = errors.New("coord: not found")
 
 // Stats is the roll-up the admin overview renders.
 type Stats struct {
-	TaskCounts    map[string]int `json:"task_counts"` // state → count
-	OpenTasks     int            `json:"open_tasks"`  // not in a terminal state
-	UnreadMsgs    int            `json:"unread_messages"`
-	Traces24h     int            `json:"traces_24h"`
-	Errors24h     int            `json:"errors_24h"`
-	Tokens24h     int            `json:"tokens_24h"`
-	ToolCalls24h  int            `json:"tool_calls_24h"`
-	AvgDurationMS int            `json:"avg_duration_ms"` // over root runs in the window
+	TaskCounts map[string]int `json:"task_counts"` // state → count
+	OpenTasks  int            `json:"open_tasks"`  // not in a terminal state
+	// WaitingOnPerson is how many tasks cannot go on until a person answers.
+	WaitingOnPerson int `json:"waiting_on_person"`
+	UnreadMsgs      int `json:"unread_messages"`
+	Traces24h       int `json:"traces_24h"`
+	Errors24h       int `json:"errors_24h"`
+	Tokens24h       int `json:"tokens_24h"`
+	ToolCalls24h    int `json:"tool_calls_24h"`
+	AvgDurationMS   int `json:"avg_duration_ms"` // over root runs in the window
 }
 
 // Stats computes the dashboard roll-up over the last 24 hours.
@@ -46,6 +48,11 @@ func (db *DB) Stats() (*Stats, error) {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+
+	if err := db.conn.QueryRow(`SELECT count(*) FROM tasks WHERE state = ? AND blocked_on = ?`,
+		TaskBlocked, BlockedOnHuman).Scan(&s.WaitingOnPerson); err != nil {
+		return nil, fmt.Errorf("waiting on a person: %w", err)
 	}
 
 	if err := db.conn.QueryRow(

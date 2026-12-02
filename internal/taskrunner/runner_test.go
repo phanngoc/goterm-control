@@ -3,6 +3,7 @@ package taskrunner
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -849,4 +850,90 @@ func TestAGoalStopsAskingForCriteriaAndStopsForAPerson(t *testing.T) {
 	if !strings.Contains(got.Note, "unblock with the criteria") {
 		t.Errorf("the note does not say how to fix it: %q", got.Note)
 	}
+}
+
+// A sub-task works in its tree's scratch folder, not in the project — so the
+// project's AGENTS.md, which its CLI would have found by standing there, has
+// to be handed to it. The root does stand there and is not told twice.
+func TestASubTaskIsHandedItsProjectsBrief(t *testing.T) {
+	db := testDB(t)
+	p, err := db.CreateProject("arcade", "", "owner", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The project's own folder, which CreateProject laid out under the root.
+	if err := os.WriteFile(filepath.Join(p.Workspace, coord.AgentsFile), []byte("Deploy bằng `make ship`. Test nằm ở e2e/."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectBrief(db, p.ID, false, true); !strings.Contains(got, "make ship") {
+		t.Fatalf("a sub-task's opening prompt has no project brief: %q", got)
+	}
+	if got := projectBrief(db, p.ID, true, true); got != "" {
+		t.Errorf("a resumed run was handed the brief again: %q", got)
+	}
+	if got := projectBrief(db, p.ID, false, false); got != "" {
+		t.Errorf("a run standing in the project folder was handed the file it can read there: %q", got)
+	}
+
+	// End to end: the child of a project goal sees it in its prompt.
+	root, err := db.CreateTask(coord.NewTask{CreatedBy: "owner", Title: "ship v2", ChannelID: p.ID, AssignedTo: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(coord.NewTask{
+		CreatedBy: "a1", AssignedTo: "a2", Title: "viết e2e cho màn chọn level", Kind: coord.KindSub,
+		ParentID: root.ID, ContextID: root.ContextID, ChannelID: p.ID, Depth: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	llm := &stubLLM{reply: "ok"}
+	newRunner(db, llm).claimAndRun(context.Background())
+	if prompts := llm.seen(); len(prompts) != 1 || !strings.Contains(prompts[0], "make ship") {
+		t.Fatalf("the sub-task ran without the project's brief:\n%v", prompts)
+	}
+}
+
+// A question nobody answered is asked once more — once, and only by the agent
+// whose task it is.
+func TestAWaitingTaskIsAskedAboutOnceMore(t *testing.T) {
+	db := testDB(t)
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "owner", AssignedTo: "a2", Title: "deploy"})
+	c, err := db.ClaimTask("a2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BlockTaskAsking(c.ID, "a2", c.Attempts, coord.BlockedOnHuman, "", "production hay staging?"); err != nil {
+		t.Fatal(err)
+	}
+
+	asked := make(chan coord.Task, 4)
+	r := New(db, &stubLLM{}, nil, Config{AgentID: "a2", Model: "m", Interval: time.Hour, RemindAfter: time.Nanosecond})
+	r.SetReminderListener(func(t coord.Task) { asked <- t })
+	time.Sleep(5 * time.Millisecond) // past RemindAfter
+
+	r.sweepReminders()
+	r.sweepReminders()
+	select {
+	case got := <-asked:
+		if got.ID != created.ID {
+			t.Fatalf("reminded about %s", got.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a task waiting on a person was never asked about again")
+	}
+	select {
+	case <-asked:
+		t.Fatal("asked a third time: one reminder per wait")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Another agent's sweep leaves it alone, and so does a runner with
+	// reminders turned off.
+	peer := New(db, &stubLLM{}, nil, Config{AgentID: "a3", Model: "m", Interval: time.Hour, RemindAfter: time.Nanosecond})
+	peer.SetReminderListener(func(coord.Task) { t.Error("a peer sent the reminder") })
+	peer.sweepReminders()
+	off := New(db, &stubLLM{}, nil, Config{AgentID: "a2", Model: "m", Interval: time.Hour})
+	off.SetReminderListener(func(coord.Task) { t.Error("reminders are off") })
+	off.sweepReminders()
+	time.Sleep(50 * time.Millisecond)
 }

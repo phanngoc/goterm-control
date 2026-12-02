@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/execution"
@@ -170,5 +172,78 @@ func TestADirectLineJoinsATurnStartedOnAnotherChannel(t *testing.T) {
 	}
 	if left, _ := cdb.UnreadMentions(coord.MemberAgent, "bomclaw2", 10); len(left) != 0 {
 		t.Errorf("%d mention(s) left unread", len(left))
+	}
+}
+
+// interruptibleTurn is a steerableTurn whose first turn does some work and
+// then waits to be cancelled.
+type interruptibleTurn struct {
+	steerableTurn
+	first func(ctx context.Context, sink TurnSink)
+}
+
+func (s *interruptibleTurn) RunTurn(ctx context.Context, sess *session.Session, chatID int64,
+	modelID, userText string, sink TurnSink) (*execution.RunResult, error) {
+	s.smu.Lock()
+	s.liveOn = sess.ID
+	s.smu.Unlock()
+	defer func() { s.smu.Lock(); s.liveOn = ""; s.smu.Unlock() }()
+	s.mu.Lock()
+	s.calls++
+	n := s.calls
+	s.prompts = append(s.prompts, userText)
+	s.mu.Unlock()
+	sess.SetSessionID("sess-1")
+	if n == 1 && s.first != nil {
+		s.first(ctx, sink)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(3 * time.Second):
+		}
+	}
+	sink.Write("ok")
+	return &execution.RunResult{SessionID: sess.ID, Status: execution.RunSuccess}, nil
+}
+
+// "■ Dừng & chỉ hướng" stops the turn and the owner's line starts the next
+// one. That line must not be taken into the turn being stopped: it was marked
+// read there, the turn died a moment later, and nothing ever answered it.
+func TestAnInterruptingLineIsNotSteeredIntoTheTurnItStops(t *testing.T) {
+	old := steerPoll
+	steerPoll = 20 * time.Millisecond
+	t.Cleanup(func() { steerPoll = old })
+
+	turn := &interruptibleTurn{}
+	deps, cdb := mentionTestDeps(t, &turn.recordingTurn)
+	deps.Turn = turn
+	w := NewMentionWatcher(deps)
+
+	ask := ownerSays(t, cdb, coord.GeneralChannelID, "", "@bomclaw2 deploy lên staging")
+	turn.first = func(ctx context.Context, sink TurnSink) {
+		sink.NoteTool("Bash(deploy staging)") // work: the turn becomes a task
+		ids, _ := cdb.ThreadTaskIDs(ask.ID)
+		if len(ids) != 1 {
+			t.Errorf("no task for the turn: %v", ids)
+			return
+		}
+		p, _ := json.Marshal(map[string]any{"id": ids[0], "message": "DỪNG. production chứ không phải staging", "interrupt": true})
+		if _, err := handleTaskFollowUp(deps, p); err != nil {
+			t.Errorf("follow-up: %v", err)
+			return
+		}
+		w.steerRunning() // the doorbell that line rang
+	}
+
+	w.sweep(context.Background()) // the turn, stopped by the interrupt
+	if len(turn.steered) != 0 {
+		t.Fatalf("the interrupting line was steered into the turn it stops: %q", turn.steered)
+	}
+	w.sweep(context.Background()) // and the line gets its own
+	if turn.count() != 2 {
+		t.Fatalf("turns = %d, want the stopped one and one answering the owner's line", turn.count())
+	}
+	if !strings.Contains(turn.prompts[1], "production chứ không phải staging") {
+		t.Fatalf("the second turn was not about the owner's line:\n%s", turn.prompts[1])
 	}
 }

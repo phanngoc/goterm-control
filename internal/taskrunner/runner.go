@@ -69,6 +69,10 @@ type Config struct {
 	// "done" should mean checked rather than declared.
 	VerifyGoals bool
 
+	// RemindAfter asks once more about a task of this agent's that has waited
+	// on a person this long. 0 disables.
+	RemindAfter time.Duration
+
 	// Memory is the agent's own MEMORY.md and daily notes. Nil-safe.
 	//
 	// It was missing here, and only here. Chat and channel mentions both run
@@ -116,6 +120,9 @@ type Runner struct {
 	onEvent func(Event)
 	onWake  func(coord.WokenParent)
 	onStuck func(coord.Task)
+	// onRemind is told about a task that has waited on a person long enough
+	// to be asked about a second time.
+	onRemind func(coord.Task)
 
 	// renewEvery is how often the lease is pushed out, as a field so a test can
 	// watch a lease being lost without waiting two minutes for it.
@@ -158,6 +165,14 @@ func New(db *coord.DB, llm chat.Client, rec *trace.Recorder, cfg Config) *Runner
 func (r *Runner) SetStuckListener(fn func(coord.Task)) {
 	if r != nil {
 		r.onStuck = fn
+	}
+}
+
+// SetReminderListener registers who to tell when a task of this agent's has
+// waited on a person past cfg.RemindAfter. Called once per wait.
+func (r *Runner) SetReminderListener(fn func(coord.Task)) {
+	if r != nil {
+		r.onRemind = fn
 	}
 }
 
@@ -296,6 +311,31 @@ func (r *Runner) sweep() {
 	}
 	r.wakeParents()
 	r.sweepVerifications()
+	r.sweepReminders()
+}
+
+// sweepReminders asks once more about this agent's tasks that are still
+// waiting on a person (coord/inbox.go).
+func (r *Runner) sweepReminders() {
+	if r.cfg.RemindAfter <= 0 || r.onRemind == nil {
+		return
+	}
+	now := time.Now()
+	due, err := r.db.DueReminders(r.cfg.AgentID, r.cfg.RemindAfter, now, 10)
+	if err != nil {
+		log.Printf("taskrunner: due reminders: %v", err)
+		return
+	}
+	for _, t := range due {
+		// Win it before sending: a second sweep must not ask a third time.
+		won, err := r.db.MarkReminded(t.ID, now)
+		if err != nil || !won {
+			continue
+		}
+		log.Printf("taskrunner: %s has waited on a person since %s — asking once more",
+			t.ID, t.UpdatedAt.Local().Format("15:04 02/01"))
+		go r.onRemind(t)
+	}
 }
 
 // wakeParents returns parents whose children have all finished to the queue
@@ -509,6 +549,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		if rb := r.db.RepoBrief(task.ChannelID); rb != "" {
 			prompt += "\n\n" + rb
 		}
+		prompt += projectBrief(r.db, task.ChannelID, resumed, shared)
 	}
 
 	// Same rule as the chat lane: a brand-new session, or a backend that
@@ -541,7 +582,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	}
 
 	// The owner can cut in while it runs (see ErrSteered).
-	go r.watchSteer(runCtx, task.ID, sess, abort)
+	go r.watchSteer(runCtx, task.ID, sess, steerPoll, abort)
 
 	// The conversation, readable from the board while it happens.
 	slog := coord.NewTaskLogWriter(r.db, task.ID, run.ID, r.cfg.AgentID)
@@ -847,10 +888,39 @@ var ErrSteered = errors.New("taskrunner: stopped by the owner to steer")
 // steerPoll is how often a run in flight checks for an interrupting line.
 var steerPoll = 2 * time.Second
 
+// maxProjectBriefRunes bounds how much of a project's AGENTS.md goes into a
+// task's opening prompt — the same bound a room turn uses for the same file.
+const maxProjectBriefRunes = 6000
+
+// projectBrief is the project's AGENTS.md for a run that would not otherwise
+// see it.
+//
+// A room turn has always been handed the brief. A task was not: the root of a
+// tree stands in the project folder, where its CLI finds the file by itself,
+// but a sub-task works in the tree's shared scratch folder — it was told which
+// project it belonged to and nothing about what that project is, and the
+// conventions written down for exactly this ("deploy with X", "tests live in
+// Y") reached every agent except the ones doing the split-off work.
+//
+// Only at the start of a session: a resumed one already read it.
+func projectBrief(db *coord.DB, channelID string, resumed, shared bool) string {
+	if resumed || !shared {
+		return ""
+	}
+	brief := strings.TrimSpace(db.ProjectBrief(channelID))
+	if brief == "" {
+		return ""
+	}
+	if r := []rune(brief); len(r) > maxProjectBriefRunes {
+		brief = string(r[:maxProjectBriefRunes]) + "\n… (cut — read the rest in the project folder)"
+	}
+	return "\n\n## " + coord.AgentsFile + " of the project this task belongs to\n\n" + brief + "\n"
+}
+
 // watchSteer aborts the run when the owner interrupts it, and hands it the
 // lines they typed without asking to interrupt (steerFollowUps).
-func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Session, abort func(error)) {
-	t := time.NewTicker(steerPoll)
+func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Session, every time.Duration, abort func(error)) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {

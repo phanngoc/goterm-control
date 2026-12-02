@@ -78,7 +78,12 @@ func (q *Queue) Close() {
 func (q *Queue) tryExecute(chatID int64, text string) {
 	// A turn in flight takes the message itself, whichever channel started
 	// that turn — which is why this is not gated on the collector being busy.
-	if q.steer != nil && q.steer(chatID, text) {
+	//
+	// Not when something is already waiting for this chat, though: a message
+	// collected a moment ago (the turn could not take it yet) must not be
+	// overtaken by one that arrives after it. Then this one waits too, and
+	// they run in the order they were sent.
+	if q.steer != nil && q.collector.PendingCount(chatID) == 0 && q.steer(chatID, text) {
 		return
 	}
 	if !q.collector.TryRun(chatID, text) {

@@ -1381,3 +1381,85 @@ func TestAnAgentsAnswerCanSummonItsPeer(t *testing.T) {
 		t.Fatalf("the peer's answer did not land in the thread: %+v", last)
 	}
 }
+
+// Three agents named in one line each used to answer as if asked alone — the
+// incident that started docs/design/waking-and-teamwork.md was two of them
+// announcing the same task. An agent woken alongside others is told who.
+func TestAnAgentIsToldWhoElseWasNamed(t *testing.T) {
+	turn := &recordingTurn{reply: "mình lo phần API", newID: "sess-1"}
+	deps, cdb := mentionTestDeps(t, turn)
+	if err := cdb.RegisterAgent(coord.Agent{ID: "bomclaw3", DisplayName: "bomclaw3", WSAddr: "ws://127.0.0.1:0/ws"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "@bomclaw @bomclaw2 @bomclaw3 tổng hợp kinh tế VN 3 tháng qua",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	NewMentionWatcher(deps).sweep(context.Background())
+
+	prompt := turn.prompts[0]
+	if !strings.Contains(prompt, "Also named in that line") {
+		t.Fatalf("bomclaw2 was not told it shares this ask:\n%s", prompt)
+	}
+	also := prompt[strings.Index(prompt, "Also named in that line"):]
+	also = also[:strings.Index(also, "\n")]
+	if !strings.Contains(also, "bomclaw3") || strings.Contains(also, "bomclaw2") {
+		t.Errorf("the list should name the others and not the reader: %q", also)
+	}
+
+	// Named alone, nothing is said: there is nobody to divide the work with.
+	if _, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "@bomclaw2 một mình bạn thôi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	NewMentionWatcher(deps).sweep(context.Background())
+	if strings.Contains(turn.prompts[1], "Also named in that line") {
+		t.Errorf("an agent named alone was told it shares the ask:\n%s", turn.prompts[1])
+	}
+}
+
+// The turn cap used to take effect in silence: the seventh mention got
+// nothing, and nothing saying why. The thread is told once.
+func TestReachingTheThreadCapIsSaidOnce(t *testing.T) {
+	turn := &recordingTurn{reply: "ok", newID: "sess-1"}
+	deps, cdb := mentionTestDeps(t, turn)
+	w := NewMentionWatcher(deps)
+
+	root, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "@bomclaw2 bắt đầu",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.sweep(context.Background())
+	for i := 0; i < MaxThreadTurns+2; i++ {
+		if _, _, err := cdb.PostMessage(coord.NewChannelMessage{
+			ChannelID: coord.GeneralChannelID, ThreadRoot: root.ID,
+			AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: "@bomclaw2 nữa",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		w.sweep(context.Background())
+	}
+	if turn.count() != MaxThreadTurns {
+		t.Fatalf("ran %d turns, want the cap of %d", turn.count(), MaxThreadTurns)
+	}
+	thread, err := cdb.ThreadMessages(root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices := 0
+	for _, m := range thread {
+		if m.AuthorID == "bomclaw2" && strings.HasPrefix(m.Body, capNoticePrefix) {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("the thread was told about the cap %d times, want exactly once", notices)
+	}
+}

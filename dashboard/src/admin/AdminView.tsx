@@ -5,6 +5,7 @@ import TraceExplorer from './TraceExplorer'
 import TaskBoard from './TaskBoard'
 import ChannelView from './ChannelView'
 import NotesPane from './NotesPane'
+import InboxPane from './InboxPane'
 import SettingsPane from './SettingsPane'
 import SchedulesPane from './SchedulesPane'
 import PluginsPane from './PluginsPane'
@@ -26,6 +27,7 @@ type Call = (method: string, params?: any) => Promise<any>
 // reach the address bar without also getting an entry to click.
 const LABELS: Record<Pane, string> = {
   messages: 'Messages',
+  inbox: 'Chờ bạn',
   workspace: 'Workspace',
   business: 'Business',
   tasks: 'Tasks',
@@ -44,7 +46,7 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['workspace', 'business', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
@@ -145,7 +147,9 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   // Business is the workspace's own data: every member has it.
   const tools = (operator ? TOOL_ORDER : ['workspace', 'business'] as Pane[]).map(key => ({
     key, label: LABELS[key],
-    badge: key === 'tasks' ? data?.stats.open_tasks || undefined : undefined,
+    badge: key === 'tasks' ? data?.stats.open_tasks || undefined
+      : key === 'inbox' ? data?.stats.waiting_on_person || undefined
+      : undefined,
   }))
 
   const toolPane = (
@@ -160,6 +164,11 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
           <Overview data={data} />
           <StatusBar />
         </div>
+      )}
+      {operator && pane === 'inbox' && (
+        <InboxPane call={call}
+          onOpenTask={id => { onTaskId(id); onPane('tasks') }}
+          onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }} />
       )}
       {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
       {operator && pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}

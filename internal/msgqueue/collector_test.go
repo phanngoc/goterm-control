@@ -151,3 +151,42 @@ func TestAMessageTheRunningTurnTakesIsNotQueued(t *testing.T) {
 		t.Fatalf("the collected message ran as %q", got)
 	}
 }
+
+// A message that had to wait must not be overtaken by one sent after it. Once
+// something is collected for a chat, what follows waits behind it — even if
+// the turn could take a message by then.
+func TestALaterMessageDoesNotOvertakeAWaitingOne(t *testing.T) {
+	ran := make(chan string, 4)
+	release := make(chan struct{})
+	q := New(0, func(chatID int64, text string) {
+		ran <- text
+		<-release
+	})
+	defer q.Close()
+	steerable := false
+	var steered []string
+	q.OnBusy(func(chatID int64, text string) bool {
+		if !steerable || text == "first" {
+			return false
+		}
+		steered = append(steered, text)
+		return true
+	}, nil)
+
+	q.SubmitImmediate(1, "first")
+	<-ran
+	q.SubmitImmediate(1, "second") // the turn cannot take it yet: it waits
+	steerable = true
+	q.SubmitImmediate(1, "third") // by now it could — but "second" is ahead of it
+	if len(steered) != 0 {
+		t.Fatalf("%q was handed to the running turn ahead of a message sent before it", steered)
+	}
+	if n := q.PendingCount(1); n != 2 {
+		t.Fatalf("pending = %d, want both waiting in order", n)
+	}
+	close(release)
+	if got := <-ran; !strings.Contains(got, "second") || !strings.Contains(got, "third") ||
+		strings.Index(got, "second") > strings.Index(got, "third") {
+		t.Fatalf("the waiting messages ran as %q, want second then third", got)
+	}
+}
