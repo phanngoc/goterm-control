@@ -114,3 +114,40 @@ func TestFormatFollowupMultiple(t *testing.T) {
 		t.Fatal("multi-message should number each message")
 	}
 }
+
+// A message that a running turn takes is done with: it is neither run as a
+// turn of its own nor collected to run after.
+func TestAMessageTheRunningTurnTakesIsNotQueued(t *testing.T) {
+	ran := make(chan string, 4)
+	release := make(chan struct{})
+	q := New(0, func(chatID int64, text string) {
+		ran <- text
+		<-release
+	})
+	defer q.Close()
+	var queued []string
+	steerable := true
+	q.OnBusy(func(chatID int64, text string) bool { return steerable && text != "first" },
+		func(chatID int64, text string) { queued = append(queued, text) })
+
+	q.SubmitImmediate(1, "first")
+	if got := <-ran; got != "first" {
+		t.Fatalf("ran %q", got)
+	}
+	q.SubmitImmediate(1, "a correction")
+	if n := q.PendingCount(1); n != 0 || len(queued) != 0 {
+		t.Fatalf("a steered message was also queued (pending=%d, told=%v)", n, queued)
+	}
+
+	// The turn can no longer take anything: the next message waits, and its
+	// sender is told so.
+	steerable = false
+	q.SubmitImmediate(1, "one more")
+	if n := q.PendingCount(1); n != 1 || len(queued) != 1 || queued[0] != "one more" {
+		t.Fatalf("pending=%d told=%v, want the message collected and announced", n, queued)
+	}
+	close(release)
+	if got := <-ran; got != "one more" {
+		t.Fatalf("the collected message ran as %q", got)
+	}
+}

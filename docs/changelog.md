@@ -17,6 +17,7 @@ layout: default
 
 - **Answers stream as they are written** — text deltas from the Claude CLI reach Telegram, the dashboard and rooms as they arrive, instead of a block at a time.
 - **Traces name the time before the first output** — `queue`, `cli-start` and `first-token` phases, the memory-flush turn, and each model call's real context size (`runs.context_tokens`).
+- **A turn in flight can be told something.** A message sent while a Claude agent is working — on Telegram, in the thread it is answering, in the owner's Direct room, or typed into a running task — goes into the running turn and is read at the model's next step, instead of waiting for the turn to finish the job as first asked. Telegram says which happened: handed to the turn, or queued behind it. Interrupting (`cancel`, "■ Dừng & chỉ hướng") still stops the turn outright.
 - `claude.setting_sources`, `claude.effort`, `session.reset.max_context_tokens`. See [Configuration](configuration.html).
 
 ### Changed

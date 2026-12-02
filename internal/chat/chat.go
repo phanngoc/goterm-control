@@ -71,6 +71,18 @@ type Client interface {
 	Name() string
 }
 
+// Steerer is a Client that can hand a message to a turn already in flight.
+//
+// Steer delivers text to the turn running on sess, to be read at the model's
+// next step — after the tool calls it is waiting on, before it goes on — and
+// answered together with what it was already doing. It reports false when
+// there is no turn to hand it to: nothing is running on sess, or the turn has
+// given its last answer. The caller then does what it did before there was
+// steering, which is queue the message for a turn of its own.
+type Steerer interface {
+	Steer(sess *session.Session, text string) bool
+}
+
 // TurnSink is where a turn's output goes as it happens — the one part of a turn
 // that knows which channel it is talking to. Telegram edits a message in place;
 // the dashboard pushes WebSocket events. Everything else about a turn (trace,
@@ -97,6 +109,13 @@ type TurnSink interface {
 // it works. Optional: a sink without it simply does not show thinking.
 type ThinkingSink interface {
 	NoteThinking(chunk string)
+}
+
+// SteerSink is a TurnSink that shows a message handed to the turn while it was
+// running — what was said, in the place the turn is being watched — so the
+// record reads in the order things happened. Optional.
+type SteerSink interface {
+	NoteSteer(text string)
 }
 
 // Todo is one line of the model's own plan, as its TodoWrite tool states it.

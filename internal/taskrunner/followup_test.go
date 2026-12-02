@@ -3,6 +3,7 @@ package taskrunner
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,5 +158,90 @@ func TestOwnerInterruptStopsTheRunAndSteersTheNext(t *testing.T) {
 	}
 	if fs, _ := db.FollowUps(created.ID); fs[0].State != coord.FollowUpDelivered || fs[0].Mode != coord.FollowUpInterrupt {
 		t.Fatalf("follow-up: %+v", fs[0])
+	}
+}
+
+// steerableLLM is a stubLLM whose run in flight can be handed a line.
+type steerableLLM struct {
+	stubLLM
+	smu     sync.Mutex
+	accept  bool
+	steered []string
+}
+
+func (s *steerableLLM) Steer(sess *session.Session, text string) bool {
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	if !s.accept {
+		return false
+	}
+	s.steered = append(s.steered, text)
+	return true
+}
+
+func (s *steerableLLM) got() []string {
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	return append([]string(nil), s.steered...)
+}
+
+// A line the owner types into a running task, without asking to interrupt it,
+// is read by that run at its next step. It used to wait for the run to end:
+// the agent finished the job as first briefed and saw the correction after.
+func TestALineTypedIntoARunningTaskReachesTheRunInFlight(t *testing.T) {
+	old := steerPoll
+	steerPoll = 20 * time.Millisecond
+	t.Cleanup(func() { steerPoll = old })
+
+	db := testDB(t)
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "a1", AssignedTo: "a2", Title: "scout"})
+	llm := &steerableLLM{accept: true}
+	llm.reply, llm.delay = "xong, chỉ video Nhật", 400*time.Millisecond
+	llm.hook = func(ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) {
+		_, _ = db.AddFollowUp(created.ID, "owner", "chỉ làm video Nhật thôi", false)
+	}
+	r := newRunner(db, llm)
+	if !r.claimAndRun(context.Background()) {
+		t.Fatal("no work")
+	}
+
+	got := llm.got()
+	if len(got) != 1 || !strings.Contains(got[0], "chỉ làm video Nhật thôi") {
+		t.Fatalf("the run in flight was handed %q, want the owner's line", got)
+	}
+	if !strings.Contains(got[0], "while you were working") {
+		t.Errorf("the line arrived without saying it was added mid-run: %q", got[0])
+	}
+	fs, _ := db.FollowUps(created.ID)
+	if len(fs) != 1 || fs[0].State != coord.FollowUpDelivered {
+		t.Fatalf("follow-up after steering: %+v", fs)
+	}
+	// The run was not interrupted: it finished as itself.
+	if task, _ := db.GetTask(created.ID); task.State != coord.TaskCompleted {
+		t.Fatalf("task = %s, want it completed by the same run", task.State)
+	}
+}
+
+// A run that can no longer take a line leaves it queued, and the next run's
+// prompt carries it — exactly as before there was steering.
+func TestALineTheRunCannotTakeWaitsForTheNextRun(t *testing.T) {
+	old := steerPoll
+	steerPoll = 20 * time.Millisecond
+	t.Cleanup(func() { steerPoll = old })
+
+	db := testDB(t)
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "a1", AssignedTo: "a2", Title: "scout"})
+	llm := &steerableLLM{accept: false}
+	llm.reply, llm.delay = "xong", 200*time.Millisecond
+	llm.hook = func(ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) {
+		_, _ = db.AddFollowUp(created.ID, "owner", "thêm phụ đề", false)
+	}
+	r := newRunner(db, llm)
+	if !r.claimAndRun(context.Background()) {
+		t.Fatal("no work")
+	}
+	fs, _ := db.FollowUps(created.ID)
+	if len(fs) != 1 || fs[0].State != coord.FollowUpQueued {
+		t.Fatalf("a line the run refused was marked %s — it would never be read", fs[0].State)
 	}
 }

@@ -85,7 +85,12 @@ BomClaw streams Claude's responses to Telegram by editing the message as new tok
 
 ### Message Queue
 
-If you send a message while Claude is still processing a previous one, it enters a FIFO queue. Messages are processed in order after the current request completes.
+If you send a message while the agent is still working on a previous one, one of two things happens, and the bot tells you which:
+
+- **↪️ Handed to the running turn.** With the Claude backend the message goes into the turn in flight: the agent reads it after the step it is on — a tool call is not cut short — and answers it together with what it was doing. Use it to correct or add to a job without stopping it.
+- **⏳ Queued.** When the turn cannot take a message (another backend, or the agent has already given its last answer), it waits and runs as the next turn, in order.
+
+To stop the turn instead, send `cancel`.
 
 ## Security
 

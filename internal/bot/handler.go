@@ -77,6 +77,9 @@ type Handler struct {
 	approvalMu       sync.Mutex
 	approvalRequests map[string]chan bool
 
+	// turns maps a session id to its turn in flight, for SteerTurn.
+	turns sync.Map
+
 	// Session housekeeping; see rotation.go.
 	sweeping atomic.Bool
 	chatsMu  sync.Mutex
@@ -698,6 +701,70 @@ func (h *Handler) refreshesSystemPrompt() bool {
 	return ok && r.RefreshesSystemPrompt()
 }
 
+// turnHandle is a turn in flight, as SteerTurn needs it.
+type turnHandle struct {
+	// note records a message handed to the turn: in its transcript, and
+	// wherever the turn is being watched.
+	note func(text string)
+	// directThread is the thread this turn has in the owner's Direct room,
+	// when the engine mirrored it there; "" otherwise.
+	directThread string
+}
+
+// SteerTurn hands text to the turn running on sess — to be read at the model's
+// next step and answered together with what it is already doing — and reports
+// whether there was such a turn. False means the message still needs a turn of
+// its own: nothing is running on sess, the backend cannot be steered, or the
+// turn has given its last answer.
+//
+// Only a conversation's own turns are steered. A memory flush runs on the
+// same session, and a line typed while it runs is not a note for memory.
+func (h *Handler) SteerTurn(sess *session.Session, text string) bool {
+	st, ok := h.llm.(chat.Steerer)
+	if !ok || sess == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	v, live := h.turns.Load(sess.ID)
+	if !live || !st.Steer(sess, text) {
+		return false
+	}
+	v.(*turnHandle).note(text)
+	if h.messages != nil {
+		if err := h.messages.Append(sess.ID, agent.Message{Role: "user", Content: text}); err != nil {
+			log.Printf("handler: message store steer error: %v", err)
+		}
+	}
+	log.Printf("%s: steered the turn on %s (%d chars)", h.llm.Name(), sess.ID, len(text))
+	return true
+}
+
+// steerFromTelegram is the queue's offer of a message that arrived for a chat:
+// if the chat's conversation has a turn in flight, the message goes into it.
+func (h *Handler) steerFromTelegram(chatID int64, text string) bool {
+	if h.sessions.ActiveSessionID(chatID) == "" {
+		return false
+	}
+	sess := h.sessions.Get(chatID)
+	if !h.SteerTurn(sess, text) {
+		return false
+	}
+	// What was said on the phone mid-turn belongs in the Direct room too,
+	// under the request it was said about.
+	if v, ok := h.turns.Load(sess.ID); ok {
+		if thread := v.(*turnHandle).directThread; thread != "" {
+			h.mirrorToDirect(context.Background(), chatID, true, text, thread)
+		}
+	}
+	h.sendText(chatID, "↪️ _Đã chuyển cho agent — nó đọc ngay sau bước đang chạy._")
+	return true
+}
+
+// queuedFromTelegram says a message is waiting for the turn in flight to end.
+// It used to wait in silence, which reads as a message that got lost.
+func (h *Handler) queuedFromTelegram(chatID int64, text string) {
+	h.sendText(chatID, "⏳ _Agent đang bận — tin này chạy ngay sau lượt hiện tại. Gõ `cancel` để dừng lượt đó._")
+}
+
 // TurnEvent announces that a session's conversation moved. "started" fires once
 // the user's message is persisted, so a reader can already show it; "finished"
 // fires once the reply, transcript and counters are written — on every exit
@@ -950,6 +1017,21 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			}
 		},
 	}
+
+	// From here the turn can be told something (SteerTurn). What it is told
+	// goes into the transcript where it happened, between the tool calls,
+	// rather than tacked on after the reply.
+	handle := &turnHandle{note: func(text string) {
+		addEvent(transcript.Event{Type: transcript.EventUserMessage, Content: text})
+		if ss, ok := streamer.(chat.SteerSink); ok {
+			ss.NoteSteer(text)
+		}
+	}}
+	if ownerLine != nil {
+		handle.directThread = ownerLine.ID
+	}
+	h.turns.Store(sess.ID, handle)
+	defer h.turns.Delete(sess.ID)
 
 	currentText := userText
 	currentMemory := memoryContext

@@ -29,6 +29,19 @@ type funcClient struct {
 	resumed []string // the provider session each call resumed
 	send    func(call int, ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) error
 	refresh bool
+	// steer answers Steer; nil means this backend takes nothing mid-turn.
+	steer   func(sess *session.Session, text string) bool
+	steered []string
+}
+
+func (c *funcClient) Steer(sess *session.Session, text string) bool {
+	if c.steer == nil || !c.steer(sess, text) {
+		return false
+	}
+	c.mu.Lock()
+	c.steered = append(c.steered, text)
+	c.mu.Unlock()
+	return true
 }
 
 func (c *funcClient) Name() string                { return "stub" }
@@ -408,5 +421,100 @@ func TestTheSweeperDoesNotInventSessions(t *testing.T) {
 	f.h.sweepChat(99, time.Now())
 	if id := f.sess.ActiveSessionID(99); id != "" {
 		t.Fatalf("sweeping an unknown chat created session %s", id)
+	}
+}
+
+// A line that arrives while a turn runs goes into that turn, and is kept in
+// the conversation's record where it was said — not appended after the reply
+// as though it had come later.
+func TestALineSentMidTurnIsHandedToTheTurnAndRecorded(t *testing.T) {
+	midTurn := make(chan struct{})
+	resume := make(chan struct{})
+	llm := &funcClient{steer: func(*session.Session, string) bool { return true }}
+	llm.send = func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		sess.SetSessionID("s1")
+		cb.OnToolCall("Bash", `{"command":"deploy staging"}`)
+		close(midTurn)
+		<-resume
+		cb.OnText("deployed to production")
+		sess.IncrementMessages()
+		return nil
+	}
+	f := newEngineFixture(t, llm, memory.Config{})
+	sess := f.sess.Get(1)
+
+	if f.h.SteerTurn(sess, "too early") {
+		t.Fatal("steered a conversation with no turn in flight")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := f.h.RunTurn(context.Background(), sess, 1, "m", "deploy to staging", &recordingSink{}); err != nil {
+			t.Error(err)
+		}
+	}()
+	<-midTurn
+	if !f.h.SteerTurn(sess, "production, not staging") {
+		t.Fatal("the running turn refused the line")
+	}
+	close(resume)
+	<-done
+
+	if len(llm.steered) != 1 || llm.steered[0] != "production, not staging" {
+		t.Fatalf("the backend was handed %q", llm.steered)
+	}
+	msgs, err := f.h.messages.LoadHistory(sess.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		got = append(got, m.Role+":"+m.Content)
+	}
+	want := []string{"user:deploy to staging", "user:production, not staging", "assistant:deployed to production"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("history = %q, want %q", got, want)
+	}
+	if f.h.SteerTurn(sess, "after") {
+		t.Fatal("steered a turn that had ended")
+	}
+}
+
+// A memory flush runs on the conversation's session, but it is not the
+// conversation: a line typed while it runs must wait for a turn, not be
+// swallowed by the note-taking.
+func TestAMemoryFlushIsNotSteered(t *testing.T) {
+	inFlush := make(chan struct{})
+	release := make(chan struct{})
+	llm := &funcClient{steer: func(*session.Session, string) bool { return true }}
+	llm.send = func(_ int, _ context.Context, sess *session.Session, cb chat.StreamCallbacks) error {
+		close(inFlush)
+		<-release
+		cb.OnText("NO_REPLY")
+		sess.IncrementMessages()
+		return nil
+	}
+	f := newEngineFixture(t, llm, memory.Config{Enabled: true, FlushTimeout: 5 * time.Second})
+	if err := f.h.memory.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	sess := liveSession(f, 7, 50_000)
+
+	done := make(chan struct{})
+	go func() { defer close(done); f.h.flushSession(7, sess, "test", "m") }()
+	<-inFlush
+	if f.h.SteerTurn(sess, "what about the tests?") {
+		t.Error("a line typed during a memory flush was handed to the flush")
+	}
+	close(release)
+	<-done
+}
+
+// A backend that cannot be steered leaves everything as it was.
+func TestABackendWithoutSteeringQueuesAsBefore(t *testing.T) {
+	f := newEngineFixture(t, &scriptedClient{}, memory.Config{})
+	if f.h.SteerTurn(f.sess.Get(1), "hello") {
+		t.Fatal("steered through a backend that has no Steer")
 	}
 }

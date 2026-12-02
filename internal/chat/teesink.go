@@ -41,3 +41,11 @@ func (t teeSink) NoteTodos(todos []Todo) {
 		}
 	}
 }
+
+func (t teeSink) NoteSteer(text string) {
+	for _, s := range []TurnSink{t.a, t.b} {
+		if ts, ok := s.(SteerSink); ok {
+			ts.NoteSteer(text)
+		}
+	}
+}

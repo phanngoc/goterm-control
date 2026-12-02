@@ -247,6 +247,33 @@ func scanFollowUps(rows *sql.Rows) ([]FollowUp, error) {
 	return out, rows.Err()
 }
 
+// QueuedFollowUps lists the follow-ups of a task that are waiting for a run and
+// did not ask to interrupt one, oldest first. Read-only: a run in flight looks
+// here for lines it can take in without stopping (DeliverFollowUps).
+func (db *DB) QueuedFollowUps(taskID string) ([]FollowUp, error) {
+	rows, err := db.conn.Query(`SELECT id, task_id, author, body, state, agent_id, mode, created_at, updated_at
+		FROM task_followups WHERE task_id = ? AND state = ? AND mode = ? ORDER BY created_at`,
+		taskID, FollowUpQueued, FollowUpQueue)
+	if err != nil {
+		return nil, fmt.Errorf("queued follow-ups %s: %w", taskID, err)
+	}
+	return scanFollowUps(rows)
+}
+
+// DeliverFollowUps marks exactly these follow-ups as handed to agentID's run.
+// By id, not "whatever is queued": a line typed between reading the list and
+// marking it must stay queued for the next reader, not be marked unread-read.
+func (db *DB) DeliverFollowUps(ids []string, agentID string) error {
+	now := ts(time.Now())
+	for _, id := range ids {
+		if _, err := db.conn.Exec(`UPDATE task_followups SET state = ?, agent_id = ?, updated_at = ?
+			WHERE id = ? AND state = ?`, FollowUpDelivered, agentID, now, id, FollowUpQueued); err != nil {
+			return fmt.Errorf("deliver follow-up %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // TakeFollowUps hands the queued follow-ups of a task to the run about to
 // start, marking them delivered: they go into that run's prompt, once.
 func (db *DB) TakeFollowUps(taskID, agentID string) ([]FollowUp, error) {

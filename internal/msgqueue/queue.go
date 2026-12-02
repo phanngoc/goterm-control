@@ -11,6 +11,22 @@ type Queue struct {
 	debouncer *Debouncer
 	collector *Collector
 	execute   func(chatID int64, text string) // callback that runs the Claude pipeline
+
+	// steer, when set, is offered every message before it is run or
+	// collected. True means it was handed to a turn already in flight and is
+	// done with; false means there was no such turn and the message goes on
+	// as before.
+	steer func(chatID int64, text string) bool
+	// queued, when set, is told about a message that had to wait for the
+	// turn in flight to end.
+	queued func(chatID int64, text string)
+}
+
+// OnBusy sets what happens to a message that arrives while a turn is running:
+// steer is tried first, and queued is told when the message was collected for
+// later instead. Either may be nil. Set once, before any message arrives.
+func (q *Queue) OnBusy(steer func(chatID int64, text string) bool, queued func(chatID int64, text string)) {
+	q.steer, q.queued = steer, queued
 }
 
 // New creates a message queue with the given debounce delay and execution callback.
@@ -60,8 +76,17 @@ func (q *Queue) Close() {
 // tryExecute attempts to run the agent. If busy, the collector holds the message.
 // When the agent finishes, any collected followups are drained and re-executed.
 func (q *Queue) tryExecute(chatID int64, text string) {
+	// A turn in flight takes the message itself, whichever channel started
+	// that turn — which is why this is not gated on the collector being busy.
+	if q.steer != nil && q.steer(chatID, text) {
+		return
+	}
 	if !q.collector.TryRun(chatID, text) {
-		return // agent busy — message collected for later
+		// agent busy — message collected for later
+		if q.queued != nil {
+			q.queued(chatID, text)
+		}
+		return
 	}
 
 	go q.runAndDrain(chatID, text)

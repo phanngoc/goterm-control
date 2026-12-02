@@ -28,8 +28,10 @@ func fakeClaude(t *testing.T, failWith string) (log string) {
 	if err := os.WriteFile(failure, []byte(`{"type":"result","is_error":true,"result":"`+failWith+`"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// One line of stdin, not all of it: the prompt arrives as a stream-json
+	// message and stdin then stays open for the length of the turn.
 	script := `#!/bin/sh
-cat > /dev/null
+read -r prompt
 echo "$CLAUDE_CODE_OAUTH_TOKEN" >> ` + log + `
 echo '{"type":"system","subtype":"init","session_id":"sess-1"}'
 if [ "$CLAUDE_CODE_OAUTH_TOKEN" = "spent" ] || [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
@@ -124,7 +126,8 @@ func TestLoginsDoNotFailOver(t *testing.T) {
 }
 
 // fakeScript puts a stand-in `claude` on PATH that runs body (sh) after
-// logging "<token>|<stdin>" for each call.
+// logging "<token>|<prompt>" for each call. The prompt is the content of the
+// one stream-json message a turn opens with; stdin stays open after it.
 func fakeScript(t *testing.T, body string) (log string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -133,7 +136,8 @@ func fakeScript(t *testing.T, body string) (log string) {
 	dir := t.TempDir()
 	log = filepath.Join(dir, "calls")
 	script := `#!/bin/sh
-IN=$(cat)
+read -r LINE
+IN=$(printf '%s' "$LINE" | sed -n 's/.*"content":"\(.*\)"}}$/\1/p')
 echo "$CLAUDE_CODE_OAUTH_TOKEN|$IN" >> ` + log + `
 echo '{"type":"system","subtype":"init","session_id":"sess-1"}'
 ` + body

@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
@@ -90,6 +91,12 @@ type MentionWatcher struct {
 	// channelOf is the project of the room being answered, while a prompt is
 	// being built. Only the sweep writes it and only one sweep runs at a time.
 	channelOf string
+
+	// Steering (roomsteer.go): the turn in flight, the lines that went into
+	// one, and the lock that keeps a line from being both steered and swept.
+	current atomic.Pointer[runningTurn]
+	steered sync.Map
+	steerMu sync.Mutex
 }
 
 // NewMentionWatcher returns nil when this gateway cannot answer — no shared
@@ -111,6 +118,11 @@ func (w *MentionWatcher) Poke() {
 	select {
 	case w.poke <- struct{}{}:
 	default:
+	}
+	// The sweep that signal asks for waits for the turn in flight to end.
+	// A line meant for that turn should not.
+	if w.current.Load() != nil {
+		go w.steerRunning()
 	}
 }
 
@@ -157,7 +169,9 @@ func (w *MentionWatcher) sweep(ctx context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	w.steerMu.Lock()
 	msgs, err := w.deps.Coord.UnreadMentions(coord.MemberAgent, w.deps.AgentID, MentionsPerSweep)
+	w.steerMu.Unlock()
 	if err != nil {
 		log.Printf("mentions: read unread: %v", err)
 		return
@@ -166,6 +180,11 @@ func (w *MentionWatcher) sweep(ctx context.Context) {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if ctx.Err() != nil {
 			return
+		}
+		// Went into an earlier line's turn while that turn ran (roomsteer.go):
+		// it has been answered there.
+		if _, gone := w.steered.LoadAndDelete(msgs[i].ID); gone {
+			continue
 		}
 		w.answer(ctx, msgs[i])
 	}
@@ -254,7 +273,9 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 
 	sess.MarkRunning("channel: " + truncateLine(m.Body, 40))
 	w.live.Store(m.ID, sess)
+	w.current.Store(&runningTurn{messageID: m.ID, thread: key, channelID: m.ChannelID, sess: sess, turn: rt})
 	_, err = w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), prompt, rt.Sink())
+	w.current.Store(nil)
 	sess.MarkIdle()
 	w.live.Delete(m.ID)
 	if err != nil {
@@ -737,6 +758,13 @@ func (r *replySink) Write(chunk string) {
 	grown := r.preview.Ready(r.b.String())
 	r.mu.Unlock()
 	r.report(grown)
+}
+
+// NoteSteer records, in the turn's session log, a line handed to the turn
+// while it ran (chat.SteerSink). The room itself already has the line, or is
+// given it by whoever steered.
+func (r *replySink) NoteSteer(text string) {
+	r.tap.User(coord.OwnerUserID, text)
 }
 
 // NoteTool is the part worth watching: "reading the log" says more about what
