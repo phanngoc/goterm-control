@@ -69,6 +69,45 @@ html.light {
   --c-hl-attr: #0b6f80;
 }
 
+/* .dark-island is an element that is dark in both themes: the project
+   editor, which looks like VS Code. The chat inside it is typeset like a VS
+   Code extension's view — Dark+ colours, the workbench font at 13px — and it
+   sets the values on itself, so the light theme's text never lands on its
+   dark panels. */
+.dark-island {
+  --c-surface: #1e1e1e;          /* editor.background */
+  --c-surface-raised: #252526;   /* sideBar.background */
+  --c-surface-sunken: #181818;
+  --c-surface-hover: #2a2d2e;    /* list.hoverBackground */
+  --c-line: #333333;
+  --c-line-strong: #454545;      /* widget.border */
+  --c-fg: #cccccc;               /* foreground */
+  --c-fg-muted: #a6a6a6;
+  --c-fg-subtle: #8b8b8b;
+  --c-accent: #0e639c;           /* button.background */
+  --c-accent-fg: #3794ff;        /* textLink.foreground */
+  --c-accent-soft: #04395e;      /* list.activeSelectionBackground */
+  --c-mention: #3a2f14;
+  --c-mention-fg: #ffd68a;
+  --c-mention-me: #2a2412;
+  --c-mention-bar: #e5a93a;
+  --c-code-fg: #d7ba7d;          /* textPreformat.foreground */
+  --c-ok: #89d185;
+  --c-warn: #cca700;
+  --c-danger: #f48771;
+  --c-hl-keyword: #569cd6;
+  --c-hl-string: #ce9178;
+  --c-hl-number: #b5cea8;
+  --c-hl-comment: #6a9955;
+  --c-hl-title: #dcdcaa;
+  --c-hl-attr: #9cdcfe;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif;
+}
+.dark-island .md-body:not(.md-doc) { --md-size: 13px; --md-leading: 1.5; }
+.dark-island .md-body code, .dark-island .md-body pre {
+  font-family: Menlo, Monaco, 'SF Mono', Consolas, 'Courier New', monospace;
+}
+
 @theme inline {
   --color-surface: var(--c-surface);
   --color-surface-raised: var(--c-surface-raised);
@@ -97,6 +136,7 @@ html.light {
 .av-badge { background: oklch(0.47 var(--av-c) var(--av-h)); color: #fff; }
 .av-name { color: oklch(0.82 var(--av-c) var(--av-h)); }
 html.light .av-name { color: oklch(0.4 var(--av-c) var(--av-h)); }
+html.light .dark-island .av-name { color: oklch(0.82 var(--av-c) var(--av-h)); }
 
 /* ------------------------------------------------------------------ */
 /* .md-body: one typeset body for every place markdown is shown or edited —
@@ -199,6 +239,7 @@ html.light .av-name { color: oklch(0.4 var(--av-c) var(--av-h)); }
 .md-body .callout[data-callout='warning'] { --co: var(--c-warn); }
 .md-body .callout[data-callout='caution'] { --co: var(--c-danger); }
 html.light .md-body .callout[data-callout='important'] { --co: #6d3fc0; }
+html.light .dark-island .md-body .callout[data-callout='important'] { --co: #b08cff; }
 .md-body .callout::before {
   content: attr(data-label); display: block; font-size: 0.78em; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--co); margin-bottom: 0.25em;
