@@ -28,7 +28,7 @@ func TestAChecksVerdictIsItsExitCode(t *testing.T) {
 		"test -f built.txt",                   // run in the project folder
 		"echo 'FAIL: TestFilter' >&2; exit 3", // fails, and says why
 		"sleep 5",                             // never finishes
-	})
+	}, nil)
 	if len(results) != 3 {
 		t.Fatalf("ran %d of 3 checks — they all run, so one rework hears about everything", len(results))
 	}
@@ -141,5 +141,37 @@ func TestAGoalWithoutChecksGoesStraightToAReader(t *testing.T) {
 	kids, _ := db.Children(goal.ID)
 	if len(kids) != 1 || kids[0].State != coord.TaskSubmitted || kids[0].AssignedTo != "a3" {
 		t.Fatalf("verification = %+v, want one queued for the peer", kids)
+	}
+}
+
+// A criterion must not be the way around the approval gate. A check that
+// falls under a rule is not run — the system would be running, with nobody
+// asked, exactly what the rule says needs asking — and it settles nothing.
+func TestACheckBehindAnApprovalRuleIsNotRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the checks here are sh one-liners")
+	}
+	dir := t.TempDir()
+	gated := func(command string) (string, bool) {
+		return "push to main", strings.Contains(command, "git push")
+	}
+	results := runChecks(context.Background(), dir, []string{
+		"touch ran-the-push && echo git push origin main",
+		"touch ran-the-test",
+	}, gated)
+	if _, err := os.Stat(filepath.Join(dir, "ran-the-push")); err == nil {
+		t.Fatal("a check behind an approval rule was run by the system")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran-the-test")); err != nil {
+		t.Fatal("an ordinary check next to it was not run")
+	}
+	if results[0].Skipped == "" || !strings.Contains(results[0].Skipped, "push to main") {
+		t.Fatalf("the skipped check is recorded as %+v", results[0])
+	}
+	if !coord.ChecksPassed(results) {
+		t.Error("a check that was not run sent the goal back")
+	}
+	if out := coord.FormatChecks(results); !strings.Contains(out, "not run") {
+		t.Errorf("the reader is not told the check was left to them:\n%s", out)
 	}
 }

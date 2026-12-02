@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/secrets"
 	"log"
@@ -529,6 +530,12 @@ func runGateway(args []string) {
 			Concurrency: cfg.Tasks.Concurrency,
 			VerifyGoals: cfg.Tasks.VerifyGoals,
 			RemindAfter: time.Duration(max(cfg.Tasks.RemindAfterHours, 0)) * time.Hour,
+			// A goal's own checks are run by the system; they must not be a
+			// way to run what the approval gate holds back.
+			Gated: func(command string) (string, bool) {
+				r, gated := approvals.Matching(cfg.Security.Approvals.Rules, command)
+				return r.Name, gated
+			},
 			// The same MEMORY.md the chat lane uses. Until this, a task run
 			// neither read what the agent knew nor wrote anything down — and
 			// tasks are where most of the real work happens.

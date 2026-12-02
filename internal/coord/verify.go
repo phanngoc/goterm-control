@@ -265,9 +265,10 @@ func verifyBody(goal Task, folder string, passed []CheckResult) string {
 		fmt.Fprintf(&b, "The work is in `%s`.\n", folder)
 	}
 	if len(passed) > 0 {
-		b.WriteString("\nThe criteria's own checks were run by the system just now, in that folder, and passed:\n" +
+		b.WriteString("\nThe criteria's own checks were run by the system just now, in that folder:\n" +
 			FormatChecks(passed) +
-			"Take those as settled and do not run them again. What is left is everything no command above covers.\n")
+			"Take the ones that passed as settled and do not run them again. What is left is everything " +
+			"no command above covers — and any check marked not run, which is yours to judge without running it.\n")
 	}
 	b.WriteString("\nCheck by running, wherever a command can settle it: the tests, the build, " +
 		"the linter, a request to the URL that was supposed to work. Run it yourself — do not take the " +

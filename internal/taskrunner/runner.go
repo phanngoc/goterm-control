@@ -73,6 +73,11 @@ type Config struct {
 	// on a person this long. 0 disables.
 	RemindAfter time.Duration
 
+	// Gated reports the approval rule a shell command falls under, if any
+	// (security.approvals). A goal's own checks never run such a command.
+	// Nil when nothing is gated.
+	Gated func(command string) (rule string, gated bool)
+
 	// Memory is the agent's own MEMORY.md and daily notes. Nil-safe.
 	//
 	// It was missing here, and only here. Chat and channel mentions both run

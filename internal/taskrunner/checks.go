@@ -32,9 +32,22 @@ const maxCheckOutput = 3000
 // runChecks runs each command in dir, in order, and reports how each ended.
 // They all run even after one fails: the rework that follows should hear
 // about every broken thing at once, not one per round.
-func runChecks(ctx context.Context, dir string, commands []string) []coord.CheckResult {
+//
+// gated names the approval rule a command falls under, if any. Such a command
+// is not run: a check is executed by the system with nobody asked, and the
+// gate exists so that those commands are never run with nobody asked — a
+// criterion reading "check: git push origin main" must not be the way around
+// it.
+func runChecks(ctx context.Context, dir string, commands []string, gated func(string) (string, bool)) []coord.CheckResult {
 	results := make([]coord.CheckResult, 0, len(commands))
 	for _, command := range commands {
+		if gated != nil {
+			if rule, yes := gated(command); yes {
+				results = append(results, coord.CheckResult{Command: command,
+					Skipped: "it is behind the approval rule \"" + rule + "\", and a check runs with nobody asked"})
+				continue
+			}
+		}
 		results = append(results, runCheck(ctx, dir, command))
 	}
 	return results
@@ -118,7 +131,7 @@ func (r *Runner) verifyWithChecks(goal coord.Task, commands []string, peers []co
 	go func() {
 		defer r.runs.Done()
 		log.Printf("taskrunner: %s declared done — running its %d check(s) in %s", goal.ID, len(commands), dir)
-		results := runChecks(context.Background(), dir, commands)
+		results := runChecks(context.Background(), dir, commands, r.cfg.Gated)
 		for _, res := range results {
 			if res.Problem == "was interrupted" {
 				// Shutting down. An interrupted check proves nothing; give

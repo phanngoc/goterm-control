@@ -57,10 +57,17 @@ type CheckResult struct {
 	// Problem is set when the command could not be judged by its exit code:
 	// it ran out of time, or could not be started.
 	Problem string
+	// Skipped is set when the command was deliberately not run, and says
+	// why. A skipped check settles nothing either way: it is left to the
+	// reader like any criterion no command covers.
+	Skipped string
 }
 
-// Passed reports whether the command settled its criterion in the goal's favour.
-func (r CheckResult) Passed() bool { return r.Problem == "" && r.ExitCode == 0 }
+// Passed reports whether the command leaves the goal standing: it ran and
+// succeeded, or was not run at all.
+func (r CheckResult) Passed() bool {
+	return r.Skipped != "" || (r.Problem == "" && r.ExitCode == 0)
+}
 
 // ChecksPassed reports whether every check passed.
 func ChecksPassed(results []CheckResult) bool {
@@ -78,6 +85,8 @@ func FormatChecks(results []CheckResult) string {
 	var b strings.Builder
 	for _, r := range results {
 		switch {
+		case r.Skipped != "":
+			fmt.Fprintf(&b, "- `%s` → not run: %s\n", r.Command, r.Skipped)
 		case r.Problem != "":
 			fmt.Fprintf(&b, "- `%s` → %s\n", r.Command, r.Problem)
 		case r.ExitCode == 0:

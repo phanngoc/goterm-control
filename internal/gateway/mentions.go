@@ -219,7 +219,10 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	// Answering it here as well would be a second, separate conversation
 	// about the same line. Left unread — if the run ends before taking it,
 	// the next sweep finds the task idle and answers it as before.
-	if m.TaskID != "" {
+	//
+	// Only mail — a line in a direct room between agents. A request in a
+	// project room that carries its task is a conversation of its own.
+	if m.TaskID != "" && strings.HasPrefix(m.ChannelID, "dm_") {
 		if t, err := w.deps.Coord.GetTask(m.TaskID); err == nil &&
 			t.State == coord.TaskWorking && t.ClaimedBy == w.deps.AgentID {
 			return
