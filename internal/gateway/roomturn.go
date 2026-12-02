@@ -416,10 +416,15 @@ func (t *RoomTurn) Finish(reply string, turnErr error) string {
 		final += fmt.Sprintf("\n\n_📋 task `%s` trên board_", task.ID)
 	}
 	if t.progress != nil {
-		t.finishProgress(final)
 		// Mentions inside the final text still have to ring: the progress
-		// line was written before the agent knew what it would say.
-		for _, who := range mentionedIn(t.deps.Coord, t.deps.AgentID, final) {
+		// line was written before the agent knew what it would say. The ring
+		// needs something behind it — SettleMessage records the mention the
+		// peer's sweep looks for; a bare poke found nothing to answer.
+		wake, err := t.deps.Coord.SettleMessage(t.progress.ID, final)
+		if err != nil {
+			log.Printf("room turn: could not close the progress line: %v", err)
+		}
+		for _, who := range wake {
 			NotifyAgents(t.deps.Coord, who, t.deps.AgentID, "about a mention in "+t.root.ChannelID)
 		}
 	} else if _, wake, err := t.deps.Coord.PostMessage(coord.NewChannelMessage{
@@ -466,21 +471,6 @@ func (t *RoomTurn) finishProgress(body string) {
 	if err := t.deps.Coord.UpdateMessageBody(t.progress.ID, body); err != nil {
 		log.Printf("room turn: could not close the progress line: %v", err)
 	}
-}
-
-// mentionedIn finds the peers named in a finished reply.
-func mentionedIn(db *coord.DB, self, body string) []string {
-	agents, err := db.ListAgents()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, a := range agents {
-		if a.ID != self && strings.Contains(body, "@"+a.ID) {
-			out = append(out, a.ID)
-		}
-	}
-	return out
 }
 
 // RoomTurnHook is the same thing for a turn that runs outside this package —

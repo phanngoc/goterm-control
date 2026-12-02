@@ -517,23 +517,37 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 		return nil, nil, err
 	}
 
+	wake, err := db.recordMentions(m, addressed, m.CreatedAt)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, wake, nil
+}
+
+// recordMentions writes one mention row per addressed member — pulling each
+// into the room first — and returns the agents to ring: everyone addressed
+// who is an agent and not the author. A member already recorded for this
+// message is left alone and not rung again.
+func (db *DB) recordMentions(m *ChannelMessage, addressed []Member, at time.Time) ([]string, error) {
 	var wake []string
 	for _, who := range addressed {
 		if err := db.JoinChannel(m.ChannelID, who.Kind, who.ID); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if _, err := db.conn.Exec(`INSERT INTO channel_mentions
+		res, err := db.conn.Exec(`INSERT INTO channel_mentions
 			(message_id, member_kind, member_id, read_at, created_at)
 			VALUES (?, ?, ?, '', ?) ON CONFLICT DO NOTHING`,
-			m.ID, who.Kind, who.ID, ts(m.CreatedAt)); err != nil {
-			return nil, nil, fmt.Errorf("record mention of %s: %w", who.ID, err)
+			m.ID, who.Kind, who.ID, ts(at))
+		if err != nil {
+			return nil, fmt.Errorf("record mention of %s: %w", who.ID, err)
 		}
 		m.Mentions = append(m.Mentions, who.ID)
-		if who.Kind == MemberAgent && who.ID != n.AuthorID {
+		fresh, _ := res.RowsAffected()
+		if fresh > 0 && who.Kind == MemberAgent && who.ID != m.AuthorID {
 			wake = append(wake, who.ID)
 		}
 	}
-	return m, wake, nil
+	return wake, nil
 }
 
 // BindThreadToTask makes a thread the conversation about a task. The binding
@@ -951,6 +965,46 @@ func (db *DB) UpdateMessageBody(id, body string) error {
 		return fmt.Errorf("message %s: no such message", id)
 	}
 	return nil
+}
+
+// SettleMessage rewrites a message into its final form and records who the
+// final text names. It returns the agents to ring, like PostMessage.
+//
+// It exists for the answer an agent writes over its own progress line. That
+// line is posted before the agent knows what it will say, so the @names in
+// the answer were never there for PostMessage to resolve — and
+// UpdateMessageBody, which draws the progress, must not resolve them: a
+// redraw every two seconds showing "đang đọc @scope/pkg" is not a summons.
+// Until this, an agent that ended a reply with "@bomclaw2 can you check?" rang
+// a doorbell with nothing behind it: the peer woke, read its unread mentions,
+// found none and went back to sleep.
+//
+// Only the names in the text are resolved. A thread's followers are not rung:
+// that default belongs to a person's unaddressed reply (see PostMessage), and
+// an agent's answer waking every agent in the thread is the loop the mention
+// rule exists to prevent.
+func (db *DB) SettleMessage(id, body string) ([]string, error) {
+	if err := db.UpdateMessageBody(id, body); err != nil {
+		return nil, err
+	}
+	m, err := db.getMessage(id)
+	if err != nil {
+		return nil, err
+	}
+	named, err := db.resolveMentions(m.ChannelID, body)
+	if err != nil {
+		return nil, err
+	}
+	addressed := named[:0:0]
+	for _, who := range named {
+		if who.Kind != m.AuthorKind || who.ID != m.AuthorID {
+			addressed = append(addressed, who)
+		}
+	}
+	if addressed, err = db.withinWorkspace(m.ChannelID, addressed); err != nil {
+		return nil, err
+	}
+	return db.recordMentions(m, addressed, time.Now().UTC())
 }
 
 // DeleteMessage removes a message and the mentions that pointed at it.

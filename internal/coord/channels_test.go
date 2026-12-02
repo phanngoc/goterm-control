@@ -791,3 +791,72 @@ func TestOneBusyRoomDoesNotSkewAnother(t *testing.T) {
 		t.Fatalf("a quiet room's line is stamped %v, nowhere near when it happened", m.CreatedAt)
 	}
 }
+
+// An agent's answer is written over its progress line, and the progress line
+// was posted before the agent knew what it would say. The names in the answer
+// have to ring all the same: until this, "@bomclaw2 can you check the tests?"
+// in a reply woke nobody — the peer was poked, looked for unread mentions and
+// found none, because only PostMessage ever recorded one.
+func TestAnAnswerSettledOverAProgressLineStillRings(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw", "bomclaw2")
+
+	progress, wake, err := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, AuthorID: "bomclaw", Body: "⏳ đang xem",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 0 {
+		t.Fatalf("the progress line woke %v", wake)
+	}
+
+	wake, err = db.SettleMessage(progress.ID, "@bomclaw2 xem giúp phần test — @bomclaw đã xong markup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 1 || wake[0] != "bomclaw2" {
+		t.Fatalf("wake = %v, want [bomclaw2] — the answer named it, and naming yourself is not a summons", wake)
+	}
+
+	unread, err := db.UnreadMentions(MemberAgent, "bomclaw2", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) != 1 || unread[0].ID != progress.ID {
+		t.Fatalf("bomclaw2's unread mentions = %+v, want the settled answer", unread)
+	}
+	if !strings.Contains(unread[0].Body, "xem giúp phần test") {
+		t.Errorf("the mention carries %q, want the final text", unread[0].Body)
+	}
+	if mine, _ := db.UnreadMentions(MemberAgent, "bomclaw", 10); len(mine) != 0 {
+		t.Errorf("the author was rung by its own answer: %+v", mine)
+	}
+
+	// Settling twice (a retry, a late edit) must not ring twice.
+	if _, err := db.SettleMessage(progress.ID, "@bomclaw2 xem giúp phần test nhé"); err != nil {
+		t.Fatal(err)
+	}
+	if unread, _ := db.UnreadMentions(MemberAgent, "bomclaw2", 10); len(unread) != 1 {
+		t.Errorf("a second settle left %d unread mentions, want 1", len(unread))
+	}
+}
+
+// A progress tick is not an answer: redrawing "đang chạy Bash(@scope/pkg)"
+// every two seconds must never summon anybody.
+func TestAProgressRedrawNeverRings(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw", "bomclaw2")
+	progress, _, err := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, AuthorID: "bomclaw", Body: "⏳ đang xem",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateMessageBody(progress.ID, "⏳ đang đọc ghi chú của @bomclaw2"); err != nil {
+		t.Fatal(err)
+	}
+	if unread, _ := db.UnreadMentions(MemberAgent, "bomclaw2", 10); len(unread) != 0 {
+		t.Errorf("a progress redraw rang bomclaw2: %+v", unread)
+	}
+}

@@ -1331,3 +1331,53 @@ func TestTheRoomsReposAreInThePrompt(t *testing.T) {
 		t.Errorf("rpc primary: %s %v", raw, err)
 	}
 }
+
+// The handoff a room exists for: one agent answers and names another. The
+// answer is written over the first agent's progress line, so the name was not
+// in the room when that line was posted — and for months the second agent was
+// rung with nothing to find. This drives it end to end: bomclaw2's answer
+// names bomclaw, and bomclaw's own sweep must then find a mention to answer.
+func TestAnAgentsAnswerCanSummonItsPeer(t *testing.T) {
+	turn := &recordingTurn{reply: "phần API xong rồi. @bomclaw chạy giúp bộ e2e nhé", newID: "sess-1"}
+	deps, cdb := mentionTestDeps(t, turn)
+
+	m, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "@bomclaw2 làm phần API rồi nhờ bomclaw test",
+	})
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	NewMentionWatcher(deps).sweep(context.Background())
+
+	waiting, err := cdb.UnreadMentions(coord.MemberAgent, "bomclaw", 10)
+	if err != nil {
+		t.Fatalf("unread: %v", err)
+	}
+	if len(waiting) != 1 {
+		t.Fatalf("bomclaw has %d unread mentions after being named in bomclaw2's answer, want 1", len(waiting))
+	}
+	if waiting[0].AuthorID != "bomclaw2" || !strings.Contains(waiting[0].Body, "chạy giúp bộ e2e") {
+		t.Fatalf("the mention is not the answer that named it: %+v", waiting[0])
+	}
+	if coord.ThreadKey(waiting[0]) != m.ID {
+		t.Fatalf("the summons left the thread it was made in: thread %q, want %q", coord.ThreadKey(waiting[0]), m.ID)
+	}
+
+	// The peer's own gateway answers it, in that thread.
+	peerTurn := &recordingTurn{reply: "e2e 19/19 xanh", newID: "sess-2"}
+	peer := deps
+	peer.AgentID, peer.Turn = "bomclaw", peerTurn
+	NewMentionWatcher(peer).sweep(context.Background())
+	if peerTurn.count() != 1 {
+		t.Fatalf("bomclaw ran %d turns for the summons, want 1", peerTurn.count())
+	}
+	thread, err := cdb.ThreadMessages(m.ID)
+	if err != nil {
+		t.Fatalf("thread: %v", err)
+	}
+	last := thread[len(thread)-1]
+	if last.AuthorID != "bomclaw" || last.Body != "e2e 19/19 xanh" {
+		t.Fatalf("the peer's answer did not land in the thread: %+v", last)
+	}
+}
