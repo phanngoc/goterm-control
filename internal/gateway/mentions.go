@@ -221,6 +221,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		return
 	}
 	if mem.Turns >= MaxThreadTurns {
+		w.sayCapReached(m, key)
 		clear(fmt.Sprintf("thread %s is at its %d-turn cap", key, MaxThreadTurns))
 		return
 	}
@@ -335,6 +336,65 @@ func (w *MentionWatcher) speaker(m coord.ChannelMessage) string {
 	return w.deps.Coord.PersonLabel(m.AuthorID)
 }
 
+// alsoNamed tells the agent who else that line woke.
+//
+// Each named agent answers in its own turn and sees none of the others'
+// replies until they land, so without this every one of them answers the
+// whole question as though it had been asked alone: three answers to one ask,
+// or two agents each announcing they will open the same task. Nothing here
+// forces a division of labour — a claim would, and may yet be needed — but an
+// agent that knows it is one of three has what it needs to take a part, or to
+// step back in a line.
+func (w *MentionWatcher) alsoNamed(m coord.ChannelMessage) string {
+	named, err := w.deps.Coord.MentionedAgents(m.ID)
+	if err != nil {
+		return ""
+	}
+	var others []string
+	for _, id := range named {
+		if id != w.deps.AgentID && id != m.AuthorID {
+			others = append(others, "@"+id)
+		}
+	}
+	if len(others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("## Also named in that line: %s\n\n"+
+		"Each of you answers separately and cannot see the others' replies until they are posted. "+
+		"So do not answer as if you were asked alone: say which part you are taking, and keep to it. "+
+		"If another of them is plainly the better fit for all of it, say so in one line and leave it "+
+		"to them — two answers to one question cost the reader twice. Do not open a task for work "+
+		"another of them may be opening too; if a task is needed, the first one named opens it.\n\n",
+		coord.Quiet(strings.Join(others, ", ")))
+}
+
+// capNotice is the one line a thread gets when this agent stops answering in
+// it. The cap exists so agents cannot answer each other forever, and it used
+// to take effect in silence: a person who named the agent a seventh time got
+// nothing, and nothing saying why.
+const capNoticePrefix = "⏸ "
+
+func (w *MentionWatcher) sayCapReached(m coord.ChannelMessage, key string) {
+	thread, err := w.deps.Coord.ThreadMessages(key)
+	if err != nil {
+		return
+	}
+	for _, t := range thread {
+		if t.AuthorID == w.deps.AgentID && strings.HasPrefix(t.Body, capNoticePrefix) {
+			return // said once already
+		}
+	}
+	body := fmt.Sprintf("%s_%s đã trả lời %d lượt trong thread này và dừng ở đây — mức trần để các agent không "+
+		"trả lời nhau mãi. Muốn tiếp tục: mở một thread mới, hoặc giao thành task._",
+		capNoticePrefix, w.deps.AgentID, MaxThreadTurns)
+	if _, _, err := w.deps.Coord.PostMessage(coord.NewChannelMessage{
+		ChannelID: m.ChannelID, ThreadRoot: key, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
+		Body: body, Mirror: true,
+	}); err != nil {
+		log.Printf("mentions: cap notice in %s: %v", key, err)
+	}
+}
+
 // prompt carries the three things the agent cannot look up: what was said and
 // by whom, that its reply is posted into this thread rather than spoken to a
 // user, and what to do when the ask turns out to be bigger than a reply.
@@ -355,6 +415,7 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString(w.threadContext(m, mem))
 
 	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", w.speaker(m), strings.TrimSpace(m.Body))
+	b.WriteString(w.alsoNamed(m))
 	b.WriteString(w.project(m.ChannelID))
 	b.WriteString(BOPBrief(w.deps, m))
 	b.WriteString(w.threadArtifacts(m))

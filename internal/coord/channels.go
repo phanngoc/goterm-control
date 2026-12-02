@@ -840,6 +840,27 @@ func (db *DB) MarkChannelRead(channelID, memberKind, memberID string) error {
 	return nil
 }
 
+// MentionedAgents lists the agents a message summoned, in no particular order.
+// An agent woken by a line uses it to learn who else was: without that, three
+// agents named together each answer as though they were alone in the room.
+func (db *DB) MentionedAgents(messageID string) ([]string, error) {
+	rows, err := db.conn.Query(`SELECT member_id FROM channel_mentions
+		WHERE message_id = ? AND member_kind = ? ORDER BY member_id`, messageID, MemberAgent)
+	if err != nil {
+		return nil, fmt.Errorf("agents named in %s: %w", messageID, err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // UnreadMentions is what an agent is obliged to look at: the lines that named
 // it, newest first, across every channel.
 func (db *DB) UnreadMentions(memberKind, memberID string, limit int) ([]ChannelMessage, error) {
