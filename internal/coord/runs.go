@@ -13,6 +13,11 @@ const (
 	RunTypeTool   = "tool"   // a tool the model invoked
 	RunTypeMemory = "memory" // a memory flush / injection
 	RunTypeTask   = "task"   // execution of a handed-off task
+	// RunTypePhase is a stretch of a turn that is neither a tool nor a model
+	// call but takes time all the same: waiting for a free lane, the CLI
+	// starting up, the wait for the first token. Recorded so the seconds
+	// before a turn's first visible output have names.
+	RunTypePhase = "phase"
 	// RunTypeCommand is a shell command a schedule fired. It is its own type
 	// because it has no model in it at all: nothing to filter by provider,
 	// nothing to count tokens for, and a waterfall of exactly one bar. Folding
@@ -52,6 +57,9 @@ type Run struct {
 	Model        string    `json:"model,omitempty"`
 	Provider     string    `json:"provider,omitempty"`
 	Tags         string    `json:"tags,omitempty"`
+	// ContextTokens is the size of the conversation at an llm run's last
+	// request; 0 when the backend did not say.
+	ContextTokens int `json:"context_tokens,omitempty"`
 
 	// Depth is derived from DottedOrder on read so a client can indent the
 	// waterfall without parsing the key itself.
@@ -109,6 +117,9 @@ type Usage struct {
 	CacheRead  int
 	CacheWrite int
 	CostUSD    float64
+	// Context is the prompt size of the call's last request — how big the
+	// conversation actually is, where the cache figures are sums.
+	Context int
 }
 
 // SetRunUsage records cache tokens and the CLI's cost for a run. Separate from
@@ -117,8 +128,9 @@ func (db *DB) SetRunUsage(id string, u Usage) error {
 	if u == (Usage{}) {
 		return nil
 	}
-	_, err := db.conn.Exec(`UPDATE runs SET cache_read_tokens = ?, cache_write_tokens = ?, cost_usd = ?
-		WHERE id = ?`, u.CacheRead, u.CacheWrite, u.CostUSD, id)
+	_, err := db.conn.Exec(`UPDATE runs SET cache_read_tokens = ?, cache_write_tokens = ?, cost_usd = ?,
+			context_tokens = ?
+		WHERE id = ?`, u.CacheRead, u.CacheWrite, u.CostUSD, u.Context, id)
 	if err != nil {
 		return fmt.Errorf("run usage %s: %w", id, err)
 	}
@@ -219,7 +231,8 @@ func (db *DB) GetTrace(traceID string) ([]Run, error) {
 	rows, err := db.conn.Query(`SELECT
 			id, trace_id, parent_run_id, dotted_order, agent_id, session_id, chat_id,
 			name, run_type, status, started_at, ended_at, duration_ms,
-			inputs, outputs, error, input_tokens, output_tokens, model, provider, tags
+			inputs, outputs, error, input_tokens, output_tokens, model, provider, tags,
+			context_tokens
 		FROM runs WHERE trace_id = ? ORDER BY dotted_order`, traceID)
 	if err != nil {
 		return nil, fmt.Errorf("get trace %s: %w", traceID, err)
@@ -235,7 +248,7 @@ func (db *DB) GetTrace(traceID string) ([]Run, error) {
 			&r.SessionID, &r.ChatID, &r.Name, &r.RunType, &r.Status,
 			&started, &ended, &r.DurationMS,
 			&r.Inputs, &r.Outputs, &r.Error, &r.InputTokens, &r.OutputTokens,
-			&r.Model, &r.Provider, &r.Tags,
+			&r.Model, &r.Provider, &r.Tags, &r.ContextTokens,
 		); err != nil {
 			return nil, fmt.Errorf("scan run: %w", err)
 		}
