@@ -249,7 +249,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "traces.get":
 			return handleTraceGet(deps, params)
 		case "inbox.list":
-			return handleInboxList(deps)
+			return handleInboxList(ctx, deps)
 		case "tasks.list":
 			return handleTasksList(deps, params)
 		case "tasks.get":
@@ -263,7 +263,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "tasks.resume":
 			return handleTaskResume(deps, params)
 		case "tasks.unblock":
-			return handleTaskUnblock(deps, params)
+			return handleTaskUnblock(ctx, deps, params)
 		case "tasks.log":
 			return handleTaskLog(deps, params)
 		case "tasks.followup":

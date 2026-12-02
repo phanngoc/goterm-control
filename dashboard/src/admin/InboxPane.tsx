@@ -10,7 +10,7 @@ type Call = (method: string, params?: any) => Promise<any>
 // on one room's board. This is the one place to look, and to answer from.
 export default function InboxPane({ call, onOpenTask, onOpenThread }: {
   call: Call
-  onOpenTask: (id: string) => void
+  onOpenTask?: (id: string) => void
   onOpenThread: (rootID: string) => void
 }) {
   const [items, setItems] = useState<Waiting[] | null>(null)
@@ -85,9 +85,11 @@ export default function InboxPane({ call, onOpenTask, onOpenThread }: {
                     thread
                   </button>
                 )}
-                <button onClick={() => onOpenTask(id)} className="text-gray-400 hover:text-gray-200 underline underline-offset-2">
-                  task
-                </button>
+                {onOpenTask && (
+                  <button onClick={() => onOpenTask(id)} className="text-gray-400 hover:text-gray-200 underline underline-offset-2">
+                    task
+                  </button>
+                )}
               </div>
               <div className="text-xs text-gray-400 truncate" title={w.task.title}>{w.task.title}</div>
               <div className="text-sm text-gray-100 whitespace-pre-wrap break-words">{w.question || '(agent không ghi câu hỏi — mở task để xem nó dừng ở đâu)'}</div>

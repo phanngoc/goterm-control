@@ -40,6 +40,9 @@ var memberMethods = map[string]bool{
 	"channels.members": true, "channels.add_member": true,
 
 	"tasks.list": true, "tasks.get": true, "tasks.create": true,
+	// What is waiting on a person, and answering it — for the rooms the
+	// caller can read. See handleInboxList.
+	"inbox.list": true, "tasks.unblock": true,
 	"artifacts.list": true, "artifacts.get": true,
 
 	"workspace.get": true, "workspace.members": true, "workspace.update": true,
@@ -92,7 +95,9 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 			return fmt.Errorf("%w: tasks.list needs a channel_id you can read", ErrForbidden)
 		}
 		return requireRoom(deps, id, p.ChannelID)
-	case "tasks.get":
+	case "tasks.get", "tasks.unblock":
+		// Answering a task is speaking in its room: whoever can read the
+		// room the work belongs to can say what it was waiting to hear.
 		return requireTask(deps, id, p.ID)
 	case "tasks.create":
 		if p.ParentID != "" {

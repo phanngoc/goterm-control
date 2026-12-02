@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,50 +242,84 @@ func TestWorkspaceRolesAndInvites(t *testing.T) {
 	}
 }
 
-// The inbox is every question on the machine, and answering one speaks for
-// whoever was asked. That is the operator's until the workspace model says who
-// else may: a member gets a refusal, not somebody else's questions.
-func TestTheInboxIsTheOperators(t *testing.T) {
+// The inbox is one list, cut to what the caller may see. The operator sees
+// every question on the machine. A member sees the questions of the rooms
+// they can read, can answer those, and gets nothing of another workspace's —
+// nor of work filed under no room, which is the operator's own.
+func TestTheInboxIsScopedToWhatTheCallerCanRead(t *testing.T) {
 	f := newWSFixture(t)
-	created, err := f.deps.Coord.CreateTask(coord.NewTask{Title: "deploy", CreatedBy: "owner", AssignedTo: "bomclaw"})
-	if err != nil {
-		t.Fatal(err)
+	ask := func(channel, title, question string) *coord.Task {
+		t.Helper()
+		created, err := f.deps.Coord.CreateTask(coord.NewTask{Title: title, CreatedBy: "owner", AssignedTo: "bomclaw", ChannelID: channel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := f.deps.Coord.ClaimTask("bomclaw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", question); err != nil {
+			t.Fatal(err)
+		}
+		return created
 	}
-	c, err := f.deps.Coord.ClaimTask("bomclaw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "production hay staging?"); err != nil {
-		t.Fatal(err)
+	machine := ask("", "deploy gateway", "restart cả ba gateway bây giờ?")
+	acme := ask(f.acmeGe, "landing Acme", "production hay staging?")
+	beta := ask(f.betaGe, "landing Beta", "giữ logo cũ không?")
+
+	inbox := func(who *auth.Identity) map[string]bool {
+		t.Helper()
+		raw, err := f.as(who, "inbox.list", nil)
+		if err != nil {
+			t.Fatalf("inbox.list as %s: %v", who.Username, err)
+		}
+		var list []coord.Waiting
+		if err := json.Unmarshal(raw, &list); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, w := range list {
+			got[w.Task.ID] = true
+		}
+		return got
 	}
 
-	for _, who := range []*auth.Identity{f.an, f.binh, f.chi} {
-		if _, err := f.as(who, "inbox.list", nil); !errors.Is(err, ErrForbidden) {
-			t.Errorf("inbox.list by %s: %v, want forbidden", who.Username, err)
+	if got := inbox(f.op); len(got) != 3 {
+		t.Fatalf("the operator sees %d of 3 questions", len(got))
+	}
+	for _, who := range []*auth.Identity{f.an, f.binh} {
+		got := inbox(who)
+		if len(got) != 1 || !got[acme.ID] {
+			t.Fatalf("%s (Acme) sees %v, want only Acme's question", who.Username, got)
 		}
 	}
-	raw, err := f.as(f.op, "inbox.list", nil)
-	if err != nil {
-		t.Fatalf("operator: %v", err)
-	}
-	var list []coord.Waiting
-	if err := json.Unmarshal(raw, &list); err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 1 || list[0].Task.ID != created.ID || list[0].Question != "production hay staging?" {
-		t.Fatalf("inbox = %+v, want the one question", list)
+	if got := inbox(f.chi); len(got) != 1 || !got[beta.ID] {
+		t.Fatalf("chi (Beta) sees %v, want only Beta's question", got)
 	}
 	if !DetachedMethods["inbox.list"] {
 		t.Error("inbox.list is not served by the dashboard process, so the pane dies with agent 1")
 	}
 
-	// Answered from the pane, it is gone and the task is back in the queue.
-	if _, err := f.as(f.op, "tasks.unblock", map[string]any{"id": created.ID, "note": "staging trước"}); err != nil {
+	// A member answers what they can see — and only that.
+	for _, id := range []string{machine.ID, beta.ID} {
+		if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": id, "note": "làm đi"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("binh answered %s, which is not in a room of theirs: %v", id, err)
+		}
+	}
+	if _, err := f.as(f.binh, "tasks.unblock", map[string]any{"id": acme.ID, "note": "staging trước"}); err != nil {
+		t.Fatalf("binh could not answer a question in their own room: %v", err)
+	}
+	after, err := f.deps.Coord.GetTask(acme.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ = f.as(f.op, "inbox.list", nil)
-	_ = json.Unmarshal(raw, &list)
-	if len(list) != 0 {
-		t.Fatalf("still waiting after the answer: %+v", list)
+	if after.State != coord.TaskSubmitted {
+		t.Fatalf("the answered task is %s, want it back in the queue", after.State)
+	}
+	if !strings.Contains(after.Checkpoint, "Answer from binh: staging trước") {
+		t.Errorf("the answer is not recorded under who gave it: %q", after.Checkpoint)
+	}
+	if got := inbox(f.an); len(got) != 0 {
+		t.Errorf("an answered question is still in the inbox: %v", got)
 	}
 }

@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
@@ -128,16 +130,30 @@ func handleTasksList(deps Deps, params json.RawMessage) (json.RawMessage, error)
 }
 
 // handleInboxList answers "what is waiting for me?": every task blocked on a
-// person, longest-waiting first (coord/inbox.go). Operator only for now — a
-// member answering a task is a question of who may speak for whom that the
-// workspace model has not settled, so it is not in memberMethods.
-func handleInboxList(deps Deps) (json.RawMessage, error) {
+// person, longest-waiting first (coord/inbox.go).
+//
+// The operator sees all of it. A workspace member sees the questions of the
+// rooms they can read — the same line tasks.get draws — and never a task
+// filed under no room, which is the operator's own.
+func handleInboxList(ctx context.Context, deps Deps) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
 	list, err := deps.Coord.WaitingOnPerson(100)
 	if err != nil {
 		return nil, err
+	}
+	if me := auth.IdentityFrom(ctx); me != nil && !me.PlatformAdmin {
+		mine := list[:0:0]
+		for _, w := range list {
+			if w.Task.ChannelID == "" {
+				continue
+			}
+			if ok, err := deps.Coord.CanReadChannel(w.Task.ChannelID, me.AccountID); err == nil && ok {
+				mine = append(mine, w)
+			}
+		}
+		list = mine
 	}
 	return json.Marshal(list)
 }
@@ -409,7 +425,7 @@ type taskUnblockParams struct {
 // The note is the instruction, not a comment: UnblockTask appends it to the
 // task's checkpoint, which taskPrompt feeds into the next run, so it is what
 // the agent actually reads when it picks the work back up.
-func handleTaskUnblock(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleTaskUnblock(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -427,7 +443,13 @@ func handleTaskUnblock(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := deps.Coord.UnblockTask(p.ID, deps.AgentID, p.Note); err != nil {
+	// The answer is recorded under the name of whoever gave it: with several
+	// people in a workspace, "the owner said" is no longer always true.
+	by := deps.AgentID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	if err := deps.Coord.UnblockTask(p.ID, by, p.Note); err != nil {
 		return nil, err
 	}
 
