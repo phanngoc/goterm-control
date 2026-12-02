@@ -541,7 +541,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	}
 
 	// The owner can cut in while it runs (see ErrSteered).
-	go r.watchSteer(runCtx, task.ID, abort)
+	go r.watchSteer(runCtx, task.ID, sess, abort)
 
 	// The conversation, readable from the board while it happens.
 	slog := coord.NewTaskLogWriter(r.db, task.ID, run.ID, r.cfg.AgentID)
@@ -847,8 +847,9 @@ var ErrSteered = errors.New("taskrunner: stopped by the owner to steer")
 // steerPoll is how often a run in flight checks for an interrupting line.
 var steerPoll = 2 * time.Second
 
-// watchSteer aborts the run when the owner interrupts it.
-func (r *Runner) watchSteer(ctx context.Context, taskID string, abort func(error)) {
+// watchSteer aborts the run when the owner interrupts it, and hands it the
+// lines they typed without asking to interrupt (steerFollowUps).
+func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Session, abort func(error)) {
 	t := time.NewTicker(steerPoll)
 	defer t.Stop()
 	for {
@@ -861,6 +862,7 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, abort func(error
 				abort(ErrSteered)
 				return
 			}
+			r.steerFollowUps(taskID, sess)
 		}
 	}
 }

@@ -355,7 +355,7 @@ function composerMode(task: Task, running: boolean): { label: string; hint: stri
     return { label: 'Hỏi tiếp', hint: `Task đã ${task.state}. ${task.claimed_by} mở lại đúng phiên này, trả lời một lượt; task giữ nguyên trạng thái.` }
   }
   if (running) {
-    return { label: 'Xếp hàng', hint: 'Agent đang chạy. Enter: xếp hàng cho lượt kế · ■ Dừng & chỉ hướng: cắt lượt này, agent làm tiếp ngay trong cùng phiên theo tin của bạn.' }
+    return { label: 'Gửi vào lượt', hint: 'Agent đang chạy. Enter: tin vào thẳng lượt này, agent đọc ở bước kế tiếp mà không mất bước đang làm (backend chưa hỗ trợ thì tin chờ lượt kế) · ■ Dừng & chỉ hướng: cắt lượt này, agent làm lại từ tin của bạn.' }
   }
   if (task.state === 'blocked') {
     return { label: 'Gửi', hint: 'Task đang chờ việc con. Tin được đưa vào lượt chạy kế tiếp.' }
@@ -687,7 +687,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
             <span className="text-[11px] text-gray-500 leading-snug flex-1 min-w-[8rem]">
               {live
-                ? 'Enter: xếp hàng — agent trả lời ngay khi lượt này xong · ■ Dừng & chỉ hướng: cắt lượt này, trả lời tin của bạn ngay.'
+                ? 'Enter: tin vào thẳng lượt đang chạy, agent đọc ở bước kế tiếp (backend chưa hỗ trợ thì chờ lượt này xong) · ■ Dừng & chỉ hướng: cắt lượt này, trả lời tin của bạn ngay.'
                 : 'Tin vào thread, gửi cho agent — lượt sau tiếp tục cùng phiên.'}
             </span>
             {running && (
@@ -704,7 +704,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
               disabled={sending || !draft.trim()}
               className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-sky-500 text-white font-medium hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {sending ? 'Đang gửi…' : live ? 'Xếp hàng' : 'Gửi'}
+              {sending ? 'Đang gửi…' : live ? 'Gửi vào lượt' : 'Gửi'}
             </button>
           </div>
         </div>

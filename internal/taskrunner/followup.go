@@ -36,6 +36,42 @@ func followUpSection(fs []coord.FollowUp) string {
 	return b.String()
 }
 
+// steerFollowUps hands the lines the owner typed into a task to the run that
+// is already working on it, when the backend can take a message mid-turn.
+//
+// Until this a line typed into a running task had two fates: wait for the run
+// to end — the agent finishes the job as first briefed and reads the
+// correction afterwards — or interrupt, which kills the step in flight. Now it
+// is read at the model's next step. A line the run can no longer take (it has
+// given its last answer) stays queued, and the next run's prompt carries it as
+// before.
+func (r *Runner) steerFollowUps(taskID string, sess *session.Session) {
+	st, ok := r.llm.(chat.Steerer)
+	if !ok {
+		return
+	}
+	fs, err := r.db.QueuedFollowUps(taskID)
+	if err != nil || len(fs) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("[The owner wrote this into the task while you were working on it. " +
+		"It takes precedence over the brief where they disagree. Take it into account now, " +
+		"and say in your reply what you did about it.]\n")
+	ids := make([]string, 0, len(fs))
+	for _, f := range fs {
+		fmt.Fprintf(&b, "- %s: %s\n", f.CreatedAt.Local().Format("15:04"), strings.TrimSpace(f.Body))
+		ids = append(ids, f.ID)
+	}
+	if !st.Steer(sess, b.String()) {
+		return
+	}
+	if err := r.db.DeliverFollowUps(ids, r.cfg.AgentID); err != nil {
+		log.Printf("taskrunner: %s: mark steered follow-ups: %v", taskID, err)
+	}
+	log.Printf("taskrunner: %s: %d line(s) from the owner went into the running turn", taskID, len(ids))
+}
+
 // claimFollowUpAndStart answers one follow-up on a finished task, if this
 // agent ran one and a slot is free. Same shape as claimAndStart.
 func (r *Runner) claimFollowUpAndStart(ctx context.Context) bool {

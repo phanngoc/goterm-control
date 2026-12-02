@@ -425,6 +425,9 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 
 	// Message queue: debounce 800ms + collect while busy
 	queue := msgqueue.New(800*time.Millisecond, handler.executeMessage)
+	// A message that arrives mid-turn goes into the turn when the backend can
+	// take it, and says so; otherwise it waits, and says that.
+	queue.OnBusy(handler.steerFromTelegram, handler.queuedFromTelegram)
 	handler.queue = queue
 
 	// Session housekeeping in the quiet moments (rotation.go). The owner's

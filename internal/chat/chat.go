@@ -111,6 +111,13 @@ type ThinkingSink interface {
 	NoteThinking(chunk string)
 }
 
+// SteerSink is a TurnSink that shows a message handed to the turn while it was
+// running — what was said, in the place the turn is being watched — so the
+// record reads in the order things happened. Optional.
+type SteerSink interface {
+	NoteSteer(text string)
+}
+
 // Todo is one line of the model's own plan, as its TodoWrite tool states it.
 type Todo struct {
 	Content    string `json:"content"`

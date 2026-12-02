@@ -144,3 +144,39 @@ func TestTaskLogWriterBindsLate(t *testing.T) {
 		t.Fatalf("log: %+v", got)
 	}
 }
+
+// A run in flight takes the lines it can and marks exactly those. One typed
+// between the read and the mark stays queued for whoever reads next.
+func TestDeliverFollowUpsMarksOnlyTheLinesNamed(t *testing.T) {
+	db := testDB(t)
+	task, err := db.CreateTask(NewTask{Title: "scout", CreatedBy: "owner", AssignedTo: "bomclaw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ClaimTask("bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := db.AddFollowUp(task.ID, "owner", "chỉ video Nhật", false)
+	stop, _ := db.AddFollowUp(task.ID, "owner", "dừng lại", true)
+
+	queued, err := db.QueuedFollowUps(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 1 || queued[0].ID != first.ID {
+		t.Fatalf("queued = %+v, want only the line that did not ask to interrupt", queued)
+	}
+
+	late, _ := db.AddFollowUp(task.ID, "owner", "và thêm phụ đề", false) // typed after the read
+	if err := db.DeliverFollowUps([]string{first.ID}, "bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	state := map[string]string{}
+	all, _ := db.FollowUps(task.ID)
+	for _, f := range all {
+		state[f.ID] = f.State
+	}
+	if state[first.ID] != FollowUpDelivered || state[late.ID] != FollowUpQueued || state[stop.ID] != FollowUpQueued {
+		t.Fatalf("states = %v, want only the named line delivered", state)
+	}
+}

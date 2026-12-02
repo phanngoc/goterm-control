@@ -42,6 +42,22 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	}
 
 	sess := w.deps.Sessions.Get(webConversation(w.deps))
+
+	// The conversation may already be mid-turn — one the owner started from
+	// Telegram, which this watcher knows nothing about. The line goes into
+	// that turn rather than queueing behind it for a turn of its own.
+	if st, ok := w.deps.Turn.(TurnSteerer); ok && st.SteerTurn(sess, strings.TrimSpace(m.Body)) {
+		if _, _, err := w.deps.Coord.PostMessage(coord.NewChannelMessage{
+			ChannelID: m.ChannelID, ThreadRoot: coord.ThreadKey(m),
+			AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID, Mirror: true,
+			Body: "↪️ _đã chuyển vào lượt đang chạy — agent đọc ngay sau bước hiện tại và trả lời ở lượt đó_",
+		}); err != nil {
+			log.Printf("direct: note steered %s: %v", m.ID, err)
+		}
+		clear()
+		return
+	}
+
 	rt := OpenRoomTurn(w.deps, m, coord.ThreadKey(m), sess.CurrentTrace)
 
 	// Marked so the engine does not copy this turn back into the room it came
@@ -54,7 +70,9 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
 
 	w.live.Store(m.ID, sess)
+	w.current.Store(&runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
 	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), strings.TrimSpace(m.Body), rt.Sink())
+	w.current.Store(nil)
 	w.live.Delete(m.ID)
 
 	if err != nil {
