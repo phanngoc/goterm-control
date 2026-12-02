@@ -509,6 +509,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		if rb := r.db.RepoBrief(task.ChannelID); rb != "" {
 			prompt += "\n\n" + rb
 		}
+		prompt += projectBrief(r.db, task.ChannelID, resumed, shared)
 	}
 
 	// Same rule as the chat lane: a brand-new session, or a backend that
@@ -846,6 +847,35 @@ var ErrSteered = errors.New("taskrunner: stopped by the owner to steer")
 
 // steerPoll is how often a run in flight checks for an interrupting line.
 var steerPoll = 2 * time.Second
+
+// maxProjectBriefRunes bounds how much of a project's AGENTS.md goes into a
+// task's opening prompt — the same bound a room turn uses for the same file.
+const maxProjectBriefRunes = 6000
+
+// projectBrief is the project's AGENTS.md for a run that would not otherwise
+// see it.
+//
+// A room turn has always been handed the brief. A task was not: the root of a
+// tree stands in the project folder, where its CLI finds the file by itself,
+// but a sub-task works in the tree's shared scratch folder — it was told which
+// project it belonged to and nothing about what that project is, and the
+// conventions written down for exactly this ("deploy with X", "tests live in
+// Y") reached every agent except the ones doing the split-off work.
+//
+// Only at the start of a session: a resumed one already read it.
+func projectBrief(db *coord.DB, channelID string, resumed, shared bool) string {
+	if resumed || !shared {
+		return ""
+	}
+	brief := strings.TrimSpace(db.ProjectBrief(channelID))
+	if brief == "" {
+		return ""
+	}
+	if r := []rune(brief); len(r) > maxProjectBriefRunes {
+		brief = string(r[:maxProjectBriefRunes]) + "\n… (cut — read the rest in the project folder)"
+	}
+	return "\n\n## " + coord.AgentsFile + " of the project this task belongs to\n\n" + brief + "\n"
+}
 
 // watchSteer aborts the run when the owner interrupts it, and hands it the
 // lines they typed without asking to interrupt (steerFollowUps).

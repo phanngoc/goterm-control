@@ -3,6 +3,7 @@ package taskrunner
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -848,5 +849,46 @@ func TestAGoalStopsAskingForCriteriaAndStopsForAPerson(t *testing.T) {
 	}
 	if !strings.Contains(got.Note, "unblock with the criteria") {
 		t.Errorf("the note does not say how to fix it: %q", got.Note)
+	}
+}
+
+// A sub-task works in its tree's scratch folder, not in the project — so the
+// project's AGENTS.md, which its CLI would have found by standing there, has
+// to be handed to it. The root does stand there and is not told twice.
+func TestASubTaskIsHandedItsProjectsBrief(t *testing.T) {
+	db := testDB(t)
+	p, err := db.CreateProject("arcade", "", "owner", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The project's own folder, which CreateProject laid out under the root.
+	if err := os.WriteFile(filepath.Join(p.Workspace, coord.AgentsFile), []byte("Deploy bằng `make ship`. Test nằm ở e2e/."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectBrief(db, p.ID, false, true); !strings.Contains(got, "make ship") {
+		t.Fatalf("a sub-task's opening prompt has no project brief: %q", got)
+	}
+	if got := projectBrief(db, p.ID, true, true); got != "" {
+		t.Errorf("a resumed run was handed the brief again: %q", got)
+	}
+	if got := projectBrief(db, p.ID, false, false); got != "" {
+		t.Errorf("a run standing in the project folder was handed the file it can read there: %q", got)
+	}
+
+	// End to end: the child of a project goal sees it in its prompt.
+	root, err := db.CreateTask(coord.NewTask{CreatedBy: "owner", Title: "ship v2", ChannelID: p.ID, AssignedTo: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateTask(coord.NewTask{
+		CreatedBy: "a1", AssignedTo: "a2", Title: "viết e2e cho màn chọn level", Kind: coord.KindSub,
+		ParentID: root.ID, ContextID: root.ContextID, ChannelID: p.ID, Depth: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	llm := &stubLLM{reply: "ok"}
+	newRunner(db, llm).claimAndRun(context.Background())
+	if prompts := llm.seen(); len(prompts) != 1 || !strings.Contains(prompts[0], "make ship") {
+		t.Fatalf("the sub-task ran without the project's brief:\n%v", prompts)
 	}
 }
