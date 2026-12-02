@@ -96,3 +96,41 @@ func (h *Handler) taskAnswer(msg *tgbotapi.Message) (handled bool, say string) {
 	}
 	return true, fmt.Sprintf("▶️ Đã chuyển câu trả lời — *%s* chạy tiếp từ chỗ đang dừng.", task.Title)
 }
+
+// showWaiting lists every task that cannot go on until a person answers —
+// across all agents — one message each, so replying to any of them answers
+// that task (the same reply a "needs you" notice takes).
+//
+// The notices were the only place a question showed up on the phone, and each
+// arrived once, at whatever hour the task stopped. This is the same questions
+// on demand: "what is waiting for me?".
+func (h *Handler) showWaiting(chatID int64) {
+	if h.coord == nil {
+		h.sendText(chatID, "ℹ️ Coordination is off on this agent — there are no tasks to wait on.")
+		return
+	}
+	list, err := h.coord.WaitingOnPerson(20)
+	if err != nil {
+		h.sendText(chatID, "⚠️ "+err.Error())
+		return
+	}
+	if len(list) == 0 {
+		h.sendText(chatID, "✅ Không có task nào đang chờ bạn.")
+		return
+	}
+	h.sendText(chatID, fmt.Sprintf("⏸ *%d task đang chờ bạn* — reply vào từng tin dưới đây để trả lời.", len(list)))
+	for _, w := range list {
+		where := ""
+		if w.ChannelName != "" {
+			where = " · #" + w.ChannelName
+		}
+		text := fmt.Sprintf("⏸ *%s*\n_%s%s · chờ từ %s_\n\n%s",
+			w.Task.Title, w.Agent, where, w.Since.Local().Format("15:04 02/01"), w.Question)
+		sent, err := h.sendTextErr(chatID, text)
+		if err != nil {
+			log.Printf("waiting: send %s: %v", w.Task.ID, err)
+			continue
+		}
+		h.rememberTaskNotice(sent, w.Task.ID)
+	}
+}

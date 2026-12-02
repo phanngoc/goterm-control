@@ -240,3 +240,51 @@ func TestWorkspaceRolesAndInvites(t *testing.T) {
 		t.Errorf("reading after leaving: %v", err)
 	}
 }
+
+// The inbox is every question on the machine, and answering one speaks for
+// whoever was asked. That is the operator's until the workspace model says who
+// else may: a member gets a refusal, not somebody else's questions.
+func TestTheInboxIsTheOperators(t *testing.T) {
+	f := newWSFixture(t)
+	created, err := f.deps.Coord.CreateTask(coord.NewTask{Title: "deploy", CreatedBy: "owner", AssignedTo: "bomclaw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.deps.Coord.ClaimTask("bomclaw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.BlockTaskAsking(c.ID, "bomclaw", c.Attempts, coord.BlockedOnHuman, "", "production hay staging?"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, who := range []*auth.Identity{f.an, f.binh, f.chi} {
+		if _, err := f.as(who, "inbox.list", nil); !errors.Is(err, ErrForbidden) {
+			t.Errorf("inbox.list by %s: %v, want forbidden", who.Username, err)
+		}
+	}
+	raw, err := f.as(f.op, "inbox.list", nil)
+	if err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	var list []coord.Waiting
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Task.ID != created.ID || list[0].Question != "production hay staging?" {
+		t.Fatalf("inbox = %+v, want the one question", list)
+	}
+	if !DetachedMethods["inbox.list"] {
+		t.Error("inbox.list is not served by the dashboard process, so the pane dies with agent 1")
+	}
+
+	// Answered from the pane, it is gone and the task is back in the queue.
+	if _, err := f.as(f.op, "tasks.unblock", map[string]any{"id": created.ID, "note": "staging trước"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = f.as(f.op, "inbox.list", nil)
+	_ = json.Unmarshal(raw, &list)
+	if len(list) != 0 {
+		t.Fatalf("still waiting after the answer: %+v", list)
+	}
+}

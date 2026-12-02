@@ -29,6 +29,7 @@ tasks:
   poll_interval_seconds: 60
   timeout_minutes: 15
   concurrency: 1                # tasks this agent runs at once; chat has its own lane
+  # remind_after_hours: 6       # ask once more about a task still waiting on a person (negative = never)
 
 # Timed work (docs/design/scheduling-and-long-tasks.md §5.5). `bomclaw schedule
 # add` writes rows to the shared database; a gateway with this on fires them.

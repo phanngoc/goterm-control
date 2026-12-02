@@ -892,3 +892,48 @@ func TestASubTaskIsHandedItsProjectsBrief(t *testing.T) {
 		t.Fatalf("the sub-task ran without the project's brief:\n%v", prompts)
 	}
 }
+
+// A question nobody answered is asked once more — once, and only by the agent
+// whose task it is.
+func TestAWaitingTaskIsAskedAboutOnceMore(t *testing.T) {
+	db := testDB(t)
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "owner", AssignedTo: "a2", Title: "deploy"})
+	c, err := db.ClaimTask("a2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BlockTaskAsking(c.ID, "a2", c.Attempts, coord.BlockedOnHuman, "", "production hay staging?"); err != nil {
+		t.Fatal(err)
+	}
+
+	asked := make(chan coord.Task, 4)
+	r := New(db, &stubLLM{}, nil, Config{AgentID: "a2", Model: "m", Interval: time.Hour, RemindAfter: time.Nanosecond})
+	r.SetReminderListener(func(t coord.Task) { asked <- t })
+	time.Sleep(5 * time.Millisecond) // past RemindAfter
+
+	r.sweepReminders()
+	r.sweepReminders()
+	select {
+	case got := <-asked:
+		if got.ID != created.ID {
+			t.Fatalf("reminded about %s", got.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a task waiting on a person was never asked about again")
+	}
+	select {
+	case <-asked:
+		t.Fatal("asked a third time: one reminder per wait")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// Another agent's sweep leaves it alone, and so does a runner with
+	// reminders turned off.
+	peer := New(db, &stubLLM{}, nil, Config{AgentID: "a3", Model: "m", Interval: time.Hour, RemindAfter: time.Nanosecond})
+	peer.SetReminderListener(func(coord.Task) { t.Error("a peer sent the reminder") })
+	peer.sweepReminders()
+	off := New(db, &stubLLM{}, nil, Config{AgentID: "a2", Model: "m", Interval: time.Hour})
+	off.SetReminderListener(func(coord.Task) { t.Error("reminders are off") })
+	off.sweepReminders()
+	time.Sleep(50 * time.Millisecond)
+}

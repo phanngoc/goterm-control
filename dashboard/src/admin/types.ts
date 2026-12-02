@@ -56,6 +56,8 @@ export interface Agent {
 export interface Stats {
   task_counts: Record<string, number>
   open_tasks: number
+  /** Tasks that cannot go on until a person answers. */
+  waiting_on_person?: number
   unread_messages: number
   traces_24h: number
   errors_24h: number
@@ -508,4 +510,14 @@ export interface AgentPlugins {
   missing?: string[]
   warnings?: string[]
   error?: string
+}
+
+// One task that is waiting on a person (coord.Waiting).
+export interface Waiting {
+  task: Task
+  question: string
+  agent: string
+  channel_name?: string
+  thread_root?: string
+  since: string
 }

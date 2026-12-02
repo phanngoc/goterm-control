@@ -127,6 +127,21 @@ func handleTasksList(deps Deps, params json.RawMessage) (json.RawMessage, error)
 	return json.Marshal(tasks)
 }
 
+// handleInboxList answers "what is waiting for me?": every task blocked on a
+// person, longest-waiting first (coord/inbox.go). Operator only for now — a
+// member answering a task is a question of who may speak for whom that the
+// workspace model has not settled, so it is not in memberMethods.
+func handleInboxList(deps Deps) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	list, err := deps.Coord.WaitingOnPerson(100)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(list)
+}
+
 type taskIDParams struct {
 	ID string `json:"id"`
 }

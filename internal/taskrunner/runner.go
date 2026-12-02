@@ -69,6 +69,10 @@ type Config struct {
 	// "done" should mean checked rather than declared.
 	VerifyGoals bool
 
+	// RemindAfter asks once more about a task of this agent's that has waited
+	// on a person this long. 0 disables.
+	RemindAfter time.Duration
+
 	// Memory is the agent's own MEMORY.md and daily notes. Nil-safe.
 	//
 	// It was missing here, and only here. Chat and channel mentions both run
@@ -116,6 +120,9 @@ type Runner struct {
 	onEvent func(Event)
 	onWake  func(coord.WokenParent)
 	onStuck func(coord.Task)
+	// onRemind is told about a task that has waited on a person long enough
+	// to be asked about a second time.
+	onRemind func(coord.Task)
 
 	// renewEvery is how often the lease is pushed out, as a field so a test can
 	// watch a lease being lost without waiting two minutes for it.
@@ -158,6 +165,14 @@ func New(db *coord.DB, llm chat.Client, rec *trace.Recorder, cfg Config) *Runner
 func (r *Runner) SetStuckListener(fn func(coord.Task)) {
 	if r != nil {
 		r.onStuck = fn
+	}
+}
+
+// SetReminderListener registers who to tell when a task of this agent's has
+// waited on a person past cfg.RemindAfter. Called once per wait.
+func (r *Runner) SetReminderListener(fn func(coord.Task)) {
+	if r != nil {
+		r.onRemind = fn
 	}
 }
 
@@ -296,6 +311,31 @@ func (r *Runner) sweep() {
 	}
 	r.wakeParents()
 	r.sweepVerifications()
+	r.sweepReminders()
+}
+
+// sweepReminders asks once more about this agent's tasks that are still
+// waiting on a person (coord/inbox.go).
+func (r *Runner) sweepReminders() {
+	if r.cfg.RemindAfter <= 0 || r.onRemind == nil {
+		return
+	}
+	now := time.Now()
+	due, err := r.db.DueReminders(r.cfg.AgentID, r.cfg.RemindAfter, now, 10)
+	if err != nil {
+		log.Printf("taskrunner: due reminders: %v", err)
+		return
+	}
+	for _, t := range due {
+		// Win it before sending: a second sweep must not ask a third time.
+		won, err := r.db.MarkReminded(t.ID, now)
+		if err != nil || !won {
+			continue
+		}
+		log.Printf("taskrunner: %s has waited on a person since %s — asking once more",
+			t.ID, t.UpdatedAt.Local().Format("15:04 02/01"))
+		go r.onRemind(t)
+	}
 }
 
 // wakeParents returns parents whose children have all finished to the queue

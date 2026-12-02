@@ -18,7 +18,10 @@ layout: default
 - **Answers stream as they are written** — text deltas from the Claude CLI reach Telegram, the dashboard and rooms as they arrive, instead of a block at a time.
 - **Traces name the time before the first output** — `queue`, `cli-start` and `first-token` phases, the memory-flush turn, and each model call's real context size (`runs.context_tokens`).
 - **A turn in flight can be told something.** A message sent while a Claude agent is working — on Telegram, in the thread it is answering, in the owner's Direct room, or typed into a running task — goes into the running turn and is read at the model's next step, instead of waiting for the turn to finish the job as first asked. Telegram says which happened: handed to the turn, or queued behind it. Interrupting (`cancel`, "■ Dừng & chỉ hướng") still stops the turn outright.
-- `claude.setting_sources`, `claude.effort`, `session.reset.max_context_tokens`. See [Configuration](configuration.html).
+- **"Chờ bạn" — one place for what is waiting on you.** Every task an agent has stopped to ask about, across rooms and agents, in a dashboard pane with the question and a box to answer from, and on Telegram as `/waiting`. A question nobody answers is asked once more after `tasks.remind_after_hours` (default 6; negative turns it off).
+- An agent named in a room alongside others is told who else was named. A thread that reaches an agent's turn cap says so, once, instead of going quiet.
+- A sub-task is handed its project's `AGENTS.md`; a verifier is told where the work is and asked to run what can be run.
+- `claude.setting_sources`, `claude.effort`, `session.reset.max_context_tokens`, `tasks.remind_after_hours`. See [Configuration](configuration.html).
 
 ### Changed
 - **Agent turns no longer load the operator's own Claude Code setup.** `claude.setting_sources` defaults to `project,local`, so `~/.claude/CLAUDE.md`, user hooks and user plugins stay out of agent turns (59k → 23k prompt tokens for an empty prompt where this was measured). If your agents relied on something in your user settings — an `effortLevel`, say — set it in `config.yaml` (`claude.effort`) or restore `user,project,local`.

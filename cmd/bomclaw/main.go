@@ -526,6 +526,7 @@ func runGateway(args []string) {
 			// own lane; this only stops a long task from blocking a short one.
 			Concurrency: cfg.Tasks.Concurrency,
 			VerifyGoals: cfg.Tasks.VerifyGoals,
+			RemindAfter: time.Duration(max(cfg.Tasks.RemindAfterHours, 0)) * time.Hour,
 			// The same MEMORY.md the chat lane uses. Until this, a task run
 			// neither read what the agent knew nor wrote anything down — and
 			// tasks are where most of the real work happens.
@@ -562,6 +563,16 @@ func runGateway(args []string) {
 					})
 				}
 			}
+		})
+		// And asks once more when the answer does not come. A bench case is
+		// never a real question, as above.
+		runner.SetReminderListener(func(t coord.Task) {
+			if t.CreatedBy == bench.Creator || tgBot == nil {
+				return
+			}
+			waited := time.Since(t.UpdatedAt).Round(time.Hour)
+			_ = tgBot.NotifyTask(t.ID, fmt.Sprintf("⏰ Vẫn đang chờ bạn (%s rồi)\n\n%s\n\n↩️ *Reply* tin này bằng câu trả lời — task sẽ chạy tiếp.",
+				waited, stuckMessage(&t)))
 		})
 		runner.Start(ctx)
 	} else if coordDB != nil {

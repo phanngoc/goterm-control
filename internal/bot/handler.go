@@ -195,6 +195,7 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 				"• /new — start a new session\n"+
 				"• /reset — clear current session\n"+
 				"• /status — show session info\n"+
+				"• /waiting — what the agents are waiting on you for\n"+
 				"• /models — list available models\n"+
 				"• /model `<name>` — switch model\n"+
 				"• /memory — show persistent memory\n"+
@@ -221,6 +222,9 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 
 	case "status":
 		h.showStatus(chatID)
+
+	case "waiting":
+		h.showWaiting(chatID)
 
 	case "models":
 		h.handleModelsCommand(chatID)

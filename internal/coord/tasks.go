@@ -607,7 +607,7 @@ func (db *DB) UnblockTask(taskID, byAgent, note string) error {
 
 	now := time.Now()
 	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = '', checkpoint = ?,
-			question = '', lease_until = ?, updated_at = ?
+			question = '', reminded_at = '', lease_until = ?, updated_at = ?
 		WHERE id = ? AND state = ?`,
 		TaskSubmitted, checkpoint, ts(now), ts(now), taskID, TaskBlocked)
 	if err != nil {
