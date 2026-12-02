@@ -260,10 +260,40 @@ func (db *DB) GetTrace(traceID string) ([]Run, error) {
 	return out, rows.Err()
 }
 
+// FailureTraceRetention is how long the trace of work that went wrong is kept.
+// Ordinary traces are debug data and go after a week; these are the record of
+// what the agents get wrong, which is the one thing worth studying later.
+const FailureTraceRetention = 90 * 24 * time.Hour
+
 // PurgeRunsBefore drops traces older than cutoff. Traces are debug data, not
 // the conversation record — without a trim the file grows without bound.
+//
+// The traces of work that went wrong are kept longer, up to
+// FailureTraceRetention: a task that failed or was rejected, a run that
+// failed, timed out, was interrupted or lost, a turn that ended in an error.
+// A week was long enough to debug yesterday and too short to ever look at a
+// pattern — the failures a replay suite is built from (bench.Harvest) had
+// usually lost their traces by the time anybody asked what happened.
 func (db *DB) PurgeRunsBefore(cutoff time.Time) (int64, error) {
-	res, err := db.conn.Exec(`DELETE FROM runs WHERE started_at < ?`, ts(cutoff))
+	hard := time.Now().Add(-FailureTraceRetention)
+	if hard.After(cutoff) {
+		hard = cutoff
+	}
+	res, err := db.conn.Exec(`DELETE FROM runs
+		WHERE started_at < ?
+		  AND (started_at < ? OR trace_id NOT IN (
+		        SELECT trace_id FROM tasks
+		          WHERE trace_id <> '' AND state IN (?, ?)
+		        UNION
+		        SELECT trace_id FROM task_runs
+		          WHERE trace_id <> '' AND liveness IN (?, ?, ?, ?)
+		        UNION
+		        SELECT trace_id FROM runs
+		          WHERE parent_run_id = '' AND status = ?))`,
+		ts(cutoff), ts(hard),
+		TaskFailed, TaskRejected,
+		RunFailed, RunTimedOut, RunInterrupted, RunLost,
+		StatusError)
 	if err != nil {
 		return 0, fmt.Errorf("purge runs: %w", err)
 	}

@@ -66,6 +66,11 @@ type Case struct {
 	// rejects none. A benchmark whose checks were never run against an answer
 	// measures its own bugs.
 	Reference string `json:"reference,omitempty"`
+
+	// Draft marks a case harvested from real work that went wrong and not
+	// yet given a setup and a check (harvest.go). Source says which work.
+	Draft  bool        `json:"draft,omitempty"`
+	Source *CaseSource `json:"source,omitempty"`
 }
 
 // LoadSuite reads and validates a suite file.
@@ -82,6 +87,29 @@ func LoadSuite(path string) (*Suite, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &s, nil
+}
+
+// LoadSuiteWithDrafts reads a suite file without validating it, for callers
+// that deal with drafts themselves (Ready).
+func LoadSuiteWithDrafts(path string) (*Suite, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var s Suite
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &s, nil
+}
+
+// Save writes the suite as indented JSON.
+func (s *Suite) Save(path string) error {
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(raw, '\n'), 0o644)
 }
 
 // Validate rejects a suite that could not produce a meaningful score.
@@ -105,6 +133,12 @@ func (s *Suite) Validate() error {
 		}
 		if strings.TrimSpace(c.Title) == "" {
 			return fmt.Errorf("case %s: title is required", c.ID)
+		}
+		if c.Draft {
+			// A draft has the task and what went wrong, and no way to tell
+			// whether a new attempt went right.
+			return fmt.Errorf("case %s: still a draft — write its setup and check, then remove \"draft\" "+
+				"(or run with --skip-drafts)", c.ID)
 		}
 		if c.Kind != KindDecision && strings.TrimSpace(c.Check) == "" {
 			// Without a check, "completed" is the agent's word for it, which is

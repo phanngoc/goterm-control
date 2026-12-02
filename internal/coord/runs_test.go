@@ -258,3 +258,56 @@ func TestDottedOrderSegmentHasNoSeparator(t *testing.T) {
 		t.Errorf("segment %q must end in Z<run id>", seg)
 	}
 }
+
+// A week of traces is enough to debug yesterday. The traces of what went
+// wrong are kept three months, because they are what a pattern is read from —
+// and they still go in the end.
+func TestTheTracesOfFailuresOutliveTheOrdinaryOnes(t *testing.T) {
+	db := testDB(t)
+	old := time.Now().Add(-20 * 24 * time.Hour)
+
+	ordinary := buildTrace(t, db, "a1", old)
+	errored := buildTrace(t, db, "a1", old.Add(time.Minute))
+	if err := db.EndRun(errored, old.Add(2*time.Minute), "", "claude error: hit the limit", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	ofFailedTask := buildTrace(t, db, "a1", old.Add(2*time.Minute))
+	task, err := db.CreateTask(NewTask{Title: "deploy", CreatedBy: "owner", AssignedTo: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := db.ClaimTask("a1")
+	if err := db.AttachTrace(task.ID, ofFailedTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishTask(c.ID, "a1", TaskFailed, "không deploy được", c.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	ancient := buildTrace(t, db, "a1", time.Now().Add(-FailureTraceRetention-24*time.Hour))
+	if err := db.EndRun(ancient, time.Now().Add(-FailureTraceRetention), "", "an old failure", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.PurgeRunsBefore(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	kept := func(traceID string) bool {
+		runs, err := db.GetTrace(traceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(runs) > 0
+	}
+	if kept(ordinary) {
+		t.Error("an ordinary trace outlived the retention window")
+	}
+	if !kept(errored) {
+		t.Error("the trace of a turn that ended in an error was purged with the ordinary ones")
+	}
+	if !kept(ofFailedTask) {
+		t.Error("the trace of a failed task was purged with the ordinary ones")
+	}
+	if kept(ancient) {
+		t.Error("a failure's trace was kept past FailureTraceRetention")
+	}
+}
