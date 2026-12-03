@@ -31,6 +31,15 @@ type StreamCallbacks struct {
 	// visible output went. note is free-form detail for the trace. Nil to
 	// ignore; a provider that cannot tell simply never calls it.
 	OnPhase func(name string, start, end time.Time, note string)
+	// OnGoalVerdict reports the judge of a goal (see goal.go) sending the
+	// agent back to work: the condition is not met yet, for reason. The turn
+	// goes on in the same process. Nil to ignore.
+	OnGoalVerdict func(reason string)
+	// OnGoalUsage reports, once per CLI call, the tokens spent by the goal's
+	// judge rather than by the agent: what the call's per-model usage adds up
+	// to beyond the agent's own. in counts every prompt token, cached or
+	// not. Nil to ignore.
+	OnGoalUsage func(in, out int)
 }
 
 // Phase names a provider reports through StreamCallbacks.OnPhase.
@@ -109,6 +118,13 @@ type TurnSink interface {
 // it works. Optional: a sink without it simply does not show thinking.
 type ThinkingSink interface {
 	NoteThinking(chunk string)
+}
+
+// MessageBreaker is a TurnSink that can end the message it is writing and go
+// on in a new one, so a turn of many rounds — a /goal — reads as rounds.
+// Optional.
+type MessageBreaker interface {
+	Break()
 }
 
 // SteerSink is a TurnSink that shows a message handed to the turn while it was

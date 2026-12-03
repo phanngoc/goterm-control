@@ -62,7 +62,12 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 
 	// Marked so the engine does not copy this turn back into the room it came
 	// from: the owner's line is already a row, and the answer is about to be.
-	timed, cancelTimeout := context.WithTimeout(chat.FromDirectRoom(ctx), mentionTurnTimeout)
+	body := strings.TrimSpace(m.Body)
+	goalText, isGoal := goalLine(body)
+	if isGoal {
+		body = goalText
+	}
+	timed, cancelTimeout := context.WithTimeout(chat.FromDirectRoom(ctx), w.turnTimeout(isGoal))
 	defer cancelTimeout()
 	turnCtx, cancel := context.WithCancelCause(timed)
 	defer cancel(nil)
@@ -71,7 +76,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 
 	w.live.Store(m.ID, sess)
 	w.current.Store(&runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
-	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), strings.TrimSpace(m.Body), rt.Sink())
+	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), body, rt.Sink())
 	w.current.Store(nil)
 	w.live.Delete(m.ID)
 

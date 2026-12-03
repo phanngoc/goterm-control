@@ -80,6 +80,13 @@ type Handler struct {
 	// turns maps a session id to its turn in flight, for SteerTurn.
 	turns sync.Map
 
+	// Goals (goal.go): each session's /goal as the gateway knows it.
+	goalsMu   sync.Mutex
+	goals     map[string]*goalRecord
+	goalStore GoalStore
+	// gated names the approval rule a goal's check command falls under.
+	gated func(command string) (rule string, gated bool)
+
 	// Session housekeeping; see rotation.go.
 	sweeping atomic.Bool
 	chatsMu  sync.Mutex
@@ -200,6 +207,7 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 				"• /new — start a new session\n"+
 				"• /reset — clear current session\n"+
 				"• /status — show session info\n"+
+				"• /goal `<điều kiện>` — làm tới khi điều kiện đạt; /goal xem, /goal clear dừng\n"+
 				"• /waiting — what the agents are waiting on you for\n"+
 				"• /models — list available models\n"+
 				"• /model `<name>` — switch model\n"+
@@ -247,6 +255,22 @@ func (h *Handler) handleCommand(msg *tgbotapi.Message) {
 		sess := h.sessions.Get(chatID)
 		sess.Cancel()
 		h.sendText(chatID, "🛑 Request cancelled.")
+
+	case "goal":
+		// Asking where a goal stands, or stopping it, must not wait behind
+		// the goal's own turn — which may run for an hour. Setting one does
+		// queue: it is a turn.
+		gc, _ := chat.ParseGoal(msg.Text)
+		sess := h.sessions.Get(chatID)
+		switch {
+		case gc.Kind == chat.GoalStatus:
+			h.sendText(chatID, h.goalStatusText(sess))
+		case gc.Kind == chat.GoalClear && sess.IsRunning() && h.goalRunningOn(sess.ID):
+			sess.Cancel() // the turn clears the goal on its way out
+			h.sendText(chatID, "🛑 Đang dừng goal…")
+		default:
+			h.handleMessage(msg)
+		}
 
 	default:
 		// Unknown slash commands are forwarded to Claude as-is.
@@ -308,6 +332,10 @@ func (h *Handler) showStatus(chatID int64) {
 		sb.WriteString(fmt.Sprintf("⏳ *Pending* · %d collected · %d queued\n\n", collected, queueDepth))
 	default:
 		sb.WriteString("✅ *Idle*\n\n")
+	}
+
+	if label := h.GoalLabel(sess.ID); label != "" {
+		sb.WriteString(label + "\n\n")
 	}
 
 	sb.WriteString(fmt.Sprintf(
@@ -505,6 +533,9 @@ func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, mode
 	ran := false
 	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
 		ran = true
+		// A goal the conversation still holds would take the flush over:
+		// the CLI's Stop hook does not know a flush from a turn.
+		h.quiesceGoal(sess, modelID)
 		return h.runFlush(ctx, sess, chatID, modelID, reason)
 	})
 	if err != nil {
@@ -751,6 +782,10 @@ func (h *Handler) SteerTurn(sess *session.Session, text string) bool {
 	if !ok || sess == nil || strings.TrimSpace(text) == "" {
 		return false
 	}
+	// A /goal line is a command, not something to tell the running turn.
+	if _, isGoal := chat.ParseGoal(text); isGoal {
+		return false
+	}
 	v, live := h.turns.Load(sess.ID)
 	if !live {
 		return false
@@ -835,6 +870,16 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		SessionID: sess.ID,
 		StartedAt: time.Now(),
 		Status:    execution.RunSuccess,
+	}
+
+	// /goal (goal.go): a status or clear is answered here, a set becomes the
+	// line the CLI needs, and a goal the conversation was left holding is
+	// cleared before anything else runs in it.
+	userText, _, goalDone := h.goalPrelude(sess, modelID, userText, streamer)
+	if goalDone {
+		streamer.Finalize()
+		result.EndedAt = time.Now()
+		return result, nil
 	}
 
 	// Open the trace for this turn. Every model call and every tool the model
@@ -1024,6 +1069,25 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			defer spanMu.Unlock()
 			llmSpan.Mark(name, start, end, note)
 		},
+		OnGoalVerdict: func(reason string) {
+			now := time.Now()
+			spanMu.Lock()
+			llmSpan.Mark("goal-verdict", now, now, reason)
+			spanMu.Unlock()
+			addEvent(transcript.Event{Type: transcript.EventUserMessage, Content: "[goal judge] not met yet: " + reason})
+			if h.noteVerdict(sess, reason, streamer) {
+				// Out of turns. Stopping the process is the only brake
+				// there is; endGoalTurn clears the goal and says why.
+				cancel()
+			}
+		},
+		OnGoalUsage: func(in, out int) {
+			now := time.Now()
+			spanMu.Lock()
+			llmSpan.Mark("goal-judge", now, now, fmt.Sprintf("judge tokens: in=%d out=%d", in, out))
+			spanMu.Unlock()
+			h.updateGoal(sess.ID, func(g *goalRecord) { g.JudgeIn += in; g.JudgeOut += out })
+		},
 		OnToolResult: func(name string, toolResult tools.ToolResult) {
 			// Log to transcript only — tool results not shown to user
 			addEvent(transcript.Event{Type: transcript.EventToolResult, ToolName: name, Content: toolResult.Output, IsError: toolResult.IsError})
@@ -1115,17 +1179,35 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 
 		if err := sendErr; err != nil {
 			if ctx.Err() != nil {
+				var why error
 				if ctx.Err() == context.DeadlineExceeded {
 					streamer.Write("\n\n⏰ Task timed out.")
+					why = ctx.Err()
 				}
+				h.endGoalTurn(sess, modelID, streamer, why)
 				result.Status = execution.RunCanceled
 				streamer.Finalize()
 				return result, nil
 			}
 			log.Printf("%s error: %v", h.llm.Name(), err)
 			streamer.Write(fmt.Sprintf("\n\n❌ Error: %v", err))
+			h.endGoalTurn(sess, modelID, streamer, err)
 			result.Status = execution.RunFailed
 			result.Error = err
+			break
+		}
+
+		// A goal's turn ended on its own: met, given up on, or stalled.
+		// Failing checks give it one more round; nothing else does — the
+		// goal is the continuation, auto-continue is not.
+		if h.goalRunningOn(sess.ID) {
+			if next := h.settleGoal(ctx, sess, modelID, streamer); next != "" {
+				currentText = next
+				if !h.refreshesSystemPrompt() {
+					currentMemory = ""
+				}
+				continue
+			}
 			break
 		}
 

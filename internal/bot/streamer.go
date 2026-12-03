@@ -476,6 +476,35 @@ func (s *Streamer) Finalize() {
 	s.wg.Wait()
 }
 
+// Break ends the message being written and lets the rest of the turn start a
+// new one (chat.MessageBreaker). A /goal runs many turns in one CLI process;
+// without this they all landed in one message, edited over and over, and the
+// verdict between them scrolled out of sight.
+func (s *Streamer) Break() {
+	for {
+		s.mu.Lock()
+		if !s.inflight {
+			break
+		}
+		s.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	text := strings.TrimSpace(s.buf.String())
+	s.mu.Unlock()
+	if text != "" {
+		s.sendFormatted(text, "")
+	}
+	s.mu.Lock()
+	s.messageID = 0
+	s.buf.Reset()
+	s.dirty, s.unsent = false, 0
+	s.lastSentHTML, s.lastAssistLen = "", 0
+	s.toolHead, s.toolCheckpoints, s.toolCount = nil, nil, 0
+	s.reasonBuf.Reset()
+	s.reasonMsgID, s.reasonDirty = 0, false
+	s.mu.Unlock()
+}
+
 // SendPhoto sends an image file to Telegram (for screenshots).
 func (s *Streamer) SendPhoto(path string, caption string) {
 	photo := tgbotapi.NewPhoto(s.chatID, tgbotapi.FilePath(path))

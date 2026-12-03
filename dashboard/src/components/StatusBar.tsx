@@ -31,6 +31,8 @@ export default function StatusBar() {
         <StatCard label="Total Tokens" value={totalTokens.toLocaleString()} />
       </div>
 
+      <Goals goals={status?.goals} />
+
       <BrowserBridge browser={status?.browser} />
 
       <h3 className="text-sm font-medium text-gray-400 mb-2">Channels</h3>
@@ -100,5 +102,48 @@ function StatCard({ label, value, color }: { label: string; value: string; color
       <div className="text-xs text-gray-500">{label}</div>
       <div className={`text-lg font-semibold mt-0.5 ${color || 'text-gray-200'}`}>{value}</div>
     </div>
+  )
+}
+
+// Goals are this agent's /goals: a condition the agent works toward turn after
+// turn while a judge checks it. One line each says what it is, where it stands
+// and why — enough to answer "what is it doing and how far along".
+const goalState: Record<string, { text: string; color: string }> = {
+  running: { text: 'đang chạy', color: 'text-blue-400' },
+  met: { text: 'đạt', color: 'text-green-400' },
+  stopped: { text: 'dừng, chờ bạn', color: 'text-amber-400' },
+  capped: { text: 'chạm trần, chờ bạn', color: 'text-amber-400' },
+  cleared: { text: 'đã xoá', color: 'text-gray-500' },
+  interrupted: { text: 'bị cắt ngang — /goal resume', color: 'text-amber-400' },
+}
+
+function Goals({ goals }: { goals?: any[] }) {
+  if (!goals || goals.length === 0) return null
+  return (
+    <>
+      <h3 className="text-sm font-medium text-gray-400 mb-2">Goals</h3>
+      <div className="space-y-2 mb-6">
+        {goals.map((g: any) => {
+          const st = goalState[g.state] || { text: g.state, color: 'text-gray-400' }
+          return (
+            <div key={g.session_id} className="bg-gray-900 rounded-lg border border-gray-800 p-3">
+              <div className="text-sm text-gray-200 break-words">{g.condition}</div>
+              <div className="text-xs mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                <span className={st.color}>{st.text}</span>
+                <span className="text-gray-500">{g.verdicts}/{g.max_turns} lần chấm chưa đạt</span>
+                {g.channel && <span className="text-gray-500">#{g.channel}</span>}
+                {(g.judge_in || g.judge_out) ? (
+                  <span className="text-gray-500">judge {Number(g.judge_in || 0).toLocaleString()} / {Number(g.judge_out || 0).toLocaleString()} token</span>
+                ) : null}
+                {g.task_id && <span className="text-gray-500">Chờ bạn: {g.task_id}</span>}
+              </div>
+              {g.last_reason && (
+                <div className="text-xs text-gray-500 mt-1 line-clamp-2">{g.last_reason}</div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </>
   )
 }

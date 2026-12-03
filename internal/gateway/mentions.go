@@ -268,7 +268,11 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		sess.SetProvider(mem.Provider)
 	}
 
-	timed, cancelTimeout := context.WithTimeout(ctx, mentionTurnTimeout)
+	// A /goal is a job of many turns, not a reply: it gets the goal's own
+	// time limit, and goes to the CLI as typed rather than wrapped in the
+	// room's context — the CLI only sees a command at the start of a message.
+	goalText, isGoal := goalLine(m.Body)
+	timed, cancelTimeout := context.WithTimeout(ctx, w.turnTimeout(isGoal))
 	defer cancelTimeout()
 	turnCtx, cancel := context.WithCancelCause(timed)
 	defer cancel(nil)
@@ -278,6 +282,9 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	// as though this agent had just spoken — and "what was said while you were
 	// away" would come back empty every time. A test caught exactly that.
 	prompt := w.prompt(m, mem, key)
+	if isGoal {
+		prompt = goalText
+	}
 
 	// Everything the room sees — the progress line, the task a long turn
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
