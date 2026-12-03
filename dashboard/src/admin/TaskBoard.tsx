@@ -159,8 +159,9 @@ function Exchange({ mail, sideTalk, self }: { mail: AgentMessage[]; sideTalk: Ag
 // its own, so this is the whole tree's — otherwise the task that organised
 // three agents shows an empty panel and the outputs hide under children
 // nobody thought to open.
-function Output({ call, artifacts, taskID }: { call: Call; artifacts: NonNullable<TaskDetail['artifacts']>; taskID: string }) {
-  const { open, modal, busy } = useArtifactOpener(call)
+function Output({ call, artifacts, taskID, channelID }: { call: Call; artifacts: NonNullable<TaskDetail['artifacts']>; taskID: string; channelID?: string }) {
+  // A task of a room can keep what it produced in that room's wiki.
+  const { open, modal, busy } = useArtifactOpener(call, channelID || undefined)
   if (artifacts.length === 0) return null
   return (
     <div>
@@ -619,7 +620,7 @@ function TaskDrawer({ call, id, agents, projects, onClose, onChanged, onOpenTask
                 </div>
               )}
 
-              <Output call={call} artifacts={detail.artifacts ?? []} taskID={id} />
+              <Output call={call} artifacts={detail.artifacts ?? []} taskID={id} channelID={detail.task.channel_id} />
 
               <Exchange
                 mail={detail.mail ?? []}

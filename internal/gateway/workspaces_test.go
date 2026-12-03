@@ -413,3 +413,31 @@ func TestAMemberAnswersQuestionsAndNothingElse(t *testing.T) {
 		t.Fatalf("the operator's \"ok\" to the task left the approval %s", got.State)
 	}
 }
+
+// A member lists the artifacts of a room they can read — to keep one in its
+// wiki — and nothing of another workspace's room. The artifacts of a task
+// tree are reached through a task they can read, never by a bare context_id:
+// the handler answers context_id first, so a readable task_id beside it would
+// have let any tree through.
+func TestAMemberListsArtifactsOfTheirOwnRooms(t *testing.T) {
+	f := newWSFixture(t)
+	if _, err := f.as(f.binh, "artifacts.list", map[string]any{"channel_id": f.acmeGe}); err != nil {
+		t.Errorf("own room's artifacts: %v", err)
+	}
+	if _, err := f.as(f.chi, "artifacts.list", map[string]any{"channel_id": f.acmeGe}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another workspace's room: %v, want forbidden", err)
+	}
+	task, err := f.deps.Coord.CreateTask(coord.NewTask{CreatedBy: "an", Title: "x", ChannelID: f.acmeGe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "artifacts.list", map[string]any{"task_id": task.ID, "context_id": "someone-elses-tree"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a bare context_id beside a readable task: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.binh, "artifacts.list", map[string]any{"task_id": task.ID, "tree": true}); err != nil {
+		t.Errorf("a readable task's tree: %v", err)
+	}
+	if err := Authorize(f.deps, f.op, "artifacts.list", json.RawMessage(`{"context_id":"any"}`)); err != nil {
+		t.Errorf("the operator by context_id: %v", err)
+	}
+}

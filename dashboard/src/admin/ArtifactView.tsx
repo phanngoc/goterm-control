@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { looksLikeHTML, HtmlFrame } from './WikiPanel'
+import { looksLikeHTML, HtmlFrame, saveArtifactToWiki } from './wiki/lib'
+import { navigate, wikiHref } from '../lib/route'
 import type { Artifact } from './types'
 import MessageMarkdown from '../components/MessageMarkdown'
 
@@ -20,7 +21,8 @@ export function isPage(a: Artifact, body?: string): boolean {
 // finding the conversation that started it.
 export function ArtifactModal({ a, content, truncated, onClose, onSaveToWiki }: {
   a: Artifact; content: string; truncated: boolean; onClose: () => void
-  /** Copies the artifact into the room's wiki; absent where there is no room. */
+  /** Keeps the artifact in the room's wiki and returns the page's address;
+   *  absent where there is no room. */
   onSaveToWiki?: () => Promise<string>
 }) {
   // An HTML report is a page: shown as one, in a sandboxed frame, with the
@@ -60,16 +62,20 @@ export function ArtifactModal({ a, content, truncated, onClose, onSaveToWiki }: 
               <button onClick={openTab} className="shrink-0 text-xs text-gray-400 hover:text-sky-300">Mở tab ↗</button>
             </>
           )}
-          {onSaveToWiki && (
+          {onSaveToWiki && (saved ? (
+            // Saved: the page has an address now — open it there.
+            <a href={saved} onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); onClose(); navigate(saved) }}
+              title="Mở trang wiki vừa lưu"
+              className="shrink-0 text-xs text-emerald-400 hover:underline">✓ Đã lưu · mở trang wiki ↗</a>
+          ) : (
             <button
-              disabled={saved !== null}
               onClick={async () => { try { setSaved(await onSaveToWiki()) } catch (e: any) { alert(String(e?.message ?? e)) } }}
-              title="Lưu bản này vào Wiki của phòng"
-              className="shrink-0 text-xs text-gray-400 hover:text-emerald-300 disabled:text-emerald-400"
+              title="Lưu vào Wiki của phòng — thành một trang có link riêng, giữ lịch sử phiên bản"
+              className="shrink-0 text-xs text-gray-400 hover:text-emerald-300"
             >
-              {saved ? `✓ wiki/${saved}` : '→ Wiki'}
+              → Wiki
             </button>
-          )}
+          ))}
           <button onClick={onClose} className="shrink-0 text-xs text-gray-500 hover:text-gray-300">đóng</button>
         </header>
         <div className={`flex-1 min-h-0 ${html && !source ? '' : 'overflow-y-auto px-6 py-4'}`}>
@@ -95,7 +101,7 @@ export function ArtifactModal({ a, content, truncated, onClose, onSaveToWiki }: 
  *  Markdown and text open in the modal — these are reports, and reading one in
  *  a narrow panel is not reading it. HTML and links go to a tab: a page wants a
  *  browser, not a box inside one. */
-export function useArtifactOpener(call: Call) {
+export function useArtifactOpener(call: Call, channelID?: string) {
   const [shown, setShown] = useState<Artifact | null>(null)
   const [content, setContent] = useState<string | null>(null)
   const [truncated, setTruncated] = useState(false)
@@ -122,7 +128,8 @@ export function useArtifactOpener(call: Call) {
 
   const modal = shown && content !== null
     ? <ArtifactModal a={shown} content={content} truncated={truncated}
-        onClose={() => { setShown(null); setContent(null) }} />
+        onClose={() => { setShown(null); setContent(null) }}
+        onSaveToWiki={channelID ? async () => wikiHref(channelID, await saveArtifactToWiki(call, channelID, shown.id, { kind: /plan|kế hoạch|roadmap/i.test(shown.title) ? 'plan' : 'doc' })) : undefined} />
     : null
 
   return { open, modal, busy }

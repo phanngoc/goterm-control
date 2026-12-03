@@ -15,6 +15,7 @@ import InfraPane from './InfraPane'
 import ConnectionsPane from './ConnectionsPane'
 import WorkspacePane from './WorkspacePane'
 import BusinessPane from './business/BusinessPane'
+import WikiPane from './wiki/WikiPane'
 import { canManage, isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
 import { ConnectorsModal, useConnectors } from './Connectors'
 import StatusBar from '../components/StatusBar'
@@ -30,6 +31,7 @@ const LABELS: Record<Pane, string> = {
   inbox: 'Chờ bạn',
   workspace: 'Workspace',
   business: 'Business',
+  wiki: 'Wiki',
   tasks: 'Tasks',
   schedules: 'Schedules',
   overview: 'Status',
@@ -46,13 +48,13 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
 // (Messages, Chat, Status, Admin) and a second bar of panes under Admin, while
 // the work itself had moved into channel > thread > message.
-export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, recordId, onRecordId, brand, footer }: {
+export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, recordId, onRecordId, wikiChannel, wikiPath, onWiki, brand, footer }: {
   call: Call; me: Me; pane: Pane; onPane: (p: Pane) => void
   /** taskId is the task whose detail is open, owned by the address bar. */
   taskId: string; onTaskId: (id: string) => void
@@ -62,6 +64,9 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   /** channelId is the room the Messages pane is showing, owned by the address
    *  bar the same way. */
   channelId: string; onChannelId: (id: string) => void
+  /** The wiki on the Wiki pane, owned by the address bar: a room's ('' =
+   *  every room's) and one of its pages ('' = the room's overview). */
+  wikiChannel: string; wikiPath: string; onWiki: (channelID: string, path?: string) => void
   brand?: ReactNode; footer?: ReactNode
 }) {
   const [data, setData] = useState<OverviewData | null>(null)
@@ -145,7 +150,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const roomAgents = members.length ? wsBots : (operator ? agentIDs : [])
 
   // Business is the workspace's own data: every member has it.
-  const tools = (operator ? TOOL_ORDER : ['inbox', 'workspace', 'business'] as Pane[]).map(key => ({
+  const tools = (operator ? TOOL_ORDER : ['inbox', 'workspace', 'business', 'wiki'] as Pane[]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined
       : key === 'inbox' ? data?.stats.waiting_on_person || undefined
@@ -155,6 +160,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const toolPane = (
     <div className="h-full min-h-0">
       {pane === 'workspace' && <WorkspacePane call={call} me={me} />}
+      {pane === 'wiki' && <WikiPane call={call} channelID={wikiChannel} path={wikiPath} />}
       {pane === 'business' && <BusinessPane call={call} canManage={canManage(me)}
         openID={recordId} onOpenID={onRecordId}
         onOpenRoom={id => { onChannelId(id); onPane('messages') }}
@@ -201,6 +207,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
       channelID={channelId} onChannel={onChannelId}
       openThreadID={openThread} onOpenedThread={() => setOpenThread('')}
       onOpenTask={taskID => { onTaskId(taskID); onPane('tasks') }}
+      onOpenWiki={id => onWiki(id)}
       tools={tools}
       tool={pane === 'messages' ? '' : pane}
       onTool={key => onPane((key || 'messages') as Pane)}

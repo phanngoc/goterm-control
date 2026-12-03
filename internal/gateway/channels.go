@@ -508,6 +508,10 @@ type artifactsListParams struct {
 	TaskID    string `json:"task_id,omitempty"`
 	ContextID string `json:"context_id,omitempty"`
 	Tree      bool   `json:"tree,omitempty"` // with task_id: the whole tree
+	// ChannelID lists what the room's tasks produced, newest first: where a
+	// report is picked from to keep in the room's wiki.
+	ChannelID string `json:"channel_id,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
 }
 
 func handleArtifactsList(deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -519,6 +523,12 @@ func handleArtifactsList(deps Deps, params json.RawMessage) (json.RawMessage, er
 		return nil, err
 	}
 	switch {
+	case p.ChannelID != "":
+		arts, err := deps.Coord.ChannelArtifacts(p.ChannelID, p.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(arts)
 	case p.ContextID != "":
 		arts, err := deps.Coord.ContextArtifacts(p.ContextID)
 		if err != nil {
@@ -542,7 +552,7 @@ func handleArtifactsList(deps Deps, params json.RawMessage) (json.RawMessage, er
 		}
 		return json.Marshal(arts)
 	}
-	return nil, fmt.Errorf("artifacts.list needs task_id or context_id")
+	return nil, fmt.Errorf("artifacts.list needs task_id, context_id or channel_id")
 }
 
 // MaxArtifactInline caps what artifacts.get returns over the socket. The

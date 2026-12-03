@@ -3,14 +3,16 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
-	"errors"
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/yuin/goldmark"
@@ -26,11 +28,17 @@ const WikiPrefix = "/wiki/"
 
 type wikiParams struct {
 	ChannelID string  `json:"channel_id"`
-	Op        string  `json:"op"` // list | read | save | delete | rename
+	Op        string  `json:"op"` // list | read | save | delete | rename | history | version | import_artifact
 	Path      string  `json:"path,omitempty"`
 	To        string  `json:"to,omitempty"`
 	Body      *string `json:"body,omitempty"`
 	BaseMtime string  `json:"base_mtime,omitempty"`
+	Version   int     `json:"version,omitempty"` // for op version
+	// For op import_artifact: the artifact whose bytes become the page, and
+	// the kind (plan | doc) that names it when Path is empty.
+	ArtifactID string `json:"artifact_id,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Title      string `json:"title,omitempty"`
 }
 
 func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -56,7 +64,25 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{"path": p.Path, "body": body, "mtime": mtime, "format": coord.WikiFormat(p.Path)})
+		out := map[string]any{"path": p.Path, "body": body, "mtime": mtime, "format": coord.WikiFormat(p.Path)}
+		// Who made it, who changed it last, which version: the byline a page
+		// is read under.
+		if info, err := deps.Coord.WikiInfo(p.ChannelID, p.Path); err == nil {
+			out["page"] = info
+		}
+		return json.Marshal(out)
+	case "history":
+		versions, err := deps.Coord.WikiHistory(p.ChannelID, p.Path)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"path": p.Path, "versions": versions})
+	case "version":
+		body, v, err := deps.Coord.ReadWikiVersion(p.ChannelID, p.Path, p.Version)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]any{"path": p.Path, "body": string(body), "version": v, "format": coord.WikiFormat(p.Path)})
 	case "save":
 		if p.Body == nil {
 			return nil, fmt.Errorf("body is required to save")
@@ -65,7 +91,60 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{"path": p.Path, "mtime": mtime, "saved": true})
+		out := map[string]any{"path": p.Path, "mtime": mtime, "saved": true}
+		if info, err := deps.Coord.WikiInfo(p.ChannelID, p.Path); err == nil {
+			out["page"] = info
+		}
+		return json.Marshal(out)
+	case "import_artifact":
+		// A task's report kept in its room's wiki. Copied here rather than in
+		// the browser because the browser only ever sees the first 256 KB of
+		// an artifact, and an HTML doc with its pictures inlined is bigger.
+		a, err := deps.Coord.GetArtifact(p.ArtifactID)
+		if err != nil {
+			return nil, err
+		}
+		if a.Kind == coord.ArtifactLink {
+			return nil, fmt.Errorf("%s is a link, not a document", a.ID)
+		}
+		// Only into the room the work was done for: whoever may write this
+		// room's wiki may not thereby read another room's output.
+		t, err := deps.Coord.GetTask(a.TaskID)
+		if err != nil || t.ChannelID != p.ChannelID {
+			return nil, fmt.Errorf("%s belongs to another room's task", a.ID)
+		}
+		body, err := deps.Coord.ReadArtifact(a.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+			// A picture, a video, a spreadsheet: it stays an artifact.
+			return nil, fmt.Errorf("%s is not a text document (md, html…) — it stays an artifact", a.ID)
+		}
+		page := p.Path
+		if page == "" {
+			// The artifact's title names the page — unless it is only a file
+			// name ("index.html"), when the page's own heading says more.
+			title, name := p.Title, a.Title
+			if title == "" && coord.WikiFormat(a.Title) == "other" {
+				title = a.Title
+			}
+			if path.Ext(name) == "" && path.Ext(a.Path) != "" {
+				name = a.Path
+			}
+			if page, err = coord.SuggestWikiPath(p.Kind, title, name, body); err != nil {
+				return nil, err
+			}
+		}
+		mtime, err := deps.Coord.WriteWiki(p.ChannelID, page, string(body), "", "owner")
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{"path": page, "mtime": mtime, "saved": true}
+		if info, err := deps.Coord.WikiInfo(p.ChannelID, page); err == nil {
+			out["page"] = info
+		}
+		return json.Marshal(out)
 	case "delete":
 		if err := deps.Coord.DeleteWiki(p.ChannelID, p.Path); err != nil {
 			return nil, err
@@ -109,6 +188,12 @@ func WikiHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 		body, mtime, err := deps.Coord.ReadWikiBytes(channelID, rel)
+		if v, verr := strconv.Atoi(r.URL.Query().Get("v")); verr == nil && v > 0 && err == nil {
+			// An earlier version, for the page's history: read as it was.
+			var ver coord.WikiVersion
+			body, ver, err = deps.Coord.ReadWikiVersion(channelID, rel, v)
+			mtime = ver.UpdatedAt
+		}
 		if errors.Is(err, coord.ErrWikiNotFound) {
 			// A folder of pages, asked for without its slash.
 			if pages, lerr := deps.Coord.ListWiki(channelID); lerr == nil {

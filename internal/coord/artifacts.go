@@ -300,6 +300,21 @@ func (db *DB) ContextArtifacts(contextID string) ([]Artifact, error) {
 	return scanArtifactsWithRole(rows)
 }
 
+// ChannelArtifacts is what the tasks of one room produced, newest first —
+// the reports and plans a person may want to keep in that room's wiki.
+func (db *DB) ChannelArtifacts(channelID string, limit int) ([]Artifact, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := db.conn.Query(`SELECT `+prefixed("a", artifactCols)+`, 'output' AS role FROM artifacts a
+		JOIN tasks t ON t.id = a.task_id
+		WHERE t.channel_id = ? ORDER BY a.created_at DESC LIMIT ?`, channelID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("artifacts of room %s: %w", channelID, err)
+	}
+	return scanArtifactsWithRole(rows)
+}
+
 // LinkArtifact records an extra edge: usually a parent handing an artifact
 // down to a child as an input. Idempotent, so a retried run does not fail.
 func (db *DB) LinkArtifact(artifactID, taskID, role string) error {

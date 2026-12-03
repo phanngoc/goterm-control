@@ -30,6 +30,10 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // Which room the Messages pane is showing, for the same reason as the task
   // above: one address per room, so a room can be linked and reloaded.
   const [adminChannel, setAdminChannel] = useState<string>('')
+  // The wiki on the Wiki pane: a room's, and one of its pages — the address
+  // a page is shared by (/admin/wiki/<room>/<page>).
+  const [wikiChannel, setWikiChannel] = useState<string>('')
+  const [wikiPath, setWikiPath] = useState<string>('')
   // The editor on a page of its own: /files/<channel>/<path>#L<line>.
   const [filesRoute, setFilesRoute] = useState<{ channelId: string; filePath?: string; line?: number; preview?: boolean; agent?: boolean; code?: boolean } | null>(null)
   const [filesRoot, setFilesRoot] = useState('')
@@ -44,6 +48,8 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       if (r.adminPane) setAdminPane(r.adminPane)
       setAdminTask(r.taskId ?? '')
       setAdminRecord(r.recordId ?? '')
+      setWikiChannel(r.wikiChannel ?? '')
+      setWikiPath(r.wikiPath ?? '')
       if (r.tab === 'files') {
         setFilesRoute({
           channelId: r.channelId!, filePath: r.filePath, line: lineFromHash(location.hash),
@@ -81,13 +87,15 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       taskId: adminTask || undefined,
       recordId: adminRecord || undefined,
       channelId: adminChannel || undefined,
+      wikiChannel: wikiChannel || undefined,
+      wikiPath: wikiPath || undefined,
     })
     const here = location.pathname
     if (path === here) return
     // The bare address is only ever a way in to Messages, so it is replaced
     // rather than left behind for Back to bounce off.
     history[here === '/' || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
-  }, [tab, adminPane, adminTask, adminChannel, adminRecord])
+  }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath])
 
   const operator = isOperator(me)
 
@@ -177,6 +185,8 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
         taskId={adminTask} onTaskId={setAdminTask}
         recordId={adminRecord} onRecordId={setAdminRecord}
         channelId={adminChannel} onChannelId={setAdminChannel}
+        wikiChannel={wikiChannel} wikiPath={wikiPath}
+        onWiki={(ch, p = '') => { setWikiChannel(ch); setWikiPath(p); setAdminPane('wiki') }}
         brand={brand} footer={footer}
       />
     </div>

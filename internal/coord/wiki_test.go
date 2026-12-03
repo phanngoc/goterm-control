@@ -172,3 +172,115 @@ func TestWikiRefusesBadPaths(t *testing.T) {
 		t.Error("wrote a page over the cap")
 	}
 }
+
+// A page keeps what it said before each save that changed it, as Confluence
+// does: a plan uploaded again over itself can be compared with yesterday's.
+func TestWikiKeepsVersions(t *testing.T) {
+	db := testDB(t)
+	c, err := db.CreateProject("Plans", "", "bomclaw", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteWiki(c.ID, "plans/launch.md", "# Launch v1\n", "", "bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := db.WriteWiki(c.ID, "plans/launch.md", "# Launch v2\n", "", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same bytes again is not a version.
+	if m, err := db.WriteWiki(c.ID, "plans/launch.md", "# Launch v2\n", "", "bomclaw2"); err != nil || m != m2 {
+		t.Fatalf("identical save: %q %v (want %q)", m, err, m2)
+	}
+	if _, err := db.WriteWiki(c.ID, "plans/launch.md", "# Launch v3\n", "", "bomclaw2"); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := db.WikiInfo(c.ID, "plans/launch.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Version != 3 || info.CreatedBy != "bomclaw" || info.UpdatedBy != "bomclaw2" || info.Title != "Launch v3" || info.CreatedAt == "" {
+		t.Fatalf("info: %+v", info)
+	}
+
+	hist, err := db.WikiHistory(c.ID, "plans/launch.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 3 || !hist[0].Current || hist[0].Version != 3 || hist[1].Version != 2 || hist[2].Version != 1 {
+		t.Fatalf("history: %+v", hist)
+	}
+	if hist[1].UpdatedBy != "owner" || hist[2].Title != "Launch v1" {
+		t.Fatalf("history rows: %+v", hist)
+	}
+	b, v, err := db.ReadWikiVersion(c.ID, "plans/launch.md", 1)
+	if err != nil || string(b) != "# Launch v1\n" || v.Version != 1 || v.Current {
+		t.Fatalf("v1: %q %+v %v", b, v, err)
+	}
+	if b, v, err := db.ReadWikiVersion(c.ID, "plans/launch.md", 3); err != nil || string(b) != "# Launch v3\n" || !v.Current {
+		t.Fatalf("v3: %q %+v %v", b, v, err)
+	}
+	if _, _, err := db.ReadWikiVersion(c.ID, "plans/launch.md", 9); !errors.Is(err, ErrWikiNotFound) {
+		t.Fatalf("missing version: %v", err)
+	}
+
+	// The history moves with the page, and goes when the page does.
+	if err := db.RenameWiki(c.ID, "plans/launch.md", "plans/ra-mat.md"); err != nil {
+		t.Fatal(err)
+	}
+	if hist, err := db.WikiHistory(c.ID, "plans/ra-mat.md"); err != nil || len(hist) != 3 {
+		t.Fatalf("history after rename: %+v %v", hist, err)
+	}
+	if err := db.DeleteWiki(c.ID, "plans/ra-mat.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WriteWiki(c.ID, "plans/ra-mat.md", "# fresh\n", "", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if hist, err := db.WikiHistory(c.ID, "plans/ra-mat.md"); err != nil || len(hist) != 1 || hist[0].Version != 1 {
+		t.Fatalf("a page made over a deleted one inherited its history: %+v %v", hist, err)
+	}
+}
+
+// History is bounded: a page rewritten in a loop does not grow without end.
+func TestWikiHistoryIsBounded(t *testing.T) {
+	db := testDB(t)
+	c, err := db.CreateProject("Loop", "", "bomclaw", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < wikiKeepVersions+7; i++ {
+		if _, err := db.WriteWiki(c.ID, "x.md", strings.Repeat("x", i+1), "", "bomclaw"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hist, err := db.WikiHistory(c.ID, "x.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != wikiKeepVersions+1 || hist[0].Version != wikiKeepVersions+7 {
+		t.Fatalf("kept %d versions, newest %d", len(hist), hist[0].Version)
+	}
+}
+
+func TestSuggestWikiPath(t *testing.T) {
+	for _, c := range []struct{ kind, title, file, body, want string }{
+		{"plan", "Kế hoạch ra mắt Q1", "", "# x", "plans/ke-hoach-ra-mat-q1.md"},
+		{"doc", "", "/tmp/Kiến trúc hệ thống.html", "<p>", "docs/kien-truc-he-thong.html"},
+		{"doc", "", "/Downloads/index.html", "<html><title>Sơ đồ dữ liệu</title>", "docs/so-do-du-lieu.html"},
+		{"plan", "", "fluffy-giggling-pancake.md", "intro\n\n# Plan: Wiki trang riêng\n", "plans/plan-wiki-trang-rieng.md"},
+		{"", "", "", "<!DOCTYPE html><title>Báo cáo Đà Nẵng</title>", "bao-cao-da-nang.html"},
+		{"", "", "notes.markdown", "x", "notes.md"},
+		{"doc", "", "", "# Thiết kế API\n", "docs/thiet-ke-api.md"},
+		{"plan", "!!!", "", "x", "plans/trang.md"},
+	} {
+		got, err := SuggestWikiPath(c.kind, c.title, c.file, []byte(c.body))
+		if err != nil || got != c.want {
+			t.Errorf("SuggestWikiPath(%q, %q, %q) = %q, %v; want %q", c.kind, c.title, c.file, got, err, c.want)
+		}
+	}
+	if _, err := SuggestWikiPath("memo", "x", "", nil); err == nil {
+		t.Error("an unknown kind was accepted")
+	}
+}
