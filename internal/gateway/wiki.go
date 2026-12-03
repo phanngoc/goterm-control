@@ -3,9 +3,9 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
-	"errors"
 	"mime"
 	"net/http"
 	"path"
