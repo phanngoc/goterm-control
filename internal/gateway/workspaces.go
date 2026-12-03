@@ -125,8 +125,18 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		}
 		return requireAgentIn(deps, ch, p.AssignedTo)
 	case "artifacts.list":
+		// Checked in the order the handler reads them, so the one it answers
+		// with is the one that was checked: a room it can read, or a task.
+		// A tree is reached through its task (tree:true), not a bare
+		// context_id the member could not be checked against.
+		if p.ChannelID != "" {
+			return requireRoom(deps, id, p.ChannelID)
+		}
+		if p.ContextID != "" {
+			return fmt.Errorf("%w: artifacts.list by context_id is for the operator", ErrForbidden)
+		}
 		if p.TaskID == "" {
-			return fmt.Errorf("%w: artifacts.list needs a task_id", ErrForbidden)
+			return fmt.Errorf("%w: artifacts.list needs a task_id or channel_id", ErrForbidden)
 		}
 		return requireTask(deps, id, p.TaskID)
 	case "artifacts.get":

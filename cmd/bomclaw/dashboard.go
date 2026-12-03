@@ -100,6 +100,15 @@ func runDashboard(args []string) {
 		log.Fatalf("coord: %v", err)
 	}
 	defer coordDB.Close()
+	// Where the dashboard is reached, so a command line that saves a wiki page
+	// (bomclaw wiki put) can print the link a person opens it at. The
+	// dashboard writes it, not the gateways: each gateway has a public host of
+	// its own, and only this process serves the rooms and their wiki.
+	if u := cfg.Gateway.Auth.BaseURL(); u != "" && coordDB.Meta(coord.DashboardURLKey) != u {
+		if err := coordDB.SetMeta(coord.DashboardURLKey, u); err != nil {
+			log.Printf("dashboard: record public url: %v", err)
+		}
+	}
 
 	authMgr := newAuthManager(cfg, db, coordDB)
 	if !cfg.Gateway.Auth.Enabled {

@@ -1,10 +1,12 @@
 package coord
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,6 +29,30 @@ import (
 // A wiki that still has files from before is imported the first time it is
 // opened. The files are left where they were; the database is the wiki now.
 
+// DashboardURLKey is the meta key the dashboard records its public address
+// under, e.g. "https://bot.bomclaw.org", so a link to a page can be printed by
+// a process that has no config of its own to read it from.
+const DashboardURLKey = "dashboard_url"
+
+// WikiPageURL is where a person reads a page in the dashboard:
+// <dashboard>/admin/wiki/<room>/<path>. Relative when the dashboard has not
+// said where it is.
+func (db *DB) WikiPageURL(channelID, rel string) string {
+	base := strings.TrimRight(os.Getenv("BOMCLAW_DASHBOARD_URL"), "/")
+	if base == "" {
+		base = strings.TrimRight(db.Meta(DashboardURLKey), "/")
+	}
+	u := base + "/admin/wiki/" + url.PathEscape(channelID)
+	if rel = strings.Trim(rel, "/"); rel != "" {
+		segs := strings.Split(rel, "/")
+		for i, s := range segs {
+			segs[i] = url.PathEscape(s)
+		}
+		u += "/" + strings.Join(segs, "/")
+	}
+	return u
+}
+
 // WikiFolder is where a project kept its wiki before the database did.
 const WikiFolder = "wiki"
 
@@ -42,7 +68,29 @@ type WikiPage struct {
 	Bytes     int64  `json:"bytes"`
 	Mtime     string `json:"mtime"` // when it last changed; the save-conflict token
 	UpdatedBy string `json:"updated_by,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	// Version counts the saves that changed the page: 1 when it is created,
+	// one more each time its body changes. Earlier versions are kept (see
+	// WikiHistory), so a plan re-uploaded over itself can still be compared
+	// with what it said yesterday.
+	Version int `json:"version"`
 }
+
+// WikiVersion is one saved state of a page, for its history.
+type WikiVersion struct {
+	Version   int    `json:"version"`
+	Title     string `json:"title"`
+	Bytes     int64  `json:"bytes"`
+	UpdatedBy string `json:"updated_by,omitempty"`
+	UpdatedAt string `json:"updated_at"`
+	Current   bool   `json:"current,omitempty"`
+}
+
+// wikiKeepVersions bounds a page's history. A plan revised every day for two
+// months still has all of it; a page an agent rewrites in a loop does not
+// grow the database without end.
+const wikiKeepVersions = 50
 
 // wikiExts are the formats a page may be saved as. Pictures are allowed so a
 // page can show one from its own wiki; they are listed as format "other".
@@ -67,6 +115,29 @@ var wikiSchema = []string{
 		PRIMARY KEY (channel_id, path)
 	) STRICT`,
 	`CREATE INDEX IF NOT EXISTS idx_wiki_pages_recent ON wiki_pages(channel_id, updated_at)`,
+	// v24: what a page said before each save that changed it. The current
+	// state stays in wiki_pages; a row here is a state it was replaced from.
+	`CREATE TABLE IF NOT EXISTS wiki_versions (
+		channel_id TEXT NOT NULL,
+		path       TEXT NOT NULL,
+		version    INTEGER NOT NULL,
+		format     TEXT NOT NULL,
+		title      TEXT NOT NULL DEFAULT '',
+		body       BLOB NOT NULL,
+		bytes      INTEGER NOT NULL,
+		updated_by TEXT NOT NULL DEFAULT '',
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (channel_id, path, version)
+	) STRICT`,
+}
+
+// wikiPageCols is what a listing reads of each page.
+const wikiPageCols = `path, title, format, bytes, updated_at, updated_by, created_by, created_at, version`
+
+func scanWikiPage(sc interface{ Scan(...any) error }) (WikiPage, error) {
+	var p WikiPage
+	err := sc.Scan(&p.Path, &p.Title, &p.Format, &p.Bytes, &p.Mtime, &p.UpdatedBy, &p.CreatedBy, &p.CreatedAt, &p.Version)
+	return p, err
 }
 
 // SharedWikiRoot is where rooms without a project folder kept their wiki
@@ -131,7 +202,7 @@ func (db *DB) ListWiki(channelID string) ([]WikiPage, error) {
 		return nil, err
 	}
 	db.importWikiFiles(channelID)
-	rows, err := db.conn.Query(`SELECT path, title, format, bytes, updated_at, updated_by
+	rows, err := db.conn.Query(`SELECT `+wikiPageCols+`
 		FROM wiki_pages WHERE channel_id = ? ORDER BY updated_at DESC LIMIT 1000`, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("coord: list wiki: %w", err)
@@ -139,13 +210,79 @@ func (db *DB) ListWiki(channelID string) ([]WikiPage, error) {
 	defer rows.Close()
 	pages := []WikiPage{}
 	for rows.Next() {
-		var p WikiPage
-		if err := rows.Scan(&p.Path, &p.Title, &p.Format, &p.Bytes, &p.Mtime, &p.UpdatedBy); err != nil {
+		p, err := scanWikiPage(rows)
+		if err != nil {
 			return nil, err
 		}
 		pages = append(pages, p)
 	}
 	return pages, rows.Err()
+}
+
+// WikiInfo is one page's details without its body: who made it, who changed
+// it last, which version it is at.
+func (db *DB) WikiInfo(channelID, rel string) (WikiPage, error) {
+	if _, err := db.wikiOwner(channelID); err != nil {
+		return WikiPage{}, err
+	}
+	rel, err := checkWikiPath(rel)
+	if err != nil {
+		return WikiPage{}, err
+	}
+	db.importWikiFiles(channelID)
+	p, err := scanWikiPage(db.conn.QueryRow(`SELECT `+wikiPageCols+`
+		FROM wiki_pages WHERE channel_id = ? AND path = ?`, channelID, rel))
+	if errors.Is(err, sql.ErrNoRows) {
+		return WikiPage{}, fmt.Errorf("%w: %s", ErrWikiNotFound, rel)
+	}
+	return p, err
+}
+
+// WikiHistory is a page's versions, newest first, the current one included.
+func (db *DB) WikiHistory(channelID, rel string) ([]WikiVersion, error) {
+	cur, err := db.WikiInfo(channelID, rel)
+	if err != nil {
+		return nil, err
+	}
+	out := []WikiVersion{{Version: cur.Version, Title: cur.Title, Bytes: cur.Bytes,
+		UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.Mtime, Current: true}}
+	rows, err := db.conn.Query(`SELECT version, title, bytes, updated_by, updated_at FROM wiki_versions
+		WHERE channel_id = ? AND path = ? ORDER BY version DESC`, channelID, cur.Path)
+	if err != nil {
+		return nil, fmt.Errorf("coord: wiki history: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v WikiVersion
+		if err := rows.Scan(&v.Version, &v.Title, &v.Bytes, &v.UpdatedBy, &v.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ReadWikiVersion is what a page said at one version. The current version
+// reads the page itself.
+func (db *DB) ReadWikiVersion(channelID, rel string, version int) ([]byte, WikiVersion, error) {
+	cur, err := db.WikiInfo(channelID, rel)
+	if err != nil {
+		return nil, WikiVersion{}, err
+	}
+	if version <= 0 || version == cur.Version {
+		b, _, err := db.ReadWikiBytes(channelID, cur.Path)
+		return b, WikiVersion{Version: cur.Version, Title: cur.Title, Bytes: cur.Bytes,
+			UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.Mtime, Current: true}, err
+	}
+	var v WikiVersion
+	var body []byte
+	err = db.conn.QueryRow(`SELECT version, title, bytes, updated_by, updated_at, body FROM wiki_versions
+		WHERE channel_id = ? AND path = ? AND version = ?`, channelID, cur.Path, version).
+		Scan(&v.Version, &v.Title, &v.Bytes, &v.UpdatedBy, &v.UpdatedAt, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, WikiVersion{}, fmt.Errorf("%w: %s version %d", ErrWikiNotFound, cur.Path, version)
+	}
+	return body, v, err
 }
 
 var (
@@ -244,14 +381,25 @@ func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, 
 		return "", err
 	}
 	defer tx.Rollback()
-	var cur string
-	err = tx.QueryRow(`SELECT updated_at FROM wiki_pages WHERE channel_id = ? AND path = ?`, channelID, rel).Scan(&cur)
+	var (
+		cur, curFormat, curTitle, curBy string
+		curBody                         []byte
+		curVersion                      int
+	)
+	err = tx.QueryRow(`SELECT updated_at, format, title, body, updated_by, version FROM wiki_pages WHERE channel_id = ? AND path = ?`,
+		channelID, rel).Scan(&cur, &curFormat, &curTitle, &curBody, &curBy, &curVersion)
 	exists := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	if baseMtime != "" && exists && cur != baseMtime {
 		return "", ErrWikiConflict
+	}
+	if exists && bytes.Equal(curBody, body) {
+		// The same bytes again — an upload repeated, a save with nothing
+		// changed. Not a new version: a history of identical entries hides
+		// the ones that differ.
+		return cur, nil
 	}
 	now := ts(at)
 	if exists && now <= cur {
@@ -260,11 +408,24 @@ func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, 
 		now = ts(parseTS(cur).Add(time.Nanosecond))
 	}
 	if exists {
-		_, err = tx.Exec(`UPDATE wiki_pages SET format = ?, title = ?, body = ?, bytes = ?, updated_by = ?, updated_at = ?
-			WHERE channel_id = ? AND path = ?`, format, title, body, len(body), by, now, channelID, rel)
+		// What the page said until now becomes its previous version.
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO wiki_versions (channel_id, path, version, format, title, body, bytes, updated_by, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, channelID, rel, curVersion, curFormat, curTitle, curBody, len(curBody), curBy, cur); err != nil {
+			return "", fmt.Errorf("coord: keep version of %s: %w", rel, err)
+		}
+		if _, err := tx.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ? AND version <= ?`,
+			channelID, rel, curVersion-wikiKeepVersions); err != nil {
+			return "", err
+		}
+		_, err = tx.Exec(`UPDATE wiki_pages SET format = ?, title = ?, body = ?, bytes = ?, updated_by = ?, updated_at = ?, version = ?
+			WHERE channel_id = ? AND path = ?`, format, title, body, len(body), by, now, curVersion+1, channelID, rel)
 	} else {
-		_, err = tx.Exec(`INSERT INTO wiki_pages (channel_id, path, format, title, body, bytes, created_by, updated_by, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, channelID, rel, format, title, body, len(body), by, by, now, now)
+		// A page made where one was deleted starts a history of its own.
+		if _, err := tx.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ?`, channelID, rel); err != nil {
+			return "", err
+		}
+		_, err = tx.Exec(`INSERT INTO wiki_pages (channel_id, path, format, title, body, bytes, created_by, updated_by, created_at, updated_at, version)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, channelID, rel, format, title, body, len(body), by, by, now, now)
 	}
 	if err != nil {
 		return "", fmt.Errorf("coord: save wiki %s: %w", rel, err)
@@ -289,7 +450,8 @@ func (db *DB) DeleteWiki(channelID, rel string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: %s", ErrWikiNotFound, rel)
 	}
-	return nil
+	_, err = db.conn.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ?`, channelID, rel)
+	return err
 }
 
 // RenameWiki moves a page, keeping it a page.
@@ -316,7 +478,12 @@ func (db *DB) RenameWiki(channelID, from, to string) error {
 	if n > 0 {
 		return fmt.Errorf("coord: %s already exists", to)
 	}
-	res, err := db.conn.Exec(`UPDATE wiki_pages SET path = ?, format = ?, updated_at = ? WHERE channel_id = ? AND path = ?`,
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE wiki_pages SET path = ?, format = ?, updated_at = ? WHERE channel_id = ? AND path = ?`,
 		to, WikiFormat(to), ts(time.Now()), channelID, from)
 	if err != nil {
 		return err
@@ -324,7 +491,14 @@ func (db *DB) RenameWiki(channelID, from, to string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: %s", ErrWikiNotFound, from)
 	}
-	return nil
+	// Its history goes with it.
+	if _, err := tx.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ?`, channelID, to); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE wiki_versions SET path = ? WHERE channel_id = ? AND path = ?`, to, channelID, from); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // importWikiFiles brings a wiki that lived in files into the database, once
@@ -395,4 +569,77 @@ func (db *DB) importWikiFiles(channelID string) {
 			return nil
 		})
 	}
+}
+
+// Kinds of page a person uploads, each with its folder: a plan (what will be
+// done) under plans/, a doc (how something is) under docs/. Confluence calls
+// these page templates; here they are where the page lands and the badge it
+// is shown with.
+var wikiKindFolders = map[string]string{"plan": "plans", "doc": "docs"}
+
+var htmlStart = regexp.MustCompile(`(?i)^\s*(<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])`)
+
+// WikiSlug is a page's file name from its title: ascii, dashes, short.
+// "Kế hoạch ra mắt Q1" → "ke-hoach-ra-mat-q1".
+func WikiSlug(title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range fold(title) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 60 {
+			break
+		}
+	}
+	s := strings.Trim(b.String(), "-")
+	if s == "" {
+		return "trang"
+	}
+	return s
+}
+
+// SuggestWikiPath names a page being uploaded: kind picks the folder (plan,
+// doc, or none); the title — else the page's own heading, else the file's
+// name — the slug; and the file's extension — else what the body looks
+// like — the format.
+func SuggestWikiPath(kind, title, fileName string, body []byte) (string, error) {
+	folder, ok := wikiKindFolders[strings.ToLower(strings.TrimSpace(kind))]
+	if kind != "" && !ok {
+		return "", fmt.Errorf("coord: kind is plan or doc, not %q", kind)
+	}
+	ext := strings.ToLower(path.Ext(fileName))
+	if _, known := wikiExts[ext]; !known {
+		ext = ".md"
+		if htmlStart.Match(body) {
+			ext = ".html"
+		}
+	}
+	if ext == ".markdown" {
+		ext = ".md"
+	}
+	if ext == ".htm" {
+		ext = ".html"
+	}
+	// The page's own heading before the file's name: a plan from Claude Code
+	// is saved as "fluffy-giggling-pancake.md" and an artifact downloaded
+	// from Claude as "index.html", neither of which says what it is.
+	name := strings.TrimSpace(title)
+	if name == "" {
+		base := path.Base(filepath.ToSlash(fileName))
+		if base == "." || base == "/" || base == "" {
+			base = "trang" + ext
+		}
+		name = wikiTitle(body, WikiFormat("x"+ext), base)
+	}
+	p := WikiSlug(name) + ext
+	if folder != "" {
+		p = folder + "/" + p
+	}
+	return p, nil
 }
