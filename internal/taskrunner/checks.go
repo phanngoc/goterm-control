@@ -60,6 +60,13 @@ func runChecks(ctx context.Context, dir string, commands []string, gated func(st
 	return results
 }
 
+// RunChecks is runChecks for a caller outside the task queue: a chat /goal's
+// check: lines (bot/goal.go), run the same way, under the same fence and the
+// same approval gate.
+func RunChecks(ctx context.Context, dir string, commands []string, gated func(string) (string, bool)) []coord.CheckResult {
+	return runChecks(ctx, dir, commands, gated)
+}
+
 // problemInterrupted marks a check that was cut short rather than finished.
 const problemInterrupted = "was interrupted"
 

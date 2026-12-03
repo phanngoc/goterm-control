@@ -49,3 +49,11 @@ func (t teeSink) NoteSteer(text string) {
 		}
 	}
 }
+
+func (t teeSink) Break() {
+	for _, s := range []TurnSink{t.a, t.b} {
+		if mb, ok := s.(MessageBreaker); ok {
+			mb.Break()
+		}
+	}
+}

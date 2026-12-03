@@ -338,6 +338,7 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 		tgbotapi.BotCommand{Command: "new", Description: "Start a new conversation"},
 		tgbotapi.BotCommand{Command: "reset", Description: "Clear current session"},
 		tgbotapi.BotCommand{Command: "status", Description: "Show session info"},
+		tgbotapi.BotCommand{Command: "goal", Description: "Work until a condition holds (/goal <condition>, /goal, /goal clear)"},
 		tgbotapi.BotCommand{Command: "models", Description: "List available models"},
 		tgbotapi.BotCommand{Command: "model", Description: "Switch model (e.g. /model sonnet)"},
 		tgbotapi.BotCommand{Command: "memory", Description: "Show persistent memory"},
@@ -439,6 +440,17 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 	// take it, and says so; otherwise it waits, and says that.
 	queue.OnBusy(handler.steerFromTelegram, handler.queuedFromTelegram)
 	handler.queue = queue
+
+	// Goals outlive the process that ran them (goal.go): load what the last
+	// one left, and tell the owner which goals a restart cut off.
+	interrupted := handler.SetGoalStore(storage.NewGoalStore(db))
+	handler.SetGate(func(command string) (string, bool) {
+		r, gated := approvals.Matching(cfg.Security.Approvals.Rules, command)
+		return r.Name, gated
+	})
+	if len(interrupted) > 0 {
+		go handler.announceInterruptedGoals(interrupted, cfg.Security.AllowedUserIDs)
+	}
 
 	// Session housekeeping in the quiet moments (rotation.go). The owner's
 	// private chats are known up front — a private chat's id is the user's —

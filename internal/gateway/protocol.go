@@ -64,6 +64,26 @@ type StatusResult struct {
 	// Accounts is the credential pool this agent rotates sessions across.
 	// Empty when none is configured, which means the ambient credentials.
 	Accounts []credentials.Status `json:"accounts,omitempty"`
+
+	// Goals are this agent's /goals that are running or wait on a person,
+	// plus those that ended in the last day.
+	Goals []GoalInfo `json:"goals,omitempty"`
+}
+
+// GoalInfo is one /goal, as the dashboard labels it.
+type GoalInfo struct {
+	SessionID  string `json:"session_id"`
+	Channel    string `json:"channel,omitempty"`
+	Condition  string `json:"condition"`
+	State      string `json:"state"`
+	Verdicts   int    `json:"verdicts"`
+	MaxTurns   int    `json:"max_turns"`
+	LastReason string `json:"last_reason,omitempty"`
+	JudgeIn    int    `json:"judge_in,omitempty"`
+	JudgeOut   int    `json:"judge_out,omitempty"`
+	TaskID     string `json:"task_id,omitempty"`
+	SetAt      string `json:"set_at"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // RunInfo describes one in-flight agent run for status consumers

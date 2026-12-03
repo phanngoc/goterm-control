@@ -183,6 +183,18 @@ type streamEvent struct {
 	// UserMessageUUIDs, on a result line, are the input messages that result
 	// answers (steer.go).
 	UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
+	// ModelUsage, on a result line, is the call's usage per model — the
+	// agent's and every other model the CLI called, a goal's judge among
+	// them. Usage covers the agent's own calls only.
+	ModelUsage map[string]cliModelUsage `json:"modelUsage,omitempty"`
+}
+
+// cliModelUsage is one model's share of a call, on the result line.
+type cliModelUsage struct {
+	InputTokens              int `json:"inputTokens"`
+	OutputTokens             int `json:"outputTokens"`
+	CacheReadInputTokens     int `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens int `json:"cacheCreationInputTokens"`
 }
 
 // cliStreamEvent is the raw API event the CLI forwards with
@@ -291,7 +303,9 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		// What the person added while the dead attempt was running, and that
 		// attempt never got to: they were told it had been handed over, so
 		// the attempt that replaces it has to carry it.
-		if len(unread) > 0 {
+		// Not onto a /goal line, though: the whole line is the condition
+		// the judge reads, and notes appended to it would become part of it.
+		if gc, ok := chat.ParseGoal(prompt); len(unread) > 0 && !(ok && gc.Kind == chat.GoalSet) {
 			prompt += "\n\n[While that was running, the person also wrote:]\n- " + strings.Join(unread, "\n- ")
 		}
 	}
@@ -386,6 +400,15 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
 	args = append(args, isolationArgs(c.settingSources, c.effort)...)
+	// A turn that sets a goal is the one turn the CLI's slash commands are
+	// let through (goal.go). A goal already set keeps running on later turns
+	// with the flag back on: the Stop hook lives in the session, not in the
+	// command line.
+	goalSet := false
+	if gc, ok := chat.ParseGoal(userText); ok && gc.Kind == chat.GoalSet {
+		args = allowSlashCommands(args)
+		goalSet = true
+	}
 	// Plugin hooks, when any plugin has them: claude runs `bomclaw hook`
 	// around each tool call. Absent otherwise, so nothing changes for a turn
 	// without hooks.
@@ -513,6 +536,8 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// for it: that one is summed over every call of the turn, so a turn of
 	// ten tool calls on a 60k context reads as 600k.
 	lastContext := 0
+	// judged is set once a goal's judge has spoken in this call.
+	judged := false
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 4*1024*1024), 4*1024*1024)
@@ -646,6 +671,17 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				continue
 			}
 			for _, b := range ev.Message.Content {
+				if b.Type == "text" && own {
+					// A goal's judge sending the agent back: the CLI feeds
+					// its verdict to the model as a user message.
+					if reason, ok := goalFeedback(b.Text); ok {
+						judged = true
+						if cb.OnGoalVerdict != nil {
+							cb.OnGoalVerdict(reason)
+						}
+					}
+					continue
+				}
 				if b.Type != "tool_result" {
 					continue
 				}
@@ -671,6 +707,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 
 		case "result":
 			sess.IncrementMessages()
+			if (goalSet || judged) && cb.OnGoalUsage != nil {
+				if in, out := judgeUsage(ev.ModelUsage, ev.Usage); in+out > 0 {
+					cb.OnGoalUsage(in, out)
+				}
+			}
 			if ev.Usage != nil {
 				sess.AddTokens(ev.Usage.InputTokens, ev.Usage.OutputTokens)
 				sess.AddUsage(ev.Usage.CacheReadInputTokens, ev.Usage.CacheCreationInputTokens, ev.TotalCostUSD)

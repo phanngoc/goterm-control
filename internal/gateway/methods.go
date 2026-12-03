@@ -44,7 +44,8 @@ type Deps struct {
 	System       string // system prompt
 	DataDir      string // data directory for transcripts
 	Uptime       func() time.Duration
-	Runs         func() []RunInfo // live in-flight runs (nil when no bot attached)
+	Runs         func() []RunInfo  // live in-flight runs (nil when no bot attached)
+	Goals        func() []GoalInfo // /goals worth showing (nil when no bot attached)
 
 	// Coord is the shared coordination database (traces, tasks, inter-agent
 	// messages). Nil when coordination is disabled — every admin.* method
@@ -63,6 +64,9 @@ type Deps struct {
 	// ConfigPath is this agent's own config file. The settings screen edits it;
 	// nothing else writes it.
 	ConfigPath string
+	// GoalTimeout bounds a /goal a room line starts (goal.go). Zero means
+	// two hours.
+	GoalTimeout time.Duration
 
 	// Restart restarts this agent's own service, for the settings screen. Nil
 	// when the gateway was not started by a service manager, in which case the
@@ -438,6 +442,9 @@ func handleStatus(deps Deps) (json.RawMessage, error) {
 	}
 	if deps.Runs != nil {
 		result.Runs = deps.Runs()
+	}
+	if deps.Goals != nil {
+		result.Goals = deps.Goals()
 	}
 	if deps.Browser != nil {
 		st := deps.Browser.Status()

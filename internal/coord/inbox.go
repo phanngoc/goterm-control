@@ -2,6 +2,7 @@ package coord
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -159,4 +160,31 @@ func (db *DB) WorkingOn(agentID string) string {
 		WHERE claimed_by = ? AND state = ? AND lease_until > ?
 		ORDER BY updated_at DESC LIMIT 1`, agentID, TaskWorking, ts(time.Now())).Scan(&title)
 	return title
+}
+
+// CreateWaitingTask records work that is already waiting on a person: a chat
+// /goal the judge gave up on, or one that ran out of turns. It is created and
+// parked in one transaction, so no runner can claim it in between; a person's
+// answer to it (bot/taskreply.go) returns it to the queue like any other
+// blocked task, and it goes on as a task with the goal as its criteria.
+func (db *DB) CreateWaitingTask(n NewTask, question string) (*Task, error) {
+	t, err := db.CreateTask(n)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = ?, question = ?, updated_at = ?
+		WHERE id = ? AND state = ? AND claimed_by = ''`,
+		TaskBlocked, BlockedOnHuman, strings.TrimSpace(question), ts(now), t.ID, TaskSubmitted)
+	if err != nil {
+		return nil, fmt.Errorf("park task: %w", err)
+	}
+	if k, _ := res.RowsAffected(); k == 0 {
+		// Claimed in the instant between the two statements. It is being
+		// worked on, which is not worse than waiting; say what it is.
+		return t, nil
+	}
+	_ = db.appendEvent(t.ID, n.CreatedBy, TaskSubmitted, TaskBlocked, "blocked on "+BlockedOnHuman+": "+truncateNote(question))
+	t.State, t.BlockedOn, t.UpdatedAt = TaskBlocked, BlockedOnHuman, now
+	return t, nil
 }

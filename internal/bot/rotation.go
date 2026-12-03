@@ -172,7 +172,10 @@ func (h *Handler) sweepChat(chatID int64, now time.Time) {
 	defer st.mu.Unlock()
 
 	sess := h.sessions.Get(chatID)
-	if st.active > 0 || sess.IsRunning() || sess.GetSessionID() == "" {
+	// A goal's turn is a running turn; the check is spelled out because a
+	// flush or a rotation in the middle of one is the failure that matters:
+	// the flush would be taken over by the goal, the rotation would drop it.
+	if st.active > 0 || sess.IsRunning() || sess.GetSessionID() == "" || h.goalRunningOn(sess.ID) {
 		return
 	}
 	quiet := now.Sub(sess.LastActivity())

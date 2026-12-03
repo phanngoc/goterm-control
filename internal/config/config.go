@@ -337,6 +337,14 @@ type ClaudeConfig struct {
 	SystemPrompt     string `yaml:"system_prompt"`
 	Workspace        string `yaml:"workspace"`         // working directory for claude CLI subprocess
 	ExecutionTimeout int    `yaml:"execution_timeout"` // minutes; max time for a single chat request. 0 (default) = no limit
+	// GoalMaxTurns caps a /goal: after this many "not met yet" verdicts the
+	// gateway stops the turn, clears the goal and hands it to a person.
+	// The CLI has no cap of its own, and its judge cannot count turns, so a
+	// cap written into the condition does nothing. Default 20.
+	GoalMaxTurns int `yaml:"goal_max_turns"`
+	// GoalTimeout bounds one /goal in a room thread, in minutes. A mention's
+	// ordinary turn is cut at eight minutes; a goal is a job. Default 120.
+	GoalTimeout int `yaml:"goal_timeout"`
 	// SettingSources is the CLI's --setting-sources: which Claude Code
 	// settings files (and the CLAUDE.md beside them) an agent turn loads.
 	// Default "project,local" — the workspace's and the project's own, and
@@ -561,6 +569,12 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Claude.ExecutionTimeout < 0 {
 		cfg.Claude.ExecutionTimeout = 0
+	}
+	if cfg.Claude.GoalMaxTurns <= 0 {
+		cfg.Claude.GoalMaxTurns = 20
+	}
+	if cfg.Claude.GoalTimeout <= 0 {
+		cfg.Claude.GoalTimeout = 120
 	}
 	if strings.TrimSpace(cfg.Claude.SettingSources) == "" {
 		cfg.Claude.SettingSources = "project,local"

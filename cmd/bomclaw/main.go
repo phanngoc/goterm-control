@@ -686,6 +686,7 @@ func runGateway(args []string) {
 		Conversations: conversations,
 		ProjectsDir:   cfg.Coord.ProjectsDir,
 		ConfigPath:    absPath(*configPath),
+		GoalTimeout:   time.Duration(cfg.Claude.GoalTimeout) * time.Minute,
 		Restart:       restartSelf(cfg.Agent.ID),
 		ReviveAgent:   reviveAgent,
 	}
@@ -756,6 +757,21 @@ func runGateway(args []string) {
 	// tasks. The tray's awake-while-running mode, `bomclaw status` and the
 	// dashboard all read this list — a task run missing from it meant the Mac
 	// could sleep in the middle of one.
+	deps.Goals = func() []gateway.GoalInfo {
+		if tgBot == nil {
+			return nil
+		}
+		var out []gateway.GoalInfo
+		for _, g := range tgBot.Handler().Goals(24 * time.Hour) {
+			out = append(out, gateway.GoalInfo{
+				SessionID: g.SessionID, Channel: g.Channel, Condition: g.Condition,
+				State: g.State, Verdicts: g.Verdicts, MaxTurns: g.MaxTurns,
+				LastReason: g.LastReason, JudgeIn: g.JudgeIn, JudgeOut: g.JudgeOut, TaskID: g.TaskID,
+				SetAt: g.SetAt.Format(time.RFC3339), UpdatedAt: g.UpdatedAt.Format(time.RFC3339),
+			})
+		}
+		return out
+	}
 	deps.Runs = func() []gateway.RunInfo {
 		var out []gateway.RunInfo
 		if tgBot != nil {

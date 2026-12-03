@@ -67,6 +67,11 @@ func (w *MentionWatcher) steerInto(cur *runningTurn, m coord.ChannelMessage) boo
 	if cur.turn.interrupted.Load() {
 		return false
 	}
+	// A /goal line is a command for a turn of its own, never a note for this
+	// one — wrapped as a remark, the CLI would not see it as a command at all.
+	if _, isGoal := goalLine(m.Body); isGoal {
+		return false
+	}
 	if task := cur.turn.Task(); task != nil && w.deps.Coord.WantsInterrupt(task.ID) {
 		return false
 	}
