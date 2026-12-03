@@ -115,6 +115,7 @@ const goalState: Record<string, { text: string; color: string }> = {
   capped: { text: 'chạm trần, chờ bạn', color: 'text-amber-400' },
   cleared: { text: 'đã xoá', color: 'text-gray-500' },
   interrupted: { text: 'bị cắt ngang — /goal resume', color: 'text-amber-400' },
+  paused: { text: 'tạm dừng — /goal resume', color: 'text-amber-400' },
 }
 
 function Goals({ goals }: { goals?: any[] }) {

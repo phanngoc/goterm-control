@@ -59,6 +59,9 @@ const (
 	// crash — and which the CLI may still hold. Cleared before the next turn
 	// on its session runs; /goal resume sets it again.
 	goalInterrupted goalState = "interrupted"
+	// goalPaused is an interrupted goal once it has been cleared from the
+	// CLI: nothing holds it any more, and /goal resume sets it again.
+	goalPaused goalState = "paused"
 )
 
 // maxGoalReworks is how many times failing checks send a met goal back.
@@ -206,7 +209,7 @@ func (h *Handler) quiesceGoal(sess *session.Session, modelID string) *goalRecord
 		return nil
 	}
 	log.Printf("goal: cleared the goal left in %s (%s)", sess.ID, g.State)
-	return h.updateGoal(sess.ID, func(g *goalRecord) { g.State = goalInterrupted; g.capped = false })
+	return h.updateGoal(sess.ID, func(g *goalRecord) { g.State = goalPaused; g.capped = false })
 }
 
 // goalPrelude runs before a turn. For a /goal line it either answers it
@@ -486,6 +489,7 @@ func goalLabel(g *goalRecord, limit int) string {
 		goalCapped:      "⏹ chạm trần, chờ bạn",
 		goalCleared:     "🧹 đã xoá",
 		goalInterrupted: "⏸ bị cắt ngang (gõ /goal resume)",
+		goalPaused:      "⏸ tạm dừng (gõ /goal resume)",
 	}[g.State]
 	var b strings.Builder
 	fmt.Fprintf(&b, "🎯 *Goal:* %s\n%s · %d/%d lần chấm chưa đạt · %s",
@@ -559,7 +563,7 @@ func (h *Handler) Goals(recent time.Duration) []GoalSummary {
 	defer h.goalsMu.Unlock()
 	out := make([]GoalSummary, 0, len(h.goals))
 	for _, g := range h.goals {
-		open := g.live() || g.State == goalStopped || g.State == goalCapped
+		open := g.live() || g.State == goalStopped || g.State == goalCapped || g.State == goalPaused
 		if !open && time.Since(g.UpdatedAt) > recent {
 			continue
 		}

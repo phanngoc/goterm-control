@@ -310,6 +310,11 @@ func TestAGoalARestartCutOffIsClearedBeforeTheNextMessage(t *testing.T) {
 	if !strings.Contains(out, "/goal resume") {
 		t.Errorf("the person was not told how to resume:\n%s", out)
 	}
+	// Cleared once is cleared: the next message is just a message.
+	out = g.turn(t, sess, "hello again")
+	if _, commands2, _ := cli.snapshot(); len(commands2) != len(commands) || strings.Contains(out, "/goal resume") {
+		t.Errorf("the goal was cleared again on the next message (commands=%q):\n%s", commands2, out)
+	}
 
 	g.turn(t, sess, "/goal resume")
 	sent, _, _ = cli.snapshot()
