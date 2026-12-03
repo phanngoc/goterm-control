@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/yuin/goldmark"
@@ -115,6 +116,10 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		body, err := deps.Coord.ReadArtifact(a.ID)
 		if err != nil {
 			return nil, err
+		}
+		if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
+			// A picture, a video, a spreadsheet: it stays an artifact.
+			return nil, fmt.Errorf("%s is not a text document (md, html…) — it stays an artifact", a.ID)
 		}
 		page := p.Path
 		if page == "" {

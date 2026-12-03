@@ -13,9 +13,9 @@
 // until the dashboard became channel > thread > message with every other page
 // in the same sidebar; their addresses still resolve, to where that went.
 export type Tab = 'admin' | 'files'
-export type AdminPane = 'inbox' | 'workspace' | 'business' | 'overview' | 'economics' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connections' | 'connectors' | 'infra' | 'settings'
+export type AdminPane = 'inbox' | 'workspace' | 'business' | 'wiki' | 'overview' | 'economics' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connections' | 'connectors' | 'infra' | 'settings'
 
-export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'business', 'overview', 'economics', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'business', 'wiki', 'overview', 'economics', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 export interface Route {
   tab: Tab
@@ -38,6 +38,13 @@ export interface Route {
    *  line rides in the fragment (#L42), which the editor reads and keeps
    *  current — so the address bar is always a link to exactly where you are. */
   filePath?: string
+  /** wikiChannel and wikiPath, on the Wiki pane, are a room's wiki and one of
+   *  its pages: /admin/wiki/<room>/<path/of/page.md>. A page used to open in
+   *  a modal over the room, with no address of its own — "read the plan"
+   *  meant "open the room, open the wiki, find the page". Now a page is a
+   *  link, as it is in Confluence. */
+  wikiChannel?: string
+  wikiPath?: string
 }
 
 /** parseRoute reads a pathname into the view it names. */
@@ -78,6 +85,12 @@ export function parseRoute(pathname: string): Route {
       if (pane === 'messages' && parts[2]) {
         return { tab: 'admin', adminPane: 'messages', channelId: decodeURIComponent(parts[2]) }
       }
+      if (pane === 'wiki' && parts[2]) {
+        return {
+          tab: 'admin', adminPane: 'wiki', wikiChannel: decodeURIComponent(parts[2]),
+          wikiPath: parts.slice(3).map(decodeURIComponent).join('/') || undefined,
+        }
+      }
       return { tab: 'admin', adminPane: pane ?? 'overview' }
     }
 
@@ -100,6 +113,7 @@ export function pathFor(r: Route): string {
       if (r.adminPane === 'tasks' && r.taskId) return `/admin/tasks/${encodeURIComponent(r.taskId)}`
       if (r.adminPane === 'messages' && r.channelId) return `/admin/messages/${encodeURIComponent(r.channelId)}`
       if (r.adminPane === 'business' && r.recordId) return `/admin/business/${encodeURIComponent(r.recordId)}`
+      if (r.adminPane === 'wiki' && r.wikiChannel) return wikiHref(r.wikiChannel, r.wikiPath)
       return `/admin/${r.adminPane ?? 'overview'}`
   }
 }
@@ -112,6 +126,32 @@ export function filesPath(channelId: string, filePath?: string, line?: number): 
   if (filePath) p += '/' + filePath.split('/').map(encodeURIComponent).join('/')
   if (line && line > 1) p += `#L${line}`
   return p
+}
+
+/** wikiHref is the address of a room's wiki, or of one page in it:
+ *  /admin/wiki/<room>/<path>. Segments are encoded one by one, as filesPath. */
+export function wikiHref(channelId: string, pagePath?: string): string {
+  let p = `/admin/wiki/${encodeURIComponent(channelId)}`
+  if (pagePath) p += '/' + pagePath.split('/').map(encodeURIComponent).join('/')
+  return p
+}
+
+/** navigate moves the dashboard to an address of its own without a page
+ *  load: the address bar changes and App reads it, as it does for Back. */
+export function navigate(href: string) {
+  if (href === location.pathname + location.search + location.hash) return
+  history.pushState(null, '', href)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+/** isAppHref says whether a link points inside the dashboard, so a click on
+ *  it can be a navigation rather than a new tab. */
+export function isAppHref(href: string | undefined): boolean {
+  if (!href) return false
+  try {
+    const u = new URL(href, location.href)
+    return u.origin === location.origin && /^\/(admin|files)(\/|$)/.test(u.pathname)
+  } catch { return false }
 }
 
 /** lineFromHash reads #L42 into 42; anything else is no line. */

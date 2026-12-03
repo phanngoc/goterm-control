@@ -6,7 +6,8 @@ import { useMentionables } from '../editor/mentionables'
 import MessageMarkdown from '../components/MessageMarkdown'
 import { AttachmentChips, PostedFiles, attachmentBlock, splitAttachments, useAttachments } from '../components/attachments'
 import { ArtifactModal } from './ArtifactView'
-import WikiPanel, { saveArtifactToWiki } from './WikiPanel'
+import { saveArtifactToWiki } from './wiki/lib'
+import { wikiHref } from '../lib/route'
 import GatewayEditor from './GatewayEditor'
 import EnvPanel from './EnvPanel'
 import { BookIcon, CodeIcon, InfraBadge, SignalIcon, useEnvStatus } from './InfraBadge'
@@ -41,7 +42,7 @@ const pill = 'h-7 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px
  *  screen while the rooms stay where they are. */
 export interface SidebarTool { key: string; label: string; badge?: number }
 
-export default function ChannelView({ call, agents, selfID, bots, channelID, onChannel, openThreadID, onOpenedThread, onOpenTask, tools, tool, onTool, toolPane, brand, footer, operator = true, meID = 'owner', members = [] }: {
+export default function ChannelView({ call, agents, selfID, bots, channelID, onChannel, openThreadID, onOpenedThread, onOpenTask, onOpenWiki, tools, tool, onTool, toolPane, brand, footer, operator = true, meID = 'owner', members = [] }: {
   call: Call; agents: string[]; selfID: string
   /** operator: the machine's operator, who also sees the project tools
    *  (publish, code, repos, gateways). A workspace member sees the room. */
@@ -58,6 +59,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
    *  offer the private chat that agent actually answers on. */
   bots?: Record<string, string>
   openThreadID?: string; onOpenedThread?: () => void; onOpenTask?: (taskID: string) => void
+  /** Opens a room's wiki on its own page (/admin/wiki/<room>). It was a
+   *  modal over the room, with no address for a page. */
+  onOpenWiki?: (channelID: string) => void
   /** The rest of the dashboard lives in this sidebar too, under the rooms: one
    *  screen rather than a top bar of separate apps. tool is the one on screen
    *  ('' = the room), toolPane its content. Picking a room leaves the tool. */
@@ -124,7 +128,6 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // about a day; these are findable by id and survive the file moving.
   const [files, setFiles] = useState<Artifact[]>([])
   const [more, setMore] = useState(false)
-  const [wikiFor, setWikiFor] = useState('')
     // Where each room speaks outside the dashboard. Loaded for every room at
   // once — it is a short list — so the header can show a count without a call
   // per room.
@@ -563,8 +566,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             <div className="hidden @xl:flex items-center gap-1.5">
             {current && (
               <button
-                onClick={() => setWikiFor(current.id)}
-                title="Wiki của dự án (lưu trong database): tài liệu .md / .html — xem, sửa, lưu, mở link"
+                onClick={() => onOpenWiki?.(current.id)}
+                title="Wiki của dự án: plan, doc (.md / .html) — mỗi trang một link riêng, có lịch sử phiên bản"
                 aria-label="Wiki"
                 className={pill}
               >
@@ -615,9 +618,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             </div>
             {current && (
               <MoreMenu items={!operator ? [
-                { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
+                { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => onOpenWiki?.(current.id) },
               ] : [
-                { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => setWikiFor(current.id) },
+                { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => onOpenWiki?.(current.id) },
                 ...(current.workspace
                   ? [{ label: 'Code', icon: <CodeIcon className="h-3.5 w-3.5" />, href: `/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1` }]
                   : []),
@@ -681,13 +684,6 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         />
       </div>
 
-      {wikiFor && (
-        <WikiPanel
-          call={call} channelID={wikiFor}
-          channelName={channels.find(c => c.id === wikiFor)?.name ?? wikiFor}
-          onClose={() => setWikiFor('')}
-        />
-      )}
       {reposFor && (
         <RepoEditor
           call={call} channelID={reposFor}
@@ -1349,7 +1345,7 @@ function FileRow({ a, call, channelID, onReview, reviewer }: {
       {content !== null && (
         <ArtifactModal
           a={a} content={content} truncated={truncated} onClose={() => setContent(null)}
-          onSaveToWiki={channelID ? () => saveArtifactToWiki(call, channelID, a.title, content) : undefined}
+          onSaveToWiki={channelID ? async () => wikiHref(channelID, await saveArtifactToWiki(call, channelID, a.id, { kind: /plan|kế hoạch|roadmap/i.test(a.title) ? 'plan' : 'doc' })) : undefined}
         />
       )}
       <button onClick={open} disabled={busy} className="min-w-0 flex-1 text-left truncate text-sky-300 hover:underline">
