@@ -198,18 +198,19 @@ func (h *Handler) clearCLIGoal(sess *session.Session, modelID string) error {
 
 // quiesceGoal makes sure the CLI holds no goal in sess's conversation that no
 // turn is driving, before something else runs in it. It reports what it
-// cleared, or nil.
-func (h *Handler) quiesceGoal(sess *session.Session, modelID string) *goalRecord {
+// cleared (nil when there was nothing), and an error when there was a goal
+// and it could not be cleared — the CLI may still hold it then.
+func (h *Handler) quiesceGoal(sess *session.Session, modelID string) (*goalRecord, error) {
 	g := h.goal(sess.ID)
 	if g == nil || !g.live() {
-		return nil
+		return nil, nil
 	}
 	if err := h.clearCLIGoal(sess, modelID); err != nil {
 		log.Printf("goal: clear the goal left in %s: %v", sess.ID, err)
-		return nil
+		return nil, err
 	}
 	log.Printf("goal: cleared the goal left in %s (%s)", sess.ID, g.State)
-	return h.updateGoal(sess.ID, func(g *goalRecord) { g.State = goalPaused; g.capped = false })
+	return h.updateGoal(sess.ID, func(g *goalRecord) { g.State = goalPaused; g.capped = false }), nil
 }
 
 // goalPrelude runs before a turn. For a /goal line it either answers it
@@ -220,7 +221,14 @@ func (h *Handler) goalPrelude(sess *session.Session, modelID, userText string, s
 	gc, isGoal := chat.ParseGoal(userText)
 	if !isGoal {
 		if left := h.goal(sess.ID); left != nil && left.live() {
-			if cleared := h.quiesceGoal(sess, modelID); cleared != nil {
+			cleared, err := h.quiesceGoal(sess, modelID)
+			if err != nil {
+				// The message still runs — the turn cap still counts any
+				// verdict it brings — but the person should know why the
+				// agent may go back to an old goal.
+				sink.Write("_⚠️ Không xoá được goal cũ còn trong phiên (" + oneLine(err.Error(), 120) + "); nếu agent quay lại làm goal đó, gõ `/goal clear`._\n\n")
+			}
+			if cleared != nil {
 				sink.Write(fmt.Sprintf("_⏸ Goal «%s» bị cắt ngang ở lần chạy trước và đã được xoá khỏi phiên, nên tin này chạy như bình thường. Gõ `/goal resume` để đặt lại._\n\n",
 					shortGoal(cleared.Condition)))
 			}
@@ -304,6 +312,11 @@ func (h *Handler) goalCap() int {
 // noteVerdict records a "not met yet" and shows it. It reports whether the
 // goal has now used up its turns.
 func (h *Handler) noteVerdict(sess *session.Session, reason string, sink TurnSink) (capped bool) {
+	// A workspace's own Stop hook prints the same kind of line. Only a goal
+	// this gateway is driving is counted.
+	if !h.goalRunningOn(sess.ID) {
+		return false
+	}
 	limit := h.goalCap()
 	g := h.updateGoal(sess.ID, func(g *goalRecord) {
 		g.Verdicts++
@@ -342,7 +355,18 @@ func (h *Handler) settleGoal(ctx context.Context, sess *session.Session, modelID
 		// verdicts with no tool call), or the status could not be read.
 		// Either way nothing is driving it any more.
 		if cerr := h.clearCLIGoal(sess, modelID); cerr != nil {
+			// Still held, possibly: left live, so the next turn or flush
+			// in this conversation clears it before running.
 			log.Printf("goal: clear stalled goal in %s: %v", sess.ID, cerr)
+			h.updateGoal(sess.ID, func(g *goalRecord) { g.State = goalInterrupted })
+			sink.Write("\n\n⏸ _Goal dừng mà chưa đạt, và chưa xoá được khỏi phiên; nó sẽ được xoá trước tin kế tiếp._")
+			return ""
+		}
+		if g.capped {
+			// The cap's cancel lost the race to the turn's own end.
+			h.goalNeedsPerson(sess, sink, goalCapped,
+				fmt.Sprintf("hết %d lượt mà chưa đạt. Lần chấm cuối: %s", h.goalCap(), g.LastReason))
+			return ""
 		}
 		h.goalNeedsPerson(sess, sink, goalStopped,
 			"agent dừng lại mà goal chưa đạt: "+g.LastReason)
@@ -350,7 +374,14 @@ func (h *Handler) settleGoal(ctx context.Context, sess *session.Session, modelID
 	}
 
 	verdict, known := gl.LastGoalVerdict(sess)
-	if known && !verdict.Met {
+	switch {
+	case !known:
+		// Not set any more, and no verdict of this goal on record: the CLI
+		// may never have set it (hooks off in the workspace, an old CLI).
+		// "Met" would be a claim nobody made.
+		h.goalNeedsPerson(sess, sink, goalStopped, "goal không còn trong phiên nhưng không có kết luận nào của judge — có thể CLI chưa từng đặt nó")
+		return ""
+	case !verdict.Met:
 		// Not set any more, and the last word was not "met": the judge
 		// concluded it cannot be met.
 		h.goalNeedsPerson(sess, sink, goalStopped, "judge kết luận không thể đạt: "+verdict.Reason)

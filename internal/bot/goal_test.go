@@ -29,6 +29,8 @@ type goalCLI struct {
 	commands []string // /goal lines that were not turns
 	verdict  chat.GoalVerdict
 	known    bool
+	// clearFails makes /goal clear fail, as a CLI that cannot start does.
+	clearFails bool
 	// round plays one turn. It may emit verdicts and must leave active
 	// and verdict as the CLI would.
 	round func(ctx context.Context, c *goalCLI, text string, cb chat.StreamCallbacks) error
@@ -59,6 +61,9 @@ func (c *goalCLI) GoalCommand(ctx context.Context, sess *session.Session, modelI
 	c.commands = append(c.commands, line)
 	switch line {
 	case "/goal clear":
+		if c.clearFails {
+			return "", errors.New("the CLI did not start")
+		}
 		c.active = false
 		return "Goal cleared", nil
 	case "/goal":
@@ -351,11 +356,71 @@ func TestAFlushClearsAGoalLeftInTheConversation(t *testing.T) {
 		*r = goalRecord{SessionID: sess.ID, Condition: "x", State: goalInterrupted, SetAt: time.Now()}
 	})
 	cli.active = true
-	if cleared := g.h.quiesceGoal(sess, "m"); cleared == nil {
-		t.Fatal("nothing cleared")
+	if cleared, err := g.h.quiesceGoal(sess, "m"); cleared == nil || err != nil {
+		t.Fatalf("nothing cleared (%v)", err)
 	}
 	if _, _, active := cli.snapshot(); active {
 		t.Error("the CLI still holds the goal")
+	}
+}
+
+// A goal that is gone with no verdict on record was never judged: it is not
+// reported as met.
+func TestAGoalWithNoVerdictIsNotMet(t *testing.T) {
+	cli := &goalCLI{round: func(ctx context.Context, c *goalCLI, text string, cb chat.StreamCallbacks) error {
+		c.mu.Lock()
+		c.active = false // the CLI never kept it
+		c.mu.Unlock()
+		cb.OnText("ok")
+		return nil
+	}}
+	g := newGoalHarness(t, cli)
+	sess := g.sessions.Get(1)
+	out := g.turn(t, sess, "/goal x")
+	if strings.Contains(out, "Goal đạt") {
+		t.Errorf("reported met with no verdict:\n%s", out)
+	}
+	if rec := g.h.goal(sess.ID); rec.State != goalStopped {
+		t.Errorf("state = %s, want stopped", rec.State)
+	}
+}
+
+// A workspace's own Stop hook prints the same kind of line; with no goal
+// running it is not a verdict and nothing is counted or cancelled.
+func TestAStopHookWithoutAGoalIsNotCounted(t *testing.T) {
+	cli := &goalCLI{round: func(ctx context.Context, c *goalCLI, text string, cb chat.StreamCallbacks) error {
+		for i := 0; i < 30; i++ {
+			cb.OnGoalVerdict("lint first")
+		}
+		cb.OnText("done")
+		return ctx.Err()
+	}}
+	g := newGoalHarness(t, cli)
+	sess := g.sessions.Get(1)
+	out := g.turn(t, sess, "hello")
+	if strings.Contains(out, "Chưa đạt") || g.h.goal(sess.ID) != nil {
+		t.Errorf("a non-goal stop hook was counted:\n%s", out)
+	}
+}
+
+// A flush into a conversation whose leftover goal could not be cleared would
+// be taken over by it: the flush is skipped.
+func TestAFlushIsSkippedWhenTheGoalCannotBeCleared(t *testing.T) {
+	cli := &goalCLI{clearFails: true}
+	g := newGoalHarness(t, cli)
+	g.h.memory = memory.NewManager(memory.Config{Enabled: true, Dir: t.TempDir(), FlushTimeout: 5 * time.Second})
+	sess := g.sessions.Get(1)
+	sess.SetSessionID("cli-1")
+	sess.IncrementMessages()
+	g.h.updateGoal(sess.ID, func(r *goalRecord) {
+		*r = goalRecord{SessionID: sess.ID, Condition: "x", State: goalInterrupted, SetAt: time.Now()}
+	})
+	g.h.flushSession(1, sess, "test", "m")
+	if sent, _, _ := cli.snapshot(); len(sent) != 0 {
+		t.Errorf("the flush ran into a conversation holding a goal: %q", sent)
+	}
+	if rec := g.h.goal(sess.ID); !rec.live() {
+		t.Errorf("state = %s; the goal must stay marked as possibly held", rec.State)
 	}
 }
 

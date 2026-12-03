@@ -303,7 +303,9 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		// What the person added while the dead attempt was running, and that
 		// attempt never got to: they were told it had been handed over, so
 		// the attempt that replaces it has to carry it.
-		if len(unread) > 0 {
+		// Not onto a /goal line, though: the whole line is the condition
+		// the judge reads, and notes appended to it would become part of it.
+		if gc, ok := chat.ParseGoal(prompt); len(unread) > 0 && !(ok && gc.Kind == chat.GoalSet) {
 			prompt += "\n\n[While that was running, the person also wrote:]\n- " + strings.Join(unread, "\n- ")
 		}
 	}

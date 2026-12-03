@@ -489,12 +489,18 @@ func (s *Streamer) Break() {
 		s.mu.Unlock()
 		time.Sleep(10 * time.Millisecond)
 	}
+	// Held in flight for the whole break, so the ticker's flush defers
+	// instead of editing — or sending — the message being closed.
+	s.inflight = true
+	s.dirty = false
 	text := strings.TrimSpace(s.buf.String())
 	s.mu.Unlock()
 	if text != "" {
 		s.sendFormatted(text, "")
 	}
 	s.mu.Lock()
+	s.inflight = false
+	s.pendingFlush = false
 	s.messageID = 0
 	s.buf.Reset()
 	s.dirty, s.unsent = false, 0

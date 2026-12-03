@@ -110,6 +110,14 @@ func TestLastGoalVerdictReadsTheCLITranscript(t *testing.T) {
 	if !ok || !v.Met || v.Reason != "all three lines are there" {
 		t.Fatalf("LastGoalVerdict = %+v, %v; want the met verdict", v, ok)
 	}
+	// A goal set after that one has no verdict yet: the earlier "met" is
+	// not its verdict.
+	f, _ := os.OpenFile(filepath.Join(proj, "sid-1.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"type":"attachment","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"d"}}` + "\n")
+	f.Close()
+	if v, ok := New("", nil).LastGoalVerdict(sess); ok {
+		t.Fatalf("a new goal inherited the old goal's verdict: %+v", v)
+	}
 	sess.SetSessionID("sid-unknown")
 	if _, ok := New("", nil).LastGoalVerdict(sess); ok {
 		t.Error("a conversation with no transcript produced a verdict")

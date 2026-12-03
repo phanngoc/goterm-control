@@ -535,7 +535,11 @@ func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, mode
 		ran = true
 		// A goal the conversation still holds would take the flush over:
 		// the CLI's Stop hook does not know a flush from a turn.
-		h.quiesceGoal(sess, modelID)
+		if _, err := h.quiesceGoal(sess, modelID); err != nil {
+			// Flushing into a conversation that may hold a goal hands
+			// the flush to the goal. Skip it; nothing was written.
+			return &execution.RunResult{SessionID: sess.ID, Status: execution.RunFailed, Error: err}, err
+		}
 		return h.runFlush(ctx, sess, chatID, modelID, reason)
 	})
 	if err != nil {
@@ -1082,6 +1086,9 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			}
 		},
 		OnGoalUsage: func(in, out int) {
+			if !h.goalRunningOn(sess.ID) {
+				return
+			}
 			now := time.Now()
 			spanMu.Lock()
 			llmSpan.Mark("goal-judge", now, now, fmt.Sprintf("judge tokens: in=%d out=%d", in, out))

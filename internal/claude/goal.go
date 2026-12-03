@@ -190,8 +190,9 @@ func cliConfigDir(acct credentials.Account) string {
 	return filepath.Join(home, ".claude")
 }
 
-// lastGoalStatus is the last real verdict in one CLI transcript. The record
-// the CLI writes when a goal is set ("sentinel") is not a verdict.
+// lastGoalStatus is the last verdict on the most recent goal in one CLI
+// transcript. The record the CLI writes when a goal is set ("sentinel") is not
+// a verdict; it marks where the latest goal's verdicts begin.
 func lastGoalStatus(path string) (chat.GoalVerdict, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -215,9 +216,15 @@ func lastGoalStatus(path string) (chat.GoalVerdict, bool) {
 					Reason   string `json:"reason"`
 				} `json:"attachment"`
 			}
-			if json.Unmarshal(line, &rec) == nil && rec.Attachment.Type == "goal_status" && !rec.Attachment.Sentinel {
-				last = chat.GoalVerdict{Met: rec.Attachment.Met, Reason: rec.Attachment.Reason}
-				found = true
+			if json.Unmarshal(line, &rec) == nil && rec.Attachment.Type == "goal_status" {
+				if rec.Attachment.Sentinel {
+					// A goal was set here: verdicts before it were about
+					// an earlier goal.
+					last, found = chat.GoalVerdict{}, false
+				} else {
+					last = chat.GoalVerdict{Met: rec.Attachment.Met, Reason: rec.Attachment.Reason}
+					found = true
+				}
 			}
 		}
 		if err == io.EOF || err != nil {
