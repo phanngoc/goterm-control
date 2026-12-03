@@ -212,7 +212,7 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-3" onClick={onClose}>
-      <div onClick={e => e.stopPropagation()}
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Thêm vào Wiki"
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault() }}
         onDrop={e => { e.preventDefault(); setTab('file'); addFiles(Array.from(e.dataTransfer.files)) }}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-surface ring-1 ring-line shadow-2xl">
