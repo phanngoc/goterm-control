@@ -40,6 +40,7 @@ var memberMethods = map[string]bool{
 	"channels.members": true, "channels.add_member": true,
 	// A room's managers run it; Authorize checks CanManageChannel.
 	"channels.set_role": true, "channels.set_read_only": true, "channels.archive": true,
+	"channels.set_ai_mode": true,
 
 	"tasks.list": true, "tasks.get": true, "tasks.create": true,
 	// What is waiting on a person, and answering it — for the rooms the
@@ -52,6 +53,8 @@ var memberMethods = map[string]bool{
 	"workspace.set_role": true, "workspace.remove_member": true,
 	// The workspace's own plan and usage (plans.go).
 	"workspace.plan": true,
+	// Its AI credit: balance and what spent it (credits.go).
+	"workspace.credits": true,
 }
 
 // Authorize decides whether id may call method with params.
@@ -89,7 +92,7 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 	case "channels.post", "channels.read", "channels.wiki", "channels.leave",
 		"channels.members":
 		return requireRoom(deps, id, p.ChannelID)
-	case "channels.add_member", "channels.set_role", "channels.set_read_only", "channels.archive":
+	case "channels.add_member", "channels.set_role", "channels.set_read_only", "channels.archive", "channels.set_ai_mode":
 		// Who is in a room, whether it can be spoken in, whether it is
 		// open at all: its managers' call, like Slack's channel managers.
 		return requireManage(deps, id, p.ChannelID)

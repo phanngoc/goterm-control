@@ -7,7 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"github.com/ngocp/goterm-control/internal/approvals"
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/claude"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/router"
+	"github.com/ngocp/goterm-control/internal/sandbox"
 	"github.com/ngocp/goterm-control/internal/secrets"
 	"log"
 	"os"
@@ -138,6 +142,10 @@ func main() {
 		runEnv(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
+	case "sandbox":
+		runSandbox(os.Args[2:])
+	case "sandbox-relay":
+		runSandboxRelay(os.Args[2:])
 	case "secrets", "secret":
 		runSecrets(os.Args[2:])
 	case "connectors", "connector":
@@ -518,11 +526,37 @@ func runGateway(args []string) {
 	// Task runner — claims work a peer queued and executes it with the same
 	// backend that answers chat. Off unless the config asks for it: a claimed
 	// task runs with full machine access and nobody is watching.
+	// Routing and credit for every turn this gateway starts (billing).
+	planner := newPlanner(cfg, coordDB, resolver)
+
+	// Customer workspaces' turns run sandboxed (docs/sandbox.md). Fails
+	// closed: a sandbox that was asked for and cannot start stops the
+	// gateway rather than run customers' turns unisolated.
+	if cfg.Sandbox.Enabled {
+		if coordDB == nil {
+			log.Fatalf("sandbox: enabled but there is no shared database to tell customer workspaces apart")
+		}
+		sb, err := sandbox.New(sandbox.Config{
+			Enabled: true, Root: cfg.Sandbox.Root, Allow: cfg.Sandbox.AllowDomains,
+			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
+		}, func(ws string) bool {
+			p, err := coordDB.WorkspacePlan(ws)
+			return err == nil && p.ID == coord.PlanInternal
+		})
+		if err != nil {
+			log.Fatalf("sandbox: %v", err)
+		}
+		defer sb.Close()
+		claude.UseSandbox(sb)
+		log.Printf("sandbox: customer workspaces' turns run isolated under %s", cfg.Sandbox.Root)
+	}
+
 	var runner *taskrunner.Runner
 	if coordDB != nil && cfg.Tasks.AutoClaim {
 		runner = taskrunner.New(coordDB, bot.NewChatClientWithPool(cfg, nil, credPool), gwTrace, taskrunner.Config{
 			AgentID:  cfg.Agent.ID,
 			Model:    resolver.Default(),
+			Billing:  planner,
 			Interval: time.Duration(cfg.Tasks.PollIntervalSeconds) * time.Second,
 			Timeout:  time.Duration(cfg.Tasks.TimeoutMinutes) * time.Minute,
 			// P3: how many tasks this agent runs side by side. Chat keeps its
@@ -666,6 +700,7 @@ func runGateway(args []string) {
 		ApprovalTTL:   time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Sessions:      sessions,
 		Resolver:      resolver,
+		Billing:       planner,
 		Provider:      provider,
 		Browser:       browserHub,
 		Accounts:      credPool,
@@ -820,6 +855,9 @@ func runGateway(args []string) {
 		return out
 	}
 	mentions.Start(ctx)
+	if planner != nil {
+		go billing.SettleLoop(ctx, coordDB, time.Minute)
+	}
 	forwards.Start(ctx)
 	if sched != nil {
 		sched.SetBusy(func() bool { return len(deps.Runs()) > 0 })
@@ -1178,6 +1216,34 @@ func startCoordUpkeep(ctx context.Context, cdb *coord.DB, cfg *config.Config, bi
 			}
 		}()
 	}
+}
+
+// newPlanner builds the router and credit planner, or nil when this agent
+// does not run the Claude CLI (the router's tiers are Claude models) or has
+// no shared database to keep credit in.
+func newPlanner(cfg *config.Config, coordDB *coord.DB, resolver *models.Resolver) *billing.Planner {
+	if coordDB == nil {
+		return nil
+	}
+	if m := resolver.Lookup(resolver.Default()); m == nil || m.API != models.APIClaudeCLI {
+		log.Printf("router: off — the default model is not a Claude CLI model")
+		return nil
+	}
+	rc := router.Config{
+		Mode:         router.Mode(cfg.Router.Mode),
+		InternalMode: router.Mode(cfg.Router.InternalMode),
+		Models:       map[router.Tier]string{router.T0: cfg.Router.T0, router.T1: cfg.Router.T1, router.T2: cfg.Router.T2},
+		Classifier:   cfg.Router.Classifier,
+	}
+	var classifier agent.ModelProvider
+	if rc.Classifier {
+		classifier = buildProvider(cfg, resolver)
+	}
+	r := router.New(rc, classifier)
+	eff := r.Config()
+	log.Printf("router: customers %s, internal %s; T0 %s, T1 %s, T2 %s", eff.Mode, eff.InternalMode,
+		eff.Models[router.T0], eff.Models[router.T1], eff.Models[router.T2])
+	return &billing.Planner{DB: coordDB, Router: r}
 }
 
 // buildProvider picks the model backend for one-shot text calls. One decision,

@@ -33,9 +33,9 @@ func TestResolverLookupByAlias(t *testing.T) {
 		{"opus-4-8", "claude-opus-4-8"},
 		{"opus-4-6", "claude-opus-4-6"},
 		{"o46", "claude-opus-4-6"},
-		{"sonnet", "claude-sonnet-4-6"},
+		{"sonnet", "claude-sonnet-5-5"},
 		{"s4", "claude-sonnet-4-6"},
-		{"haiku", "claude-haiku-4-5"},
+		{"haiku", "claude-haiku-5-5"},
 		{"h4", "claude-haiku-4-5"},
 		{"claude-opus-4-6", "claude-opus-4-6"},
 	}

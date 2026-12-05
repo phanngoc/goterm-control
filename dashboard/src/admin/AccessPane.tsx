@@ -279,7 +279,20 @@ function Approve({ id, workspaces, busy, onApprove }: {
   )
 }
 
-const PLAN_IDS = ['free', 'pro', 'team', 'internal']
+const PLAN_IDS = ['free', 'pro', 'team', 'business', 'internal']
+
+// GrantCredits records a credit pack the workspace bought (coord/credits.go).
+function GrantCredits({ ws, busy, act, done }: { ws: string; busy: string; act: (key: string, method: string, params: any) => Promise<void>; done: () => void }) {
+  const [n, setN] = useState('')
+  return (
+    <span className="ml-2 inline-flex items-center gap-1">
+      <input id={`credit-${ws}`} value={n} onChange={e => setN(e.target.value.replace(/[^0-9]/g, ''))} placeholder="+credit"
+        className="h-6 w-16 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700" />
+      <button disabled={busy !== '' || !n} onClick={() => act(`credit:${ws}`, 'admin.grant_credits', { workspace_id: ws, credits: Number(n), kind: 'purchase' }).then(() => { setN(''); done() })}
+        className="rounded bg-emerald-700 px-1.5 py-0.5 text-[11px] text-white disabled:opacity-40">Nạp</button>
+    </span>
+  )
+}
 
 // WorkspacesTable is every workspace's plan and usage, and the manual plan
 // assignment that stands in for a payment provider (coord/plans.go).
@@ -293,7 +306,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
     <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
       <table className="min-w-full text-sm">
         <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
-          <tr>{['Workspace', 'Thành viên', 'Phòng', 'Bot', 'AI tháng này', 'Gói', 'Hết hạn', ''].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
+          <tr>{['Workspace', 'Thành viên', 'Phòng', 'Bot', 'Credit AI', 'Gói', 'Hết hạn', ''].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map(w => {
@@ -308,7 +321,11 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
                 <td className={`px-3 py-2 tabular-nums ${over(u.members, p.members)}`}>{u.members}/{cap(p.members)}</td>
                 <td className={`px-3 py-2 tabular-nums ${over(u.rooms, p.rooms)}`}>{u.rooms}/{cap(p.rooms)}</td>
                 <td className="px-3 py-2 tabular-nums text-gray-300">{u.bots}/{cap(p.bots)}</td>
-                <td className="px-3 py-2 tabular-nums text-gray-300">${u.ai_usd_this_month.toFixed(2)}{p.ai_budget_usd > 0 ? ` / $${p.ai_budget_usd}` : p.ai_budget_usd === -1 ? '' : ' / $0'}</td>
+                <td className="px-3 py-2 tabular-nums text-gray-300 whitespace-nowrap">
+                  {u.credits?.unlimited ? <span title="chi phí API tương đương tháng này">∞ · ${u.ai_usd_this_month.toFixed(2)}</span>
+                    : <span className={u.credits?.total <= 0 ? 'text-red-300' : ''}>{Math.round(u.credits?.total ?? 0)} còn</span>}
+                  {!u.credits?.unlimited && <GrantCredits ws={w.id} busy={busy} act={act} done={load} />}
+                </td>
                 <td className="px-3 py-2">
                   <select id={`plan-${w.id}`} value={e.plan} onChange={ev => set({ plan: ev.target.value })} className="h-7 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700">
                     {PLAN_IDS.map(id => <option key={id} value={id}>{id}</option>)}
@@ -330,7 +347,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
           })}
         </tbody>
       </table>
-      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">Gán gói tay sau khi khách chuyển khoản. Để trống "Hết hạn" là không hết hạn; quá hạn thì workspace tự về Free (không mất dữ liệu).</p>
+      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">Gán gói và nạp credit tay sau khi khách chuyển khoản (1 credit = 1.000đ). Để trống "Hết hạn" là không hết hạn; quá hạn thì workspace tự về Free (không mất dữ liệu).</p>
     </div>
   )
 }

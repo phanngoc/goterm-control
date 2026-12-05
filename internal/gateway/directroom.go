@@ -6,6 +6,9 @@ import (
 	"log"
 	"strings"
 
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/router"
+
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
@@ -74,9 +77,22 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	rt.WatchInterrupts(cancel)
 	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
 
+	// The owner's own conversation: the default workspace, never refused for
+	// credit, routed only as far as router.internal_mode says (or a keyword).
+	bt, _ := w.deps.Billing.Plan(ctx, billing.Input{
+		Kind: router.KindDirect, Workspace: coord.DefaultWorkspaceID, Session: sess.ID, Text: body,
+		HasFiles: strings.Contains(m.Body, "/files/"), Goal: isGoal, Model: w.model(),
+	})
+	bt.Apply(sess)
+	if !isGoal && bt.Decision.Keyword != router.KeyNone {
+		body = bt.Text
+	}
+	bt.Arm(sess, cancel)
+	rt.Bill(bt, sess)
+
 	w.live.Store(m.ID, sess)
 	w.current.Store(&runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
-	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), body, rt.Sink())
+	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, body, rt.Sink())
 	w.current.Store(nil)
 	w.live.Delete(m.ID)
 
@@ -88,7 +104,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 			rt.Abandon()
 			return
 		}
-		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) {
+		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}
 		log.Printf("direct: turn for %s: %v", m.ID, err)

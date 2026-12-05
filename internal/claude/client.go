@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/sandbox"
 	"log"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -148,6 +151,13 @@ func isolationArgs(settingSources, effort string) []string {
 	return args
 }
 
+// activeSandbox runs customer workspaces' turns isolated (internal/sandbox);
+// nil = off. Process-wide, like fsguard: set once at startup.
+var activeSandbox atomic.Pointer[sandbox.Manager]
+
+// UseSandbox turns the customer-turn sandbox on (nil turns it off).
+func UseSandbox(m *sandbox.Manager) { activeSandbox.Store(m) }
+
 // SetWorkspace sets the working directory for spawned CLI processes.
 func (c *Client) SetWorkspace(dir string) {
 	c.workspace = dir
@@ -223,6 +233,8 @@ type cliUsage struct {
 }
 
 type cliMessage struct {
+	ID      string     `json:"id,omitempty"`
+	Model   string     `json:"model,omitempty"`
 	Role    string     `json:"role"`
 	Content []cliBlock `json:"content"`
 	Usage   *cliUsage  `json:"usage,omitempty"`
@@ -392,14 +404,22 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// changes nothing — until the conversation is compacted, when the prompt
 	// is rendered afresh from this launch. Carrying memory then is what keeps
 	// a long session from losing it at exactly the point it lost its history.
+	sandboxed := activeSandbox.Load().Active(sess.SandboxWorkspace())
 	systemPrompt := c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
+	if sandboxed {
+		systemPrompt += sandbox.PromptNote
+	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext
 	}
 
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
-	args = append(args, isolationArgs(c.settingSources, c.effort)...)
+	effort := c.effort
+	if e := sess.Effort(); e != "" {
+		effort = e // the router's choice for this turn
+	}
+	args = append(args, isolationArgs(c.settingSources, effort)...)
 	// A turn that sets a goal is the one turn the CLI's slash commands are
 	// let through (goal.go). A goal already set keeps running on later turns
 	// with the flag back on: the Stop hook lives in the session, not in the
@@ -456,6 +476,21 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// Plugins before the session's own variables, so a run's value still wins.
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	cmd.Env = append(cmd.Env, sess.GetEnv()...)
+
+	// A customer workspace's turn: the same command, inside its sandbox, with
+	// the credential handed to the egress proxy instead of the CLI.
+	if sandboxed {
+		bin, lerr := exec.LookPath(claudeBin)
+		if lerr != nil {
+			return fmt.Errorf("sandbox: %w", lerr)
+		}
+		prep, perr := activeSandbox.Load().Prepare(sess.SandboxWorkspace(), bin, args, cmd.Dir, cmd.Env)
+		if perr != nil {
+			return fmt.Errorf("sandbox: %w", perr)
+		}
+		defer prep.Close()
+		cmd.Path, cmd.Args, cmd.Dir, cmd.Env = prep.Path, prep.Args, prep.Dir, prep.Env
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -537,6 +572,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// for it: that one is summed over every call of the turn, so a turn of
 	// ten tool calls on a 60k context reads as 600k.
 	lastContext := 0
+	metered := map[string]bool{}
 	// judged is set once a goal's judge has spoken in this call.
 	judged := false
 
@@ -625,6 +661,19 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			if own {
 				if n := ev.Message.Usage.contextTokens(); n > 0 {
 					lastContext = n
+				}
+				// Each API call's usage as it lands, for the turn's credit cap.
+				// The CLI writes one "assistant" line per content block, each
+				// carrying its call's usage: count a message id once.
+				if u := ev.Message.Usage; u != nil && (ev.Message.ID == "" || !metered[ev.Message.ID]) {
+					if ev.Message.ID != "" {
+						metered[ev.Message.ID] = true
+					}
+					m := ev.Message.Model
+					if m == "" {
+						m = modelID
+					}
+					sess.Meter(m, u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.contextTokens())
 				}
 			}
 			for _, b := range ev.Message.Content {

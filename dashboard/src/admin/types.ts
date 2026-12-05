@@ -324,6 +324,8 @@ export interface Channel {
   joined?: boolean
   /** Only its managers, the workspace's admins and bots post in it. */
   read_only?: boolean
+  /** The room's default router mode: "" (automatic), "nhanh" or "ky". */
+  ai_mode?: string
   /** You may add members, archive it, make it read-only, name managers. */
   can_manage?: boolean
 }

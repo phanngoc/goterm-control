@@ -119,6 +119,30 @@ A yes is for one command by one agent, once. A request made from a task that the
 | `shell_timeout` | int | `60` | Maximum seconds for shell command execution. |
 | `max_output_bytes` | int | `8192` | Maximum output bytes before truncation. |
 
+### `router`
+
+Picks the model per turn (T0/T1/T2) so customers see credit, not models. See
+[model-router.md](model-router.md).
+
+| Key | Default | |
+|-----|---------|--|
+| `mode` | `on` | customer workspaces: `on`, `shadow`, `off` |
+| `internal_mode` | `shadow` | the operator's own workspace and chats |
+| `t0` / `t1` / `t2` | Haiku 5.5 / Sonnet 5.5 / Opus 5.5 | model per tier |
+| `classifier` | `false` | ask the T0 model about unclear messages |
+
+### `sandbox`
+
+Isolates customer workspaces' turns. See [sandbox.md](sandbox.md).
+
+| Key | Default | |
+|-----|---------|--|
+| `enabled` | `false` | |
+| `root` | `/srv/bomclaw/ws` | one folder per workspace |
+| `allow_domains` | `[]` | egress allowlist on top of the built-in one |
+| `memory_mb` / `cpu_percent` | `1024` / `100` | per-turn cgroup (Linux) |
+| `uid_base` | `0` | uid per workspace when the gateway runs as root |
+
 ## Environment Variables
 
 Environment variables override `config.yaml` values:

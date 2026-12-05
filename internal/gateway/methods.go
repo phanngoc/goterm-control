@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/ngocp/goterm-control/internal/bop"
+	"github.com/ngocp/goterm-control/internal/router"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/bop"
 
 	"github.com/ngocp/goterm-control/internal/agent"
 	"github.com/ngocp/goterm-control/internal/browserbridge"
@@ -36,8 +39,11 @@ type Deps struct {
 	// (security.approvals.ttl_minutes); zero means the default.
 	ApprovalTTL time.Duration
 
-	Sessions     *session.Manager
-	Resolver     *models.Resolver
+	Sessions *session.Manager
+	Resolver *models.Resolver
+	// Billing routes each turn to a model and charges its credit
+	// (internal/billing). Nil: the default model, never refused.
+	Billing      *billing.Planner
 	Provider     agent.ModelProvider
 	ToolExecutor agent.ToolExecutor
 	Tools        []agent.ToolDef
@@ -316,6 +322,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleChannelSetReadOnly(deps, params)
 		case "channels.archive":
 			return handleChannelArchive(deps, params)
+		case "channels.set_ai_mode":
+			return handleChannelSetAIMode(deps, params)
+		case "workspace.credits":
+			return handleWorkspaceCredits(ctx, deps, params)
+		case "admin.grant_credits":
+			return handleAdminGrantCredits(ctx, deps, params)
 		case "admin.accounts":
 			return handleAdminAccounts(deps)
 		case "admin.account_update":
@@ -686,11 +698,30 @@ func NewStreamSendHandler(deps Deps) StreamSendHandler {
 					modelID = m.ID
 				}
 			}
-			agentCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			defer cancel()
+			timed, cancelTimeout := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancelTimeout()
+			agentCtx, cancel := context.WithCancelCause(timed)
+			defer cancel(nil)
+
+			// The operator's own chat: routed as far as router.internal_mode
+			// says, or by a keyword; an explicitly picked model wins.
+			message := p.Message
+			bt, _ := deps.Billing.Plan(ctx, billing.Input{
+				Kind: router.KindDirect, Workspace: coord.DefaultWorkspaceID, Session: sess.ID,
+				Text: p.Message, Model: modelID,
+			})
+			if p.ModelID == "" {
+				modelID = bt.Model
+				bt.Apply(sess)
+			}
+			if bt.Decision.Keyword != router.KeyNone {
+				message = bt.Text
+			}
+			bt.Arm(sess, cancel)
+			defer bt.Done(sess, "")
 
 			sink := &wsSink{emit: emit}
-			result, err := deps.Turn.RunTurn(agentCtx, sess, sess.ChatID, modelID, p.Message, sink)
+			result, err := deps.Turn.RunTurn(agentCtx, sess, sess.ChatID, modelID, message, sink)
 			if err != nil {
 				errMsg := err.Error()
 				if agentCtx.Err() != nil {
