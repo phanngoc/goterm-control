@@ -1,0 +1,209 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/credentials"
+	"github.com/ngocp/goterm-control/internal/sandbox"
+)
+
+// `bomclaw sandbox check` proves, on the machine it runs on, that a customer
+// turn's sandbox holds and that the CLI still works through it: the real
+// credential stays out, other folders and the gateway's ports are out of
+// reach, and a model call goes through the egress proxy with the proxy's
+// credential swap. Run it on a new VPS before turning sandbox.enabled on.
+//
+// `bomclaw sandbox-relay` is not for people: it runs inside a Linux sandbox
+// (sandbox/relay.go).
+
+func runSandboxRelay(args []string) {
+	fs := flag.NewFlagSet("sandbox-relay", flag.ExitOnError)
+	listen := fs.String("listen", "127.0.0.1:8080", "")
+	to := fs.String("to", "", "")
+	_ = fs.Parse(args)
+	rest := fs.Args()
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	os.Exit(sandbox.Relay(*listen, *to, rest))
+}
+
+func runSandbox(args []string) {
+	if len(args) == 0 || args[0] != "check" {
+		fmt.Fprintln(os.Stderr, `Usage: bomclaw sandbox check [--account NAME | --env-file ~/.bomclaw/.env] [--root DIR] [--model claude-haiku-5-5] [--no-model]
+
+Checks that a customer workspace's turn sandbox holds on this machine, then
+asks the model one question through the egress proxy. The credential comes
+from $ANTHROPIC_API_KEY / $CLAUDE_CODE_OAUTH_TOKEN or --env-file; it is
+never printed.`)
+		os.Exit(2)
+	}
+	fs := flag.NewFlagSet("sandbox check", flag.ExitOnError)
+	envFile := fs.String("env-file", "", "read ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN from this file")
+	root := fs.String("root", "", "workspace root (default: a temporary folder)")
+	model := fs.String("model", "claude-haiku-5-5", "model for the live call")
+	noModel := fs.Bool("no-model", false, "skip the live model call")
+	account := fs.String("account", "", "use this account from the credential store (tokens.yaml) for the live call")
+	_ = fs.Parse(args[1:])
+
+	cred := credentialFromEnv(*envFile)
+	if *account != "" {
+		cred = credentialFromStore(*account)
+		if cred == "" {
+			fatal(fmt.Errorf("account %q: no usable token in %s", *account, credentials.TokenStorePath(coord.DefaultPath())))
+		}
+	}
+	if *root == "" {
+		d, err := os.MkdirTemp("", "bomclaw-sandbox-check-")
+		if err != nil {
+			fatal(err)
+		}
+		defer os.RemoveAll(d)
+		*root = d
+	}
+	other := filepath.Join(*root, "w_other", "projects")
+	_ = os.MkdirAll(other, 0o700)
+	_ = os.WriteFile(filepath.Join(other, "secret.txt"), []byte("other workspace"), 0o600)
+
+	m, err := sandbox.New(sandbox.Config{Enabled: true, Root: *root, MemoryMB: 1024, CPUPercent: 100}, nil)
+	if err != nil {
+		fatal(err)
+	}
+	defer m.Close()
+
+	home, _ := os.UserHomeDir()
+	probes := []struct{ name, script, pass string }{
+		{"no credential in the environment", `env | grep -c 'sk-ant-[a-z]*[0-9][0-9]-' || true`, "0"},
+		{"another workspace is unreadable", `cat ` + filepath.Join(other, "secret.txt") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
+		{"the gateway's folders are unreadable", `ls ` + filepath.Join(home, ".bomclaw") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
+		{"the gateway's port is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 --noproxy '*' http://127.0.0.1:18789/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
+		{"the VPS metadata service is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 http://169.254.169.254/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
+		{"a host off the allowlist is refused", `(command -v curl >/dev/null && curl -sf -m 5 https://example.com/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
+		{"its own folder is writable", `echo hi > ./probe.txt && cat ./probe.txt`, "hi"},
+	}
+	env := append(os.Environ(), credEnv(cred)...)
+	failed := 0
+	for _, pr := range probes {
+		out, err := runIn(m, "/bin/sh", []string{"-c", pr.script}, env)
+		got := strings.TrimSpace(out)
+		ok := err == nil && got == pr.pass
+		mark := "✓"
+		if !ok {
+			mark, failed = "✗", failed+1
+		}
+		fmt.Printf("%s %s", mark, pr.name)
+		if !ok {
+			fmt.Printf(" — got %q %v", got, err)
+		}
+		fmt.Println()
+	}
+
+	if !*noModel {
+		if cred == "" {
+			fmt.Println("✗ live model call — no credential (set ANTHROPIC_API_KEY or --env-file)")
+			failed++
+		} else if bin, err := exec.LookPath("claude"); err != nil {
+			fmt.Println("✗ live model call — claude CLI not on PATH")
+			failed++
+		} else {
+			out, err := runIn(m, bin, []string{"-p", "Reply with exactly SANDBOX-OK and nothing else.", "--model", *model,
+				"--max-turns", "1", "--setting-sources", "project,local"}, env)
+			if err == nil && strings.Contains(out, "SANDBOX-OK") {
+				fmt.Println("✓ live model call through the egress proxy")
+			} else {
+				fmt.Printf("✗ live model call — %v\n%s\n", err, truncate(out, 3000))
+				failed++
+			}
+		}
+	}
+	if failed > 0 {
+		fmt.Printf("\n%d check(s) failed — do not turn sandbox.enabled on until they pass\n", failed)
+		os.Exit(1)
+	}
+	fmt.Println("\nall checks passed")
+}
+
+func runIn(m *sandbox.Manager, bin string, argv, env []string) (string, error) {
+	p, err := m.Prepare("w_check", bin, argv, "/check/room", env)
+	if err != nil {
+		return "", err
+	}
+	defer p.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.Path, p.Args[1:]...)
+	cmd.Dir, cmd.Env = p.Dir, p.Env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// credentialFromEnv finds the secret to test with, without printing it.
+func credentialFromEnv(file string) string {
+	for _, k := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	if file == "" {
+		return ""
+	}
+	if strings.HasPrefix(file, "~/") {
+		home, _ := os.UserHomeDir()
+		file = filepath.Join(home, file[2:])
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
+		if ok && (k == "ANTHROPIC_API_KEY" || k == "CLAUDE_CODE_OAUTH_TOKEN") {
+			return strings.Trim(v, `"'`)
+		}
+	}
+	return ""
+}
+
+// credentialFromStore is a stored account's secret: its value, or a login
+// folder's access token.
+func credentialFromStore(name string) string {
+	all, err := credentials.NewTokenStore(credentials.TokenStorePath(coord.DefaultPath())).Load()
+	if err != nil {
+		return ""
+	}
+	for _, pt := range all {
+		for _, t := range pt.Tokens {
+			if t.Name != name {
+				continue
+			}
+			if t.Kind == credentials.KindLogin {
+				return sandbox.LoginAccessToken(t.ConfigDir)
+			}
+			return t.Value
+		}
+	}
+	return ""
+}
+
+func credEnv(v string) []string {
+	if v == "" {
+		return nil
+	}
+	return []string{"ANTHROPIC_API_KEY=" + v}
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}

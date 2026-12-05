@@ -164,6 +164,12 @@ func (t *Turn) Apply(sess *session.Session) {
 		effort = t.Decision.Effort
 	}
 	sess.SetEffort(effort)
+	// A customer workspace's turn runs in its sandbox (claude.UseSandbox).
+	if t.db != nil && t.Plan.ID != coord.PlanInternal {
+		sess.SetSandboxWorkspace(t.Workspace)
+	} else {
+		sess.SetSandboxWorkspace("")
+	}
 	if t.Decision.Tier != "" {
 		sess.AddTraceTags(t.Decision.Tags()...)
 	}

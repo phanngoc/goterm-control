@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/claude"
 	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/router"
+	"github.com/ngocp/goterm-control/internal/sandbox"
 	"github.com/ngocp/goterm-control/internal/secrets"
 	"log"
 	"os"
@@ -140,6 +142,10 @@ func main() {
 		runEnv(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
+	case "sandbox":
+		runSandbox(os.Args[2:])
+	case "sandbox-relay":
+		runSandboxRelay(os.Args[2:])
 	case "secrets", "secret":
 		runSecrets(os.Args[2:])
 	case "connectors", "connector":
@@ -522,6 +528,28 @@ func runGateway(args []string) {
 	// task runs with full machine access and nobody is watching.
 	// Routing and credit for every turn this gateway starts (billing).
 	planner := newPlanner(cfg, coordDB, resolver)
+
+	// Customer workspaces' turns run sandboxed (docs/sandbox.md). Fails
+	// closed: a sandbox that was asked for and cannot start stops the
+	// gateway rather than run customers' turns unisolated.
+	if cfg.Sandbox.Enabled {
+		if coordDB == nil {
+			log.Fatalf("sandbox: enabled but there is no shared database to tell customer workspaces apart")
+		}
+		sb, err := sandbox.New(sandbox.Config{
+			Enabled: true, Root: cfg.Sandbox.Root, Allow: cfg.Sandbox.AllowDomains,
+			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
+		}, func(ws string) bool {
+			p, err := coordDB.WorkspacePlan(ws)
+			return err == nil && p.ID == coord.PlanInternal
+		})
+		if err != nil {
+			log.Fatalf("sandbox: %v", err)
+		}
+		defer sb.Close()
+		claude.UseSandbox(sb)
+		log.Printf("sandbox: customer workspaces' turns run isolated under %s", cfg.Sandbox.Root)
+	}
 
 	var runner *taskrunner.Runner
 	if coordDB != nil && cfg.Tasks.AutoClaim {

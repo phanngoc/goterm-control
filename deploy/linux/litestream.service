@@ -1,0 +1,13 @@
+[Unit]
+Description=litestream (continuous SQLite backup)
+After=network-online.target
+
+[Service]
+User=bomclaw
+Group=bomclaw
+ExecStart=/usr/bin/litestream replicate -config /etc/litestream.yml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

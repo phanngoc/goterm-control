@@ -1,0 +1,9 @@
+# Lets bubblewrap create the user namespace each sandboxed turn runs in, on
+# Ubuntu 24.04 where unprivileged user namespaces are otherwise refused.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}

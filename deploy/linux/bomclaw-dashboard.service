@@ -1,0 +1,20 @@
+[Unit]
+Description=bomclaw dashboard
+After=network-online.target bomclaw-gateway@1.service
+
+[Service]
+User=bomclaw
+Group=bomclaw
+WorkingDirectory=/opt/bomclaw/agent1
+EnvironmentFile=/opt/bomclaw/agent1/.env
+ExecStart=/opt/bomclaw/bomclaw dashboard --config /opt/bomclaw/agent1/config.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/bomclaw /srv/bomclaw /tmp
+StandardOutput=append:/opt/bomclaw/logs/dashboard.log
+StandardError=append:/opt/bomclaw/logs/dashboard.err.log
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+# One agent's gateway: bomclaw-gateway@1 reads /opt/bomclaw/agent1/config.yaml.
+[Unit]
+Description=bomclaw gateway (agent %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bomclaw
+Group=bomclaw
+WorkingDirectory=/opt/bomclaw/agent%i
+EnvironmentFile=/opt/bomclaw/agent%i/.env
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+ExecStart=/opt/bomclaw/bomclaw gateway --config /opt/bomclaw/agent%i/config.yaml
+Restart=on-failure
+RestartSec=5
+# Stops every turn's process group with the gateway (execution.KillSpawned
+# does it on a clean exit; this covers the rest).
+KillMode=control-group
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/bomclaw /srv/bomclaw /tmp /home/bomclaw
+PrivateTmp=no
+StandardOutput=append:/opt/bomclaw/logs/gateway%i.log
+StandardError=append:/opt/bomclaw/logs/gateway%i.err.log
+
+[Install]
+WantedBy=multi-user.target

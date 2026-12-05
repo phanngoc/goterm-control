@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/sandbox"
 	"log"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -147,6 +150,13 @@ func isolationArgs(settingSources, effort string) []string {
 	}
 	return args
 }
+
+// activeSandbox runs customer workspaces' turns isolated (internal/sandbox);
+// nil = off. Process-wide, like fsguard: set once at startup.
+var activeSandbox atomic.Pointer[sandbox.Manager]
+
+// UseSandbox turns the customer-turn sandbox on (nil turns it off).
+func UseSandbox(m *sandbox.Manager) { activeSandbox.Store(m) }
 
 // SetWorkspace sets the working directory for spawned CLI processes.
 func (c *Client) SetWorkspace(dir string) {
@@ -394,7 +404,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// changes nothing — until the conversation is compacted, when the prompt
 	// is rendered afresh from this launch. Carrying memory then is what keeps
 	// a long session from losing it at exactly the point it lost its history.
+	sandboxed := activeSandbox.Load().Active(sess.SandboxWorkspace())
 	systemPrompt := c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
+	if sandboxed {
+		systemPrompt += sandbox.PromptNote
+	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext
 	}
@@ -462,6 +476,21 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// Plugins before the session's own variables, so a run's value still wins.
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	cmd.Env = append(cmd.Env, sess.GetEnv()...)
+
+	// A customer workspace's turn: the same command, inside its sandbox, with
+	// the credential handed to the egress proxy instead of the CLI.
+	if sandboxed {
+		bin, lerr := exec.LookPath(claudeBin)
+		if lerr != nil {
+			return fmt.Errorf("sandbox: %w", lerr)
+		}
+		prep, perr := activeSandbox.Load().Prepare(sess.SandboxWorkspace(), bin, args, cmd.Dir, cmd.Env)
+		if perr != nil {
+			return fmt.Errorf("sandbox: %w", perr)
+		}
+		defer prep.Close()
+		cmd.Path, cmd.Args, cmd.Dir, cmd.Env = prep.Path, prep.Args, prep.Dir, prep.Env
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

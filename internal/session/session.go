@@ -66,6 +66,9 @@ type Session struct {
 	// describe this run and are not persisted.
 	effort string
 	meter  func(model string, input, output, cacheRead, cacheWrite, context int)
+	// sandboxWS is the customer workspace this session's turns run sandboxed
+	// for; "" = not sandboxed (the operator's own).
+	sandboxWS string
 	cancelFn     func() `json:"-"`
 
 	// lastContextTokens is the context size of the most recent CLI call
@@ -203,6 +206,21 @@ func (s *Session) Effort() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.effort
+}
+
+// SetSandboxWorkspace marks the session's turns as a customer workspace's,
+// to be run in its sandbox ("" = the operator's own, unsandboxed).
+func (s *Session) SetSandboxWorkspace(ws string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sandboxWS = ws
+}
+
+// SandboxWorkspace is the workspace whose sandbox the turn runs in, or "".
+func (s *Session) SandboxWorkspace() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sandboxWS
 }
 
 // SetMeter sets what is told each API call's usage during a turn (nil = no one).

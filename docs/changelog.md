@@ -13,6 +13,8 @@ layout: default
 ## Unreleased
 
 ### Added
+- **Model router + AI credit** — customers never pick a model: each turn is routed to T0 (Haiku 5.5), T1 (Sonnet 5.5) or T2 (Opus 5.5) by rules over free signals, with `#nhanh` / `#kỹ` / `#max` and a per-room mode to decide by hand. Credit replaces the monthly USD budget (coord v27): tokens at API list price × 26.300 × 1,6 plus 0,1 credit per turn minute, included per plan (Pro 200, Team 1.000, Business 3.000, Free 30 once), a per-turn cap with a live meter, concurrency per workspace, packs recorded in Phân quyền. Answers show "Kỹ · −48 credit". See [Model router](model-router.html).
+- **Sandbox for customer workspaces** — one bubblewrap sandbox per turn on Linux (namespaces, systemd cgroup scope, no network device), sandbox-exec on macOS; an egress proxy is the only way out, with an allowlist, no private addresses, and the real credential swapped in outside the sandbox. `bomclaw sandbox check`, Linux deploy kit in `deploy/linux/`. See [Sandbox](sandbox.html).
 - **Workspaces & accounts (Slack-style)** — signup/login by username or email, invite links, workspace switcher, Workspace pane (people, bots, invites, roles), people named in rooms and mentionable by username. Operator vs workspace roles; members cannot reach the machine. `bomclaw user …`, `bomclaw workspace …`, `gateway.auth.signup`. Password reset by email, emailed invites, two-factor sign-in (TOTP + recovery codes) and Sign in with Google. See [Workspaces](workspaces.html). (#286)
 
 - **Answers stream as they are written** — text deltas from the Claude CLI reach Telegram, the dashboard and rooms as they arrive, instead of a block at a time.

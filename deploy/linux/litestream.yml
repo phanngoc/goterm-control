@@ -1,0 +1,26 @@
+# Continuous replication of bomclaw's SQLite databases to S3-compatible
+# storage in Vietnam (Viettel / BizFly Simple Storage). Fill in the bucket,
+# endpoint and keys; keep this file 0640 root:bomclaw.
+#
+# Restore on a new machine (gateways stopped):
+#   litestream restore -config /etc/litestream.yml -o /opt/bomclaw/data/coord.db /opt/bomclaw/data/coord.db
+access-key-id: CHANGE_ME
+secret-access-key: CHANGE_ME
+
+dbs:
+  - path: /opt/bomclaw/data/coord.db
+    replicas:
+      - type: s3
+        bucket: bomclaw-backup
+        path: coord
+        endpoint: https://CHANGE_ME
+        force-path-style: true
+        retention: 168h
+  - path: /opt/bomclaw/agent1/data/goterm.db
+    replicas:
+      - type: s3
+        bucket: bomclaw-backup
+        path: agent1
+        endpoint: https://CHANGE_ME
+        force-path-style: true
+        retention: 168h
