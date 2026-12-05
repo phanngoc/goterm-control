@@ -330,6 +330,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleAdminWorkspaces(deps)
 		case "admin.set_plan":
 			return handleAdminSetPlan(ctx, deps, params)
+		case "admin.account_delete":
+			return handleAdminAccountDelete(ctx, deps, params)
 		case "burn.get":
 			return handleBurn(deps, params)
 		case "channels.dm":
