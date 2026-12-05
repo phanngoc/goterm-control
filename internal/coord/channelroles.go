@@ -279,3 +279,67 @@ func (db *DB) AllChannels() ([]Channel, error) {
 	}
 	return out, db.fillChannelFlags(out)
 }
+
+// DeleteAccount removes a person from the machine: the account, its places
+// in workspaces and rooms, its unread mentions, sessions, reset links and the
+// invites it created. What it said and did stays — messages, tasks, wiki
+// pages keep its id as their author, the record of work that was done.
+//
+// Refused for the first account, for a superadmin (take that away first, so
+// deleting the machine's operator is two deliberate steps), and for the last
+// owner of a workspace, which would leave the company with nobody to run it.
+func (db *DB) DeleteAccount(accountID string) error {
+	if accountID == OwnerUserID {
+		return fmt.Errorf("coord: the first account (%s) cannot be deleted", OwnerUserID)
+	}
+	a, err := db.AccountByID(accountID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if a.PlatformAdmin {
+		return fmt.Errorf("coord: %s is a superadmin — remove superadmin before deleting the account", a.Username)
+	}
+	wss, err := db.WorkspacesFor(MemberUser, accountID)
+	if err != nil {
+		return err
+	}
+	for _, w := range wss {
+		role, err := db.WorkspaceRole(w.ID, MemberUser, accountID)
+		if err != nil {
+			return err
+		}
+		if role != RoleOwner {
+			continue
+		}
+		var owners int
+		if err := db.conn.QueryRow(`SELECT count(*) FROM workspace_members WHERE workspace_id = ? AND member_kind = ? AND role = ?`,
+			w.ID, MemberUser, RoleOwner).Scan(&owners); err != nil {
+			return err
+		}
+		if owners <= 1 {
+			return fmt.Errorf("%w: %s is the only owner of %s", ErrLastOwner, a.Username, w.Name)
+		}
+	}
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`DELETE FROM workspace_members WHERE member_kind = ? AND member_id = ?`, []any{MemberUser, accountID}},
+		{`DELETE FROM channel_members WHERE member_kind = ? AND member_id = ?`, []any{MemberUser, accountID}},
+		{`DELETE FROM channel_mentions WHERE member_kind = ? AND member_id = ?`, []any{MemberUser, accountID}},
+		{`DELETE FROM auth_sessions WHERE account_id = ?`, []any{accountID}},
+		{`DELETE FROM password_resets WHERE account_id = ?`, []any{accountID}},
+		{`DELETE FROM workspace_invites WHERE created_by = ?`, []any{accountID}},
+		{`DELETE FROM accounts WHERE id = ?`, []any{accountID}},
+	} {
+		if _, err := tx.Exec(q.sql, q.args...); err != nil {
+			return fmt.Errorf("delete account %s: %w", accountID, err)
+		}
+	}
+	return tx.Commit()
+}

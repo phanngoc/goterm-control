@@ -100,6 +100,7 @@ var DetachedMethods = map[string]bool{
 	"admin.account_update":   true,
 	"admin.channels":         true,
 	"admin.add_to_workspace": true,
+	"admin.account_delete":   true,
 	"burn.get":               true,
 	"channels.dm":            true,
 

@@ -153,3 +153,16 @@ func TestApprovingAnAccountIntoAWorkspaceIsTheSuperadmins(t *testing.T) {
 		t.Errorf("role after approval = %q", role)
 	}
 }
+
+func TestDeletingAnAccountIsTheSuperadminsAndNeverTheirOwn(t *testing.T) {
+	f := newWSFixture(t)
+	if _, err := f.as(f.an, "admin.account_delete", map[string]any{"id": f.binh.AccountID}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a workspace owner deleted an account: %v", err)
+	}
+	if _, err := f.as(f.op, "admin.account_delete", map[string]any{"id": f.op.AccountID}); err == nil {
+		t.Error("the superadmin deleted their own account")
+	}
+	if _, err := f.as(f.op, "admin.account_delete", map[string]any{"id": f.binh.AccountID}); err != nil {
+		t.Fatal(err)
+	}
+}
