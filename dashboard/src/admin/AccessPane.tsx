@@ -316,8 +316,14 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
                 </td>
                 <td className="px-3 py-2"><input id={`end-${w.id}`} type="date" value={e.end} onChange={ev => set({ end: ev.target.value })} className="h-7 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700" /></td>
                 <td className="px-3 py-2">
-                  <button disabled={busy !== ''} onClick={() => act(`plan:${w.id}`, 'admin.set_plan', { workspace_id: w.id, plan: e.plan, period_end: e.end }).then(load)}
-                    className="rounded bg-sky-600 px-2 py-0.5 text-xs text-white disabled:opacity-40">Lưu</button>
+                  <div className="flex items-center gap-1.5">
+                    <button disabled={busy !== ''} onClick={() => act(`plan:${w.id}`, 'admin.set_plan', { workspace_id: w.id, plan: e.plan, period_end: e.end }).then(load)}
+                      className="rounded bg-sky-600 px-2 py-0.5 text-xs text-white disabled:opacity-40">Lưu</button>
+                    {w.id !== 'w_default' && (
+                      <DeleteButton disabled={busy !== ''} why={`Xoá workspace ${w.name} cùng các phòng, tin nhắn và wiki của nó. Tài khoản vẫn giữ.`}
+                        onDelete={() => act(`delws:${w.id}`, 'admin.workspace_delete', { workspace_id: w.id }).then(load)} />
+                    )}
+                  </div>
                 </td>
               </tr>
             )

@@ -103,3 +103,21 @@ func handleAdminSetPlan(ctx context.Context, deps Deps, params json.RawMessage) 
 	}
 	return json.Marshal(map[string]any{"ok": true})
 }
+
+// handleAdminWorkspaceDelete removes a workspace and its rooms
+// (coord.DeleteWorkspace). Superadmin only.
+func handleAdminWorkspaceDelete(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	if err := deps.Coord.DeleteWorkspace(p.WorkspaceID); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"ok": true})
+}

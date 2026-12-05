@@ -103,6 +103,7 @@ var DetachedMethods = map[string]bool{
 	"workspace.plan":         true,
 	"admin.workspaces":       true,
 	"admin.set_plan":         true,
+	"admin.workspace_delete": true,
 	"admin.account_delete":   true,
 	"burn.get":               true,
 	"channels.dm":            true,

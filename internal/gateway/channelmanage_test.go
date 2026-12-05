@@ -166,3 +166,13 @@ func TestDeletingAnAccountIsTheSuperadminsAndNeverTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeletingAWorkspaceIsTheSuperadmins(t *testing.T) {
+	f := newWSFixture(t)
+	if _, err := f.as(f.an, "admin.workspace_delete", map[string]any{"workspace_id": f.beta.ID}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a workspace owner deleted a workspace: %v", err)
+	}
+	if _, err := f.as(f.op, "admin.workspace_delete", map[string]any{"workspace_id": f.beta.ID}); err != nil {
+		t.Fatal(err)
+	}
+}
