@@ -3,6 +3,7 @@ import type { Channel } from '../types'
 import { navigate, wikiHref } from '../../lib/route'
 import { type Call, type TreeNode, type WikiPageInfo, KINDS, ago, archived, buildTree, formatOf, kindOf, who } from './lib'
 import PageView from './PageView'
+import { useLayout } from '../../lib/layout'
 import AddPageDialog, { type AddTab } from './AddPageDialog'
 
 // The Wiki, on a page of its own — learnt from Confluence:
@@ -40,6 +41,10 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   const [adding, setAdding] = useState<{ tab: AddTab; files?: File[] } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
+  const { wikiNavHidden, setWikiNavHidden, focus, setFocus } = useLayout()
+  // Leaving the wiki leaves full page: the next screen is not a page to read.
+  useEffect(() => () => setFocus(false), [setFocus])
+  const treeFolded = wikiNavHidden || focus
 
   const load = useCallback(async () => {
     try {
@@ -66,7 +71,7 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   const open = (p: string) => navigate(wikiHref(channelID, p))
 
   const sidebar = (
-    <aside className={`${navOpen ? 'fixed inset-y-0 left-0 z-30 flex shadow-2xl' : 'hidden'} w-72 shrink-0 flex-col border-r border-line bg-surface md:static md:flex md:shadow-none`}>
+    <aside className={`${navOpen ? 'fixed inset-y-0 left-0 z-30 flex shadow-2xl' : 'hidden'} w-72 shrink-0 flex-col border-r border-line bg-surface md:static md:shadow-none ${treeFolded && !navOpen ? 'md:hidden' : 'md:flex'}`}>
       <div className="border-b border-line px-3 py-3">
         <div className="flex items-center gap-2">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-base">📚</span>
@@ -79,6 +84,8 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
             <div className="text-[11px] text-fg-subtle">Wiki dự án · {visible.length} trang</div>
           </div>
           {navOpen && <button onClick={() => setNavOpen(false)} className="text-fg-subtle md:hidden" aria-label="Đóng">✕</button>}
+          <button onClick={() => setWikiNavHidden(true)} title="Thu gọn danh sách trang" aria-label="Thu gọn danh sách trang"
+            className="hidden md:block shrink-0 rounded px-1 text-fg-subtle hover:bg-surface-hover hover:text-fg">«</button>
         </div>
         <div className="mt-3 flex gap-1.5">
           <button onClick={() => setAdding({ tab: 'new' })} className="flex-1 rounded bg-accent px-2 py-1 text-xs font-medium text-white">+ Trang mới</button>
@@ -128,6 +135,10 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
         </div>
       )}
       {sidebar}
+      {treeFolded && !focus && (
+        <button onClick={() => setWikiNavHidden(false)} title="Hiện danh sách trang" aria-label="Hiện danh sách trang"
+          className="hidden md:flex w-5 shrink-0 items-start justify-center pt-3 border-r border-line bg-surface text-fg-subtle hover:text-fg hover:bg-surface-hover">»</button>
+      )}
       {navOpen && <div className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={() => setNavOpen(false)} />}
       <main className="min-w-0 flex-1">
         {err && <div className="border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-300">{err}</div>}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLayout } from '../../lib/layout'
 import MessageMarkdown from '../../components/MessageMarkdown'
 import WikiEditor from '../../editor/WikiEditor'
 import { roundTripsCleanly } from '../../editor/lossless'
@@ -29,6 +30,7 @@ export default function PageView({ call, channelID, channelName, path, onChanged
   /** Opens the page tree on a narrow screen. */
   onMenu?: () => void
 }) {
+  const { focus, setFocus } = useLayout()
   const [body, setBody] = useState('')
   const [saved, setSaved] = useState('')
   const [mtime, setMtime] = useState('')
@@ -299,6 +301,11 @@ export default function PageView({ call, channelID, channelName, path, onChanged
           {dirty && <span className="shrink-0 text-warn">● chưa lưu</span>}
         </nav>
 
+        <button onClick={() => setFocus(!focus)} aria-pressed={focus}
+          title={focus ? 'Thoát toàn trang (Esc)' : 'Xem toàn trang: ẩn hai sidebar và tiêu đề (Esc để thoát)'}
+          className={`hidden md:inline-flex shrink-0 rounded px-2 py-0.5 ring-1 ${focus ? 'bg-accent-soft text-fg ring-accent' : 'text-fg-muted ring-line hover:text-fg'}`}>
+          {focus ? '⤡ Thoát toàn trang' : '⤢ Toàn trang'}
+        </button>
         {editing ? (<>
           <div className="flex shrink-0 overflow-hidden rounded ring-1 ring-line-strong">
             {([...(fmt === 'md' ? [['edit', 'Soạn']] : []), ['raw', fmt === 'md' ? 'Markdown' : 'Mã nguồn'], ['split', 'Chia đôi']] as [Mode, string][]).map(([m, label]) => (
@@ -366,8 +373,8 @@ export default function PageView({ call, channelID, channelName, path, onChanged
             </div>
           ) : isHTML ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              {header('px-5 pt-4 pb-3 sm:px-8')}
-              <div className="min-h-0 flex-1 border-t border-line">
+              {!focus && header('px-5 pt-4 pb-3 sm:px-8')}
+              <div className={`min-h-0 flex-1 ${focus ? '' : 'border-t border-line'}`}>
                 <HtmlFrame title={title}
                   src={hostedURL(channelID, path, viewing?.v.version, viewing ? undefined : mtime)} />
               </div>
@@ -376,7 +383,7 @@ export default function PageView({ call, channelID, channelName, path, onChanged
             <div className="chat-scroll min-h-0 flex-1 overflow-y-auto">
               <div className="mx-auto flex max-w-[1180px] gap-10 px-5 pb-16 sm:px-10">
                 <div className="min-w-0 max-w-[820px] flex-1">
-                {header('pt-8 pb-6')}
+                {header(focus ? 'pt-6 pb-4' : 'pt-8 pb-6')}
                 <div ref={article} data-wiki-article>
                   {fmt === 'md'
                     ? <MessageMarkdown doc urlTransform={urlTransform}>{reading}</MessageMarkdown>
