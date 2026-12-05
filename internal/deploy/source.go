@@ -257,6 +257,9 @@ func Install(ctx context.Context, r Resolved, run Runner, log io.Writer) error {
 	if cmd == "" {
 		return nil
 	}
+	if iso := IsolationFrom(ctx); iso != nil && iso.Build != nil {
+		run = iso.Build // a customer's install runs in its sandbox
+	}
 	if run == nil {
 		run = ExecRunner
 	}

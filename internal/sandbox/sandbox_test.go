@@ -23,13 +23,20 @@ func TestTakeCredentialStripsEverySecret(t *testing.T) {
 	}
 }
 
-func TestSafeArgsDropsBomclawServersAndHooks(t *testing.T) {
-	mcp := `{"mcpServers":{"publish":{"command":"/opt/bomclaw/bomclaw","args":["mcp"]},"forge":{"command":"/p/forge-mcp"}}}`
-	got := SafeArgs([]string{"-p", "--mcp-config", mcp, "--settings", `{"hooks":{}}`, "--model", "m"}, "/opt/bomclaw/bomclaw")
+func TestGatewayArgsMoveBomclawServersOntoTheGateway(t *testing.T) {
+	mcp := `{"mcpServers":{"publish":{"command":"/opt/bomclaw/bomclaw","args":["mcp"]},` +
+		`"business":{"command":"/opt/bomclaw/bomclaw","args":["mcp","bop"]},"forge":{"command":"/p/forge-mcp"}}}`
+	got := GatewayArgs([]string{"-p", "--mcp-config", mcp, "--settings", `{"hooks":{}}`, "--model", "m"},
+		"/opt/bomclaw/bomclaw", "http://127.0.0.1:8080", "turn-abc")
 	joined := strings.Join(got, " ")
-	if strings.Contains(joined, "publish") || !strings.Contains(joined, "forge") || strings.Contains(joined, "--settings") ||
-		strings.Contains(joined, "hooks") || !strings.Contains(joined, "--model m") {
-		t.Fatalf("safe args %v", got)
+	for _, want := range []string{`"url":"http://127.0.0.1:8080/mcp/publish"`, `"url":"http://127.0.0.1:8080/mcp/business"`,
+		`"Authorization":"Bearer turn-abc"`, `"type":"http"`, "forge-mcp", "--model m"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %s in %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "--settings") || strings.Contains(joined, "hooks") || strings.Contains(joined, `"command":"/opt/bomclaw/bomclaw"`) {
+		t.Fatalf("a stdio bomclaw server or hooks survived: %s", joined)
 	}
 }
 

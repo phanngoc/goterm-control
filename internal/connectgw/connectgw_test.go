@@ -1,0 +1,199 @@
+package connectgw
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/vault"
+)
+
+type fixture struct {
+	db           *coord.DB
+	g            *Gateway
+	acme, other  string
+	an, binh     string
+	room         string
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := coord.Open(filepath.Join(dir, "coord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	t.Setenv("BOMCLAW_VAULT_KEY", "")
+	v, err := vault.Beside(filepath.Join(dir, "coord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	an, _ := db.CreateAccount(coord.NewAccount{Username: "an", Email: "an@acme.vn", PasswordHash: "x"})
+	binh, _ := db.CreateAccount(coord.NewAccount{Username: "binh", Email: "binh@acme.vn", PasswordHash: "x"})
+	acme, err := db.CreateWorkspace("Acme", "", an.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := db.CreateWorkspace("Other", "", binh.ID)
+	_ = db.AddWorkspaceMember(acme.ID, coord.MemberUser, binh.ID, coord.RoleMember)
+	_ = db.SetWorkspacePlan(acme.ID, coord.PlanPro, time.Time{}, "", "t")
+	room, err := db.CreateChannelIn(acme.ID, "shop", coord.ChannelPublic, "", an.ID, []coord.Member{{Kind: coord.MemberUser, ID: an.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := map[string]string{"RESEND_API_KEY": "re_operator"}
+	g := New(db, v, func(k string) string { return ops[k] }, filepath.Join(dir, "ws"))
+	g.client = http.DefaultClient // tests talk to loopback fakes
+	return &fixture{db: db, g: g, acme: acme.ID, other: other.ID, an: an.ID, binh: binh.ID, room: room.ID}
+}
+
+func (f *fixture) connect(t *testing.T, ws, connector, kind, owner, share string, vals map[string]string) *coord.Connection {
+	t.Helper()
+	c, err := f.db.CreateConnection(coord.Connection{WorkspaceID: ws, Connector: connector, Kind: kind, Owner: owner, Share: share, CreatedBy: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.g.Vault.Put(c.ID, vals); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func call(g *Gateway, s coord.Scope, method, path string, body io.Reader) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://gw/connect/"+path, body)
+	w := httptest.NewRecorder()
+	p, _, _ := strings.Cut(path, "?")
+	g.Serve(w, r, s, p)
+	return w
+}
+
+func TestForwardInjectsTheKeyAndHonoursScope(t *testing.T) {
+	f := setup(t)
+	var gotAuth, gotPath string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path+"?"+r.URL.RawQuery
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer up.Close()
+	old := apis["stripe"]
+	apis["stripe"] = apiSpec{base: up.URL, inject: bearer("STRIPE_SECRET_KEY")}
+	defer func() { apis["stripe"] = old }()
+
+	f.connect(t, f.acme, "stripe", coord.ConnWorkspace, f.an, coord.ShareWorkspace, map[string]string{"STRIPE_SECRET_KEY": "sk_live_ACME"})
+	acmeTurn := coord.Scope{Workspace: f.acme, Channel: f.room, Requester: f.binh, Via: "turn"}
+	w := call(f.g, acmeTurn, "GET", "stripe/v1/customers?limit=1", nil)
+	if w.Code != 200 || gotAuth != "Bearer sk_live_ACME" || gotPath != "/v1/customers?limit=1" {
+		t.Fatalf("forward: %d auth %q path %q", w.Code, gotAuth, gotPath)
+	}
+	if strings.Contains(w.Body.String(), "sk_live") {
+		t.Fatal("the key came back in the response")
+	}
+	// Another workspace cannot use Acme's Stripe.
+	if w := call(f.g, coord.Scope{Workspace: f.other, Requester: f.binh, Via: "turn"}, "GET", "stripe/v1/customers", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("other workspace: %d", w.Code)
+	}
+}
+
+func TestPersonalConnectionOnlyForItsOwner(t *testing.T) {
+	f := setup(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
+	defer up.Close()
+	old := apis["github"]
+	apis["github"] = apiSpec{base: up.URL, inject: bearer("GITHUB_TOKEN")}
+	defer func() { apis["github"] = old }()
+	// An's own GitHub, even "shared with the workspace".
+	f.connect(t, f.acme, "github", coord.ConnPersonal, f.an, coord.ShareWorkspace, map[string]string{"GITHUB_TOKEN": "ghp_AN"})
+	if w := call(f.g, coord.Scope{Workspace: f.acme, Requester: f.an, Via: "turn"}, "GET", "github/user", nil); w.Code != 200 {
+		t.Fatalf("owner: %d", w.Code)
+	}
+	for _, s := range []coord.Scope{
+		{Workspace: f.acme, Requester: f.binh, Via: "turn"}, // another member
+		{Workspace: f.acme, Via: "turn"},                    // a schedule, nobody asked
+		{Workspace: f.acme, Requester: f.an, Via: "app"},    // a published app
+	} {
+		if w := call(f.g, s, "GET", "github/user", nil); w.Code != http.StatusForbidden {
+			t.Errorf("%+v: %d, want 403", s, w.Code)
+		}
+	}
+}
+
+func TestManagedEmailCapsChargesAndUsesTheWorkspace(t *testing.T) {
+	f := setup(t)
+	var sent map[string]any
+	var auth string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		w.Write([]byte(`{"id":"em_1"}`))
+	}))
+	defer up.Close()
+	resendAPI = up.URL
+	defer func() { resendAPI = "https://api.resend.com" }()
+
+	s := coord.Scope{Workspace: f.acme, Channel: f.room, Requester: f.an, Via: "turn"}
+	body := `{"to":["khach@example.com","b@example.com"],"subject":"Xin chào","text":"hi"}`
+	w := call(f.g, s, "POST", "email/send", strings.NewReader(body))
+	if w.Code != 200 || auth != "Bearer re_operator" {
+		t.Fatalf("send: %d %s auth %q", w.Code, w.Body.String(), auth)
+	}
+	if sent["from"] != "Acme <no-reply@mail.bomclaw.org>" || sent["reply_to"] != "an@acme.vn" {
+		t.Fatalf("from/reply-to: %v", sent)
+	}
+	b, _ := f.db.CreditBalanceOf(f.acme)
+	if b.SpentThisMonth < 0.19 || b.SpentThisMonth > 0.21 {
+		t.Fatalf("charged %.2f, want 0.2", b.SpentThisMonth)
+	}
+	// A verified domain of its own is used.
+	_ = f.db.SaveEmailDomain(coord.EmailDomain{WorkspaceID: f.acme, Domain: "acme.vn", Status: "verified", VerifiedAt: time.Now()})
+	call(f.g, s, "POST", "email/send", strings.NewReader(`{"to":"x@example.com","subject":"s","text":"t"}`))
+	if sent["from"] != "Acme <no-reply@acme.vn>" {
+		t.Fatalf("own domain: %v", sent["from"])
+	}
+	// The daily cap.
+	big := `{"to":[` + strings.TrimSuffix(strings.Repeat(`"a@example.com",`, 50), ",") + `],"subject":"s","text":"t"}`
+	for i := 0; i < 5; i++ {
+		call(f.g, s, "POST", "email/send", strings.NewReader(big))
+	}
+	if w := call(f.g, s, "POST", "email/send", strings.NewReader(big)); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("past the cap: %d", w.Code)
+	}
+}
+
+func TestStorageIsPerWorkspaceAndSafe(t *testing.T) {
+	f := setup(t)
+	s := coord.Scope{Workspace: f.acme, Via: "turn"}
+	if w := call(f.g, s, "PUT", "storage/docs/a.txt", bytes.NewBufferString("xin chao")); w.Code != http.StatusCreated {
+		t.Fatalf("put: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(f.g, s, "GET", "storage/docs/a.txt", nil); w.Body.String() != "xin chao" {
+		t.Fatalf("get: %q", w.Body.String())
+	}
+	if w := call(f.g, coord.Scope{Workspace: f.other, Via: "turn"}, "GET", "storage/docs/a.txt", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("other workspace read: %d", w.Code)
+	}
+	if w := call(f.g, s, "GET", "storage/../../coord.db", nil); w.Code == 200 {
+		t.Fatal("path traversal read something")
+	}
+	if w := call(f.g, s, "GET", "storage/", nil); !strings.Contains(w.Body.String(), "docs/a.txt") {
+		t.Fatalf("list: %s", w.Body.String())
+	}
+}
+
+func TestReadRefusesPrivateAddresses(t *testing.T) {
+	f := setup(t)
+	f.g.client = New(f.db, f.g.Vault, f.g.Operator, "").client // the real, guarded client
+	s := coord.Scope{Workspace: f.acme, Via: "turn"}
+	for _, u := range []string{"http://127.0.0.1:18789/", "http://169.254.169.254/latest/meta-data", "http://localhost/"} {
+		if w := call(f.g, s, "GET", "read?url="+u, nil); w.Code != http.StatusBadGateway {
+			t.Errorf("%s: %d %s", u, w.Code, w.Body.String())
+		}
+	}
+}

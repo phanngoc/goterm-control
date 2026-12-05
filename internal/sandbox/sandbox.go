@@ -45,6 +45,11 @@ type Config struct {
 	// Deny are host paths a sandboxed turn may never read, on top of the
 	// built-in list (macOS; on Linux nothing outside the mounts is visible).
 	Deny []string
+	// Routes are the gateway paths a turn reaches through its proxy with its
+	// token: "/mcp/" (bomclaw's tools, scoped) and "/connect/" (connectors).
+	Routes map[string]egress.Route
+	// AgentID names this gateway's agent in every scope it registers.
+	AgentID string
 }
 
 // Manager prepares sandboxed turns for one gateway.
@@ -74,6 +79,7 @@ func New(cfg Config, internal func(ws string) bool) (*Manager, error) {
 		}
 	}
 	p := egress.New()
+	p.Routes = cfg.Routes
 	if err := p.Listen(""); err != nil {
 		return nil, fmt.Errorf("sandbox: egress proxy: %w", err)
 	}
@@ -140,12 +146,14 @@ func (m *Manager) uid(ws string) int {
 	return m.cfg.UIDBase + h
 }
 
-// Prepare builds the sandbox for one CLI run in workspace ws. bin and argv
+// Prepare builds the sandbox for one CLI run of the turn sc. bin and argv
 // are the CLI and its arguments (argv without the program name); workdir is
 // where the turn would have run unsandboxed — its last element names the
 // room's folder inside the workspace; env is the environment the CLI would
-// have had. The credential is taken out of env and given to the proxy.
-func (m *Manager) Prepare(ws, bin string, argv []string, workdir string, env []string) (*Prepared, error) {
+// have had. The credential is taken out of env and given to the proxy, and
+// bomclaw's own MCP servers become HTTP servers served by the gateway with
+// the turn's token.
+func (m *Manager) Prepare(sc egress.Scope, bin string, argv []string, workdir string, env []string) (*Prepared, error) {
 	cred, env := TakeCredential(env)
 	if cred.Zero() {
 		cred = egress.FromValue(os.Getenv("ANTHROPIC_API_KEY"))
@@ -153,24 +161,47 @@ func (m *Manager) Prepare(ws, bin string, argv []string, workdir string, env []s
 	if cred.Zero() {
 		return nil, errors.New("sandbox: the chosen account has no API key or token the proxy can use (its login lives in a config dir)")
 	}
-	projects, home, err := m.Dirs(ws)
+	projects, home, err := m.Dirs(sc.Workspace)
 	if err != nil {
 		return nil, err
 	}
 	dir := projects
-	if name := filepath.Base(workdir); workdir != "" && name != "." && name != "/" {
+	if workdir != "" && strings.HasPrefix(filepath.Clean(workdir), projects+string(filepath.Separator)) {
+		dir = filepath.Clean(workdir) // already one of this workspace's folders
+	} else if name := filepath.Base(workdir); workdir != "" && name != "." && name != "/" {
 		dir = filepath.Join(projects, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
-		if uid := m.uid(ws); uid > 0 {
+		if uid := m.uid(sc.Workspace); uid > 0 {
 			_ = os.Chown(dir, uid, uid)
 		}
 	}
+	return m.start(sc, cred, turn{bin: bin, argv: argv, dir: dir, projects: projects, home: home, env: env, rewriteMCP: true})
+}
+
+// Command builds the sandbox for one of a project's own commands outside an
+// agent turn — a publish's install and build. No model credential: the
+// proxy refuses /anthropic for it. dir is bound as the working folder
+// whether or not it lies inside the workspace (a publish checkout).
+func (m *Manager) Command(sc egress.Scope, dir string, env []string, name string, args ...string) (*Prepared, error) {
+	_, env = TakeCredential(env)
+	projects, home, err := m.Dirs(sc.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	return m.start(sc, egress.Credential{}, turn{bin: name, argv: args, dir: dir, projects: projects, home: home, env: env, extra: []string{dir}})
+}
+
+func (m *Manager) start(sc egress.Scope, cred egress.Credential, t turn) (*Prepared, error) {
+	if sc.Agent == "" {
+		sc.Agent = m.cfg.AgentID
+	}
 	allow := append(append([]string(nil), egress.DefaultAllow...), m.cfg.Allow...)
-	token := m.proxy.Register(egress.Policy{Workspace: ws, Allow: allow, Credential: cred})
-	argv = SafeArgs(argv, m.cfg.Bin)
-	p, err := m.wrap(turn{ws: ws, token: token, bin: bin, argv: argv, dir: dir, projects: projects, home: home, env: env})
+	token := m.proxy.Register(egress.Policy{Workspace: sc.Workspace, Allow: allow, Credential: cred, Scope: sc})
+	t.ws, t.token = sc.Workspace, token
+	t.env = append(t.env, "BOMCLAW_WORKSPACE_ID="+sc.Workspace, "BOMCLAW_TURN_TOKEN="+token)
+	p, err := m.wrap(t)
 	if err != nil {
 		m.proxy.Unregister(token)
 		return nil, err
@@ -191,6 +222,19 @@ type turn struct {
 	dir            string
 	projects, home string
 	env            []string
+	// rewriteMCP: an agent turn, whose bomclaw MCP servers are moved onto
+	// the gateway. extra: more folders the command may use (a checkout).
+	rewriteMCP bool
+	extra      []string
+}
+
+// args is the command's arguments with the gateway reachable at base
+// ("http://127.0.0.1:8080").
+func (t turn) args(base, bomclawBin string) []string {
+	if !t.rewriteMCP {
+		return t.argv
+	}
+	return GatewayArgs(t.argv, bomclawBin, base, t.token)
 }
 
 // credentialVars are how an account's secret reaches the CLI; none may enter
@@ -269,11 +313,13 @@ func LoginAccessToken(configDir string) string {
 	return f.OAuth.AccessToken
 }
 
-// SafeArgs strips from the CLI's arguments what must not run inside a
-// customer's sandbox: bomclaw's own MCP servers (they open the shared
-// databases and the deploy secrets) and plugin hook settings (they run
-// `bomclaw hook`, which does the same).
-func SafeArgs(argv []string, bomclawBin string) []string {
+// GatewayArgs rewrites the CLI's arguments for a customer's sandbox:
+// bomclaw's own MCP servers — which over stdio would open the shared
+// databases and deploy secrets inside the sandbox — become HTTP servers the
+// gateway serves at base/mcp/<set>, scoped to the turn by its token. Plugin
+// hook settings are dropped: they run `bomclaw hook`, which opens the same
+// files. Other MCP servers (a plugin's own binary) are kept and run inside.
+func GatewayArgs(argv []string, bomclawBin, base, token string) []string {
 	out := make([]string, 0, len(argv))
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
@@ -283,7 +329,7 @@ func SafeArgs(argv []string, bomclawBin string) []string {
 			continue
 		case "--mcp-config":
 			if i+1 < len(argv) {
-				out = append(out, a, filterMCP(argv[i+1], bomclawBin))
+				out = append(out, a, gatewayMCP(argv[i+1], bomclawBin, base, token))
 				i++
 				continue
 			}
@@ -293,21 +339,52 @@ func SafeArgs(argv []string, bomclawBin string) []string {
 	return out
 }
 
-func filterMCP(raw, bomclawBin string) string {
+// mcpSet names the tool set a `bomclaw mcp …` command line serves.
+func mcpSet(args []any) string {
+	var words []string
+	for _, a := range args {
+		if s, ok := a.(string); ok {
+			words = append(words, s)
+		}
+	}
+	if len(words) == 0 || words[0] != "mcp" {
+		return ""
+	}
+	if len(words) == 1 {
+		return "publish"
+	}
+	switch words[1] {
+	case "connectors":
+		return "connectors"
+	case "bop":
+		return "business"
+	}
+	return ""
+}
+
+func gatewayMCP(raw, bomclawBin, base, token string) string {
 	var cfg struct {
 		MCPServers map[string]map[string]any `json:"mcpServers"`
 	}
-	if json.Unmarshal([]byte(raw), &cfg) != nil {
+	if json.Unmarshal([]byte(raw), &cfg) != nil || cfg.MCPServers == nil {
 		return `{"mcpServers":{}}`
 	}
 	for name, s := range cfg.MCPServers {
 		cmd, _ := s["command"].(string)
-		if cmd != "" && (cmd == bomclawBin || filepath.Base(cmd) == "bomclaw") {
-			delete(cfg.MCPServers, name)
+		if cmd == "" || (cmd != bomclawBin && filepath.Base(cmd) != "bomclaw") {
+			continue
 		}
-	}
-	if cfg.MCPServers == nil {
-		cfg.MCPServers = map[string]map[string]any{}
+		args, _ := s["args"].([]any)
+		set := mcpSet(args)
+		if set == "" || base == "" {
+			delete(cfg.MCPServers, name)
+			continue
+		}
+		cfg.MCPServers[name] = map[string]any{
+			"type":    "http",
+			"url":     base + "/mcp/" + set,
+			"headers": map[string]string{"Authorization": "Bearer " + token},
+		}
 	}
 	b, _ := json.Marshal(cfg)
 	return string(b)
@@ -335,6 +412,8 @@ func proxyEnv(env []string, addr, token string) []string {
 		// instead of letting them time out against the proxy.
 		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 		"BOMCLAW_SANDBOX=1",
+		// The connector gateway: curl -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/stripe/v1/…"
+		"BOMCLAW_CONNECT_URL=http://"+addr+"/connect",
 	)
 }
 

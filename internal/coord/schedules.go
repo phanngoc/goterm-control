@@ -76,9 +76,9 @@ type Schedule struct {
 	// v8: the project this clock belongs to. Timed work is work — "check the
 	// prices every five minutes" belongs to the trading project the same way a
 	// task does. Empty for a machine-wide clock like the heartbeat.
-	ChannelID string `json:"channel_id,omitempty"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
+	ChannelID string    `json:"channel_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 
 	// nextRaw is next_run_at exactly as stored. ClaimSchedule compares on it,
 	// so a row written with a different timestamp precision still matches.

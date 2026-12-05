@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/connectgw"
 	"github.com/ngocp/goterm-control/internal/router"
 	"log"
 	"os"
@@ -43,7 +44,10 @@ type Deps struct {
 	Resolver *models.Resolver
 	// Billing routes each turn to a model and charges its credit
 	// (internal/billing). Nil: the default model, never refused.
-	Billing      *billing.Planner
+	Billing *billing.Planner
+	// Connect is the connector gateway (internal/connectgw): the
+	// Connections page writes keys through it into the vault.
+	Connect      *connectgw.Gateway
 	Provider     agent.ModelProvider
 	ToolExecutor agent.ToolExecutor
 	Tools        []agent.ToolDef
@@ -322,6 +326,22 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleChannelSetReadOnly(deps, params)
 		case "channels.archive":
 			return handleChannelArchive(deps, params)
+		case "connections.list":
+			return handleConnectionsList(ctx, deps, params)
+		case "connections.create":
+			return handleConnectionCreate(ctx, deps, params)
+		case "connections.share":
+			return handleConnectionShare(ctx, deps, params)
+		case "connections.verify":
+			return handleConnectionVerify(ctx, deps, params)
+		case "connections.delete":
+			return handleConnectionDelete(ctx, deps, params)
+		case "email.domain_add":
+			return handleEmailDomain(ctx, deps, params, "add")
+		case "email.domain_check":
+			return handleEmailDomain(ctx, deps, params, "check")
+		case "email.domain_delete":
+			return handleEmailDomain(ctx, deps, params, "delete")
 		case "channels.set_ai_mode":
 			return handleChannelSetAIMode(deps, params)
 		case "workspace.credits":

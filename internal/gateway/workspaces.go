@@ -55,6 +55,11 @@ var memberMethods = map[string]bool{
 	"workspace.plan": true,
 	// Its AI credit: balance and what spent it (credits.go).
 	"workspace.credits": true,
+	// Its connections (connections.go): each handler checks the role — an
+	// admin for the workspace's, anyone for their own personal ones.
+	"connections.list": true, "connections.create": true, "connections.share": true,
+	"connections.verify": true, "connections.delete": true,
+	"email.domain_add": true, "email.domain_check": true, "email.domain_delete": true,
 }
 
 // Authorize decides whether id may call method with params.

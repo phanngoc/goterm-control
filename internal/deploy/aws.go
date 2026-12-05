@@ -46,7 +46,9 @@ type AWS struct {
 }
 
 func init() {
-	Register("aws", func() Provider { return &AWS{Region: firstNonEmpty(Lookup("AWS_REGION"), Lookup("AWS_DEFAULT_REGION"), "ap-southeast-1")} })
+	Register("aws", func() Provider {
+		return &AWS{Region: firstNonEmpty(Lookup("AWS_REGION"), Lookup("AWS_DEFAULT_REGION"), "ap-southeast-1")}
+	})
 }
 
 // ErrNoAWS says what to set.

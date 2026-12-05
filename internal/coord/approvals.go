@@ -39,15 +39,15 @@ const DefaultApprovalTTL = 30 * time.Minute
 
 // Approval is one request to run one command.
 type Approval struct {
-	ID        string    `json:"id"`
-	AgentID   string    `json:"agent_id"`
-	Rule      string    `json:"rule"`
-	Command   string    `json:"command"`
-	TaskID    string    `json:"task_id,omitempty"`
+	ID      string `json:"id"`
+	AgentID string `json:"agent_id"`
+	Rule    string `json:"rule"`
+	Command string `json:"command"`
+	TaskID  string `json:"task_id,omitempty"`
 	// Thread is the room line the asking turn was answering, when it was a
 	// room turn: where the answer has to go back to.
-	Thread string `json:"thread,omitempty"`
-	State  string `json:"state"`
+	Thread    string    `json:"thread,omitempty"`
+	State     string    `json:"state"`
 	Reason    string    `json:"reason,omitempty"` // the person's words, when they gave any
 	DecidedBy string    `json:"decided_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`

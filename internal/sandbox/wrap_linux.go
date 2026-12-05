@@ -74,9 +74,14 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		"--bind", t.projects, t.projects,
 		"--bind", t.home, "/home/agent",
 		"--bind", sockDir, "/run/turn",
+	)
+	for _, d := range t.extra {
+		bw = append(bw, "--bind", d, d)
+	}
+	bw = append(bw,
 		"--chdir", t.dir,
 		"--", innerBomclaw, "sandbox-relay", "--listen", innerProxy, "--to", "/run/turn/proxy.sock", "--", bin)
-	bw = append(bw, t.argv...)
+	bw = append(bw, t.args("http://"+innerProxy, m.cfg.Bin)...)
 
 	argv := bw
 	if sr, err := exec.LookPath("systemd-run"); err == nil {

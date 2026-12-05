@@ -47,12 +47,17 @@ const CreditsPerUSD = CreditVNDPerUSD * CreditMarkup / CreditVND
 
 // Ledger kinds.
 const (
-	CreditToken    = "token"    // a model call
-	CreditSandbox  = "sandbox"  // the minutes a turn ran
-	CreditPurchase = "purchase" // bought (a pack, recorded by the superadmin)
-	CreditTrial    = "trial"    // the plan's one-time trial credit
-	CreditAdjust   = "adjust"   // a manual correction, either sign
+	CreditToken     = "token"     // a model call
+	CreditSandbox   = "sandbox"   // the minutes a turn ran
+	CreditPurchase  = "purchase"  // bought (a pack, recorded by the superadmin)
+	CreditTrial     = "trial"     // the plan's one-time trial credit
+	CreditAdjust    = "adjust"    // a manual correction, either sign
+	CreditConnector = "connector" // a managed connector call (email, search, storage)
+	CreditBuild     = "build"     // a publish build's sandbox minutes
 )
+
+// spendKinds are the ledger kinds that spend credit.
+const spendKinds = `'token', 'sandbox', 'connector', 'build'`
 
 const creditsSchema = `CREATE TABLE IF NOT EXISTS credit_ledger (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,7 +137,7 @@ func (db *DB) creditBalance(workspaceID string, plan Plan, now time.Time) (Credi
 	var incUsed, spent, added, purUsed float64
 	if err := db.conn.QueryRow(`SELECT
 			COALESCE(SUM(CASE WHEN created_at >= ? THEN -from_included ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN created_at >= ? AND credits < 0 AND kind IN ('token', 'sandbox') THEN -credits ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN created_at >= ? AND credits < 0 AND kind IN (`+spendKinds+`) THEN -credits ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN kind IN ('purchase', 'trial', 'adjust') THEN credits ELSE 0 END), 0),
 			COALESCE(SUM(-from_purchased), 0)
 		FROM credit_ledger WHERE workspace_id = ?`, ts(start), ts(start), workspaceID).
@@ -201,6 +206,37 @@ func (db *DB) grantTrial(workspaceID string, plan Plan) error {
 	_, err := db.conn.Exec(`INSERT INTO credit_ledger (workspace_id, kind, credits, note, created_by, created_at)
 		VALUES (?, 'trial', ?, ?, 'system', ?) ON CONFLICT DO NOTHING`,
 		workspaceID, plan.TrialCredits, "credit dùng thử của gói "+plan.Name, ts(time.Now()))
+	return err
+}
+
+// Charge spends credit outside a model run: a managed connector call or a
+// publish build. Split between included and bought credit like any spend.
+// Internal workspaces are recorded, never limited.
+func (db *DB) Charge(workspaceID, kind string, credits, usd float64, channelID, requester, note string) error {
+	if kind != CreditConnector && kind != CreditBuild {
+		return fmt.Errorf("coord: charge kind %q", kind)
+	}
+	if credits <= 0 {
+		return nil
+	}
+	plan, err := db.WorkspacePlan(workspaceID)
+	if err != nil {
+		return err
+	}
+	credits = round4(credits)
+	fromInc, fromPur := 0.0, 0.0
+	if plan.IncludedCredits != Unlimited {
+		b, err := db.creditBalance(workspaceID, plan, time.Now())
+		if err != nil {
+			return err
+		}
+		fromInc = math.Min(credits, b.IncludedLeft)
+		fromPur = credits - fromInc
+	}
+	_, err = db.conn.Exec(`INSERT INTO credit_ledger
+		(workspace_id, kind, channel_id, requester, usd, credits, from_included, from_purchased, note, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'system', ?)`,
+		workspaceID, kind, channelID, requester, usd, -credits, -fromInc, -fromPur, note, ts(time.Now()))
 	return err
 }
 

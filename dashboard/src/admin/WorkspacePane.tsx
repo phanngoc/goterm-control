@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import ConnectionsBox from './ConnectionsBox'
 import { AgentAvatar } from './AgentAvatar'
 import { isOperator, postJSON, usePeople, type Me, type Role, type WorkspaceMember } from '../lib/session'
 
@@ -64,6 +65,8 @@ export default function WorkspacePane({ call, me }: { call: Call; me: Me }) {
         {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
 
         <PlanBox call={call} />
+
+        {ws.id !== 'w_default' && <ConnectionsBox call={call} />}
 
         {ws.can_manage && <InviteBox call={call} onCreated={load} />}
 

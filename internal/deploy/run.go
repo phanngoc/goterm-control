@@ -131,10 +131,30 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 	res := &Result{DryRun: opt.DryRun}
 	step := func(format string, a ...any) { fmt.Fprintf(log, "▸ "+format+"\n", a...) }
 
-	vars := projectConnectors(r, step)
+	// A customer's project (Isolation): built in its sandbox, uploaded from a
+	// clean folder, named with its workspace, no custom domain, connectors
+	// through the gateway.
+	iso := IsolationFrom(ctx)
+	buildRun, wranglerDir := run, r.ProjectDir
+	var vars []connectors.Var
+	if iso != nil {
+		if iso.Build != nil {
+			buildRun = iso.Build
+		}
+		r.Name = iso.NamePrefix + r.Name
+		if r.Domain != "" {
+			step("domain: %s is not used — BomClaw hosts customer sites on workers.dev", r.Domain)
+			r.Domain = ""
+		}
+		if iso.Vars != nil {
+			vars = iso.Vars(r.ProjectDir)
+		}
+	} else {
+		vars = projectConnectors(r, step)
+	}
 	if r.Build != "" {
 		step("build: %s", r.Build)
-		if err := run(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
+		if err := buildRun(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {
 			return nil, fmt.Errorf("build failed: %w", err)
 		}
 	}
@@ -172,6 +192,9 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 	if !opt.DryRun {
 		defer os.RemoveAll(tmp)
 	}
+	if iso != nil {
+		wranglerDir = tmp // nothing of the project's runs beside the token
+	}
 	env := []string{"CLOUDFLARE_API_TOKEN=" + creds.Token, "CLOUDFLARE_ACCOUNT_ID=" + creds.AccountID}
 
 	if opt.WithDB && r.Database != nil {
@@ -186,7 +209,7 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 		step("database: upload %s → D1 %s (%d KB of SQL; replaces the PROD tables)", r.DBFile, r.DBName, len(dump)/1024)
 		if !opt.DryRun {
 			args := append(append([]string{}, Wrangler[1:]...), "d1", "execute", r.DBName, "--remote", "--file", sqlPath, "--yes")
-			if err := run(ctx, r.ProjectDir, env, log, Wrangler[0], args...); err != nil {
+			if err := run(ctx, wranglerDir, env, log, Wrangler[0], args...); err != nil {
 				return nil, fmt.Errorf("database upload failed: %w", err)
 			}
 			res.DBUploaded = true
@@ -211,20 +234,32 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 	args := append(append([]string{}, Wrangler[1:]...), "deploy", "--config", cfgPath)
 	// The commit goes out with the version, so PROD can later say which one
 	// it runs (version.go).
-	if msg := deployMessage(Git(ctx, r.ProjectDir)); msg != "" {
-		args = append(args, "--message", msg)
+	if iso == nil {
+		// git on a customer's checkout could run its hooks/config: skipped.
+		if msg := deployMessage(Git(ctx, r.ProjectDir)); msg != "" {
+			args = append(args, "--message", msg)
+		}
 	}
 	step("wrangler deploy %s", r.Name)
-	if err := run(ctx, r.ProjectDir, env, io.MultiWriter(log, &out), Wrangler[0], args...); err != nil {
+	if err := run(ctx, wranglerDir, env, io.MultiWriter(log, &out), Wrangler[0], args...); err != nil {
 		return nil, fmt.Errorf("wrangler deploy failed: %w", err)
 	}
 	res.URL = deployedURL(out.String(), r.Domain)
 	// The Worker exists now; its secrets are the connectors' values. A
 	// value already there is replaced, so a key changed on the Connectors
 	// page reaches PROD on the next publish.
-	if r.MainPath != "" && len(vars) > 0 {
+	secretVars := vars
+	if iso != nil {
+		// A customer's Worker gets its app key and the gateway's address,
+		// never a connector's secret.
+		secretVars = nil
+		for k, v := range iso.WorkerEnv {
+			secretVars = append(secretVars, connectors.Var{Name: k, Value: v})
+		}
+	}
+	if r.MainPath != "" && len(secretVars) > 0 {
 		m := map[string]string{}
-		for _, v := range vars {
+		for _, v := range secretVars {
 			m[v.Name] = v.Value
 		}
 		b, _ := json.Marshal(m)
@@ -234,7 +269,7 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 		}
 		step("secrets: %d value(s) from the project's connectors → Worker %s", len(m), r.Name)
 		args := append(append([]string{}, Wrangler[1:]...), "secret", "bulk", secPath, "--config", cfgPath)
-		if err := run(ctx, r.ProjectDir, env, log, Wrangler[0], args...); err != nil {
+		if err := run(ctx, wranglerDir, env, log, Wrangler[0], args...); err != nil {
 			return nil, fmt.Errorf("published, but the connectors' secrets were not set: %w", err)
 		}
 	}

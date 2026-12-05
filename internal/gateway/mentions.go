@@ -288,6 +288,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	bt, berr := w.deps.Billing.Plan(ctx, billing.Input{
 		Kind: router.KindRoom, ChannelID: m.ChannelID, Session: sess.ID, Text: m.Body,
 		HasFiles: strings.Contains(m.Body, "/files/"), Goal: isGoal, Model: w.model(),
+		Requester: requesterOf(m), TaskID: m.TaskID,
 	})
 	if berr != nil {
 		if _, _, perr := w.deps.Coord.PostMessage(coord.NewChannelMessage{
@@ -1141,4 +1142,12 @@ func truncateLine(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n]) + "…"
+}
+
+// requesterOf is the account a line came from, "" when an agent wrote it.
+func requesterOf(m coord.ChannelMessage) string {
+	if m.AuthorKind == coord.MemberUser {
+		return m.AuthorID
+	}
+	return ""
 }

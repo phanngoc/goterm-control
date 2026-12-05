@@ -97,9 +97,12 @@ const (
 
 // PreviewManager runs and proxies project dev servers. One per dashboard.
 type PreviewManager struct {
-	coord *coord.DB
-	mu    sync.Mutex
-	runs  map[string]*previewRun
+	// Allowed, when set, may refuse a room's Preview: a customer workspace's
+	// dev server would run on this host, outside any sandbox.
+	Allowed func(channelID string) error
+	coord   *coord.DB
+	mu      sync.Mutex
+	runs    map[string]*previewRun
 }
 
 type previewRun struct {
@@ -235,6 +238,11 @@ func (m *PreviewManager) Status(channelID string) PreviewStatus {
 // Start (re)starts a channel's dev server. A static preview has nothing to
 // start and answers with its status.
 func (m *PreviewManager) Start(channelID string) (PreviewStatus, error) {
+	if m.Allowed != nil {
+		if err := m.Allowed(channelID); err != nil {
+			return PreviewStatus{}, err
+		}
+	}
 	spec, err := m.spec(channelID)
 	if err != nil {
 		return PreviewStatus{}, err

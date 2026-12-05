@@ -543,6 +543,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	bt, berr := r.cfg.Billing.Plan(runCtx, billing.Input{
 		Kind: router.KindTask, ChannelID: task.ChannelID, Session: sess.ID,
 		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts, Model: r.cfg.Model,
+		TaskID: task.ID, Requester: taskRequester(task.CreatedBy),
 	})
 	if berr != nil {
 		log.Printf("taskrunner: %s: %v", task.ID, berr)
@@ -1353,3 +1354,12 @@ const emptyRunNote = "\n\n## Your previous run ended without a reply\n" +
 	"for a notification — is killed and never reports back. Do the remaining work in the foreground, " +
 	"wait for it inside this run, and end with your reply. If the work is already done, say what was " +
 	"done and finish the task.\n"
+
+// taskRequester is the account that created a task, "" when an agent or a
+// schedule did (they may not use anyone's personal connections).
+func taskRequester(createdBy string) string {
+	if createdBy == coord.OwnerUserID || strings.HasPrefix(createdBy, "u_") {
+		return createdBy
+	}
+	return ""
+}
