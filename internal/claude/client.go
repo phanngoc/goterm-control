@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -187,6 +188,17 @@ type streamEvent struct {
 	// agent's and every other model the CLI called, a goal's judge among
 	// them. Usage covers the agent's own calls only.
 	ModelUsage map[string]cliModelUsage `json:"modelUsage,omitempty"`
+
+	// Subtype tells "system" lines apart: init, background_tasks_changed,
+	// task_notification… (steer.go reads the last three).
+	Subtype string `json:"subtype,omitempty"`
+	// ClaudeCodeVersion is on the init line.
+	ClaudeCodeVersion string `json:"claude_code_version,omitempty"`
+	// Tasks, on a background_tasks_changed line, is every background task
+	// still running.
+	Tasks []struct {
+		TaskType string `json:"task_type"`
+	} `json:"tasks,omitempty"`
 }
 
 // cliModelUsage is one model's share of a call, on the result line.
@@ -489,6 +501,30 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// there the process only has to exit, and how it exits no longer matters.
 	finished := false
 
+	// A turn held open for the model's background agents (steer.go) is let
+	// go by this watch when they overstay, or when the CLI has gone quiet.
+	var lastLine atomic.Int64
+	lastLine.Store(time.Now().UnixNano())
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go func() {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-watchDone:
+				return
+			case now := <-tick.C:
+				if turn.overstayed(now, time.Unix(0, lastLine.Load())) {
+					log.Printf("claude: session %s: letting go of a turn held for background work", sess.ID)
+					turn.abort()
+					time.AfterFunc(exitGrace, func() { _ = execution.KillGroup(cmd.Process) })
+					return
+				}
+			}
+		}
+	}()
+
 	// Drain stderr concurrently; join it before examining diagnostics or returning.
 	waited := false
 	var stderrText bytes.Buffer
@@ -530,6 +566,10 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// same block is not said twice.
 	var streamed strings.Builder
 	blockDone := false
+	// breakNext puts a paragraph break before the next text said: a result
+	// came in and the turn goes on (a message steered in late, or the report
+	// of an agent the turn waited for), so what follows is a new answer.
+	breakNext := false
 
 	// lastContext is the prompt size of the conversation's latest API call —
 	// the real size of its context. The result line's usage cannot stand in
@@ -551,6 +591,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		if line == "" {
 			continue
 		}
+		lastLine.Store(time.Now().UnixNano())
 
 		var ev streamEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
@@ -595,6 +636,10 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 					// The answer as it is written, rather than a paragraph at
 					// a time once each block closes.
 					if own && !blockDone && d.Text != "" && cb.OnText != nil {
+						if breakNext {
+							breakNext = false
+							cb.OnText("\n\n")
+						}
 						streamed.WriteString(d.Text)
 						cb.OnText(d.Text)
 					}
@@ -616,6 +661,20 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				sess.SetSessionID(ev.SessionID)
 				log.Printf("claude: session_id=%s", ev.SessionID)
 			}
+			switch ev.Subtype {
+			case "init":
+				turn.noteInit(ev.ClaudeCodeVersion)
+			case "background_tasks_changed":
+				agents := 0
+				for _, task := range ev.Tasks {
+					if task.TaskType == "local_agent" {
+						agents++
+					}
+				}
+				turn.noteAgents(agents)
+			case "task_notification":
+				turn.noteNotification()
+			}
 
 		case "assistant":
 			if ev.Message == nil {
@@ -629,8 +688,15 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			for _, b := range ev.Message.Content {
 				switch b.Type {
 				case "text":
+					if !own {
+						// A subagent's words are its report to the model, not
+						// the answer; its deltas are already left out above.
+						// A background agent's last line used to land in the
+						// reply next to the model's own retelling of it.
+						continue
+					}
 					text := b.Text
-					if own && streamed.Len() > 0 {
+					if streamed.Len() > 0 {
 						// Already said through its deltas; say only what the
 						// deltas missed, which is normally nothing.
 						if rest, ok := strings.CutPrefix(text, streamed.String()); ok {
@@ -647,6 +713,10 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 						blockDone = true
 					}
 					if text != "" && cb.OnText != nil {
+						if breakNext {
+							breakNext = false
+							cb.OnText("\n\n")
+						}
 						cb.OnText(text)
 					}
 				case "tool_use":
@@ -736,10 +806,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				// within a second. One that does not must not hold the lane.
 				stuck := time.AfterFunc(exitGrace, func() { _ = execution.KillGroup(cmd.Process) })
 				defer stuck.Stop()
-			} else if cb.OnText != nil {
-				// A message arrived too late to be part of that answer; the
-				// CLI answers it next, in this same process.
-				cb.OnText("\n\n")
+			} else {
+				// The turn goes on in this same process: a message arrived too
+				// late to be part of that answer, or an agent the model started
+				// has yet to report. Whatever comes next is a new paragraph.
+				breakNext = true
 			}
 		}
 	}
@@ -751,7 +822,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	<-stderrDone
 	waitErr := cmd.Wait()
 	waited = true
-	if waitErr != nil && !finished {
+	if waitErr != nil && !finished && !turn.ended() {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -762,7 +833,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 
 // exitGrace is how long the CLI has to exit once its last answer is in and
 // its stdin is closed.
-const exitGrace = 15 * time.Second
+var exitGrace = 15 * time.Second
 
 // fsGuardPrompt keeps the CLI's own file tools (Glob, Grep, Bash find …)
 // away from macOS TCC-protected folders. The gateway runs headless under

@@ -84,6 +84,7 @@ func TestASubagentsDraftIsNotTheAnswer(t *testing.T) {
 		`{"type":"system","subtype":"init","session_id":"s1"}`,
 		`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text"}},"parent_tool_use_id":"toolu_1"}`,
 		`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"subagent notes"}},"parent_tool_use_id":"toolu_1"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"subagent notes"}]},"parent_tool_use_id":"toolu_1"}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the real answer"}]},"parent_tool_use_id":null}`,
 		`{"type":"result","is_error":false,"result":"ok"}`,
 	)
