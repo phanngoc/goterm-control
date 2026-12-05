@@ -10,6 +10,12 @@ blocks launchd jobs from reading `~/Documents/**` (the binary hangs forever in
 `dyld → open()` with no logs), so deploy = build in the repo, then copy the
 artifacts into `~/.bomclaw/` and restart.
 
+**`scripts/deploy.sh` does all of this** (`dashboard` or `all`), and is what an
+agent should run: it builds from a worktree of origin/main, verifies the
+signature before swapping, and detaches the gateway restart so it survives the
+caller's own turn being killed. The steps below are what it does, for a deploy
+by hand.
+
 ## Steps
 
 1. **Checkout main & pull latest** (fetch + ff-only survives dirty docs files):
