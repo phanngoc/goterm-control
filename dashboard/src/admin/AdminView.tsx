@@ -11,6 +11,8 @@ import SchedulesPane from './SchedulesPane'
 import PluginsPane from './PluginsPane'
 import AccountsPane from './AccountsPane'
 import EconomicsPane from './EconomicsPane'
+import BurnPane from './BurnPane'
+import AccessPane from './AccessPane'
 import InfraPane from './InfraPane'
 import ConnectionsPane from './ConnectionsPane'
 import WorkspacePane from './WorkspacePane'
@@ -37,6 +39,8 @@ const LABELS: Record<Pane, string> = {
   overview: 'Status',
   traces: 'Traces',
   economics: 'Economics',
+  burn: 'Token burn',
+  access: 'Phân quyền',
   notes: 'Notes',
   plugins: 'Plugins',
   accounts: 'Accounts',
@@ -48,7 +52,7 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'burn', 'access', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
@@ -178,6 +182,8 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
           onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }} />
       )}
       {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
+      {operator && pane === 'burn' && <BurnPane call={call} />}
+      {operator && pane === 'access' && <AccessPane call={call} meID={me.account?.id ?? 'owner'} />}
       {operator && pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}
       {operator && pane === 'tasks' && (
         <TaskBoard

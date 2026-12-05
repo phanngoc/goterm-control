@@ -46,6 +46,7 @@ func handleChannelsList(ctx context.Context, deps Deps, params json.RawMessage) 
 		if err != nil {
 			return nil, err
 		}
+		markManageable(deps, me, channels)
 		return json.Marshal(channels)
 	}
 	kind, id := viewer(ctx, deps, p.As)
@@ -53,6 +54,7 @@ func handleChannelsList(ctx context.Context, deps Deps, params json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
+	markManageable(deps, auth.IdentityFrom(ctx), channels)
 	return json.Marshal(channels)
 }
 

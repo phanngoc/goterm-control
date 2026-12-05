@@ -1139,6 +1139,14 @@ func (db *DB) CreateChannelIn(workspaceID, name, kind, purpose, createdBy string
 			return nil, err
 		}
 	}
+	// Whoever makes a room runs it until they hand that on (channelroles.go).
+	if kind == ChannelPublic && createdBy != "" {
+		if ok, _ := db.IsChannelMember(id, MemberUser, createdBy); ok {
+			if err := db.SetChannelRole(id, createdBy, ChannelRoleManager); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return db.GetChannel(id)
 }
 

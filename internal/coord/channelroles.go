@@ -1,0 +1,266 @@
+package coord
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Who runs a room, and who may speak in it — Slack's channel managers and
+// posting permissions.
+//
+//   - A channel manager is a person given charge of one room: they add people
+//     and bots to it, archive it, and make it read-only. The role lives on the
+//     membership row (channel_members.role), so leaving the room ends it.
+//   - Managing a room is also open to the workspace's owner and admins, and to
+//     the machine's operator (platform_admin, the "superadmin"): a room never
+//     ends up with nobody able to manage it.
+//   - A read-only room (channels.read_only) takes lines from its managers,
+//     those admins and the bots; everyone else reads. It is how an
+//     announcement room works, and how a room is kept quiet while it is
+//     wound down without archiving it.
+//
+// v25. Until then every member could add anyone to a room, and nobody could
+// archive one from the dashboard.
+
+// ChannelRoleManager is the one role a membership row can carry. Empty is an
+// ordinary member.
+const ChannelRoleManager = "manager"
+
+// ErrReadOnly is what a post by someone who may not speak in the room gets.
+var ErrReadOnly = errors.New("coord: this room is read-only")
+
+const channelRolesBackfilledKey = "channel_roles_backfilled"
+
+// migrateChannelRoles adds the v25 columns and makes each room's creator its
+// manager, once: whoever made a room could always add people to it, and must
+// not lose that the day the right becomes the manager's.
+func (db *DB) migrateChannelRoles() error {
+	if err := db.ensureColumn("channel_members", "role", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("channels", "read_only", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	var done string
+	err := db.conn.QueryRow(`SELECT value FROM meta WHERE key = ?`, channelRolesBackfilledKey).Scan(&done)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if _, err := db.conn.Exec(`UPDATE channel_members SET role = ?
+		WHERE member_kind = ? AND role = '' AND EXISTS (
+			SELECT 1 FROM channels c WHERE c.id = channel_members.channel_id
+			  AND c.kind = ? AND c.created_by = channel_members.member_id)`,
+		ChannelRoleManager, MemberUser, ChannelPublic); err != nil {
+		return fmt.Errorf("backfill channel managers: %w", err)
+	}
+	_, err = db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
+		channelRolesBackfilledKey, ts(time.Now()))
+	return err
+}
+
+// IsPlatformAdmin reports whether an account runs the machine.
+func (db *DB) IsPlatformAdmin(accountID string) (bool, error) {
+	var admin int
+	err := db.conn.QueryRow(`SELECT platform_admin FROM accounts WHERE id = ? AND disabled_at = ''`, accountID).Scan(&admin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return admin == 1, err
+}
+
+// ChannelRole is a member's role in a room: ChannelRoleManager or "".
+func (db *DB) ChannelRole(channelID, kind, id string) (string, error) {
+	var role string
+	err := db.conn.QueryRow(`SELECT role FROM channel_members WHERE channel_id = ? AND member_kind = ? AND member_id = ?`,
+		channelID, kind, id).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return role, err
+}
+
+// CanManageChannel reports whether a person may add members to a room,
+// archive it, make it read-only and name its managers: the operator, the
+// owner or an admin of its workspace, or one of its managers.
+func (db *DB) CanManageChannel(channelID, accountID string) (bool, error) {
+	if accountID == "" {
+		return false, nil
+	}
+	if admin, err := db.IsPlatformAdmin(accountID); err != nil || admin {
+		return admin, err
+	}
+	ws, err := db.ChannelWorkspace(channelID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	switch role, err := db.WorkspaceRole(ws, MemberUser, accountID); {
+	case err != nil:
+		return false, err
+	case role == RoleOwner || role == RoleAdmin:
+		return true, nil
+	case role == "":
+		return false, nil // not in the company at all
+	}
+	role, err := db.ChannelRole(channelID, MemberUser, accountID)
+	return role == ChannelRoleManager, err
+}
+
+// SetChannelRole makes a person a manager of a room ("manager") or an
+// ordinary member (""). They must already be in it.
+func (db *DB) SetChannelRole(channelID, accountID, role string) error {
+	if role != "" && role != ChannelRoleManager {
+		return fmt.Errorf("coord: channel role must be %q or empty, got %q", ChannelRoleManager, role)
+	}
+	res, err := db.conn.Exec(`UPDATE channel_members SET role = ? WHERE channel_id = ? AND member_kind = ? AND member_id = ?`,
+		role, channelID, MemberUser, accountID)
+	if err != nil {
+		return fmt.Errorf("set role in %s: %w", channelID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("coord: %s is not a member of %s", accountID, channelID)
+	}
+	return nil
+}
+
+// SetChannelReadOnly opens or closes a room to lines from its ordinary members.
+func (db *DB) SetChannelReadOnly(channelID string, readOnly bool) error {
+	v := 0
+	if readOnly {
+		v = 1
+	}
+	res, err := db.conn.Exec(`UPDATE channels SET read_only = ? WHERE id = ? AND kind = ?`, v, channelID, ChannelPublic)
+	if err != nil {
+		return fmt.Errorf("read-only %s: %w", channelID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("coord: %s is not a room (a DM cannot be read-only)", channelID)
+	}
+	return nil
+}
+
+// UnarchiveChannel brings an archived room back.
+func (db *DB) UnarchiveChannel(channelID string) error {
+	res, err := db.conn.Exec(`UPDATE channels SET archived_at = '' WHERE id = ? AND archived_at != ''`, channelID)
+	if err != nil {
+		return fmt.Errorf("unarchive %s: %w", channelID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("coord: %s is not archived", channelID)
+	}
+	return nil
+}
+
+// IsChannelReadOnly reports whether a room is read-only.
+func (db *DB) IsChannelReadOnly(channelID string) (bool, error) {
+	var v int
+	err := db.conn.QueryRow(`SELECT read_only FROM channels WHERE id = ?`, channelID).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return v == 1, err
+}
+
+// CanPost reports whether a member may post in a room. Bots always may: a
+// read-only room still gets their answers and progress. A person may unless
+// the room is read-only and they cannot manage it.
+func (db *DB) CanPost(channelID, kind, id string) (bool, error) {
+	if kind != MemberUser {
+		return true, nil
+	}
+	ro, err := db.IsChannelReadOnly(channelID)
+	if err != nil || !ro {
+		return !ro, err
+	}
+	return db.CanManageChannel(channelID, id)
+}
+
+// fillChannelFlags sets ReadOnly on rooms read through the shared scanners,
+// which predate the column.
+func (db *DB) fillChannelFlags(chs []Channel) error {
+	if len(chs) == 0 {
+		return nil
+	}
+	ids := make([]any, 0, len(chs))
+	for _, c := range chs {
+		ids = append(ids, c.ID)
+	}
+	rows, err := db.conn.Query(`SELECT id FROM channels WHERE read_only = 1 AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
+	if err != nil {
+		return fmt.Errorf("read-only flags: %w", err)
+	}
+	defer rows.Close()
+	ro := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ro[id] = true
+	}
+	for i := range chs {
+		chs[i].ReadOnly = ro[chs[i].ID]
+	}
+	return rows.Err()
+}
+
+// SetAccountDisabled turns an account off (or back on). Turning it off also
+// ends every session it has: a disabled person must not stay signed in until
+// their cookie expires.
+func (db *DB) SetAccountDisabled(accountID string, disabled bool) error {
+	if accountID == OwnerUserID && disabled {
+		return fmt.Errorf("coord: the first account (%s) cannot be disabled", OwnerUserID)
+	}
+	at := ""
+	if disabled {
+		at = ts(time.Now())
+	}
+	res, err := db.conn.Exec(`UPDATE accounts SET disabled_at = ? WHERE id = ?`, at, accountID)
+	if err != nil {
+		return fmt.Errorf("disable %s: %w", accountID, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if disabled {
+		return db.DeleteAccountSessions(accountID)
+	}
+	return nil
+}
+
+// AllChannels is every room on the machine, archived ones included, with
+// members and flags: the superadmin's view.
+func (db *DB) AllChannels() ([]Channel, error) {
+	rows, err := db.conn.Query(`SELECT id, name, kind, purpose, created_by, created_at, archived_at, workspace, workspace_id
+		FROM channels ORDER BY archived_at != '', kind, name`)
+	if err != nil {
+		return nil, fmt.Errorf("all channels: %w", err)
+	}
+	out := []Channel{}
+	for rows.Next() {
+		c, err := scanChannel(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Members, err = db.channelMembers(out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, db.fillChannelFlags(out)
+}

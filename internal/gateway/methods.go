@@ -310,6 +310,20 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleChannelMembers(deps, params)
 		case "channels.add_member":
 			return handleChannelAddMember(deps, params)
+		case "channels.set_role":
+			return handleChannelSetRole(deps, params)
+		case "channels.set_read_only":
+			return handleChannelSetReadOnly(deps, params)
+		case "channels.archive":
+			return handleChannelArchive(deps, params)
+		case "admin.accounts":
+			return handleAdminAccounts(deps)
+		case "admin.account_update":
+			return handleAdminAccountUpdate(ctx, deps, params)
+		case "admin.channels":
+			return handleAdminChannels(deps)
+		case "burn.get":
+			return handleBurn(deps, params)
 		case "channels.dm":
 			return handleChannelDM(ctx, deps, params)
 
