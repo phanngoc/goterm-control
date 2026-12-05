@@ -75,3 +75,53 @@ func TestPlansCapMembersRoomsAndWorkspaces(t *testing.T) {
 		t.Errorf("a bot turn in the default workspace: %v", err)
 	}
 }
+
+func TestDeletingAWorkspaceTakesItsRoomsAndKeepsTheAccounts(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ImportLegacyOwner("ngoc", "x"); err != nil {
+		t.Fatal(err)
+	}
+	an := mustAccount(t, db, "an", "")
+	w, err := db.CreateWorkspace("Acme", "", an.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := db.CreateChannelIn(w.ID, "x", ChannelPublic, "", an.ID, []Member{{Kind: MemberUser, ID: an.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.PostMessage(NewChannelMessage{ChannelID: room.ID, AuthorKind: MemberUser, AuthorID: an.ID, Body: "@bomclaw hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteWorkspace(DefaultWorkspaceID); err == nil {
+		t.Error("the default workspace was deleted")
+	}
+	if err := db.DeleteWorkspace(w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.WorkspaceByID(w.ID); err == nil {
+		t.Error("the workspace is still there")
+	}
+	if _, err := db.GetChannel(room.ID); err == nil {
+		t.Error("its room is still there")
+	}
+	if _, err := db.AccountByID(an.ID); err != nil {
+		t.Error("the account went with the workspace")
+	}
+	if err := db.DeleteAccount(an.ID); err != nil {
+		t.Errorf("the former owner could not be deleted afterwards: %v", err)
+	}
+}
+
+func TestAWorkspaceWithWorkIsNotDeleted(t *testing.T) {
+	db := testDB(t)
+	an := mustAccount(t, db, "an", "")
+	w, _ := db.CreateWorkspace("Acme", "", an.ID)
+	room, _ := db.CreateChannelIn(w.ID, "x", ChannelPublic, "", an.ID, nil)
+	if _, err := db.CreateTask(NewTask{CreatedBy: an.ID, Title: "t", ChannelID: room.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteWorkspace(w.ID); err == nil {
+		t.Error("a workspace whose room holds a task was deleted")
+	}
+}

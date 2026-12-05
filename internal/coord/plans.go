@@ -316,3 +316,58 @@ func (db *DB) CanCreateWorkspace(accountID string) error {
 	}
 	return nil
 }
+
+// DeleteWorkspace removes a workspace and its rooms: their messages,
+// mentions, memberships, wiki pages and bindings, its invites and plan, and
+// everyone's place in it. The accounts stay — one that is in no other
+// workspace can then be deleted on its own.
+//
+// Refused for the machine's default workspace, and for one whose rooms hold
+// work — tasks, schedules, deployments: those are records of what agents did
+// and spent, and are not swept away with a room.
+func (db *DB) DeleteWorkspace(workspaceID string) error {
+	if workspaceID == DefaultWorkspaceID {
+		return fmt.Errorf("coord: the default workspace cannot be deleted")
+	}
+	if _, err := db.WorkspaceByID(workspaceID); err != nil {
+		return ErrNotFound
+	}
+	const inWS = `SELECT id FROM channels WHERE workspace_id = ?`
+	var work int
+	if err := db.conn.QueryRow(`SELECT
+			(SELECT count(*) FROM tasks WHERE channel_id IN (`+inWS+`)) +
+			(SELECT count(*) FROM schedules WHERE channel_id IN (`+inWS+`)) +
+			(SELECT count(*) FROM deployments WHERE channel_id IN (`+inWS+`))`,
+		workspaceID, workspaceID, workspaceID).Scan(&work); err != nil {
+		return err
+	}
+	if work > 0 {
+		return fmt.Errorf("coord: this workspace's rooms hold %d tasks, schedules or deployments — not deleted", work)
+	}
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`DELETE FROM channel_mentions WHERE message_id IN (SELECT id FROM channel_messages WHERE channel_id IN (` + inWS + `))`,
+		`DELETE FROM channel_messages WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM channel_members WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM wiki_versions WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM wiki_pages WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM channel_repos WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM channel_telegram WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM channel_gateways WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM channels WHERE workspace_id = ?`,
+		`DELETE FROM workspace_members WHERE workspace_id = ?`,
+		`DELETE FROM workspace_invites WHERE workspace_id = ?`,
+		`DELETE FROM workspace_subscriptions WHERE workspace_id = ?`,
+		`UPDATE auth_sessions SET workspace_id = '' WHERE workspace_id = ?`,
+		`DELETE FROM workspaces WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, workspaceID); err != nil {
+			return fmt.Errorf("delete workspace %s: %w", workspaceID, err)
+		}
+	}
+	return tx.Commit()
+}
