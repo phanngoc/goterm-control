@@ -121,11 +121,18 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
                       onChange={v => act(`sa:${a.id}`, 'admin.account_update', { id: a.id, platform_admin: v })} />
                   </td>
                   <td className="px-3 py-2">
-                    <button disabled={busy !== '' || a.id === meID || a.id === 'owner'}
-                      onClick={() => act(`dis:${a.id}`, 'admin.account_update', { id: a.id, disabled: !a.disabled })}
-                      className={`rounded px-2 py-0.5 text-xs ring-1 disabled:opacity-40 ${a.disabled ? 'text-emerald-300 ring-emerald-500/40 hover:bg-emerald-500/10' : 'text-red-300 ring-red-500/40 hover:bg-red-500/10'}`}>
-                      {a.disabled ? 'Bật lại' : 'Vô hiệu hoá'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button disabled={busy !== '' || a.id === meID || a.id === 'owner'}
+                        onClick={() => act(`dis:${a.id}`, 'admin.account_update', { id: a.id, disabled: !a.disabled })}
+                        className={`rounded px-2 py-0.5 text-xs ring-1 disabled:opacity-40 ${a.disabled ? 'text-emerald-300 ring-emerald-500/40 hover:bg-emerald-500/10' : 'text-red-300 ring-red-500/40 hover:bg-red-500/10'}`}>
+                        {a.disabled ? 'Bật lại' : 'Vô hiệu hoá'}
+                      </button>
+                      <DeleteButton
+                        disabled={busy !== '' || a.id === meID || a.id === 'owner' || a.platform_admin}
+                        why={a.id === meID || a.id === 'owner' ? 'Không xoá tài khoản của chính mình hay tài khoản đầu tiên'
+                          : a.platform_admin ? 'Gỡ superadmin trước khi xoá' : `Xoá ${a.username}: tin nhắn và task của họ vẫn được giữ`}
+                        onDelete={() => act(`del:${a.id}`, 'admin.account_delete', { id: a.id })} />
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -221,6 +228,24 @@ function ChannelsTable({ channels, names, wsNames, busy, act }: {
         </table>
       </div>
     </div>
+  )
+}
+
+// DeleteButton asks twice: a deleted account does not come back. What the
+// person said and did stays, under their old id.
+function DeleteButton({ disabled, why, onDelete }: { disabled: boolean; why: string; onDelete: () => void }) {
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!armed) return
+    const t = setTimeout(() => setArmed(false), 5000)
+    return () => clearTimeout(t)
+  }, [armed])
+  return armed ? (
+    <button onClick={() => { setArmed(false); onDelete() }}
+      className="rounded bg-red-600 px-2 py-0.5 text-xs text-white hover:bg-red-500">Xác nhận xoá</button>
+  ) : (
+    <button disabled={disabled} title={why} onClick={() => setArmed(true)}
+      className="rounded px-2 py-0.5 text-xs text-gray-400 ring-1 ring-gray-700 hover:text-red-300 hover:ring-red-500/40 disabled:opacity-40">Xoá</button>
   )
 }
 

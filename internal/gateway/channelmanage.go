@@ -274,3 +274,27 @@ func handleAdminAddToWorkspace(deps Deps, params json.RawMessage) (json.RawMessa
 	}
 	return json.Marshal(map[string]any{"ok": true})
 }
+
+// handleAdminAccountDelete removes an account (coord.DeleteAccount). Not your
+// own: the superadmin deleting themselves would leave the page open to nobody.
+func handleAdminAccountDelete(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p struct {
+		ID string `json:"id"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	if p.ID == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	if me := auth.IdentityFrom(ctx); me != nil && me.AccountID == p.ID {
+		return nil, fmt.Errorf("you cannot delete your own account")
+	}
+	if err := deps.Coord.DeleteAccount(p.ID); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"ok": true})
+}

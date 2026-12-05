@@ -207,3 +207,50 @@ func TestBurnPutsEachCallInItsRoomAndWithWhoAsked(t *testing.T) {
 		t.Errorf("one room's burn = %v, want 5", only.Total.CostUSD)
 	}
 }
+
+func TestDeletingAnAccountKeepsWhatItSaid(t *testing.T) {
+	db := testDB(t)
+	if _, err := db.ImportLegacyOwner("ngoc", "x"); err != nil {
+		t.Fatal(err)
+	}
+	an := mustAccount(t, db, "an", "an@acme.vn")
+	w, err := db.CreateWorkspace("Acme", "", an.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binh := mustAccount(t, db, "binh", "")
+	if err := db.AddWorkspaceMember(w.ID, MemberUser, binh.ID, RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	room, err := db.CreateChannelIn(w.ID, "x", ChannelPublic, "", an.ID, []Member{{Kind: MemberUser, ID: an.ID}, {Kind: MemberUser, ID: binh.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _, err := db.PostMessage(NewChannelMessage{ChannelID: room.ID, AuthorKind: MemberUser, AuthorID: binh.ID, Body: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteAccount(an.ID); !errors.Is(err, ErrLastOwner) {
+		t.Errorf("deleting the only owner of a workspace: %v", err)
+	}
+	if err := db.DeleteAccount(OwnerUserID); err == nil {
+		t.Error("the first account was deleted")
+	}
+	if err := db.DeleteAccount(binh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AccountByID(binh.ID); err == nil {
+		t.Error("the account is still there")
+	}
+	if ok, _ := db.IsChannelMember(room.ID, MemberUser, binh.ID); ok {
+		t.Error("the deleted account is still in the room")
+	}
+	if role, _ := db.WorkspaceRole(w.ID, MemberUser, binh.ID); role != "" {
+		t.Error("the deleted account is still in the workspace")
+	}
+	if m, err := db.getMessage(msg.ID); err != nil || m.AuthorID != binh.ID {
+		t.Errorf("what the account said was lost: %v", err)
+	}
+	// Free again: the same username can be taken by someone new.
+	mustAccount(t, db, "binh", "")
+}
