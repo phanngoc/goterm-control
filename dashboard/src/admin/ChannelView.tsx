@@ -1,4 +1,5 @@
 import { PILL_BASE, PILL_TONE } from './pills'
+import { useLayout, useLayoutKeys } from '../lib/layout'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Channel, ChannelGateway, ChannelMessage, GatewayList, Task } from './types'
 import RichComposer from '../editor/RichComposer'
@@ -436,6 +437,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     if (tool) onTool?.('')
   }
   const current = channels.find(c => c.id === active)
+  const { railHidden, setRailHidden, focus } = useLayout()
+  // Full page folds it too, but only while reading: leaving keeps your choice.
+  const railFolded = railHidden || focus
+  useLayoutKeys()
   const roomGateways = gateways.filter(g => g.channel_id === active)
   const infra = useEnvStatus(call, operator && current?.workspace ? active : '', operator && !!current?.workspace && !tool)
 
@@ -443,7 +448,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     <div className="h-full min-w-0 flex min-h-0">
       {/* Rooms */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
-      <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'}`}>
+      {/* Folded: a thin strip that brings it back. Not in full page — that
+          has its own way out. */}
+      {railFolded && !focus && (
+        <button onClick={() => setRailHidden(false)} title="Hiện sidebar (⌘\)" aria-label="Hiện sidebar"
+          className="hidden md:flex w-5 shrink-0 items-start justify-center pt-3 border-r border-line bg-surface-raised text-fg-subtle hover:text-fg hover:bg-surface-hover">»</button>
+      )}
+      <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'} ${railFolded ? 'md:hidden' : ''}`}>
         {brand}
         <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Channels</div>
@@ -504,6 +515,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           </>
         )}
         </div>
+        <button onClick={() => setRailHidden(true)} title="Thu gọn sidebar (⌘\)"
+          className="max-md:hidden flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[11px] text-fg-subtle hover:text-fg">
+          « Thu gọn sidebar
+        </button>
         {footer}
       </aside>
 
