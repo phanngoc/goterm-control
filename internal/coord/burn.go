@@ -344,7 +344,14 @@ func (a *burnAttributor) creator(createdBy string) burnWho {
 	if ok, _ := a.db.IsAgent(createdBy); ok {
 		return burnWho{key: "agent:" + createdBy, label: createdBy + " (agent)"}
 	}
-	return burnWho{key: "other:" + createdBy, label: createdBy}
+	label := createdBy
+	switch createdBy {
+	case "system":
+		label = "Hệ thống (tự động)"
+	case "bench":
+		label = "Bench (đo agent)"
+	}
+	return burnWho{key: "other:" + createdBy, label: label}
 }
 
 func (a *burnAttributor) task(traceID string) *burnTask {

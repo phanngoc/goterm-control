@@ -241,3 +241,36 @@ func handleBurn(deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	}
 	return json.Marshal(b)
 }
+
+// handleAdminAddToWorkspace puts an account into a workspace — how an account
+// that signed up with its email alone is approved.
+func handleAdminAddToWorkspace(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p struct {
+		AccountID   string `json:"account_id"`
+		WorkspaceID string `json:"workspace_id"`
+		Role        string `json:"role"`
+	}
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	switch p.Role {
+	case "":
+		p.Role = coord.RoleMember
+	case coord.RoleMember, coord.RoleAdmin:
+	default:
+		return nil, fmt.Errorf("role must be member or admin (make an owner from the workspace page)")
+	}
+	if _, err := deps.Coord.AccountByID(p.AccountID); err != nil {
+		return nil, fmt.Errorf("no such account")
+	}
+	if _, err := deps.Coord.WorkspaceByID(p.WorkspaceID); err != nil {
+		return nil, fmt.Errorf("no such workspace")
+	}
+	if err := deps.Coord.AddWorkspaceMember(p.WorkspaceID, coord.MemberUser, p.AccountID, p.Role); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"ok": true})
+}

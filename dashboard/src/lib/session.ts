@@ -45,6 +45,8 @@ export interface Me {
 export interface AuthConfig {
   enabled: boolean
   signup: 'closed' | 'invite' | 'open'
+  /** Anyone may sign up with an email; the account waits for the superadmin to approve it. */
+  email_signup?: boolean
   bootstrap: boolean
   accounts: boolean
   /** "Forgot password" emails a link; otherwise the operator makes one. */

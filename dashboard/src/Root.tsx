@@ -80,8 +80,9 @@ export default function Root() {
     return <AuthView config={config} onDone={m => { setMe(m); history.replaceState(null, '', '/') }} />
   }
   if (me.enabled && !me.account?.workspace_id && !me.account?.platform_admin) {
-    return <Notice title="Bạn chưa thuộc workspace nào"
-      body="Nhờ quản trị viên của công ty gửi link mời, rồi mở link đó."
+    return <Notice title="Tài khoản đang chờ duyệt"
+      body={`Tài khoản ${me.account?.email || '@' + (me.account?.username ?? '')} đã được tạo nhưng chưa thuộc workspace nào. Quản trị viên sẽ duyệt bạn vào workspace; sau đó tải lại trang này. Có link mời thì mở link đó cũng được.`}
+
       action="Đăng xuất" onAction={logout} />
   }
   return <App me={me} onLogout={me.enabled ? logout : undefined} />
