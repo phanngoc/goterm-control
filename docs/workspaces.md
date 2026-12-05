@@ -71,6 +71,8 @@ Giống Slack: mỗi phòng có **manager** — người được giao quản l�
 | `open` | Bất kỳ ai; mỗi người tạo workspace riêng. Thành viên cũng tạo thêm workspace được |
 | `closed` | Không tự đăng ký; operator tạo bằng `bomclaw user create` |
 
+**Đăng ký bằng email** (`gateway.auth.email_signup`, mặc định bật, tắt khi `signup: closed`): ai cũng tạo được tài khoản chỉ với email + mật khẩu + tên, ở chế độ `invite` hay `open`. Username sinh từ email (`lan.pham@acme.vn` → `lan-pham`, trùng thì thêm số). Tài khoản này **chưa thuộc workspace nào** — không thấy phòng, không gọi được bot — cho tới khi superadmin bấm **Duyệt** ở *Hệ thống → Phân quyền* (chọn workspace và vai trò member/admin). Người đó tải lại trang là vào. Đăng nhập luôn nhận email hoặc username.
+
 Ngoại lệ ở mọi chế độ: **tài khoản đầu tiên** của máy luôn tạo được (bootstrap). Nó nhận id `owner` — kế thừa mọi phòng, DM, mention và bản phản chiếu Telegram đã ghi dưới tên đó — là operator, và là owner của workspace mặc định (đổi tên được ngay lúc đăng ký).
 
 Link mời: token ngẫu nhiên 192 bit, chỉ lưu SHA-256; hiện một lần; hạn mặc định 7 ngày (tối đa 30); 1 lượt hoặc không giới hạn; có thể gắn với một email; thu hồi được. Không mời thẳng làm `owner` — mời vào rồi nâng.

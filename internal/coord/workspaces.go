@@ -1367,3 +1367,46 @@ func (db *DB) LinkGoogle(accountID, sub string) error {
 	_, err := db.conn.Exec(`UPDATE accounts SET google_sub = ? WHERE id = ?`, sub, accountID)
 	return err
 }
+
+// UsernameFromEmail turns an email into a free, valid username: the part
+// before the @, lowercased, other characters made dashes, and a number added
+// when the name is taken, reserved or an agent's.
+func (db *DB) UsernameFromEmail(email string) (string, error) {
+	local := strings.ToLower(strings.TrimSpace(email))
+	if i := strings.IndexByte(local, '@'); i > 0 {
+		local = local[:i]
+	}
+	var b strings.Builder
+	for _, r := range local {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	base := strings.Trim(b.String(), "-_")
+	for len(base) > 0 && (base[0] < 'a' || base[0] > 'z') {
+		base = base[1:]
+	}
+	if len(base) < 2 {
+		base = "user" + base
+	}
+	if len(base) > 28 {
+		base = base[:28]
+	}
+	for n := 1; n < 1000; n++ {
+		name := base
+		if n > 1 {
+			name = fmt.Sprintf("%s%d", base, n)
+		}
+		if db.ValidUsername(name) != nil {
+			continue
+		}
+		if _, err := db.AccountByLogin(name); err == nil {
+			continue
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("could not find a free username for %s", email)
+}

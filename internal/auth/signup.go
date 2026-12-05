@@ -54,11 +54,15 @@ type AuthConfig struct {
 	ResetByEmail bool `json:"reset_by_email"`
 	// Google: "Sign in with Google" is offered.
 	Google bool `json:"google"`
+	// EmailSignup: anyone may create an account with an email and a
+	// password; it waits for the superadmin to approve it into a workspace.
+	EmailSignup bool `json:"email_signup"`
 }
 
 // HandleAuthConfig answers GET /api/auth/config. Public.
 func (m *Manager) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
-	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail(), Google: m.GoogleEnabled()}
+	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail(), Google: m.GoogleEnabled(),
+		EmailSignup: m.cfg.EmailSignup && m.coord != nil}
 	if m.coord != nil {
 		if n, err := m.coord.CountAccounts(); err == nil && n == 0 {
 			cfg.Bootstrap = true
@@ -78,6 +82,10 @@ type signupRequest struct {
 	WorkspaceName string `json:"workspace_name"`
 	WorkspaceSlug string `json:"workspace_slug"`
 	Invite        string `json:"invite"`
+	// ByEmail asks for an account made from an email alone (EmailSignup):
+	// the username is derived from the address, and the account waits for
+	// the superadmin to approve it into a workspace.
+	ByEmail bool `json:"by_email"`
 }
 
 // HandleSignup creates an account and signs it in.
@@ -126,8 +134,29 @@ func (m *Manager) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	bootstrap := n == 0
 
 	var inv *coord.Invite
+	pending := false
 	switch {
 	case bootstrap:
+	case req.ByEmail && req.Invite == "":
+		// Not a way around the signup mode: the account gets no workspace,
+		// so no room and no bot, until the superadmin approves it.
+		if !m.cfg.EmailSignup {
+			jsonError(w, http.StatusForbidden, "signup by email is turned off — ask for an invite link")
+			return
+		}
+		if req.Email == "" {
+			jsonError(w, http.StatusBadRequest, "email is required")
+			return
+		}
+		if req.Username == "" {
+			u, err := m.coord.UsernameFromEmail(req.Email)
+			if err != nil {
+				jsonError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			req.Username = u
+		}
+		pending = true
 	case req.Invite != "":
 		if m.cfg.Signup == SignupClosed {
 			jsonError(w, http.StatusForbidden, "signup is closed — ask the operator for an account")
@@ -189,6 +218,8 @@ func (m *Manager) HandleSignup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		wsID = ws.ID
+	case pending:
+		// No workspace yet: the screen says the account waits for approval.
 	default:
 		ws, err := m.coord.CreateWorkspace(req.WorkspaceName, req.WorkspaceSlug, acct.ID)
 		if err != nil {

@@ -131,3 +131,25 @@ func TestATaskCannotBeFiledInAReadOnlyRoomByAnOrdinaryMember(t *testing.T) {
 		t.Errorf("tasks.create in a read-only room by a member: %v, want forbidden", err)
 	}
 }
+
+// Approving an email signup into a workspace is the superadmin's.
+func TestApprovingAnAccountIntoAWorkspaceIsTheSuperadmins(t *testing.T) {
+	f := newWSFixture(t)
+	lan, err := f.deps.Coord.CreateAccount(coord.NewAccount{Username: "lan", Email: "lan@acme.vn", PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"account_id": lan.ID, "workspace_id": f.acme.ID, "role": "member"}
+	if _, err := f.as(f.an, "admin.add_to_workspace", p); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a workspace owner reached admin.add_to_workspace: %v", err)
+	}
+	if _, err := f.as(f.op, "admin.add_to_workspace", map[string]any{"account_id": lan.ID, "workspace_id": f.acme.ID, "role": "owner"}); err == nil {
+		t.Error("an account was approved straight in as owner")
+	}
+	if _, err := f.as(f.op, "admin.add_to_workspace", p); err != nil {
+		t.Fatal(err)
+	}
+	if role, _ := f.deps.Coord.WorkspaceRole(f.acme.ID, coord.MemberUser, lan.ID); role != coord.RoleMember {
+		t.Errorf("role after approval = %q", role)
+	}
+}

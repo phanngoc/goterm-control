@@ -45,11 +45,12 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
   const [channels, setChannels] = useState<Channel[]>([])
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
+  const [allWS, setAllWS] = useState<{ id: string; name: string }[]>([])
 
   const load = useCallback(async () => {
     try {
-      const [a, c] = await Promise.all([call('admin.accounts'), call('admin.channels')])
-      setAccounts(a || []); setChannels(c || []); setErr(null)
+      const [a, c, w] = await Promise.all([call('admin.accounts'), call('admin.channels'), call('workspaces.list').catch(() => [])])
+      setAccounts(a || []); setChannels(c || []); setAllWS(w || []); setErr(null)
     } catch (e: any) { setErr(String(e?.message ?? e)) }
   }, [call])
   useEffect(() => { load() }, [load])
@@ -97,8 +98,12 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
                     <div className="text-[11px] text-gray-500">@{a.username}{a.email ? ` · ${a.email}` : ''}</div>
                   </td>
                   <td className="px-3 py-2">
+                    {a.workspaces.length === 0 && !a.platform_admin && !a.disabled && (
+                      <Approve id={a.id} workspaces={allWS} busy={busy !== ''}
+                        onApprove={(ws, role) => act(`ap:${a.id}`, 'admin.add_to_workspace', { account_id: a.id, workspace_id: ws, role })} />
+                    )}
                     <div className="flex flex-wrap gap-1">
-                      {a.workspaces.length === 0 && <span className="text-xs text-gray-600">—</span>}
+                      {a.workspaces.length === 0 && a.platform_admin && <span className="text-xs text-gray-600">—</span>}
                       {a.workspaces.map(w => (
                         <span key={w.id} className="rounded px-1.5 py-0.5 text-[11px] ring-1 ring-gray-700 text-gray-300">{w.name} · <span className={w.role === 'owner' ? 'text-amber-300' : w.role === 'admin' ? 'text-sky-300' : 'text-gray-400'}>{w.role}</span></span>
                       ))}
@@ -219,7 +224,35 @@ function ChannelsTable({ channels, names, wsNames, busy, act }: {
   )
 }
 
-function Toggle({ on, onChange, disabled, title }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
+// Approve is how an account that signed up with its email alone gets into a
+// workspace: until then it reaches no room and no bot.
+function Approve({ id, workspaces, busy, onApprove }: {
+  id: string; workspaces: { id: string; name: string }[]; busy: boolean
+  onApprove: (workspaceID: string, role: string) => void
+}) {
+  const [ws, setWs] = useState(workspaces[0]?.id ?? '')
+  const [role, setRole] = useState('member')
+  useEffect(() => { if (!ws && workspaces[0]) setWs(workspaces[0].id) }, [workspaces, ws])
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-1.5">
+      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-300">Chờ duyệt</span>
+      <select id={`ap-ws-${id}`} value={ws} onChange={e => setWs(e.target.value)} aria-label="Workspace"
+        className="h-6 rounded bg-gray-900 px-1 text-[11px] text-gray-200 ring-1 ring-gray-700">
+        {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
+      </select>
+      <select id={`ap-role-${id}`} value={role} onChange={e => setRole(e.target.value)} aria-label="Vai trò"
+        className="h-6 rounded bg-gray-900 px-1 text-[11px] text-gray-200 ring-1 ring-gray-700">
+        <option value="member">member</option>
+        <option value="admin">admin</option>
+      </select>
+      <button disabled={busy || !ws} onClick={() => onApprove(ws, role)}
+        className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-40">Duyệt</button>
+    </div>
+  )
+}
+
+function Toggle(
+{ on, onChange, disabled, title }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string }) {
   return (
     <button role="switch" aria-checked={on} disabled={disabled} title={title} onClick={() => onChange(!on)}
       className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:opacity-40 ${on ? 'bg-emerald-500' : 'bg-gray-700'}`}>

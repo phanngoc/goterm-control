@@ -49,6 +49,9 @@ type Config struct {
 	// first account of an installation can always be created — someone has
 	// to be the operator.
 	Signup string
+	// EmailSignup: an account can be created with an email and a password,
+	// waiting for the superadmin to approve it into a workspace.
+	EmailSignup bool
 	// BaseURL is where emailed links point ("https://bot.example.org").
 	// Configured, never derived from a request.
 	BaseURL string

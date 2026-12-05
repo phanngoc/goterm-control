@@ -34,7 +34,10 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
   inviteToken?: string
   onDone: (me: Me) => void
 }) {
-  const canSignup = config.accounts && (config.bootstrap || (inviteToken ? config.signup !== 'closed' : config.signup === 'open'))
+  // Signing up with an email alone: no invite, no workspace of your own —
+  // the account waits for the superadmin to approve it into one.
+  const byEmail = !config.bootstrap && !inviteToken && config.signup !== 'open' && !!config.email_signup
+  const canSignup = config.accounts && (config.bootstrap || byEmail || (inviteToken ? config.signup !== 'closed' : config.signup === 'open'))
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(config.bootstrap || (inviteToken && canSignup) ? 'signup' : 'signin')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
@@ -59,7 +62,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
     if (!userTouched) setUsername(slugify(displayName).replace(/-/g, '').slice(0, 32))
   }, [displayName, userTouched])
 
-  const needsWorkspace = mode === 'signup' && !inviteToken
+  const needsWorkspace = mode === 'signup' && !inviteToken && !byEmail
   const acceptInvite = async (me: Me) => {
     if (!inviteToken) return me
     // Signing in with an invite in hand means "and join it".
@@ -92,10 +95,12 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
         me = await acceptInvite(me)
         onDone(me)
       } else {
-        const me = await postJSON<Me>('/api/signup', {
-          username, email, password, display_name: displayName,
-          ...(inviteToken ? { invite: inviteToken } : { workspace_name: wsName, workspace_slug: wsSlug }),
-        })
+        const me = await postJSON<Me>('/api/signup', byEmail
+          ? { by_email: true, email, password, display_name: displayName }
+          : {
+            username, email, password, display_name: displayName,
+            ...(inviteToken ? { invite: inviteToken } : { workspace_name: wsName, workspace_slug: wsSlug }),
+          })
         onDone(me)
       }
     } catch (err: any) {
@@ -109,12 +114,13 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
     ? 'Thiết lập BomClaw'
     : invite ? `Tham gia ${invite.workspace}`
     : mode === 'forgot' ? 'Quên mật khẩu'
-    : mode === 'signin' ? 'Đăng nhập' : 'Tạo tài khoản'
+    : mode === 'signin' ? 'Đăng nhập' : byEmail ? 'Đăng ký bằng email' : 'Tạo tài khoản'
   const subtitle = config.bootstrap
     ? 'Chưa có tài khoản nào. Tài khoản này sẽ là người vận hành máy (operator).'
     : invite ? `${invite.invited_by || 'Một quản trị viên'} mời bạn vào workspace với vai trò ${invite.role}.`
     : mode === 'forgot' ? 'Nhập username hoặc email của bạn'
-    : mode === 'signin' ? 'Đăng nhập vào workspace của bạn' : 'Tạo workspace cho công ty của bạn'
+    : mode === 'signin' ? 'Đăng nhập bằng email hoặc username'
+    : byEmail ? 'Tài khoản mới chờ quản trị viên duyệt vào workspace' : 'Tạo workspace cho công ty của bạn'
 
   return (
     <div className="h-full overflow-y-auto flex items-center justify-center bg-gray-950 text-gray-100 p-4">
@@ -131,7 +137,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
               <button key={m} type="button" role="tab" aria-selected={mode === m}
                 onClick={() => { setMode(m); setError('') }}
                 className={`py-1.5 rounded-md ${mode === m ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
-                {m === 'signin' ? 'Đăng nhập' : 'Tạo tài khoản'}
+                {m === 'signin' ? 'Đăng nhập' : byEmail ? 'Đăng ký' : 'Tạo tài khoản'}
               </button>
             ))}
           </div>
@@ -143,7 +149,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
         ) : mode === 'signin' ? (
           <>
             <input autoFocus value={login} onChange={e => setLogin(e.target.value)}
-              placeholder="Username hoặc email" autoComplete="username" className={input} />
+              placeholder="Email hoặc username" autoComplete="username" className={input} />
             <input type="password" value={password} onChange={e => setPassword(e.target.value)}
               placeholder="Mật khẩu" autoComplete="current-password" className={input} />
             {needCode && (
@@ -158,15 +164,18 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
           <>
             <input autoFocus value={displayName} onChange={e => setDisplayName(e.target.value)}
               placeholder="Tên hiển thị (vd. Nguyễn An)" autoComplete="name" className={input} />
-            <div>
+            {!byEmail && <div>
               <input value={username} onChange={e => { setUserTouched(true); setUsername(e.target.value.toLowerCase()) }}
                 placeholder="username" autoComplete="username" className={input} />
               <p className="mt-1 text-[11px] text-gray-500">Mọi người @{username || 'username'} để gọi bạn trong phòng.</p>
-            </div>
+            </div>}
             <input type="email" value={email} onChange={e => setEmail(e.target.value)} readOnly={!!invite?.email}
               placeholder="Email công việc" autoComplete="email" className={input} />
             <input type="password" value={password} onChange={e => setPassword(e.target.value)}
               placeholder="Mật khẩu (ít nhất 8 ký tự)" autoComplete="new-password" className={input} />
+            {byEmail && (
+              <p className="text-[11px] text-gray-500">Username được tạo từ email. Sau khi đăng ký, quản trị viên duyệt bạn vào workspace; tới lúc đó bạn chưa thấy phòng nào.</p>
+            )}
             {needsWorkspace && (
               <div className="space-y-2 pt-2 border-t border-gray-800">
                 <input value={wsName} onChange={e => setWsName(e.target.value)}
@@ -187,12 +196,13 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
         {notice && <p role="status" className="text-sm text-green-400 break-words">{notice}</p>}
 
         <button type="submit"
-          disabled={busy || (mode === 'forgot' ? !login : !password || (mode === 'signin' ? !login || (needCode && !code.trim()) : !username || (needsWorkspace && !config.bootstrap && !wsName.trim())))}
+          disabled={busy || (mode === 'forgot' ? !login : !password || (mode === 'signin' ? !login || (needCode && !code.trim()) : byEmail ? !email.trim() : !username || (needsWorkspace && !config.bootstrap && !wsName.trim())))}
           className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm font-medium transition-colors">
           {busy ? 'Đang xử lý…'
             : mode === 'forgot' ? 'Gửi link đặt lại'
             : mode === 'signin' ? (inviteToken ? 'Đăng nhập và tham gia' : 'Đăng nhập')
             : inviteToken ? 'Tạo tài khoản và tham gia'
+            : byEmail ? 'Đăng ký'
             : config.bootstrap ? 'Bắt đầu' : 'Tạo workspace'}
         </button>
 

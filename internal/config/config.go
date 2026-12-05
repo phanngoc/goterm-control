@@ -290,6 +290,12 @@ type AuthConfig struct {
 	// `bomclaw user create`). The first account of an install is always
 	// allowed: it becomes the operator. See docs/workspaces.md.
 	Signup string `yaml:"signup"`
+	// EmailSignup lets anyone create an account with just an email and a
+	// password, in every signup mode but "closed". Such an account belongs
+	// to no workspace — it reaches no room and no bot — until the superadmin
+	// approves it into one (Hệ thống → Phân quyền). Default on; false turns
+	// it off.
+	EmailSignup *bool `yaml:"email_signup"`
 	// PublicURL is the address links in emails point at, e.g.
 	// "https://bot.bomclaw.org". Default: https://<public_host>. Never taken
 	// from a request's Host header — that would let anyone aim a reset email
@@ -715,4 +721,9 @@ func (c *SecurityConfig) IsAllowed(userID int64) bool {
 		}
 	}
 	return false
+}
+
+// EmailSignupOn reports whether signing up with an email is offered.
+func (a AuthConfig) EmailSignupOn() bool {
+	return (a.EmailSignup == nil || *a.EmailSignup) && a.Signup != "closed"
 }

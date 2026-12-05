@@ -23,6 +23,7 @@ func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth
 		PublicHost:         cfg.Gateway.Auth.PublicHost,
 		SessionTTL:         time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
 		Signup:             cfg.Gateway.Auth.Signup,
+		EmailSignup:        cfg.Gateway.Auth.EmailSignupOn(),
 		BaseURL:            cfg.Gateway.Auth.BaseURL(),
 		GoogleClientID:     cfg.Gateway.Auth.Google.ClientID,
 		GoogleClientSecret: os.Getenv(cfg.Gateway.Auth.Google.ClientSecretEnv),
