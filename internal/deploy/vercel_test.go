@@ -45,7 +45,7 @@ func (f *fakeVercel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.deployed != nil {
 			p["targets"] = map[string]any{"production": map[string]any{"id": "dpl_1", "readyState": "READY",
 				"createdAt": time.Date(2026, 11, 27, 3, 0, 0, 0, time.UTC).UnixMilli(),
-				"meta": f.deployed["meta"], "alias": []string{"site.vercel.app"}}}
+				"meta":      f.deployed["meta"], "alias": []string{"site.vercel.app"}}}
 		}
 		j(p)
 	case r.Method == "POST" && r.URL.Path == "/v11/projects":

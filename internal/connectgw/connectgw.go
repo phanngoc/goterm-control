@@ -1,0 +1,352 @@
+// Package connectgw is the connector gateway: the one place that holds the
+// keys of the services a customer workspace's agents and published apps
+// call, and puts them on the request on the way out.
+//
+// Two kinds of caller, one set of rules:
+//
+//   - an agent turn in its sandbox, through the egress proxy at
+//     /connect/<connector>/…, identified by the turn's token;
+//   - a published app, over the Internet at /gw/<connector>/…, identified by
+//     its project's app key (BOMCLAW_APP_KEY).
+//
+// Neither holds a provider key. The gateway finds the connection the scope
+// may use (coord.UsableConnection: own workspace only, a personal account
+// only for its owner, never from an app), opens its values from the vault,
+// injects them as that provider expects, forwards, logs the call without
+// headers or body, and for BomClaw's own managed connectors (email, web
+// search, web read, storage) checks the plan's cap and charges credit.
+package connectgw
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ngocp/goterm-control/internal/connectors"
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/egress"
+	"github.com/ngocp/goterm-control/internal/vault"
+)
+
+// Gateway serves connector calls.
+type Gateway struct {
+	DB    *coord.DB
+	Vault *vault.Vault
+	// Operator reads BomClaw's own secrets (secrets.yaml, then env): the
+	// managed connectors' accounts and the Google OAuth client.
+	Operator func(env string) string
+	// StorageRoot holds managed storage: <root>/<workspace>/storage.
+	StorageRoot string
+	// SenderDomain is the shared sending domain for workspaces that have not
+	// verified their own (mail.bomclaw.org).
+	SenderDomain string
+
+	client *http.Client
+	tokMu  sync.Mutex
+	tokens map[string]cachedToken // connection id → Google access token
+}
+
+type cachedToken struct {
+	value string
+	until time.Time
+}
+
+// New builds a gateway.
+func New(db *coord.DB, v *vault.Vault, operator func(string) string, storageRoot string) *Gateway {
+	g := &Gateway{DB: db, Vault: v, Operator: operator, StorageRoot: storageRoot, SenderDomain: "mail.bomclaw.org",
+		tokens: map[string]cachedToken{}}
+	g.client = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
+		DialContext:         safeDial,
+		TLSHandshakeTimeout: 10 * time.Second,
+		MaxIdleConns:        50,
+	}}
+	return g
+}
+
+// safeDial refuses private, loopback and metadata addresses even when DNS
+// points a public name there: the gateway runs on the host.
+func safeDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ip := range ips {
+		if egress.Private(ip.IP) {
+			return nil, fmt.Errorf("connectgw: %s resolves to a private address", host)
+		}
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("connectgw: %s has no address", host)
+	}
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+}
+
+// Serve handles one call for scope. path is "<connector>/<rest…>".
+func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, s coord.Scope, path string) {
+	connector, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if connector == "" {
+		g.list(w, s)
+		return
+	}
+	if m, ok := managed[connector]; ok {
+		m(g, w, r, s, rest)
+		return
+	}
+	g.forward(w, r, s, connector, rest)
+}
+
+func jsonError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
+}
+
+// list answers GET /connect/: what this scope may call, without secrets.
+func (g *Gateway) list(w http.ResponseWriter, s coord.Scope) {
+	type item struct {
+		Connector string `json:"connector"`
+		Kind      string `json:"kind"`
+		Account   string `json:"account,omitempty"`
+	}
+	out := []item{}
+	for id := range managed {
+		out = append(out, item{Connector: id, Kind: coord.ConnManaged, Account: "BomClaw (trừ credit)"})
+	}
+	if conns, err := g.DB.WorkspaceConnections(s.Workspace); err == nil {
+		seen := map[string]bool{}
+		for _, c := range conns {
+			if seen[c.Connector] {
+				continue
+			}
+			if u, err := g.DB.UsableConnection(s, c.Connector); err == nil && u.ID == c.ID {
+				seen[c.Connector] = true
+				out = append(out, item{Connector: c.Connector, Kind: c.Kind, Account: c.AccountHint})
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"connectors": out})
+}
+
+// forward sends a call to a workspace or personal connection's provider with
+// its key put on.
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, s coord.Scope, connector, rest string) {
+	spec, ok := apis[connector]
+	if !ok {
+		jsonError(w, http.StatusNotFound, fmt.Sprintf("connector %q cannot be called through the gateway", connector))
+		return
+	}
+	conn, err := g.DB.UsableConnection(s, connector)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, fmt.Sprintf("%s chưa được kết nối cho workspace này (hoặc không chia sẻ cho bạn) — admin mở trang Kết nối để thêm", connector))
+		return
+	}
+	vals, err := g.Vault.Get(conn.ID)
+	if err != nil {
+		jsonError(w, http.StatusServiceUnavailable, "the connection has no stored key — reconnect it on the Connections page")
+		return
+	}
+	if spec.google {
+		tok, err := g.googleToken(r.Context(), conn.ID, vals, spec.tokenField)
+		if err != nil {
+			jsonError(w, http.StatusBadGateway, "Google: "+err.Error())
+			return
+		}
+		vals = map[string]string{"_access": tok}
+	}
+	base, err := spec.baseURL(vals)
+	if err != nil {
+		jsonError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	target, err := url.Parse(strings.TrimRight(base, "/") + "/" + strings.TrimLeft(rest, "/"))
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "bad path")
+		return
+	}
+	target.RawQuery = r.URL.RawQuery
+	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), io.LimitReader(r.Body, 32<<20))
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for _, h := range []string{"Content-Type", "Accept", "Idempotency-Key", "Stripe-Version", "Notion-Version", "Anthropic-Version", "Anthropic-Beta"} {
+		if v := r.Header.Get(h); v != "" {
+			out.Header.Set(h, v)
+		}
+	}
+	spec.inject(out, vals)
+	resp, err := g.client.Do(out)
+	status, n := 0, int64(0)
+	if err != nil {
+		jsonError(w, http.StatusBadGateway, err.Error())
+	} else {
+		defer resp.Body.Close()
+		for _, h := range []string{"Content-Type", "Content-Disposition", "Retry-After", "Request-Id"} {
+			if v := resp.Header.Get(h); v != "" {
+				w.Header().Set(h, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		status = resp.StatusCode
+		n, _ = io.Copy(w, resp.Body)
+	}
+	g.log(conn.ID, s, connector, r.Method, target.Host, target.Path, status, n, 0)
+}
+
+func (g *Gateway) log(connID string, s coord.Scope, connector, method, host, path string, status int, n int64, credits float64) {
+	if err := g.DB.LogConnectorRequest(coord.ConnectorRequest{ConnectionID: connID, Workspace: s.Workspace, Connector: connector,
+		Project: s.Channel, Requester: s.Requester, Via: s.Via, Method: method, Host: host, Path: path, Status: status,
+		Bytes: n, Credits: credits}); err != nil {
+		log.Printf("connectgw: log: %v", err)
+	}
+}
+
+// googleToken is a fresh access token for a Google connection, refreshed
+// with BomClaw's OAuth client and cached until shortly before it expires.
+func (g *Gateway) googleToken(ctx context.Context, connID string, vals map[string]string, field string) (string, error) {
+	g.tokMu.Lock()
+	if t, ok := g.tokens[connID]; ok && time.Now().Before(t.until) {
+		g.tokMu.Unlock()
+		return t.value, nil
+	}
+	g.tokMu.Unlock()
+	tok, err := connectors.GoogleAccessToken(ctx, g.Operator("GOOGLE_CLIENT_ID"), g.Operator("GOOGLE_CLIENT_SECRET"), vals[field])
+	if err != nil {
+		return "", err
+	}
+	g.tokMu.Lock()
+	g.tokens[connID] = cachedToken{value: tok, until: time.Now().Add(50 * time.Minute)}
+	g.tokMu.Unlock()
+	return tok, nil
+}
+
+// apiSpec is how one provider is called: where, and how its key goes on.
+type apiSpec struct {
+	base       string
+	baseFrom   func(vals map[string]string) (string, error)
+	inject     func(r *http.Request, vals map[string]string)
+	google     bool
+	tokenField string
+}
+
+func (a apiSpec) baseURL(vals map[string]string) (string, error) {
+	if a.baseFrom != nil {
+		return a.baseFrom(vals)
+	}
+	return a.base, nil
+}
+
+func bearer(field string) func(*http.Request, map[string]string) {
+	return func(r *http.Request, v map[string]string) { r.Header.Set("Authorization", "Bearer "+v[field]) }
+}
+
+func header(name, field string) func(*http.Request, map[string]string) {
+	return func(r *http.Request, v map[string]string) { r.Header.Set(name, v[field]) }
+}
+
+func googleAPI(base, field string) apiSpec {
+	return apiSpec{base: base, google: true, tokenField: field, inject: bearer("_access")}
+}
+
+// apis are the workspace/personal connectors the gateway can call. A
+// connector missing here is still usable from a published app's build
+// (public values) but not through the gateway.
+var apis = map[string]apiSpec{
+	"stripe":     {base: "https://api.stripe.com", inject: bearer("STRIPE_SECRET_KEY")},
+	"resend":     {base: "https://api.resend.com", inject: bearer("RESEND_API_KEY")},
+	"sendgrid":   {base: "https://api.sendgrid.com", inject: bearer("SENDGRID_API_KEY")},
+	"openai":     {base: "https://api.openai.com", inject: bearer("OPENAI_API_KEY")},
+	"anthropic":  {base: "https://api.anthropic.com", inject: header("X-Api-Key", "ANTHROPIC_API_KEY")},
+	"gemini":     {base: "https://generativelanguage.googleapis.com", inject: header("X-Goog-Api-Key", "GEMINI_API_KEY")},
+	"elevenlabs": {base: "https://api.elevenlabs.io", inject: header("Xi-Api-Key", "ELEVENLABS_API_KEY")},
+	"firecrawl":  {base: "https://api.firecrawl.dev", inject: bearer("FIRECRAWL_API_KEY")},
+	"replicate":  {base: "https://api.replicate.com", inject: bearer("REPLICATE_API_TOKEN")},
+	"slack":      {base: "https://slack.com/api", inject: bearer("SLACK_BOT_TOKEN")},
+	"notion": {base: "https://api.notion.com", inject: func(r *http.Request, v map[string]string) {
+		r.Header.Set("Authorization", "Bearer "+v["NOTION_TOKEN"])
+		if r.Header.Get("Notion-Version") == "" {
+			r.Header.Set("Notion-Version", "2022-06-28")
+		}
+	}},
+	"airtable": {base: "https://api.airtable.com", inject: bearer("AIRTABLE_TOKEN")},
+	"github":   {base: "https://api.github.com", inject: bearer("GITHUB_TOKEN")},
+	"linear":   {base: "https://api.linear.app", inject: header("Authorization", "LINEAR_API_KEY")},
+	"paddle":   {base: "https://api.paddle.com", inject: bearer("PADDLE_API_KEY")},
+	"mollie":   {base: "https://api.mollie.com", inject: bearer("MOLLIE_API_KEY")},
+	"telegram": {baseFrom: func(v map[string]string) (string, error) {
+		if v["TELEGRAM_BOT_TOKEN"] == "" {
+			return "", errors.New("no bot token stored")
+		}
+		return "https://api.telegram.org/bot" + v["TELEGRAM_BOT_TOKEN"], nil
+	}, inject: func(*http.Request, map[string]string) {}},
+	"shopify": {baseFrom: func(v map[string]string) (string, error) {
+		d := strings.TrimSuffix(strings.TrimPrefix(v["SHOPIFY_STORE_DOMAIN"], "https://"), "/")
+		if !strings.HasSuffix(d, ".myshopify.com") {
+			return "", errors.New("the store domain must be <shop>.myshopify.com")
+		}
+		return "https://" + d, nil
+	}, inject: header("X-Shopify-Access-Token", "SHOPIFY_ADMIN_TOKEN")},
+	"twilio": {base: "https://api.twilio.com", inject: func(r *http.Request, v map[string]string) {
+		r.SetBasicAuth(v["TWILIO_ACCOUNT_SID"], v["TWILIO_AUTH_TOKEN"])
+	}},
+	"gmail":           googleAPI("https://gmail.googleapis.com", "GOOGLE_GMAIL_REFRESH_TOKEN"),
+	"google-drive":    googleAPI("https://www.googleapis.com", "GOOGLE_DRIVE_REFRESH_TOKEN"),
+	"google-sheets":   googleAPI("https://sheets.googleapis.com", "GOOGLE_SHEETS_REFRESH_TOKEN"),
+	"google-calendar": googleAPI("https://www.googleapis.com", "GOOGLE_CALENDAR_REFRESH_TOKEN"),
+}
+
+// Callable reports whether a connector can be called through the gateway.
+func Callable(id string) bool {
+	_, a := apis[id]
+	_, m := managed[id]
+	return a || m
+}
+
+// Personal reports a connector that is one person's account.
+func Personal(id string) bool {
+	switch id {
+	case "gmail", "google-drive", "google-calendar", "github", "linear":
+		return true
+	}
+	return false
+}
+
+// Verify checks a connection's key against its provider (server-side, from
+// the vault) and records what account it is. The key is never returned.
+func (g *Gateway) Verify(ctx context.Context, c *coord.Connection) (string, error) {
+	vals, err := g.Vault.Get(c.ID)
+	if err != nil {
+		return "", errors.New("no key stored — reconnect it")
+	}
+	get := func(env string) string {
+		if v, ok := vals[env]; ok {
+			return v
+		}
+		// A Google connection uses BomClaw's OAuth client.
+		if env == "GOOGLE_CLIENT_ID" || env == "GOOGLE_CLIENT_SECRET" {
+			return g.Operator(env)
+		}
+		return ""
+	}
+	hint, err := connectors.Verify(ctx, c.Connector, get)
+	if err != nil {
+		return "", err
+	}
+	_ = g.DB.MarkConnectionVerified(c.ID, hint)
+	return hint, nil
+}

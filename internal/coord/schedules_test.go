@@ -377,7 +377,7 @@ func TestSchedulesScopeToTheirProject(t *testing.T) {
 		if _, err := db.CreateSchedule(NewSchedule{
 			Name: name, CreatedBy: "a1", Kind: "every", Spec: "5m", TZ: "Asia/Ho_Chi_Minh",
 			PayloadKind: PayloadCommand, Payload: CommandPayload{Cmd: "true"},
-			NextRunAt:   time.Now().Add(time.Minute), ChannelID: channelID,
+			NextRunAt: time.Now().Add(time.Minute), ChannelID: channelID,
 		}); err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}

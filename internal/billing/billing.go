@@ -74,6 +74,8 @@ type Input struct {
 	Goal      bool
 	Attempt   int
 	Model     string // the agent's default model, used when the router does not apply
+	Requester string // the account that asked (a message's author, a task's creator)
+	TaskID    string
 }
 
 // Turn is one planned turn.
@@ -85,6 +87,7 @@ type Turn struct {
 	Text      string // the message without its keyword
 
 	db      *coord.DB
+	in      Input
 	started time.Time
 	mu      sync.Mutex
 	usd     float64
@@ -97,7 +100,7 @@ type Turn struct {
 // mode it would have run in.
 func (p *Planner) Plan(ctx context.Context, in Input) (*Turn, error) {
 	kw, text := router.ParseKeyword(in.Text)
-	t := &Turn{Model: in.Model, Text: text, started: time.Now()}
+	t := &Turn{Model: in.Model, Text: text, started: time.Now(), in: in}
 	if p == nil || p.DB == nil {
 		t.Text = in.Text
 		return t, nil
@@ -164,11 +167,13 @@ func (t *Turn) Apply(sess *session.Session) {
 		effort = t.Decision.Effort
 	}
 	sess.SetEffort(effort)
-	// A customer workspace's turn runs in its sandbox (claude.UseSandbox).
+	// A customer workspace's turn runs in its sandbox (claude.UseSandbox),
+	// and the gateway scopes its tools and connectors by who it is.
 	if t.db != nil && t.Plan.ID != coord.PlanInternal {
-		sess.SetSandboxWorkspace(t.Workspace)
+		sess.SetSandboxScope(session.SandboxScope{Workspace: t.Workspace, Channel: t.in.ChannelID,
+			Requester: t.in.Requester, Task: t.in.TaskID})
 	} else {
-		sess.SetSandboxWorkspace("")
+		sess.SetSandboxScope(session.SandboxScope{})
 	}
 	if t.Decision.Tier != "" {
 		sess.AddTraceTags(t.Decision.Tags()...)

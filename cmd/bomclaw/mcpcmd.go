@@ -58,7 +58,7 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv := &mcpserver.Server{Name: "bomclaw", Version: "1", Tools: publishTools(db, gateway.NewEnvManager(db, nil))}
+	srv := &mcpserver.Server{Name: "bomclaw", Version: "1", Tools: publishTools(db, gateway.NewEnvManager(db, nil), nil)}
 	if len(args) > 0 && args[0] == "connectors" {
 		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectorTools(db)}
 	}
@@ -99,7 +99,7 @@ var projectArg = map[string]any{
 	"description": "Project room: ch_<name> or <name>. Optional — defaults to the project you are working in.",
 }
 
-func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
+func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcpserver.Tool {
 	agent := strings.TrimSpace(os.Getenv("BOMCLAW_AGENT_ID"))
 	return []mcpserver.Tool{
 		{
@@ -108,7 +108,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"services, live URL and last publish — and whether publishing is set up. Changes nothing.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{"project": projectArg}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -138,7 +138,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"replace":    map[string]any{"type": "boolean", "description": "Replace a declaration that already exists"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -161,6 +161,14 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 					if a.Domain == "" && len(st.Prod.Domains) > 0 {
 						a.Domain = st.Prod.Domains[0]
 					}
+				}
+				if sc != nil {
+					// A customer's site is hosted by BomClaw: Cloudflare, on a
+					// workers.dev address, no custom domain on BomClaw's zones.
+					if a.Provider != "" && a.Provider != "cloudflare" {
+						return "", fmt.Errorf("BomClaw hosts customer sites on Cloudflare; %q is not available here", a.Provider)
+					}
+					a.Provider, a.Domain, a.Dockerfile = "cloudflare", "", ""
 				}
 				target := a.Provider
 				if target == "" {
@@ -209,7 +217,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"commit": map[string]any{"type": "string", "description": "Publish this commit instead of HEAD"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -238,7 +246,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"limit":   map[string]any{"type": "integer", "description": "How many (default 10)"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -272,7 +280,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"lines":   map[string]any{"type": "integer", "description": "How many lines from the end (default 80)"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -311,7 +319,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager) []mcpserver.Tool {
 				"id":      map[string]any{"type": "string", "description": "Deployment to return to (dep_…); default: the last good one before the live version"},
 			}},
 			Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-				c, err := mcpProject(db, raw)
+				c, err := projectIn(db, sc, raw)
 				if err != nil {
 					return "", err
 				}
@@ -406,6 +414,27 @@ func describeDeployment(d *coord.Deployment) string {
 		line += "  error: " + d.Error
 	}
 	return line
+}
+
+// projectIn finds the project a tool call is about: anywhere on this machine
+// for the operator's own stdio server (sc nil), and only among the scope's
+// workspace's rooms when the gateway serves a customer's turn.
+func projectIn(db *coord.DB, sc *coord.Scope, raw json.RawMessage) (*coord.Channel, error) {
+	if sc == nil {
+		return mcpProject(db, raw)
+	}
+	var a struct {
+		Project string `json:"project"`
+	}
+	_ = json.Unmarshal(raw, &a)
+	c, err := db.ScopeChannel(*sc, a.Project)
+	if err != nil {
+		return nil, err
+	}
+	if c.Workspace == "" {
+		return nil, fmt.Errorf("%s is a room with no project folder", c.ID)
+	}
+	return c, nil
 }
 
 // mcpProject finds the project a tool call is about.

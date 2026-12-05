@@ -62,12 +62,27 @@ func FromValue(v string) Credential {
 // Zero reports whether there is no secret at all.
 func (c Credential) Zero() bool { return c.APIKey == "" && c.OAuthToken == "" }
 
+// Scope is who a turn is, as the gateway knows it: never from anything the
+// turn sends.
+type Scope struct {
+	Workspace string
+	Channel   string
+	Agent     string
+	Task      string
+	Requester string // the account that asked; "" for schedules and agents
+}
+
 // Policy is what one turn may reach.
 type Policy struct {
 	Workspace  string
 	Allow      []string // host patterns: "github.com", "*.npmjs.org"
 	Credential Credential
+	Scope      Scope
 }
+
+// Route serves a gateway path for a turn: /mcp/… (bomclaw's tools) and
+// /connect/… (the connector gateway). rest is the path after the prefix.
+type Route func(pol *Policy, w http.ResponseWriter, r *http.Request, rest string)
 
 // DefaultAllow is reachable from every sandboxed turn: package registries and
 // code hosts an agent needs to do ordinary work.
@@ -92,6 +107,9 @@ type Proxy struct {
 	upstream *url.URL
 	api      *httputil.ReverseProxy
 	units    map[string]*unixListener // token → per-turn socket (Linux)
+	// Routes are gateway paths a turn may call with its token, keyed by
+	// prefix ("/mcp/", "/connect/").
+	Routes map[string]Route
 }
 
 type unixListener struct {
@@ -289,6 +307,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		p.api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), policyKey{}, pol)))
 	default:
+		for prefix, route := range p.Routes {
+			if strings.HasPrefix(r.URL.Path, prefix) {
+				tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if tok == "" {
+					tok = r.Header.Get("X-Api-Key")
+				}
+				pol := p.lookup(tok)
+				if pol == nil {
+					http.Error(w, `{"error":"turn token not valid (it ends with its turn)"}`, http.StatusUnauthorized)
+					return
+				}
+				route(pol, w, r, strings.TrimPrefix(r.URL.Path, prefix))
+				return
+			}
+		}
 		http.NotFound(w, r)
 	}
 }

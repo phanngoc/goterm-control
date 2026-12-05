@@ -57,6 +57,10 @@ type Plan struct {
 	Concurrency int `json:"concurrency"`
 	// MaxTier is the strongest router tier the plan reaches (router.T0..T2).
 	MaxTier string `json:"max_tier"`
+	// EmailPerDay caps the managed email connector; StorageGB the managed
+	// file storage (connectgw).
+	EmailPerDay int `json:"email_per_day"`
+	StorageGB   int `json:"storage_gb"`
 }
 
 // Plan ids.
@@ -74,22 +78,22 @@ var Plans = []Plan{
 	{ID: PlanFree, Name: "Free", Public: true, Blurb: "Cho một nhóm nhỏ thử cách làm việc theo phòng.",
 		Features:   []string{"1 workspace", "5 thành viên", "3 phòng dự án", "Wiki, thread, task giao cho người", "30 credit AI dùng thử (một lần)"},
 		Workspaces: 1, Members: 5, Rooms: 3, Bots: 0,
-		TrialCredits: 30, TurnCap: 20, Concurrency: 1, MaxTier: "T0"},
+		TrialCredits: 30, TurnCap: 20, Concurrency: 1, MaxTier: "T0", EmailPerDay: 20, StorageGB: 1},
 	{ID: PlanPro, Name: "Pro", Public: true, PriceVND: 490000, Blurb: "Cho một đội đang chạy dự án thật.",
-		Features:   []string{"3 workspace", "25 thành viên", "20 phòng dự án", "1 AI agent riêng (khi mở)", "200 credit AI mỗi tháng", "Mua thêm credit khi cần"},
+		Features:   []string{"3 workspace", "25 thành viên", "20 phòng dự án", "1 AI agent riêng (khi mở)", "200 credit AI mỗi tháng", "Email 300/ngày, lưu trữ 5GB", "Mua thêm credit khi cần"},
 		Workspaces: 3, Members: 25, Rooms: 20, Bots: 1,
-		IncludedCredits: 200, TurnCap: 100, MaxTurnCap: 300, Concurrency: 2, MaxTier: "T2"},
+		IncludedCredits: 200, TurnCap: 100, MaxTurnCap: 300, Concurrency: 2, MaxTier: "T2", EmailPerDay: 300, StorageGB: 5},
 	{ID: PlanTeam, Name: "Team", Public: true, PriceVND: 1990000, Blurb: "Cho công ty nhiều dự án song song.",
-		Features:   []string{"10 workspace", "100 thành viên", "Phòng không giới hạn", "3 AI agent riêng (khi mở)", "1.000 credit AI mỗi tháng", "Mua thêm credit khi cần"},
+		Features:   []string{"10 workspace", "100 thành viên", "Phòng không giới hạn", "3 AI agent riêng (khi mở)", "1.000 credit AI mỗi tháng", "Email 2.000/ngày, lưu trữ 20GB", "Mua thêm credit khi cần"},
 		Workspaces: 10, Members: 100, Rooms: Unlimited, Bots: 3,
-		IncludedCredits: 1000, TurnCap: 100, MaxTurnCap: 300, Concurrency: 4, MaxTier: "T2"},
+		IncludedCredits: 1000, TurnCap: 100, MaxTurnCap: 300, Concurrency: 4, MaxTier: "T2", EmailPerDay: 2000, StorageGB: 20},
 	{ID: PlanBusiness, Name: "Business", Public: true, PriceVND: 4990000, Blurb: "Cho doanh nghiệp cần máy riêng và hỗ trợ ưu tiên.",
 		Features:   []string{"Workspace không giới hạn", "Thành viên không giới hạn", "Phòng không giới hạn", "10 AI agent", "3.000 credit AI mỗi tháng", "Sandbox/VPS riêng tại Việt Nam"},
 		Workspaces: Unlimited, Members: Unlimited, Rooms: Unlimited, Bots: 10,
-		IncludedCredits: 3000, TurnCap: 100, MaxTurnCap: 500, Concurrency: 8, MaxTier: "T2"},
+		IncludedCredits: 3000, TurnCap: 100, MaxTurnCap: 500, Concurrency: 8, MaxTier: "T2", EmailPerDay: 10000, StorageGB: 100},
 	{ID: PlanInternal, Name: "Internal", Blurb: "Workspace của người vận hành máy.",
 		Workspaces: Unlimited, Members: Unlimited, Rooms: Unlimited, Bots: Unlimited,
-		IncludedCredits: Unlimited, TurnCap: Unlimited, MaxTurnCap: Unlimited, Concurrency: Unlimited, MaxTier: "T2"},
+		IncludedCredits: Unlimited, TurnCap: Unlimited, MaxTurnCap: Unlimited, Concurrency: Unlimited, MaxTier: "T2", EmailPerDay: Unlimited, StorageGB: Unlimited},
 }
 
 // PlanByID returns a plan, or Free for an id it does not know.

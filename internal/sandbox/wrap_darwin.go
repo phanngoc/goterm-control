@@ -32,7 +32,7 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 	profile := darwinProfile(t, port, m.denied(t.ws))
 	env := proxyEnv(t.env, addr, t.token)
 	env = setEnv(env, "HOME", t.home)
-	argv := append([]string{sandboxExec, "-p", profile, t.bin}, t.argv...)
+	argv := append([]string{sandboxExec, "-p", profile, t.bin}, t.args("http://"+addr, m.cfg.Bin)...)
 	return &Prepared{Path: sandboxExec, Args: argv, Dir: t.dir, Env: env}, nil
 }
 
@@ -67,6 +67,9 @@ func darwinProfile(t turn, port string, deny []string) string {
 	// The CLI checks every component of a path before it reads a settings
 	// file; stat on the root itself (not its listing) lets that pass.
 	b.WriteString("(allow file-read-metadata (literal " + quote(real(root)) + "))\n")
+	for _, d := range t.extra {
+		b.WriteString("(allow file-read* file-write* (subpath " + quote(real(d)) + "))\n")
+	}
 	return b.String()
 }
 

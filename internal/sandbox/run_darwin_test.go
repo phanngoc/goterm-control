@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"github.com/ngocp/goterm-control/internal/egress"
 	"fmt"
 	"net"
 	"net/http"
@@ -45,7 +46,7 @@ func TestDarwinSandboxFences(t *testing.T) {
 		`echo mine > ./note.txt && cat ./note.txt`,
 		`/usr/bin/curl -s -m 3 --noproxy '*' http://127.0.0.1:` + gwPort + ` && echo LEAK-NET || echo DENIED-NET`,
 	}, "\n")
-	p, err := m.Prepare("w_acme", "/bin/sh", []string{"-c", script}, "/somewhere/room-x",
+	p, err := m.Prepare(egress.Scope{Workspace: "w_acme"}, "/bin/sh", []string{"-c", script}, "/somewhere/room-x",
 		append(os.Environ(), "ANTHROPIC_API_KEY=sk-ant-oat01-SECRET"))
 	if err != nil {
 		t.Fatal(err)

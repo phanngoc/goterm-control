@@ -44,6 +44,11 @@ type EnvManager struct {
 	// OnFinish is told of every deployment that ends (a PR gets its
 	// preview's address this way). Called from the deploy's goroutine.
 	OnFinish []func(d *coord.Deployment, logTail string)
+	// Isolate, when set, marks a customer workspace's publish: its install
+	// and build run in the workspace's sandbox and the result is hosted the
+	// way deploy.Isolation says. It returns ctx unchanged for the operator's
+	// own projects.
+	Isolate func(ctx context.Context, c *coord.Channel) (context.Context, error)
 
 	worker   string
 	isWorker atomic.Bool
@@ -586,6 +591,16 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 		Source: src.Mode, Dirty: src.Dirty, Provider: prov.Name(), Name: r.Name}
 	save()
 
+	if m.Isolate != nil {
+		ictx, err := m.Isolate(ctx, c)
+		if err != nil {
+			return failed(err)
+		}
+		if deploy.IsolationFrom(ictx) != nil && prov.Name() != "cloudflare" {
+			return failed(fmt.Errorf("BomClaw hosts customer projects on Cloudflare; target %q is not available for this workspace", prov.Name()))
+		}
+		ctx = ictx
+	}
 	if src.Mode == deploy.SourceCommit && !d.DryRun {
 		if err := deploy.Install(ctx, r, nil, logw); err != nil {
 			return failed(err)

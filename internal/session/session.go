@@ -66,10 +66,10 @@ type Session struct {
 	// describe this run and are not persisted.
 	effort string
 	meter  func(model string, input, output, cacheRead, cacheWrite, context int)
-	// sandboxWS is the customer workspace this session's turns run sandboxed
-	// for; "" = not sandboxed (the operator's own).
-	sandboxWS string
-	cancelFn     func() `json:"-"`
+	// sandbox is who this session's turns are when they run in a customer
+	// workspace's sandbox; zero = not sandboxed (the operator's own).
+	sandbox  SandboxScope
+	cancelFn func() `json:"-"`
 
 	// lastContextTokens is the context size of the most recent CLI call
 	// (input + cache tokens). In-memory only — after a restart the threshold
@@ -208,20 +208,32 @@ func (s *Session) Effort() string {
 	return s.effort
 }
 
-// SetSandboxWorkspace marks the session's turns as a customer workspace's,
-// to be run in its sandbox ("" = the operator's own, unsandboxed).
-func (s *Session) SetSandboxWorkspace(ws string) {
+// SandboxScope is who a sandboxed turn is: the gateway scopes its tools and
+// connectors by it.
+type SandboxScope struct {
+	Workspace string
+	Channel   string
+	Requester string // account that asked; "" for schedules and agents
+	Task      string
+}
+
+// SetSandboxScope marks the session's turns as a customer workspace's, to be
+// run in its sandbox (zero = the operator's own, unsandboxed).
+func (s *Session) SetSandboxScope(sc SandboxScope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sandboxWS = ws
+	s.sandbox = sc
+}
+
+// SandboxScope is who the turn is in its sandbox; Workspace "" = not sandboxed.
+func (s *Session) SandboxScope() SandboxScope {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sandbox
 }
 
 // SandboxWorkspace is the workspace whose sandbox the turn runs in, or "".
-func (s *Session) SandboxWorkspace() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sandboxWS
-}
+func (s *Session) SandboxWorkspace() string { return s.SandboxScope().Workspace }
 
 // SetMeter sets what is told each API call's usage during a turn (nil = no one).
 func (s *Session) SetMeter(fn func(model string, input, output, cacheRead, cacheWrite, context int)) {

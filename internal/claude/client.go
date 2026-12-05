@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/egress"
 	"github.com/ngocp/goterm-control/internal/sandbox"
 	"log"
 	"os"
@@ -484,7 +485,9 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		if lerr != nil {
 			return fmt.Errorf("sandbox: %w", lerr)
 		}
-		prep, perr := activeSandbox.Load().Prepare(sess.SandboxWorkspace(), bin, args, cmd.Dir, cmd.Env)
+		ss := sess.SandboxScope()
+		prep, perr := activeSandbox.Load().Prepare(egress.Scope{Workspace: ss.Workspace, Channel: ss.Channel,
+			Requester: ss.Requester, Task: ss.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")}, bin, args, cmd.Dir, cmd.Env)
 		if perr != nil {
 			return fmt.Errorf("sandbox: %w", perr)
 		}

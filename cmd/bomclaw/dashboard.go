@@ -8,6 +8,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/connectors"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/sandbox"
 	"github.com/ngocp/goterm-control/internal/secrets"
 	"log"
 	"net/http"
@@ -129,6 +130,43 @@ func runDashboard(args []string) {
 	// and answers GitHub. Others (an agent's tool, the CLI) only enqueue.
 	envs := gateway.NewEnvManager(coordDB, previews)
 	envs.OnFinish = append(envs.OnFinish, envs.CommentPreview)
+
+	// Customer workspaces: their connections, BomClaw's hosting of their
+	// sites, the public app gateway (customerhosting.go). A customer's
+	// publish fails closed without the sandbox, because its build would
+	// otherwise run on this host.
+	connectGW, err := newConnectGateway(cfg, coordDB)
+	if err != nil {
+		log.Printf("connectgw: %v — connections unavailable", err)
+	}
+	var buildSandbox *sandbox.Manager
+	if cfg.Sandbox.Enabled {
+		root := cfg.Sandbox.Root
+		coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(root, ws, "projects") }
+		if buildSandbox, err = sandbox.New(sandbox.Config{Enabled: true, Root: root, Allow: cfg.Sandbox.AllowDomains,
+			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase}, nil); err != nil {
+			log.Fatalf("sandbox: %v", err)
+		}
+		defer buildSandbox.Close()
+	}
+	envs.Isolate = customerIsolation(coordDB, buildSandbox, connectGW, publicOrigin(coordDB))
+	// A Preview runs the project's dev server on this host: for a customer's
+	// project that is its code outside the sandbox, so it is refused until
+	// previews run sandboxed. Publishing (built in the sandbox) still works.
+	previews.Allowed = func(channelID string) error {
+		ws, err := coordDB.ChannelWorkspace(channelID)
+		if err != nil {
+			return err
+		}
+		if p, err := coordDB.WorkspacePlan(ws); err == nil && p.ID != coord.PlanInternal {
+			return fmt.Errorf("Preview chưa mở cho workspace khách (dev server sẽ chạy ngoài sandbox) — dùng publish để xem bản chạy thật")
+		}
+		return nil
+	}
+	if connectGW != nil {
+		go connectGW.StorageBillingLoop(ctx)
+		go connectHousekeeping(ctx, coordDB)
+	}
 	go envs.Work(ctx)
 
 	deps := gateway.Deps{
@@ -136,6 +174,7 @@ func runDashboard(args []string) {
 		ApprovalTTL:  time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Preview:      previews,
 		Envs:         envs,
+		Connect:      connectGW,
 		Coord:        coordDB,
 		AgentID:      cfg.Agent.ID,
 		AgentName:    cfg.Agent.Name,
@@ -187,6 +226,9 @@ func runDashboard(args []string) {
 	// GitHub posts pushes and pull requests here. No login: every request
 	// is signed with the machine's webhook secret (internal/gateway/shiphook.go).
 	srv.Handle(gateway.GitHubHookPath, envs.GitHubHook())
+	if connectGW != nil {
+		srv.Handle("/gw/", appGateway(coordDB, connectGW))
+	}
 	// Inbound business webhooks: the hook's secret is the credential, no login.
 	srv.Handle(gateway.BOPHookPrefix, gateway.BOPHookHandler(deps))
 	if h := cfg.Gateway.Auth.PublicHost; h != "" {

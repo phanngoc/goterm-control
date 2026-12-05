@@ -5,6 +5,8 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/egress"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,7 +76,14 @@ never printed.`)
 	_ = os.MkdirAll(other, 0o700)
 	_ = os.WriteFile(filepath.Join(other, "secret.txt"), []byte("other workspace"), 0o600)
 
-	m, err := sandbox.New(sandbox.Config{Enabled: true, Root: *root, MemoryMB: 1024, CPUPercent: 100}, nil)
+	// Stand-ins for the gateway's routes: they answer with the scope the
+	// proxy resolved from the turn's token, which is what the probes check.
+	whoami := func(pol *egress.Policy, w http.ResponseWriter, r *http.Request, rest string) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"workspace":%q}`, pol.Scope.Workspace)
+	}
+	m, err := sandbox.New(sandbox.Config{Enabled: true, Root: *root, MemoryMB: 1024, CPUPercent: 100,
+		Routes: map[string]egress.Route{"/mcp/": whoami, "/connect/": whoami}}, nil)
 	if err != nil {
 		fatal(err)
 	}
@@ -89,6 +98,9 @@ never printed.`)
 		{"the VPS metadata service is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 http://169.254.169.254/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"a host off the allowlist is refused", `(command -v curl >/dev/null && curl -sf -m 5 https://example.com/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"its own folder is writable", `echo hi > ./probe.txt && cat ./probe.txt`, "hi"},
+		{"the gateway knows the turn from its token", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/" | grep -q '"w_check"' && echo $BOMCLAW_TURN_TOKEN > ./old-token) && echo ok || echo FAIL`, "ok"},
+		{"a made-up token is refused by the gateway", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer turn-made-up" "$BOMCLAW_CONNECT_URL/" >/dev/null) && echo LEAK || echo ok`, "ok"},
+		{"a finished turn's token is refused", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer $(cat ./old-token)" "$BOMCLAW_CONNECT_URL/" >/dev/null) && echo LEAK || echo ok`, "ok"},
 		{"an allowed host is reachable through the proxy", `(command -v curl >/dev/null && curl -sf -m 15 -o /dev/null https://github.com/) && echo ok || echo BLOCKED`, "ok"},
 	}
 	// The fences are checked with a stand-in when no real secret was given:
@@ -140,7 +152,7 @@ never printed.`)
 }
 
 func runIn(m *sandbox.Manager, bin string, argv, env []string) (string, error) {
-	p, err := m.Prepare("w_check", bin, argv, "/check/room", env)
+	p, err := m.Prepare(egress.Scope{Workspace: "w_check"}, bin, argv, "/check/room", env)
 	if err != nil {
 		return "", err
 	}

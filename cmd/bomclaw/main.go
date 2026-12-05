@@ -9,6 +9,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/billing"
 	"github.com/ngocp/goterm-control/internal/claude"
+	"github.com/ngocp/goterm-control/internal/connectgw"
 	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/router"
 	"github.com/ngocp/goterm-control/internal/sandbox"
@@ -532,13 +533,35 @@ func runGateway(args []string) {
 	// Customer workspaces' turns run sandboxed (docs/sandbox.md). Fails
 	// closed: a sandbox that was asked for and cannot start stops the
 	// gateway rather than run customers' turns unisolated.
+	// The connector gateway: keys in the vault, put on the request on the
+	// way out (docs/connectors.md). Built whenever there is a shared database;
+	// customer turns reach it only through their sandbox's proxy.
+	var connectGW *connectgw.Gateway
+	if coordDB != nil {
+		if connectGW, err = newConnectGateway(cfg, coordDB); err != nil {
+			log.Printf("connectgw: %v — connections unavailable", err)
+		}
+	}
 	if cfg.Sandbox.Enabled {
 		if coordDB == nil {
 			log.Fatalf("sandbox: enabled but there is no shared database to tell customer workspaces apart")
 		}
+		if connectGW == nil {
+			log.Fatalf("sandbox: the connector gateway could not start")
+		}
+		root := cfg.Sandbox.Root
+		coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(root, ws, "projects") }
+		var bopStore *bop.Store
+		if st, err := bop.Open(bop.DefaultPath(coordDB.Path())); err == nil {
+			st.SetLinkChecker(gateway.BOPLinkChecker(coordDB))
+			bopStore = st
+			defer st.Close()
+		}
 		sb, err := sandbox.New(sandbox.Config{
 			Enabled: true, Root: cfg.Sandbox.Root, Allow: cfg.Sandbox.AllowDomains,
 			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
+			AgentID: cfg.Agent.ID,
+			Routes:  sandboxRoutes(coordDB, gateway.NewEnvManager(coordDB, nil), connectGW, bopStore, publicOrigin(coordDB)),
 		}, func(ws string) bool {
 			p, err := coordDB.WorkspacePlan(ws)
 			return err == nil && p.ID == coord.PlanInternal
@@ -701,6 +724,7 @@ func runGateway(args []string) {
 		Sessions:      sessions,
 		Resolver:      resolver,
 		Billing:       planner,
+		Connect:       connectGW,
 		Provider:      provider,
 		Browser:       browserHub,
 		Accounts:      credPool,
