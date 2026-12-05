@@ -111,6 +111,37 @@ function toolHead(e: TaskLogEntry): { name: string; arg: string } {
   return { name, arg }
 }
 
+/** What a call says it is for, and how it runs — read from its input. The
+ *  CLI's Bash tool carries a one-line description of every command, which is
+ *  what a person can read at a glance; the command itself is the proof. */
+function toolMeta(e: TaskLogEntry): { desc: string; command: string; background: boolean } {
+  try {
+    const v = JSON.parse(e.content ?? '')
+    if (v && typeof v === 'object') {
+      return {
+        desc: typeof v.description === 'string' ? v.description.trim() : '',
+        command: typeof v.command === 'string' ? v.command.trim() : '',
+        background: v.run_in_background === true || v.run_in_background === 'true',
+      }
+    }
+  } catch { /* not JSON */ }
+  return { desc: '', command: '', background: false }
+}
+
+/** "2m05s" since iso, ticking while mounted. */
+function useElapsed(iso: string | undefined, on: boolean): string {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!on) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [on])
+  const start = iso ? new Date(iso).getTime() : NaN
+  if (!on || isNaN(start)) return ''
+  const s = Math.max(0, Math.floor((now - start) / 1000))
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`
+}
+
 // Tool inputs are JSON; one field is usually the whole story.
 function prettyInput(raw: string): string {
   if (!raw) return ''
@@ -166,6 +197,9 @@ function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
   const [open, setOpen] = useState(false)
   const { e, result } = item
   const { name, arg } = toolHead(e)
+  const meta = toolMeta(e)
+  const running = !!live && !result
+  const elapsed = useElapsed(e.created_at, running)
   const failed = result?.label === 'error'
   const input = prettyInput(e.content ?? '')
   const out = (result?.content ?? '').trim()
@@ -181,7 +215,10 @@ function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
         <span className="min-w-0 truncate">
           <span className="font-semibold text-gray-100">{name}</span>
           {arg && <span className="text-gray-400">({arg})</span>}
+          {meta.desc && meta.desc !== arg && <span className="font-sans text-gray-500"> — {meta.desc}</span>}
         </span>
+        {meta.background && <span className="shrink-0 rounded px-1 text-[10px] font-sans bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/20" title="Chạy nền: chết theo lượt khi lượt kết thúc">nền</span>}
+        {running && elapsed && <span className="ml-auto shrink-0 pl-2 font-sans text-[11px] text-amber-300/90 tabular-nums">{elapsed}</span>}
       </button>
       {!open && outLines.length > 0 && (
         <div className="flex gap-1.5 pl-[18px] text-gray-500">
@@ -334,13 +371,7 @@ export function LogView({ entries, followUps = [], running, showThinking = true 
       {shown.map((r, i) => r.type === 'tools'
         ? <ToolGroup key={`g${r.key}`} items={r.items} live={running && i === shown.length - 1} />
         : <Entry key={r.e.id} e={r.e} followUp={r.e.kind === 'user' && r.e.run_id ? byID.get(r.e.run_id) : undefined} />)}
-      {running && (
-        <div className="flex items-center gap-1.5 text-[12px] text-amber-300/90 pt-1">
-          <span className="w-3 text-center animate-spin [animation-duration:2.5s]">✻</span>
-          <span>Đang làm…</span>
-          {tools > 0 && <span className="text-gray-600">· {tools} tool call</span>}
-        </div>
-      )}
+      {running && <RunningNow entries={entries} tools={tools} />}
     </>
   )
 }
@@ -709,6 +740,47 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** The line under a live session: what the agent is doing this second. A
+ *  command that has not returned is named in full — what it is for, the
+ *  command itself, how long it has run — so a three-minute wait loop reads as
+ *  a wait loop, not as an agent that went quiet. */
+function RunningNow({ entries, tools }: { entries: TaskLogEntry[]; tools: number }) {
+  // The newest call with no result after it is the one in flight.
+  let pending: TaskLogEntry | undefined
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const k = entries[i].kind
+    if (k === 'tool_result') break
+    if (k === 'tool') { pending = entries[i]; break }
+    if (k === 'text' || k === 'user') break
+  }
+  const elapsed = useElapsed(pending?.created_at, !!pending)
+  const head = pending ? toolHead(pending) : null
+  const meta = pending ? toolMeta(pending) : null
+  return (
+    <div className="pt-1 text-[12px]">
+      <div className="flex items-center gap-1.5 text-amber-300/90">
+        <span className="w-3 text-center animate-spin [animation-duration:2.5s]">✻</span>
+        {pending && head ? (
+          <span className="min-w-0 truncate">
+            {meta?.command ? 'Đang chạy lệnh' : `Đang chạy ${head.name}`}
+            {meta?.desc && <span className="text-gray-300">: {meta.desc}</span>}
+            {elapsed && <span className="text-gray-500 tabular-nums"> · {elapsed}</span>}
+          </span>
+        ) : (
+          <span>Đang làm…</span>
+        )}
+        {tools > 0 && <span className="text-gray-600 shrink-0">· {tools} tool call</span>}
+      </div>
+      {pending && meta?.command && (
+        <pre className="mt-1 ml-[18px] text-[11px] text-gray-300 bg-black/40 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-40 overflow-auto font-mono">{meta.command}</pre>
+      )}
+      {pending && head && !meta?.command && head.arg && (
+        <div className="mt-0.5 ml-[18px] font-mono text-[11px] text-gray-400 truncate">{head.arg}</div>
+      )}
     </div>
   )
 }

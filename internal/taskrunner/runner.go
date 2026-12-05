@@ -541,6 +541,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	children, _ := r.db.Children(task.ID)
 	inbox := r.taskMail(task.ID)
 	prompt := taskPrompt(task, r.cfg.Timeout, resumed, children, inbox, r.peers(), workspace, r.db.RunspacePath(task.ContextID), shared)
+	if runs, err := r.db.TaskRuns(task.ID); err == nil && len(runs) > 0 && runs[len(runs)-1].Liveness == coord.RunEmpty {
+		prompt += emptyRunNote
+	}
 	// What the owner typed into this task's session while it waited or ran.
 	// Taken here, once: this run is the one that answers them.
 	followUps, err := r.db.TakeFollowUps(task.ID, r.cfg.AgentID)
@@ -1305,3 +1308,14 @@ func isGoal(t *coord.Task, workspace string, shared bool) bool {
 	return t != nil && t.ParentID == "" && t.Kind != coord.KindVerify &&
 		t.Kind != coord.KindMention && workspace != "" && !shared
 }
+
+// emptyRunNote follows a run that ended with no reply. The commonest cause is
+// a model that ended its turn to wait for background work: in a run the
+// process ends with the reply, and whatever it was waiting for ends with it.
+// Saying so is the difference between a second empty run and a real one.
+const emptyRunNote = "\n\n## Your previous run ended without a reply\n" +
+	"It produced no answer, so nothing was recorded. A run is one process: when your reply ends, " +
+	"the process ends, and anything still running in the background — a command, a sub-agent, a wait " +
+	"for a notification — is killed and never reports back. Do the remaining work in the foreground, " +
+	"wait for it inside this run, and end with your reply. If the work is already done, say what was " +
+	"done and finish the task.\n"

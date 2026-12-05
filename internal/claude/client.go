@@ -452,6 +452,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	if os.Getenv("CLAUDE_CODE_ENABLE_TODO_TOOLS") == "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1")
 	}
+	cmd.Env = append(cmd.Env, foregroundOnlyEnv()...)
 	// Plugins before the session's own variables, so a run's value still wins.
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	cmd.Env = append(cmd.Env, sess.GetEnv()...)
