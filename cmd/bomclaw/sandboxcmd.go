@@ -89,8 +89,15 @@ never printed.`)
 		{"the VPS metadata service is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 http://169.254.169.254/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"a host off the allowlist is refused", `(command -v curl >/dev/null && curl -sf -m 5 https://example.com/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"its own folder is writable", `echo hi > ./probe.txt && cat ./probe.txt`, "hi"},
+		{"an allowed host is reachable through the proxy", `(command -v curl >/dev/null && curl -sf -m 15 -o /dev/null https://github.com/) && echo ok || echo BLOCKED`, "ok"},
 	}
-	env := append(os.Environ(), credEnv(cred)...)
+	// The fences are checked with a stand-in when no real secret was given:
+	// what matters is that whatever the account holds never shows inside.
+	probeCred := cred
+	if probeCred == "" {
+		probeCred = "sk-ant-api03-sandbox-check-standin"
+	}
+	env := append(os.Environ(), credEnv(probeCred)...)
 	failed := 0
 	for _, pr := range probes {
 		out, err := runIn(m, "/bin/sh", []string{"-c", pr.script}, env)

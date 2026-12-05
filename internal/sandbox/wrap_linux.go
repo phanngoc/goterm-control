@@ -66,12 +66,14 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		root := installRoot(bin)
 		bw = append(bw, "--ro-bind", root, root)
 	}
+	// The fresh /tmp, /proc and /dev first: bubblewrap applies mounts in
+	// order, and a workspace root under /tmp would otherwise be covered.
 	bw = append(bw,
+		"--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev",
 		"--ro-bind", self, innerBomclaw,
 		"--bind", t.projects, t.projects,
 		"--bind", t.home, "/home/agent",
 		"--bind", sockDir, "/run/turn",
-		"--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev",
 		"--chdir", t.dir,
 		"--", innerBomclaw, "sandbox-relay", "--listen", innerProxy, "--to", "/run/turn/proxy.sock", "--", bin)
 	bw = append(bw, t.argv...)
