@@ -417,7 +417,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTokensList(deps, params)
 		case "tokens.usage":
 			return handleTokensUsage(deps, params)
-		case "tokens.save", "tokens.delete", "tokens.settings":
+		case "tokens.save", "tokens.delete", "tokens.settings", "tokens.verify":
 			return handleTokensMutate(deps, method, params)
 		case "plugins.files":
 			return handlePluginFiles(deps, params)

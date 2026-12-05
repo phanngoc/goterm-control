@@ -149,6 +149,7 @@ var DetachedMethods = map[string]bool{
 	"tokens.save":     true,
 	"tokens.delete":   true,
 	"tokens.settings": true,
+	"tokens.verify":   true,
 
 	"plugins.files":     true,
 	"plugins.set":       true,

@@ -29,7 +29,8 @@ func TestTokensCRUDNeverReturnsTheSecret(t *testing.T) {
 	}
 	var views []ProviderView
 	_ = json.Unmarshal(out, &views)
-	if len(views) != 2 || views[0].Provider != "claude" || len(views[0].Tokens) != 1 {
+	// Claude, Codex, then one section per model vendor.
+	if len(views) != 2+len(credentials.Vendors) || views[0].Provider != "claude" || len(views[0].Tokens) != 1 || !views[2].Vendor {
 		t.Fatalf("views = %+v", views)
 	}
 	tok := views[0].Tokens[0]

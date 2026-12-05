@@ -33,7 +33,8 @@ func TestTokenStoreCRUD(t *testing.T) {
 		{Provider: ProviderClaude, Name: "b", Kind: KindSetupToken},                // new without value
 		{Provider: ProviderClaude, Name: "b", Kind: KindAccessToken, Value: "x"},   // codex kind on claude
 		{Provider: ProviderCodex, Name: "b", Kind: KindSetupToken, Value: "x"},     // claude kind on codex
-		{Provider: "gemini", Name: "b", Kind: KindAPIKey, Value: "x"},              // unknown provider
+		{Provider: "nosuch", Name: "b", Kind: KindAPIKey, Value: "x"},              // unknown provider
+		{Provider: "gemini", Name: "b", Kind: KindSetupToken, Value: "x"},          // a vendor takes only an API key
 		{Provider: ProviderClaude, Name: "Bad Name", Kind: KindAPIKey, Value: "x"}, // name
 		{Provider: ProviderClaude, Name: "c", Kind: KindAPIKey, Value: "x\ny"},     // two lines
 	} {
