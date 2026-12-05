@@ -691,12 +691,21 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           <div ref={bottom} />
         </div>
 
+        {current?.read_only && !current?.can_manage ? (
+          // Read-only: the room is for reading. Its managers still post, and
+          // so do the bots; the box is not offered to anyone the server
+          // would refuse.
+          <div className="m-3 rounded-lg bg-surface-raised px-4 py-3 text-sm text-fg-muted ring-1 ring-line">
+            🔒 Phòng này đang read-only: chỉ manager của phòng, admin workspace và bot được nhắn.
+          </div>
+        ) : (
         <Composer
           value={body} onChange={setBody} onSend={files => post(false, files)}
           to={to} setTo={setTo} agents={agents}
           asTask={asTask} setAsTask={setAsTask}
           placeholder={asTask ? `Mô tả việc giao cho ${bot || 'agent'} — dòng đầu là tiêu đề` : isOwnDirect(active) ? `Nhắn ${bot || 'agent'}` : bot ? `Nhắn cả phòng, gọi @${bot}` : 'Nhắn cả phòng'}
         />
+        )}
       </div>
 
       {reposFor && (
@@ -1550,17 +1559,44 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
       </button>
       {open && (
         <div className="absolute right-0 top-9 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-surface-raised ring-1 ring-line shadow-xl p-2 space-y-1">
-          <div className="px-1 pb-1 text-[11px] uppercase tracking-wide text-gray-500"># {channel.name}</div>
+          <div className="flex items-center gap-2 px-1 pb-1 text-[11px] uppercase tracking-wide text-gray-500">
+            <span className="truncate"># {channel.name}</span>
+            {channel.read_only && <span className="normal-case tracking-normal rounded px-1 text-amber-300 ring-1 ring-amber-500/30">read-only</span>}
+          </div>
           {(channel.members ?? []).map(m => {
             const wm = byKey.get(m.kind + ':' + m.id)
+            const manager = m.kind === 'user' && m.role === 'manager'
             return (
-              <div key={m.kind + m.id} className="flex items-center gap-2 px-1 py-0.5 text-sm">
+              <div key={m.kind + m.id} className="group flex items-center gap-2 px-1 py-0.5 text-sm">
                 <AgentName id={m.id} person={m.kind === 'user'} size="sm" />
-                <span className="ml-auto text-[10px] text-gray-500">{m.kind === 'agent' ? 'bot' : wm?.role ?? ''}</span>
+                <span className="ml-auto flex items-center gap-1.5 text-[10px] text-gray-500">
+                  {manager && <span className="rounded px-1 text-emerald-300 ring-1 ring-emerald-500/30">manager</span>}
+                  {m.kind === 'agent' ? 'bot' : wm?.role ?? ''}
+                  {channel.can_manage && m.kind === 'user' && (
+                    <button onClick={() => act(() => call('channels.set_role', { channel_id: channel.id, member: m.id, role: manager ? '' : 'manager' }))}
+                      title={manager ? 'Gỡ quyền manager' : 'Cho làm manager của phòng'}
+                      className="hidden group-hover:inline text-sky-300 hover:text-sky-200">{manager ? 'gỡ' : '+manager'}</button>
+                  )}
+                </span>
               </div>
             )
           })}
-          {addable.length > 0 && (
+          {!channel.can_manage && addable.length > 0 && (
+            <div className="px-1 pt-1 text-[11px] text-gray-500">Chỉ manager của phòng (hoặc admin workspace) thêm được người và bot.</div>
+          )}
+          {channel.can_manage && channel.kind === 'channel' && (
+            <div className="flex items-center gap-2 border-t border-line px-1 pt-2 mt-1 text-[11px]">
+              <button onClick={() => act(() => call('channels.set_read_only', { channel_id: channel.id, read_only: !channel.read_only }))}
+                title="Read-only: chỉ manager, admin workspace và bot được nhắn"
+                className="rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-fg">
+                {channel.read_only ? '🔓 Mở cho mọi người nhắn' : '🔒 Đặt read-only'}
+              </button>
+              <button onClick={() => act(() => call('channels.archive', { channel_id: channel.id, archived: true }))}
+                title="Ẩn phòng khỏi danh sách; không xoá gì"
+                className="ml-auto rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-red-300">Archive phòng</button>
+            </div>
+          )}
+          {channel.can_manage && addable.length > 0 && (
             <select
               value=""
               aria-label="Thêm vào phòng"

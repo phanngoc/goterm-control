@@ -301,6 +301,8 @@ export interface Member {
   id: string
   joined_at: string
   last_read_at?: string
+  /** 'manager' for the people who run the room. */
+  role?: string
 }
 
 export interface Channel {
@@ -320,6 +322,10 @@ export interface Channel {
   workspace_id?: string
   /** false for a public room in the workspace that you have not joined. */
   joined?: boolean
+  /** Only its managers, the workspace's admins and bots post in it. */
+  read_only?: boolean
+  /** You may add members, archive it, make it read-only, name managers. */
+  can_manage?: boolean
 }
 
 export interface ChannelMessage {

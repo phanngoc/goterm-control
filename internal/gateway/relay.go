@@ -92,7 +92,15 @@ var DetachedMethods = map[string]bool{
 	"channels.leave":      true,
 	"channels.members":    true,
 	"channels.add_member": true,
-	"channels.dm":         true,
+	// Running rooms and the superadmin's pages (channelmanage.go).
+	"channels.set_role":      true,
+	"channels.set_read_only": true,
+	"channels.archive":       true,
+	"admin.accounts":         true,
+	"admin.account_update":   true,
+	"admin.channels":         true,
+	"burn.get":               true,
+	"channels.dm":            true,
 
 	"workspace.get":           true,
 	"workspace.members":       true,

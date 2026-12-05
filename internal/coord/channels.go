@@ -81,6 +81,12 @@ type Channel struct {
 	// Joined is set by ListWorkspaceChannels: false for a public room the
 	// person could join but has not.
 	Joined bool `json:"joined"`
+	// ReadOnly rooms take lines only from those who can manage them, and
+	// from bots (channelroles.go).
+	ReadOnly bool `json:"read_only"`
+	// CanManage is filled by the gateway for the person asking: may they add
+	// members, archive the room, make it read-only.
+	CanManage bool `json:"can_manage"`
 
 	// Filled by ListChannels for the member asking.
 	Members       []Member  `json:"members,omitempty"`
@@ -95,6 +101,8 @@ type Member struct {
 	ID         string    `json:"id"`
 	JoinedAt   time.Time `json:"joined_at"`
 	LastReadAt time.Time `json:"last_read_at,omitempty"`
+	// Role is ChannelRoleManager for a room's managers, "" otherwise.
+	Role string `json:"role,omitempty"`
 }
 
 // ChannelMessage is one line in a channel. A reply carries ThreadRoot; a
@@ -289,6 +297,9 @@ func (db *DB) GetChannel(id string) (*Channel, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.ReadOnly, err = db.IsChannelReadOnly(id); err != nil {
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -328,6 +339,9 @@ func (db *DB) ListChannels(memberKind, memberID string) ([]Channel, error) {
 		if err = db.fillChannelCounters(&out[i], memberKind, memberID); err != nil {
 			return nil, err
 		}
+	}
+	if err := db.fillChannelFlags(out); err != nil {
+		return nil, err
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].LastMessageAt.After(out[j].LastMessageAt)
@@ -370,7 +384,7 @@ func (db *DB) fillChannelCounters(c *Channel, memberKind, memberID string) error
 }
 
 func (db *DB) channelMembers(channelID string) ([]Member, error) {
-	rows, err := db.conn.Query(`SELECT member_kind, member_id, joined_at, last_read_at
+	rows, err := db.conn.Query(`SELECT member_kind, member_id, joined_at, last_read_at, role
 		FROM channel_members WHERE channel_id = ? ORDER BY joined_at`, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("members of %s: %w", channelID, err)
@@ -380,7 +394,7 @@ func (db *DB) channelMembers(channelID string) ([]Member, error) {
 	for rows.Next() {
 		var m Member
 		var joined, read string
-		if err := rows.Scan(&m.Kind, &m.ID, &joined, &read); err != nil {
+		if err := rows.Scan(&m.Kind, &m.ID, &joined, &read, &m.Role); err != nil {
 			return nil, err
 		}
 		m.JoinedAt, m.LastReadAt = parseTS(joined), parseTS(read)
@@ -418,6 +432,13 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 	}
 	if _, err := db.GetChannel(n.ChannelID); err != nil {
 		return nil, nil, err
+	}
+	// Checked here, where every way of posting meets — the dashboard, the
+	// CLI, a reply routed from Telegram — not in one of them.
+	if ok, err := db.CanPost(n.ChannelID, n.AuthorKind, n.AuthorID); err != nil {
+		return nil, nil, err
+	} else if !ok {
+		return nil, nil, ErrReadOnly
 	}
 	if n.ThreadRoot != "" {
 		root, err := db.getMessage(n.ThreadRoot)

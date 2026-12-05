@@ -41,6 +41,26 @@ Mọi thứ trên đều làm được trong dashboard: menu tên workspace (gó
 
 Hai loại quyền tách bạch có chủ đích. Làm owner một workspace không cho bạn shell trên máy. Bot chạy lệnh trên máy này, nên một workspace chỉ có bot khi operator đưa vào — người lạ đăng ký được một workspace trống, không chạm được tới agent nào.
 
+## Channel manager và phòng read-only
+
+Giống Slack: mỗi phòng có **manager** — người được giao quản lý phòng đó.
+
+| Ai | Thêm người / bot vào phòng | Archive · read-only · chỉ định manager |
+|---|---|---|
+| Superadmin (operator) | ✓ mọi phòng | ✓ mọi phòng |
+| Owner / admin của workspace | ✓ phòng trong workspace | ✓ |
+| Manager của phòng | ✓ phòng đó | ✓ phòng đó |
+| Thành viên thường | ✗ | ✗ |
+
+- Người tạo phòng tự là manager (phòng có từ trước v25: người tạo được gán manager khi migrate).
+- **Read-only**: chỉ manager, admin workspace, superadmin và bot được nhắn; người khác chỉ đọc. Bot vẫn trả lời và báo tiến độ.
+- Manager quản lý ngay trong phòng (nút thành viên ở thanh trên phòng). Superadmin xem và đổi mọi phòng ở **Hệ thống → Phân quyền**.
+
+## Phân quyền và Token burn (chỉ superadmin)
+
+- **Phân quyền** (`/admin/access`): tab *Thành viên* — mọi tài khoản, workspace và vai trò, các phòng đang quản lý, bật/tắt superadmin, vô hiệu hoá (đăng xuất mọi phiên). Tab *Phòng* — mọi phòng kể cả đã archive: manager, read-only, archive, thêm người/bot, chỉ định manager.
+- **Token burn** (`/admin/burn`): chi phí model theo phòng và theo người yêu cầu, theo ngày, 24h/7/30 ngày. Người yêu cầu là người viết dòng gọi agent, người/agent tạo task, hoặc lịch tự động; chat Telegram/dashboard trực tiếp tính cho superadmin. Chỉ tính được những gì còn trong trace (giới hạn lưu trace).
+
 ## Luồng đăng ký
 
 `gateway.auth.signup` trong config:

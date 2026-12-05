@@ -38,6 +38,8 @@ var memberMethods = map[string]bool{
 	"channels.messages": true, "channels.post": true, "channels.read": true,
 	"channels.wiki": true, "channels.join": true, "channels.leave": true,
 	"channels.members": true, "channels.add_member": true,
+	// A room's managers run it; Authorize checks CanManageChannel.
+	"channels.set_role": true, "channels.set_read_only": true, "channels.archive": true,
 
 	"tasks.list": true, "tasks.get": true, "tasks.create": true,
 	// What is waiting on a person, and answering it — for the rooms the
@@ -83,8 +85,12 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		}
 		return requireRoom(deps, id, p.ChannelID)
 	case "channels.post", "channels.read", "channels.wiki", "channels.leave",
-		"channels.members", "channels.add_member":
+		"channels.members":
 		return requireRoom(deps, id, p.ChannelID)
+	case "channels.add_member", "channels.set_role", "channels.set_read_only", "channels.archive":
+		// Who is in a room, whether it can be spoken in, whether it is
+		// open at all: its managers' call, like Slack's channel managers.
+		return requireManage(deps, id, p.ChannelID)
 	case "channels.join":
 		// Joining is how a public room becomes yours; reading it first is
 		// what CanReadChannel already allows.
@@ -121,6 +127,15 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		if p.ParentID != "" {
 			if t, err := deps.Coord.GetTask(p.ParentID); err == nil {
 				ch = t.ChannelID
+			}
+		}
+		// A task in a room puts its title and its agent's work there: in a
+		// read-only room that is speaking, and held to the same rule.
+		if ch != "" {
+			if ok, err := deps.Coord.CanPost(ch, coord.MemberUser, id.AccountID); err != nil {
+				return err
+			} else if !ok {
+				return fmt.Errorf("%w: %s is read-only", ErrForbidden, ch)
 			}
 		}
 		return requireAgentIn(deps, ch, p.AssignedTo)
