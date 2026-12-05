@@ -129,6 +129,15 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 				ch = t.ChannelID
 			}
 		}
+		// A task in a room puts its title and its agent's work there: in a
+		// read-only room that is speaking, and held to the same rule.
+		if ch != "" {
+			if ok, err := deps.Coord.CanPost(ch, coord.MemberUser, id.AccountID); err != nil {
+				return err
+			} else if !ok {
+				return fmt.Errorf("%w: %s is read-only", ErrForbidden, ch)
+			}
+		}
 		return requireAgentIn(deps, ch, p.AssignedTo)
 	case "artifacts.list":
 		// Checked in the order the handler reads them, so the one it answers

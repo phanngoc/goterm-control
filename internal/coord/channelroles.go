@@ -95,6 +95,18 @@ func (db *DB) CanManageChannel(channelID, accountID string) (bool, error) {
 	if admin, err := db.IsPlatformAdmin(accountID); err != nil || admin {
 		return admin, err
 	}
+	// A DM is nobody's to manage but the operator's: a workspace admin who
+	// could add themselves to one could read someone else's private room.
+	var kind string
+	if err := db.conn.QueryRow(`SELECT kind FROM channels WHERE id = ?`, channelID).Scan(&kind); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if kind != ChannelPublic {
+		return false, nil
+	}
 	ws, err := db.ChannelWorkspace(channelID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -173,7 +185,10 @@ func (db *DB) IsChannelReadOnly(channelID string) (bool, error) {
 // read-only room still gets their answers and progress. A person may unless
 // the room is read-only and they cannot manage it.
 func (db *DB) CanPost(channelID, kind, id string) (bool, error) {
-	if kind != MemberUser {
+	// The system's own lines are written as the first account — an approval's
+	// verdict, a follow-up, the Direct mirror — and must land whatever the
+	// room's settings, including on an install where that account has no row.
+	if kind != MemberUser || id == OwnerUserID {
 		return true, nil
 	}
 	ro, err := db.IsChannelReadOnly(channelID)
