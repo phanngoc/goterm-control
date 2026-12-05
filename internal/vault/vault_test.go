@@ -3,6 +3,7 @@ package vault
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -21,7 +22,7 @@ func TestVaultSealsAndOpens(t *testing.T) {
 	if strings.Contains(string(raw), "sk_live_SECRET") {
 		t.Fatal("the vault file holds the secret in the clear")
 	}
-	if st, _ := os.Stat(filepath.Join(dir, File)); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(filepath.Join(dir, File)); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("vault mode %v", st.Mode())
 	}
 	got, err := v.Get("conn_1")
