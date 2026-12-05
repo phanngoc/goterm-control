@@ -171,7 +171,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
             {!st ? (
               <div className="h-9 rounded-xl bg-gray-800 motion-safe:animate-pulse" aria-label="đang kiểm tra" />
             ) : !p?.connected ? (
-              <a href="/admin/connections"
+              <a href="/app/admin/connections"
                 className="flex items-center justify-center h-9 rounded-xl text-sm font-medium bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/25">
                 Kết nối {p?.title || 'Cloudflare'} để publish ▸
               </a>

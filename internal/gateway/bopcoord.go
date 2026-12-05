@@ -182,7 +182,7 @@ func refOf(s *bop.Store, workspace, id string) *recordRef {
 	if o, err := s.Object(sys, r.Object); err == nil && o.Singular != "" {
 		label = o.Singular + " · " + r.Title
 	}
-	return &recordRef{label: label, id: r.ID, url: "/admin/business/" + r.ID}
+	return &recordRef{label: label, id: r.ID, url: "/app/admin/business/" + r.ID}
 }
 
 // card is the line a message carries: a link for people, the id for agents.

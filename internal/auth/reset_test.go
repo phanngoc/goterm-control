@@ -59,7 +59,7 @@ func mailManager(t *testing.T) (*Manager, *coord.DB, *http.ServeMux, *inbox) {
 	return m, db, mux, box
 }
 
-var linkRe = regexp.MustCompile(`https://bot\.example\.org/(reset|invite)/([A-Za-z0-9_-]+)`)
+var linkRe = regexp.MustCompile(`https://bot\.example\.org/app/(reset|invite)/([A-Za-z0-9_-]+)`)
 
 func TestForgotPasswordEmailsAWorkingLink(t *testing.T) {
 	_, _, mux, box := mailManager(t)

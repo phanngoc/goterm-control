@@ -47,9 +47,26 @@ export interface Route {
   wikiPath?: string
 }
 
+/** APP is where the dashboard lives; the site's landing page owns /. */
+export const APP = '/app'
+
+/** appPath strips the /app prefix, so a pathname can be read either way: the
+ *  addresses from before the move (/admin/…) still name the same views. */
+export function appPath(pathname: string): string {
+  if (pathname === APP) return '/'
+  return pathname.startsWith(APP + '/') ? pathname.slice(APP.length) : pathname
+}
+
+/** withApp puts an address the dashboard itself owns under /app. Anything
+ *  already there, or outside the dashboard (/api, /wiki, /preview, …), is
+ *  left alone. */
+export function withApp(href: string): string {
+  return /^\/(admin|files|invite|reset|status|chat)(\/|$|\?|#)/.test(href) ? APP + href : href
+}
+
 /** parseRoute reads a pathname into the view it names. */
 export function parseRoute(pathname: string): Route {
-  const parts = pathname.split('/').filter(Boolean)
+  const parts = appPath(pathname).split('/').filter(Boolean)
 
   switch (parts[0]) {
     case 'chat':
@@ -110,11 +127,11 @@ export function pathFor(r: Route): string {
     case 'files':
       return filesPath(r.channelId ?? '', r.filePath)
     case 'admin':
-      if (r.adminPane === 'tasks' && r.taskId) return `/admin/tasks/${encodeURIComponent(r.taskId)}`
-      if (r.adminPane === 'messages' && r.channelId) return `/admin/messages/${encodeURIComponent(r.channelId)}`
-      if (r.adminPane === 'business' && r.recordId) return `/admin/business/${encodeURIComponent(r.recordId)}`
+      if (r.adminPane === 'tasks' && r.taskId) return `${APP}/admin/tasks/${encodeURIComponent(r.taskId)}`
+      if (r.adminPane === 'messages' && r.channelId) return `${APP}/admin/messages/${encodeURIComponent(r.channelId)}`
+      if (r.adminPane === 'business' && r.recordId) return `${APP}/admin/business/${encodeURIComponent(r.recordId)}`
       if (r.adminPane === 'wiki' && r.wikiChannel) return wikiHref(r.wikiChannel, r.wikiPath)
-      return `/admin/${r.adminPane ?? 'overview'}`
+      return `${APP}/admin/${r.adminPane ?? 'overview'}`
   }
 }
 
@@ -122,7 +139,7 @@ export function pathFor(r: Route): string {
  *  line: /files/<channel>/<path>#L<line>. Each path segment is encoded on its
  *  own so the slashes stay slashes. */
 export function filesPath(channelId: string, filePath?: string, line?: number): string {
-  let p = `/files/${encodeURIComponent(channelId)}`
+  let p = `${APP}/files/${encodeURIComponent(channelId)}`
   if (filePath) p += '/' + filePath.split('/').map(encodeURIComponent).join('/')
   if (line && line > 1) p += `#L${line}`
   return p
@@ -131,7 +148,7 @@ export function filesPath(channelId: string, filePath?: string, line?: number): 
 /** wikiHref is the address of a room's wiki, or of one page in it:
  *  /admin/wiki/<room>/<path>. Segments are encoded one by one, as filesPath. */
 export function wikiHref(channelId: string, pagePath?: string): string {
-  let p = `/admin/wiki/${encodeURIComponent(channelId)}`
+  let p = `${APP}/admin/wiki/${encodeURIComponent(channelId)}`
   if (pagePath) p += '/' + pagePath.split('/').map(encodeURIComponent).join('/')
   return p
 }
@@ -139,6 +156,7 @@ export function wikiHref(channelId: string, pagePath?: string): string {
 /** navigate moves the dashboard to an address of its own without a page
  *  load: the address bar changes and App reads it, as it does for Back. */
 export function navigate(href: string) {
+  href = withApp(href)
   if (href === location.pathname + location.search + location.hash) return
   history.pushState(null, '', href)
   window.dispatchEvent(new PopStateEvent('popstate'))
@@ -150,7 +168,7 @@ export function isAppHref(href: string | undefined): boolean {
   if (!href) return false
   try {
     const u = new URL(href, location.href)
-    return u.origin === location.origin && /^\/(admin|files)(\/|$)/.test(u.pathname)
+    return u.origin === location.origin && /^\/(admin|files)(\/|$)/.test(appPath(u.pathname))
   } catch { return false }
 }
 
@@ -176,6 +194,6 @@ export function lineFromHash(hash: string): number | undefined {
  *  pushes without needing a rule of its own.
  */
 export function isRefinement(here: string, path: string): boolean {
-  if (here === '/' || !path.startsWith(here + '/')) return false
-  return here === '/admin/messages'
+  if (here === '/' || here === APP + '/' || !path.startsWith(here + '/')) return false
+  return here === APP + '/admin/messages'
 }

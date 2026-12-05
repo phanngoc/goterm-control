@@ -137,7 +137,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
 
               <div className="flex flex-col gap-2 md:items-end">
                 {p && !p.connected ? (
-                  <a href="/admin/connections"
+                  <a href="/app/admin/connections"
                     className={`${btn} inline-flex items-center ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25`}>
                     Kết nối {provider} ▸
                   </a>
@@ -217,7 +217,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
               </Row>
               <Row label="Preview">
                 {st?.dev.preview?.declared
-                  ? <a className="text-sky-300 hover:underline cursor-pointer" href={`/files/${encodeURIComponent(channelID)}?preview=1`} target="_blank" rel="noreferrer">
+                  ? <a className="text-sky-300 hover:underline cursor-pointer" href={`/app/files/${encodeURIComponent(channelID)}?preview=1`} target="_blank" rel="noreferrer">
                       mở Preview ▸
                     </a>
                   : <span className="text-gray-500">chưa khai báo (<code className="font-mono">bomclaw preview init</code>)</span>}
@@ -269,7 +269,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                   {!p.deployed && !p.error && <Row label="Trạng thái"><span className="text-gray-500">chưa deploy lần nào</span></Row>}
                 </>
               ) : null}
-              <a href="/admin/infra"
+              <a href="/app/admin/infra"
                 className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80 text-[11px] text-gray-500 hover:text-sky-300">
                 <CloudIcon className="h-3.5 w-3.5" />
                 Tài khoản, gói, metric của {provider} → Infra ▸

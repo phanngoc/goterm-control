@@ -564,7 +564,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               // — "Preview ▸" and "AGENTS.md" — that both meant "let me look
               // at this project the way a developer does".
               <a
-                href={`/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1`}
+                href={`/app/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1`}
                 aria-label="Mở code: AGENTS.md, Preview và Agent"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -637,7 +637,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               ] : [
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => onOpenWiki?.(current.id) },
                 ...(current.workspace
-                  ? [{ label: 'Code', icon: <CodeIcon className="h-3.5 w-3.5" />, href: `/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1` }]
+                  ? [{ label: 'Code', icon: <CodeIcon className="h-3.5 w-3.5" />, href: `/app/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1` }]
                   : []),
                 ...(repos.find(r => r.role === 'primary')
                   ? [{ label: repos.find(r => r.role === 'primary')!.repo, icon: <GitHubMark className="h-3.5 w-3.5" />, href: repos.find(r => r.role === 'primary')!.url }]

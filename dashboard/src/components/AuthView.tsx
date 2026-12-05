@@ -28,7 +28,8 @@ const input = 'w-full px-3 py-2 bg-gray-800 rounded-md border border-gray-700 fo
 //    and names the workspace the machine already has;
 //  - an invite link: the account joins the workspace that sent it;
 //  - open signup: the account starts a workspace of its own.
-export default function AuthView({ config, invite, inviteToken, onDone }: {
+export default function AuthView({ config, invite, inviteToken, onDone, initialMode }: {
+  initialMode?: 'signin' | 'signup'
   config: AuthConfig
   invite?: InvitePreview | null
   inviteToken?: string
@@ -38,7 +39,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
   // the account waits for the superadmin to approve it into one.
   const byEmail = !config.bootstrap && !inviteToken && config.signup !== 'open' && !!config.email_signup
   const canSignup = config.accounts && (config.bootstrap || byEmail || (inviteToken ? config.signup !== 'closed' : config.signup === 'open'))
-  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(config.bootstrap || (inviteToken && canSignup) ? 'signup' : 'signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(config.bootstrap || (canSignup && (inviteToken || initialMode === 'signup')) ? 'signup' : 'signin')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -120,7 +121,7 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
     : invite ? `${invite.invited_by || 'Một quản trị viên'} mời bạn vào workspace với vai trò ${invite.role}.`
     : mode === 'forgot' ? 'Nhập username hoặc email của bạn'
     : mode === 'signin' ? 'Đăng nhập bằng email hoặc username'
-    : byEmail ? 'Tài khoản mới chờ quản trị viên duyệt vào workspace' : 'Tạo workspace cho công ty của bạn'
+    : byEmail ? (config.self_serve ? 'Đăng ký xong, bạn tạo workspace cho nhóm mình' : 'Tài khoản mới chờ quản trị viên duyệt vào workspace') : 'Tạo workspace cho công ty của bạn'
 
   return (
     <div className="h-full overflow-y-auto flex items-center justify-center bg-gray-950 text-gray-100 p-4">
@@ -174,7 +175,9 @@ export default function AuthView({ config, invite, inviteToken, onDone }: {
             <input type="password" value={password} onChange={e => setPassword(e.target.value)}
               placeholder="Mật khẩu (ít nhất 8 ký tự)" autoComplete="new-password" className={input} />
             {byEmail && (
-              <p className="text-[11px] text-gray-500">Username được tạo từ email. Sau khi đăng ký, quản trị viên duyệt bạn vào workspace; tới lúc đó bạn chưa thấy phòng nào.</p>
+              <p className="text-[11px] text-gray-500">{config.self_serve
+                ? 'Username được tạo từ email. Bước kế tiếp: đặt tên workspace của bạn.'
+                : 'Username được tạo từ email. Sau khi đăng ký, quản trị viên duyệt bạn vào workspace; tới lúc đó bạn chưa thấy phòng nào.'}</p>
             )}
             {needsWorkspace && (
               <div className="space-y-2 pt-2 border-t border-gray-800">

@@ -20,7 +20,7 @@ import (
 // configured the operator makes the link: `bomclaw user reset-link <user>`.
 
 // ResetPath is where a reset link lands in the dashboard.
-const ResetPath = "/reset/"
+const ResetPath = "/app/reset/"
 
 // ResetTTL is how long a reset link works.
 const ResetTTL = time.Hour
@@ -142,6 +142,6 @@ func (m *Manager) EmailInvite(to, workspace, inviter, token string) error {
 		return fmt.Errorf("email is not configured (gateway.auth.smtp and public_url)")
 	}
 	body := fmt.Sprintf("%s mời bạn tham gia workspace %s trên BomClaw — nơi người và bot làm việc cùng nhau.\n\n"+
-		"Tham gia tại:\n\n%s/invite/%s\n\nLink có hạn 7 ngày.\n", inviter, workspace, m.cfg.BaseURL, token)
+		"Tham gia tại:\n\n%s/app/invite/%s\n\nLink có hạn 7 ngày.\n", inviter, workspace, m.cfg.BaseURL, token)
 	return m.cfg.Mailer.Send(mailer.Message{To: to, Subject: inviter + " mời bạn vào " + workspace, Body: body})
 }

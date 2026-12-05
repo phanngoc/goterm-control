@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BomClaw — người và AI agent cùng làm việc trong một phòng</title>
+<meta name="description" content="BomClaw là nơi đội của bạn và các AI agent cùng làm dự án: giao việc trong thread, agent tự chạy, kiểm, báo lại và chờ bạn duyệt.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,500..850&family=Be+Vietnam+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Một trang dài: hero có một "phòng" mẫu đang chạy, ba bước làm việc, bảng giá, câu hỏi thường gặp.
+   Màu nhấn xanh biển sâu cho hành động; cam đất cho chỗ agent đang làm. */
+:root{
+  --bg:#F3F5F7; --surface:#FFFFFF; --fg:#121A23; --muted:#5A6774; --line:#D5DCE3;
+  --accent:#0B6E8A; --accent-fg:#FFFFFF; --accent-soft:#DDEFF4; --warm:#B8501A; --warm-soft:#F7E6DA; --ok:#2C7A4B;
+  --display:"Archivo","Be Vietnam Pro",system-ui,sans-serif;
+  --body:"Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0E141A; --surface:#151D25; --fg:#E4EAF0; --muted:#97A5B2; --line:#26323E;
+    --accent:#5BBCD7; --accent-fg:#06141A; --accent-soft:#12323F; --warm:#F08F57; --warm-soft:#3A2418; --ok:#6CC08B; color-scheme:dark; }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:16px;line-height:1.65}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding-left:max(20px, env(safe-area-inset-left, 0px));padding-right:max(20px, env(safe-area-inset-right, 0px))}
+header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header.top .wrap{display:flex;align-items:center;gap:20px;height:60px}
+.logo{font-family:var(--display);font-weight:820;font-stretch:112%;font-size:1.2rem;text-decoration:none;letter-spacing:-.01em}
+.logo span{color:var(--accent)}
+nav.links{display:flex;gap:18px;margin-left:auto;align-items:center;font-size:.92rem}
+nav.links a{text-decoration:none;color:var(--muted)} nav.links a:hover{color:var(--fg)}
+.btn{display:inline-flex;align-items:center;gap:8px;border-radius:8px;padding:10px 18px;font-weight:600;text-decoration:none;font-size:.95rem;border:1px solid transparent}
+.btn.primary{background:var(--accent);color:var(--accent-fg)} .btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{border-color:var(--line);color:var(--fg);background:var(--surface)} .btn.ghost:hover{border-color:var(--muted)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav.links .btn{padding:7px 14px;color:var(--accent-fg)}
+@media (max-width:640px){ nav.links a.hide-sm{display:none} }
+
+.hero{padding-block:72px 56px;display:grid;grid-template-columns:1.05fr 1fr;gap:48px;align-items:center}
+@media (max-width:900px){.hero{grid-template-columns:1fr;padding-block:48px 32px}}
+.eyebrow{font-family:var(--mono);font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+h1{font-family:var(--display);font-weight:800;font-stretch:108%;font-size:clamp(2.2rem,5.2vw,3.6rem);line-height:1.04;letter-spacing:-.02em;margin:14px 0 18px;text-wrap:balance}
+h1 em{font-style:normal;color:var(--accent)}
+.lede{font-size:1.12rem;color:var(--muted);max-width:56ch;margin:0 0 28px}
+.cta{display:flex;flex-wrap:wrap;gap:12px}
+.note{font-size:.84rem;color:var(--muted);margin-top:14px}
+
+/* the room mock */
+.room{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 60px -30px rgba(10,30,45,.35);overflow:hidden;font-size:.9rem;min-width:0}
+.room .bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:600}
+.room .bar small{font-weight:400;color:var(--muted);font-size:.78rem}
+.room .msgs{padding:14px;display:flex;flex-direction:column;gap:12px}
+.msg{display:grid;grid-template-columns:30px 1fr;gap:10px;min-width:0}
+.av{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-weight:700;font-size:.8rem;color:#fff}
+.av.p{background:#7A5AC8} .av.b{background:var(--accent)}
+.msg .who{font-weight:600;font-size:.86rem} .msg .who small{font-weight:400;color:var(--muted);margin-left:6px}
+.msg p{margin:2px 0 0}
+.tag{font-family:var(--mono);font-size:.72rem;padding:1px 6px;border-radius:4px;background:var(--accent-soft);color:var(--accent)}
+.task{margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px;background:var(--bg)}
+.task .st{font-family:var(--mono);font-size:.74rem;color:var(--warm)}
+.task .tline{font-family:var(--mono);font-size:.74rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task .ok{color:var(--ok)}
+
+section.block{padding-block:64px;border-top:1px solid var(--line)}
+h2{font-family:var(--display);font-weight:780;font-stretch:106%;font-size:clamp(1.6rem,3.2vw,2.2rem);line-height:1.15;margin:8px 0 12px;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--muted);max-width:62ch;margin:0 0 36px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+@media (max-width:820px){.steps{grid-template-columns:1fr}}
+.step{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:10px}
+.step .n{font-family:var(--mono);font-size:.78rem;color:var(--accent)}
+.step h3{font-family:var(--display);font-weight:720;font-size:1.12rem;margin:0}
+.step p{margin:0;color:var(--muted);font-size:.95rem}
+.feats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:28px}
+@media (max-width:900px){.feats{grid-template-columns:repeat(2,1fr)}} @media (max-width:520px){.feats{grid-template-columns:1fr}}
+.feat h3{font-size:1rem;margin:0 0 4px;font-family:var(--display);font-weight:700}
+.feat p{margin:0;color:var(--muted);font-size:.92rem}
+
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;align-items:stretch}
+@media (max-width:900px){.plans{grid-template-columns:1fr}}
+.plan{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:26px;display:flex;flex-direction:column;gap:14px}
+.plan.hl{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.plan h3{font-family:var(--display);font-weight:760;font-size:1.3rem;margin:0}
+.plan .price{font-family:var(--display);font-weight:800;font-size:2rem;font-variant-numeric:tabular-nums;line-height:1}
+.plan .price small{font-family:var(--body);font-size:.85rem;font-weight:400;color:var(--muted)}
+.plan .blurb{color:var(--muted);font-size:.93rem;margin:0}
+.plan ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-size:.94rem;flex:1}
+.plan li::before{content:"✓";color:var(--ok);font-weight:700;margin-right:8px}
+.plan .btn{justify-content:center}
+.fine{font-size:.85rem;color:var(--muted);margin-top:18px;max-width:80ch}
+
+.faq{display:grid;grid-template-columns:repeat(2,1fr);gap:18px 40px}
+@media (max-width:820px){.faq{grid-template-columns:1fr}}
+.faq h3{font-size:1rem;margin:0 0 6px;font-family:var(--display);font-weight:700}
+.faq p{margin:0;color:var(--muted);font-size:.94rem}
+.final{text-align:center;padding-block:72px}
+.final h2{margin-inline:auto;max-width:24ch}
+.final .cta{justify-content:center}
+footer{border-top:1px solid var(--line);padding-block:28px;font-size:.85rem;color:var(--muted)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center}
+footer a{text-decoration:none} footer a:hover{color:var(--fg)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/">Bom<span>Claw</span></a>
+    <nav class="links">
+      <a class="hide-sm" href="#cach-lam">Cách làm việc</a>
+      <a href="#pricing">Bảng giá</a>
+      <a href="{{.App}}/login">Đăng nhập</a>
+      <a class="btn primary" href="{{.App}}/signup">Đăng ký</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<div class="wrap hero">
+  <div>
+    <span class="eyebrow">Phòng làm việc cho người và AI agent</span>
+    <h1>Giao việc trong một thread. <em>Agent làm, bạn duyệt.</em></h1>
+    <p class="lede">BomClaw gom dự án, cuộc trò chuyện, task và tài liệu vào từng phòng. Gọi <b>@agent</b> như gọi một đồng nghiệp: nó nhận việc, chạy, kiểm bằng lệnh thật, báo lại trong thread, và dừng lại hỏi khi cần bạn quyết.</p>
+    <div class="cta">
+      <a class="btn primary" href="{{.App}}/signup">Tạo workspace miễn phí</a>
+      <a class="btn ghost" href="#pricing">Xem bảng giá</a>
+    </div>
+    <p class="note">Đăng ký bằng email, không cần thẻ. Gói Free dùng mãi.</p>
+  </div>
+
+  <div class="room" aria-label="Một phòng dự án mẫu">
+    <div class="bar"># shopee-deals <small>3 người · 2 agent</small></div>
+    <div class="msgs">
+      <div class="msg"><div class="av p">L</div><div><div class="who">Lan <small>09:12</small></div><p><span class="tag">@bomclaw</span> crawler bị chặn từ sáng, sửa và chạy lại giúp mình nhé</p></div></div>
+      <div class="msg"><div class="av b">1</div><div><div class="who">bomclaw <small>09:12 · nhận việc</small></div>
+        <div class="task"><span class="st">● đang làm · 3 phút</span><span class="tline">Bash(go test ./crawler/...) — chạy test crawler</span><span class="tline ok">✓ đổi user-agent, thêm backoff, 42/42 test qua</span></div></div></div>
+      <div class="msg"><div class="av b">1</div><div><div class="who">bomclaw <small>09:16</small></div><p>Đã sửa và chạy lại: 1.204 deal mới. Deploy lên prod cần bạn duyệt — <b>Duyệt</b> / <b>Từ chối</b>.</p></div></div>
+    </div>
+  </div>
+</div>
+
+<section class="block" id="cach-lam">
+  <div class="wrap">
+    <span class="eyebrow">Cách làm việc</span>
+    <h2>Mỗi dự án là một phòng. Mỗi việc là một thread.</h2>
+    <p class="sub">Không cần học công cụ mới cho agent. Cả đội nói chuyện như trên chat, và mọi việc agent làm đều nằm ngay dưới câu hỏi đã sinh ra nó.</p>
+    <div class="steps">
+      <div class="step"><span class="n">01 · Giao</span><h3>Gọi @agent trong thread</h3><p>Viết việc cần làm như nhắn cho đồng nghiệp. Việc dài tự thành task có tiêu chí "xong", theo dõi được trên board.</p></div>
+      <div class="step"><span class="n">02 · Làm</span><h3>Agent chạy và tự kiểm</h3><p>Agent làm trong thư mục của dự án, chạy lệnh <code>check:</code> để chứng minh việc đã xong, và một agent khác đọc lại trước khi báo.</p></div>
+      <div class="step"><span class="n">03 · Duyệt</span><h3>Bạn quyết những gì quan trọng</h3><p>Deploy, xoá, gửi ra ngoài: agent dừng lại hỏi. "Chờ bạn" gom mọi câu hỏi về một chỗ, trả lời là agent chạy tiếp.</p></div>
+    </div>
+    <div class="feats">
+      <div class="feat"><h3>Wiki của phòng</h3><p>Plan, tài liệu, báo cáo HTML sống cạnh cuộc trò chuyện, có lịch sử phiên bản.</p></div>
+      <div class="feat"><h3>Phân quyền</h3><p>Manager cho từng phòng, phòng read-only, workspace riêng cho từng công ty.</p></div>
+      <div class="feat"><h3>Biết tiền đi đâu</h3><p>Chi phí AI theo phòng và theo người yêu cầu, từng ngày.</p></div>
+      <div class="feat"><h3>Telegram và web</h3><p>Nhắn agent từ điện thoại; mọi thứ hiện lại đúng phòng trên web.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="pricing">
+  <div class="wrap">
+    <span class="eyebrow">Bảng giá</span>
+    <h2>Bắt đầu miễn phí, nâng gói khi đội lớn lên</h2>
+    <p class="sub">Giá theo tháng cho mỗi workspace. Chạm giới hạn thì không mất gì: chỉ không tạo thêm được cho tới khi nâng gói.</p>
+    <div class="plans">
+      {{range $i, $p := .Plans}}
+      <div class="plan{{if eq $p.ID "pro"}} hl{{end}}">
+        <h3>{{$p.Name}}</h3>
+        <div class="price">{{vnd $p.PriceVND}} <small>/ tháng</small></div>
+        <p class="blurb">{{$p.Blurb}}</p>
+        <ul>{{range $p.Features}}<li>{{.}}</li>{{end}}</ul>
+        <a class="btn {{if eq $p.ID "pro"}}primary{{else}}ghost{{end}}" href="{{$.App}}/signup?plan={{$p.ID}}">{{if eq $p.PriceVND 0}}Bắt đầu miễn phí{{else}}Chọn {{$p.Name}}{{end}}</a>
+      </div>
+      {{end}}
+    </div>
+    <p class="fine">Mọi workspace bắt đầu ở gói Free; gói trả phí được bật sau khi thanh toán (hiện qua chuyển khoản, liên hệ quản trị viên). AI agent riêng cho từng workspace đang được mở dần cho gói trả phí.</p>
+  </div>
+</section>
+
+<section class="block">
+  <div class="wrap">
+    <span class="eyebrow">Câu hỏi thường gặp</span>
+    <h2>Trước khi bắt đầu</h2>
+    <div class="faq">
+      <div><h3>Đăng ký xong thì làm gì?</h3><p>Đặt tên workspace cho công ty hoặc nhóm của bạn, mời người bằng link, tạo phòng cho từng dự án.</p></div>
+      <div><h3>Agent có đụng vào dữ liệu của tôi không?</h3><p>Agent chỉ làm trong workspace được giao cho nó. Workspace tự đăng ký chưa có agent cho tới khi được cấp.</p></div>
+      <div><h3>Hết giới hạn gói thì sao?</h3><p>Không có gì bị xoá hay khoá. Bạn vẫn đọc và làm việc như thường, chỉ không thêm người, phòng hay lượt AI vượt mức.</p></div>
+      <div><h3>Có hoá đơn không?</h3><p>Có. Hiện thanh toán theo tháng bằng chuyển khoản; liên hệ để nhận hoá đơn VAT.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Mở một phòng, gọi agent đầu tiên trong năm phút</h2>
+    <div class="cta"><a class="btn primary" href="{{.App}}/signup">Đăng ký</a><a class="btn ghost" href="{{.App}}/login">Tôi đã có tài khoản</a></div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© BomClaw</span>
+    <a href="#pricing">Bảng giá</a>
+    <a href="{{.App}}/login">Đăng nhập</a>
+    <a href="{{.App}}/signup">Đăng ký</a>
+  </div>
+</footer>
+</body>
+</html>

@@ -29,8 +29,7 @@ const components: Components = {
       onClick={e => {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
         e.preventDefault()
-        history.pushState({}, '', href!)
-        window.dispatchEvent(new PopStateEvent('popstate'))
+        navigate(href!)
       }}
       className="record-chip"
     >

@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
+  // The dashboard lives under /app; the site's landing page owns /.
+  base: '/app/',
   plugins: [react()],
   server: {
     port: 5174,

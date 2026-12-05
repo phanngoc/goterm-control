@@ -147,7 +147,7 @@ function ProviderCard({ p }: { p: CloudProvider }) {
           </div>
         </div>
         {!p.connected && (
-          <a href="/admin/connections" className="ml-auto text-xs px-2.5 py-1 rounded-lg ring-1 ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25">
+          <a href="/app/admin/connections" className="ml-auto text-xs px-2.5 py-1 rounded-lg ring-1 ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25">
             Kết nối {p.title} ▸
           </a>
         )}
@@ -164,7 +164,7 @@ function ProviderCard({ p }: { p: CloudProvider }) {
                   <span className="text-gray-500">Workers</span>
                   {a?.plan ? <PlanChip name={a.plan} /> : (
                     <span className="text-gray-500" title={a?.plan_hint}>
-                      chưa đọc được{a?.plan_hint && <a href="/admin/connections" className="ml-1 text-sky-300 hover:underline">cấp quyền Billing ▸</a>}
+                      chưa đọc được{a?.plan_hint && <a href="/app/admin/connections" className="ml-1 text-sky-300 hover:underline">cấp quyền Billing ▸</a>}
                     </span>
                   )}
                 </>
@@ -264,7 +264,7 @@ function MetricsBlock({ m, byWorker, provider }: { m: Metrics; byWorker: Map<str
                       {w.kind && w.kind !== 'deployments' && <span className="mr-1.5 font-sans text-[10px] px-1 rounded ring-1 ring-gray-700 text-gray-400">{w.kind}</span>}
                       {w.name}
                       {w.project && w.project !== w.name && !proj && <span className="ml-2 font-sans text-[11px] text-gray-500">{w.project}</span>}
-                      {proj && <a href={`/admin/messages/${proj.channel_id}`} className="ml-2 font-sans text-[11px] text-sky-300 hover:underline">#{proj.name}</a>}
+                      {proj && <a href={`/app/admin/messages/${proj.channel_id}`} className="ml-2 font-sans text-[11px] text-sky-300 hover:underline">#{proj.name}</a>}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-gray-300">{num(w.requests)}</td>
                     <td className={`px-2 py-1.5 text-right font-mono ${w.errors ? 'text-red-300' : 'text-gray-500'}`}>{num(w.errors)}</td>
@@ -373,7 +373,7 @@ function Projects({ projects }: { projects: CloudProject[] }) {
             return (
               <tr key={x.channel_id} className="border-t border-gray-800/50">
                 <td className="px-3 py-1.5">
-                  <a href={`/admin/messages/${x.channel_id}`} className="text-gray-200 hover:text-sky-300">#{x.name}</a>
+                  <a href={`/app/admin/messages/${x.channel_id}`} className="text-gray-200 hover:text-sky-300">#{x.name}</a>
                   {!x.declared && <span className="ml-1.5 text-[10px] text-gray-500" title={p.discovered_from}>ngoài dashboard</span>}
                 </td>
                 <td className="px-2 py-1.5">

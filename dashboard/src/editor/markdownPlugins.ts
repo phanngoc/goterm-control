@@ -71,7 +71,7 @@ export function remarkMentions(names: () => ReadonlySet<string>) {
 }
 
 /** A link to a business record, as written by the composer and by automation. */
-export const RECORD_HREF = /^\/admin\/business\/rec_[a-z0-9]+$/
+export const RECORD_HREF = /^(\/app)?\/admin\/business\/rec_[a-z0-9]+$/
 
 /** Drops the "📇 " an automation line puts before its link: the chip carries
  *  its own icon, and two would read as a stutter. */

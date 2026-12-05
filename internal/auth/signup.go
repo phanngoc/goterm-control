@@ -57,12 +57,14 @@ type AuthConfig struct {
 	// EmailSignup: anyone may create an account with an email and a
 	// password; it waits for the superadmin to approve it into a workspace.
 	EmailSignup bool `json:"email_signup"`
+	// SelfServe: after signing up, a person creates their own workspace.
+	SelfServe bool `json:"self_serve"`
 }
 
 // HandleAuthConfig answers GET /api/auth/config. Public.
 func (m *Manager) HandleAuthConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := AuthConfig{Enabled: m.Enabled(), Signup: m.SignupMode(), Accounts: m.coord != nil, ResetByEmail: m.CanEmail(), Google: m.GoogleEnabled(),
-		EmailSignup: m.cfg.EmailSignup && m.coord != nil}
+		EmailSignup: m.cfg.EmailSignup && m.coord != nil, SelfServe: m.cfg.SelfServeWorkspaces && m.coord != nil}
 	if m.coord != nil {
 		if n, err := m.coord.CountAccounts(); err == nil && n == 0 {
 			cfg.Bootstrap = true
@@ -378,9 +380,16 @@ func (m *Manager) HandleCreateWorkspace(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !id.PlatformAdmin && m.cfg.Signup != SignupOpen {
+	if !id.PlatformAdmin && m.cfg.Signup != SignupOpen && !m.cfg.SelfServeWorkspaces {
 		jsonError(w, http.StatusForbidden, "only the operator can create workspaces on this installation")
 		return
+	}
+	if !id.PlatformAdmin {
+		// Self-serve, within the plan: one on Free, more on a paid plan.
+		if err := m.coord.CanCreateWorkspace(id.AccountID); err != nil {
+			jsonError(w, http.StatusPaymentRequired, err.Error())
+			return
+		}
 	}
 	var req struct {
 		Name string `json:"name"`

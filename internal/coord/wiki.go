@@ -35,14 +35,14 @@ import (
 const DashboardURLKey = "dashboard_url"
 
 // WikiPageURL is where a person reads a page in the dashboard:
-// <dashboard>/admin/wiki/<room>/<path>. Relative when the dashboard has not
+// <dashboard>/app/admin/wiki/<room>/<path>. Relative when the dashboard has not
 // said where it is.
 func (db *DB) WikiPageURL(channelID, rel string) string {
 	base := strings.TrimRight(os.Getenv("BOMCLAW_DASHBOARD_URL"), "/")
 	if base == "" {
 		base = strings.TrimRight(db.Meta(DashboardURLKey), "/")
 	}
-	u := base + "/admin/wiki/" + url.PathEscape(channelID)
+	u := base + "/app/admin/wiki/" + url.PathEscape(channelID)
 	if rel = strings.Trim(rel, "/"); rel != "" {
 		segs := strings.Split(rel, "/")
 		for i, s := range segs {

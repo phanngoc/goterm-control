@@ -236,7 +236,7 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
           title={showThinking ? 'Ẩn các đoạn suy nghĩ' : 'Hiện các đoạn suy nghĩ'}
           className={showThinking ? 'text-violet-300' : 'text-gray-500 hover:text-white'}>✻</button>
         <a
-          href={`/admin/messages/${encodeURIComponent(channelID)}`} target="_blank" rel="noopener noreferrer"
+          href={`/app/admin/messages/${encodeURIComponent(channelID)}`} target="_blank" rel="noopener noreferrer"
           title="Mở phòng chat của dự án" className="text-gray-400 hover:text-sky-300"
         >↗</a>
         <button onClick={onClose} title="Đóng" className="text-gray-400 hover:text-white">×</button>

@@ -41,6 +41,15 @@ Mọi thứ trên đều làm được trong dashboard: menu tên workspace (gó
 
 Hai loại quyền tách bạch có chủ đích. Làm owner một workspace không cho bạn shell trên máy. Bot chạy lệnh trên máy này, nên một workspace chỉ có bot khi operator đưa vào — người lạ đăng ký được một workspace trống, không chạm được tới agent nào.
 
+## Trang công khai, /app và gói
+
+- **`/`** là landing (giới thiệu, cách làm việc, bảng giá, FAQ) — template nhúng trong binary (`internal/gateway/site/landing.html`), bảng giá đọc thẳng từ `coord.Plans`. **`/pricing`** là cùng trang.
+- **Ứng dụng ở `/app/…`** (Vite `base: '/app/'`). Đường cũ `/admin/…`, `/files/…`, `/invite/…`, `/reset/…`, `/status`, `/chat` trả **301** sang `/app/…`, nên link đã gửi trong phòng, wiki, Telegram, email vẫn mở được. `/api`, `/ws`, `/wiki`, `/project`, `/preview`, webhook không đổi.
+- **Đăng ký → tạo workspace**: `gateway.auth.self_serve_workspaces` (mặc định bật). Đăng ký bằng email xong vào `/app/new-workspace`, đặt tên, thành owner workspace mới ở gói **Free**. Workspace tự tạo **không có bot** — chỉ operator đưa bot vào. Tắt thì quay về "chờ superadmin duyệt".
+- **Gói** (`internal/coord/plans.go`, bảng `workspace_subscriptions`, coord v26): Free / Pro / Team / Internal (workspace mặc định của máy). Giới hạn: số workspace mỗi owner, thành viên, phòng, bot (chỉ hiển thị — operator quyết), ngân sách AI tháng (chặn mention khi hết). Chạm giới hạn: từ chối kèm tên giới hạn, không xoá/khoá gì; quá hạn gói thì về Free. **Số liệu là chỗ giữ chỗ** — đổi trong `coord.Plans`.
+- **Gán gói tay**: superadmin → Phân quyền → tab *Workspace · gói* (chọn gói, ngày hết hạn). Chưa có cổng thanh toán.
+- Thành viên xem gói và mức dùng ở trang Workspace.
+
 ## Channel manager và phòng read-only
 
 Giống Slack: mỗi phòng có **manager** — người được giao quản lý phòng đó.

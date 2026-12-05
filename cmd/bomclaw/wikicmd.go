@@ -35,7 +35,7 @@ to the person rather than the path.
 
 The wiki belongs to the project and is stored in the shared database (not in
 a folder): every agent and the dashboard see the same pages. Each page is read
-at <dashboard>/admin/wiki/<channel>/<page>, and its raw file is hosted at
+at <dashboard>/app/admin/wiki/<channel>/<page>, and its raw file is hosted at
 /wiki/<channel>/<page>. Every save that changes a page keeps the version
 before it.`)
 }

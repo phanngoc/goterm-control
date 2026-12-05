@@ -569,7 +569,7 @@ export default function PluginsPane({ call }: { call: Call }) {
                   {[...new Set(list.filter(p => p.project).map(p => p.project!.dir))].map(dir => {
                     const group = list.filter(p => p.project?.dir === dir)
                     const ref = group[0].project!
-                    const openFiles = () => ref.channel_id && window.open(`/files/${encodeURIComponent(ref.channel_id)}`, '_blank', 'noopener')
+                    const openFiles = () => ref.channel_id && window.open(`/app/files/${encodeURIComponent(ref.channel_id)}`, '_blank', 'noopener')
                     return (
                       <div key={dir} className="pt-2 mt-1 border-t border-gray-800">
                         <div className="text-[10px] uppercase tracking-wider text-gray-600" title={dir}>

@@ -19,14 +19,15 @@ import (
 func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth.Manager {
 	users := storage.NewUserStore(db)
 	m := auth.NewManager(auth.Config{
-		Enabled:            cfg.Gateway.Auth.Enabled,
-		PublicHost:         cfg.Gateway.Auth.PublicHost,
-		SessionTTL:         time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
-		Signup:             cfg.Gateway.Auth.Signup,
-		EmailSignup:        cfg.Gateway.Auth.EmailSignupOn(),
-		BaseURL:            cfg.Gateway.Auth.BaseURL(),
-		GoogleClientID:     cfg.Gateway.Auth.Google.ClientID,
-		GoogleClientSecret: os.Getenv(cfg.Gateway.Auth.Google.ClientSecretEnv),
+		Enabled:             cfg.Gateway.Auth.Enabled,
+		PublicHost:          cfg.Gateway.Auth.PublicHost,
+		SessionTTL:          time.Duration(cfg.Gateway.Auth.SessionTTLHours) * time.Hour,
+		Signup:              cfg.Gateway.Auth.Signup,
+		EmailSignup:         cfg.Gateway.Auth.EmailSignupOn(),
+		SelfServeWorkspaces: cfg.Gateway.Auth.SelfServeOn(),
+		BaseURL:             cfg.Gateway.Auth.BaseURL(),
+		GoogleClientID:      cfg.Gateway.Auth.Google.ClientID,
+		GoogleClientSecret:  os.Getenv(cfg.Gateway.Auth.Google.ClientSecretEnv),
 		Mailer: mailer.New(mailer.Config{
 			Host:     cfg.Gateway.Auth.SMTP.Host,
 			Port:     cfg.Gateway.Auth.SMTP.Port,

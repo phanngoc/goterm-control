@@ -715,6 +715,18 @@ func (db *DB) AddWorkspaceMember(workspaceID, kind, id, role string) error {
 	if _, err := db.WorkspaceByID(workspaceID); err != nil {
 		return err
 	}
+	// The plan caps people (plans.go); someone already in is not one more.
+	// Bots are not capped here: only the operator puts a bot into a
+	// workspace, and that is their decision to make on any plan.
+	if kind == MemberUser {
+		if r, err := db.WorkspaceRole(workspaceID, kind, id); err != nil {
+			return err
+		} else if r == "" {
+			if err := db.checkPlan(workspaceID, "members"); err != nil {
+				return err
+			}
+		}
+	}
 	now := ts(time.Now())
 	if _, err := db.conn.Exec(`INSERT INTO workspace_members (workspace_id, member_kind, member_id, role, joined_at)
 		VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, workspaceID, kind, id, role, now); err != nil {
@@ -1124,6 +1136,11 @@ func (db *DB) CreateChannelIn(workspaceID, name, kind, purpose, createdBy string
 	// quietly move someone else's room.
 	if existing, err := db.ChannelWorkspace(id); err == nil && existing != workspaceID {
 		return nil, ErrChannelConflict
+	} else if err != nil && kind == ChannelPublic {
+		// A new room counts against the plan's rooms (plans.go).
+		if err := db.checkPlan(workspaceID, "rooms"); err != nil {
+			return nil, err
+		}
 	}
 	c, err := db.CreateChannel(id, name, kind, purpose, createdBy, nil)
 	if err != nil {

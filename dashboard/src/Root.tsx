@@ -7,13 +7,13 @@ export type { Me } from './lib/session'
 
 /** resetToken reads /reset/<token>. */
 function resetToken(): string {
-  const m = /^\/reset\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
+  const m = /^(?:\/app)?\/reset\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
   return m ? m[1] : ''
 }
 
 /** inviteToken reads /invite/<token> from the address bar. */
 function inviteToken(): string {
-  const m = /^\/invite\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
+  const m = /^(?:\/app)?\/invite\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname)
   return m ? m[1] : ''
 }
 
@@ -52,7 +52,7 @@ export default function Root() {
   const logout = async () => {
     try { await fetch('/api/logout', { method: 'POST' }) } catch {}
     setMe(null)
-    history.replaceState(null, '', '/')
+    history.replaceState(null, '', '/app/')
   }
 
   if (me === undefined || config === null || invite === undefined) {
@@ -66,18 +66,25 @@ export default function Root() {
 
   if (token) {
     if (inviteErr) {
-      return <Notice title="Link mời không dùng được" body={inviteErr} action={me ? 'Về workspace' : 'Đăng nhập'} onAction={() => { location.href = '/' }} />
+      return <Notice title="Link mời không dùng được" body={inviteErr} action={me ? 'Về workspace' : 'Đăng nhập'} onAction={() => { location.href = '/app/' }} />
     }
     if (me && invite) {
       return <JoinCard me={me} invite={invite} token={token} />
     }
     if (!me) {
-      return <AuthView config={config} invite={invite} inviteToken={token} onDone={() => { location.href = '/' }} />
+      return <AuthView config={config} invite={invite} inviteToken={token} onDone={() => { location.href = '/app/' }} />
     }
   }
 
   if (me === null) {
-    return <AuthView config={config} onDone={m => { setMe(m); history.replaceState(null, '', '/') }} />
+    // The landing page's buttons land on /app/signup and /app/login.
+    const wantsSignup = /^\/app\/signup\/?$/.test(location.pathname)
+    return <AuthView config={config} initialMode={wantsSignup ? 'signup' : 'signin'}
+      onDone={m => { setMe(m); history.replaceState(null, '', m.account?.workspace_id ? '/app/' : '/app/new-workspace' + location.search) }} />
+  }
+  if (me.enabled && !me.account?.workspace_id && !me.account?.platform_admin && config.self_serve) {
+    // Signed up, no workspace yet: the next step is making one.
+    return <NewWorkspace me={me} onDone={m => { setMe(m); history.replaceState(null, '', '/app/') }} onLogout={logout} />
   }
   if (me.enabled && !me.account?.workspace_id && !me.account?.platform_admin) {
     return <Notice title="Tài khoản đang chờ duyệt"
@@ -88,6 +95,45 @@ export default function Root() {
   return <App me={me} onLogout={me.enabled ? logout : undefined} />
 }
 
+/** NewWorkspace is the step after signing up: a workspace of your own, on
+ *  Free, with you as its owner. It has no bots — those are the operator's to
+ *  give (coord/plans.go). */
+function NewWorkspace({ me, onDone, onLogout }: { me: Me; onDone: (m: Me) => void; onLogout: () => void }) {
+  const wanted = new URLSearchParams(location.search).get('plan') ?? ''
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true); setErr('')
+    try {
+      const slug = name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+      onDone(await postJSON<Me>('/api/workspaces', { name: name.trim(), slug }))
+    } catch (x: any) { setErr(String(x?.message ?? x)); setBusy(false) }
+  }
+  return (
+    <div className="h-full overflow-y-auto flex items-center justify-center bg-gray-950 text-gray-100 p-4">
+      <form onSubmit={create} className="w-full max-w-sm p-8 bg-gray-900 rounded-xl border border-gray-800 space-y-4">
+        <div className="text-center space-y-1">
+          <div className="text-xs uppercase tracking-widest text-gray-500">BomClaw</div>
+          <h1 className="text-xl font-semibold tracking-tight">Tạo workspace</h1>
+          <p className="text-sm text-gray-400">Chào {me.account?.display_name || me.account?.username}. Workspace là nơi công ty hoặc nhóm của bạn làm việc: mời người, tạo phòng cho từng dự án.</p>
+        </div>
+        <input id="ws-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Tên công ty / nhóm (vd. Acme)"
+          className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-md text-sm focus:outline-none focus:border-blue-500" />
+        <p className="text-[11px] text-gray-500">
+          Bắt đầu ở gói <b>Free</b>: 5 thành viên, 3 phòng.{wanted && wanted !== 'free' ? ` Bạn chọn gói ${wanted} — sau khi tạo, liên hệ quản trị viên để kích hoạt.` : ''}
+        </p>
+        {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
+        <button type="submit" disabled={busy || !name.trim()}
+          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-md text-sm font-medium">{busy ? 'Đang tạo…' : 'Tạo workspace'}</button>
+        <button type="button" onClick={onLogout} className="block w-full text-center text-xs text-gray-500 hover:text-gray-300">Đăng xuất</button>
+      </form>
+    </div>
+  )
+}
+
 function JoinCard({ me, invite, token }: { me: Me; invite: InvitePreview; token: string }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -95,7 +141,7 @@ function JoinCard({ me, invite, token }: { me: Me; invite: InvitePreview; token:
     setBusy(true); setErr('')
     try {
       await postJSON('/api/invite/accept', { token })
-      location.href = '/'
+      location.href = '/app/'
     } catch (e: any) {
       setErr(String(e?.message ?? e)); setBusy(false)
     }
@@ -104,7 +150,7 @@ function JoinCard({ me, invite, token }: { me: Me; invite: InvitePreview; token:
     return <Notice title={`Bạn đã ở trong ${invite.workspace}`} body="Không cần dùng link này nữa."
       action="Mở workspace" onAction={async () => {
         await postJSON('/api/workspace/switch', { workspace_id: invite.workspace_id }).catch(() => {})
-        location.href = '/'
+        location.href = '/app/'
       }} />
   }
   return (
