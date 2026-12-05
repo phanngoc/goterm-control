@@ -55,6 +55,48 @@ type Config struct {
 	Gateway  GatewayConfig  `yaml:"gateway"`
 	Browser  BrowserConfig  `yaml:"browser"`
 	Accounts AccountsConfig `yaml:"accounts"`
+
+	// Router picks the model per turn so customers only see credit
+	// (internal/router). Sandbox isolates a workspace's turns (internal/egress,
+	// internal/fsguard).
+	Router  RouterConfig  `yaml:"router"`
+	Sandbox SandboxConfig `yaml:"sandbox"`
+}
+
+// RouterConfig configures internal/router.
+type RouterConfig struct {
+	// Mode for customer workspaces: on (default) | shadow | off.
+	Mode string `yaml:"mode"`
+	// InternalMode for the operator's own workspace and chats: shadow
+	// (default) | on | off.
+	InternalMode string `yaml:"internal_mode"`
+	// Models per tier; empty keeps the router's defaults (Haiku 5.5, Sonnet
+	// 5.5, Opus 5.5).
+	T0 string `yaml:"t0"`
+	T1 string `yaml:"t1"`
+	T2 string `yaml:"t2"`
+	// Classifier asks the T0 model to sort a message the rules are unsure
+	// about. Off by default: a CLI one-shot adds seconds to the turn.
+	Classifier bool `yaml:"classifier"`
+}
+
+// SandboxConfig configures the isolation of customer workspaces' turns.
+type SandboxConfig struct {
+	// Enabled turns the sandbox on for every workspace that is not the
+	// operator's own. Off until the host is set up for it (docs/sandbox.md).
+	Enabled bool `yaml:"enabled"`
+	// Root holds one directory per workspace: <root>/<workspace>/projects
+	// and <root>/<workspace>/home. Default /srv/bomclaw/ws.
+	Root string `yaml:"root"`
+	// AllowDomains is every workspace's egress allowlist on top of the model
+	// API. Wildcards: "*.github.com".
+	AllowDomains []string `yaml:"allow_domains"`
+	// MemoryMB and CPUPercent are one turn's cgroup limits (Linux).
+	MemoryMB   int `yaml:"memory_mb"`
+	CPUPercent int `yaml:"cpu_percent"`
+	// UIDBase: workspace N's turns run as uid UIDBase+N on Linux (0 = run as
+	// the gateway's own user; namespaces still apply).
+	UIDBase int `yaml:"uid_base"`
 }
 
 // AgentConfig names this agent. Two agents on one machine MUST NOT share an
@@ -565,6 +607,15 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Telegram.Timeout == 0 {
 		cfg.Telegram.Timeout = 60
+	}
+	if cfg.Sandbox.Root == "" {
+		cfg.Sandbox.Root = "/srv/bomclaw/ws"
+	}
+	if cfg.Sandbox.MemoryMB == 0 {
+		cfg.Sandbox.MemoryMB = 1024
+	}
+	if cfg.Sandbox.CPUPercent == 0 {
+		cfg.Sandbox.CPUPercent = 100
 	}
 	if cfg.Claude.Model == "" {
 		cfg.Claude.Model = "claude-opus-5-5"

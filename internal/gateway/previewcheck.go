@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ngocp/goterm-control/internal/connectors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/connectors"
 )
 
 // Setting a preview up is the agent's job (the `preview` skill), and an agent

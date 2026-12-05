@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/session"
+
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
@@ -67,6 +70,10 @@ type RoomTurn struct {
 	// caller that owns the session; without it a turn that runs out of time
 	// cannot be continued and is closed as before.
 	resume func() coord.SessionRef
+
+	// bill is the turn's routing and credit (billing); nil = not billed.
+	bill     *billing.Turn
+	billSess *session.Session
 }
 
 // ErrRoomSteered is the cause a room turn is canceled with when the owner
@@ -370,9 +377,36 @@ func (t *RoomTurn) Abandon() {
 // Finish lands the turn: the answer in place of the progress line (or a note
 // saying why there is none), the task closed, the log ended. It returns the
 // text that landed.
+// Bill attaches the turn's routing and credit: its footer goes under the
+// answer, and a turn stopped at its cap says how to go on.
+func (t *RoomTurn) Bill(bt *billing.Turn, sess *session.Session) {
+	t.bill, t.billSess = bt, sess
+}
+
+// billFooter settles the turn and returns the line under the answer.
+func (t *RoomTurn) billFooter() string {
+	if t.bill == nil {
+		return ""
+	}
+	trace := ""
+	if t.trace != nil {
+		trace = t.trace()
+	}
+	return t.bill.Footer(t.bill.Done(t.billSess, trace))
+}
+
 func (t *RoomTurn) Finish(reply string, turnErr error) string {
 	t.stop()
 	reply = strings.TrimSpace(reply)
+	footer := t.billFooter()
+	if errors.Is(turnErr, billing.ErrCreditCap) {
+		// Not a failure: the work so far stands, and "tiếp" resumes it.
+		turnErr = nil
+		reply = strings.TrimSpace(reply + "\n\n" + t.bill.CapNote())
+	}
+	if footer != "" && reply != "" {
+		reply += "\n\n" + footer
+	}
 
 	if turnErr != nil {
 		note := "⚠️ lượt này hỏng giữa chừng: " + truncateLine(turnErr.Error(), 200)

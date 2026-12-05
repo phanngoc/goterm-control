@@ -22,7 +22,7 @@ import (
 // downgrade never deletes or locks anything: it only stops more from being
 // added.
 //
-// v26.
+// v26; credits replaced the monthly USD budget in v27 (credits.go).
 
 // Unlimited marks a limit that does not apply.
 const Unlimited = -1
@@ -41,9 +41,22 @@ type Plan struct {
 	Members    int `json:"members"`
 	Rooms      int `json:"rooms"`
 	Bots       int `json:"bots"`
-	// AIBudgetUSD is the bot spend allowed per calendar month; Unlimited or
-	// 0 (no bot turns at all).
-	AIBudgetUSD float64 `json:"ai_budget_usd"`
+	// IncludedCredits is the AI credit that comes with the plan each calendar
+	// month (credits.go); unused credit does not carry over. Unlimited on
+	// Internal.
+	IncludedCredits float64 `json:"included_credits"`
+	// TrialCredits is given once, the first time a workspace on this plan
+	// asks for a turn; it never expires.
+	TrialCredits float64 `json:"trial_credits"`
+	// TurnCap is the most one turn may spend before it is stopped and asks
+	// to go on; MaxTurnCap is the cap a "#max" turn gets. 0 = no "#max".
+	TurnCap    float64 `json:"turn_cap"`
+	MaxTurnCap float64 `json:"max_turn_cap"`
+	// Concurrency is how many of the workspace's turns run at once on one
+	// agent; more wait their turn.
+	Concurrency int `json:"concurrency"`
+	// MaxTier is the strongest router tier the plan reaches (router.T0..T2).
+	MaxTier string `json:"max_tier"`
 }
 
 // Plan ids.
@@ -51,6 +64,7 @@ const (
 	PlanFree     = "free"
 	PlanPro      = "pro"
 	PlanTeam     = "team"
+	PlanBusiness = "business"
 	PlanInternal = "internal"
 )
 
@@ -58,16 +72,24 @@ const (
 // comment.
 var Plans = []Plan{
 	{ID: PlanFree, Name: "Free", Public: true, Blurb: "Cho một nhóm nhỏ thử cách làm việc theo phòng.",
-		Features: []string{"1 workspace", "5 thành viên", "3 phòng dự án", "Wiki, thread, task giao cho người"},
-		Workspaces: 1, Members: 5, Rooms: 3, Bots: 0, AIBudgetUSD: 0},
+		Features:   []string{"1 workspace", "5 thành viên", "3 phòng dự án", "Wiki, thread, task giao cho người", "30 credit AI dùng thử (một lần)"},
+		Workspaces: 1, Members: 5, Rooms: 3, Bots: 0,
+		TrialCredits: 30, TurnCap: 20, Concurrency: 1, MaxTier: "T0"},
 	{ID: PlanPro, Name: "Pro", Public: true, PriceVND: 490000, Blurb: "Cho một đội đang chạy dự án thật.",
-		Features: []string{"3 workspace", "25 thành viên", "20 phòng dự án", "1 AI agent riêng (khi mở)", "Ngân sách AI $50/tháng"},
-		Workspaces: 3, Members: 25, Rooms: 20, Bots: 1, AIBudgetUSD: 50},
+		Features:   []string{"3 workspace", "25 thành viên", "20 phòng dự án", "1 AI agent riêng (khi mở)", "200 credit AI mỗi tháng", "Mua thêm credit khi cần"},
+		Workspaces: 3, Members: 25, Rooms: 20, Bots: 1,
+		IncludedCredits: 200, TurnCap: 100, MaxTurnCap: 300, Concurrency: 2, MaxTier: "T2"},
 	{ID: PlanTeam, Name: "Team", Public: true, PriceVND: 1990000, Blurb: "Cho công ty nhiều dự án song song.",
-		Features: []string{"10 workspace", "100 thành viên", "Phòng không giới hạn", "3 AI agent riêng (khi mở)", "Ngân sách AI $300/tháng"},
-		Workspaces: 10, Members: 100, Rooms: Unlimited, Bots: 3, AIBudgetUSD: 300},
+		Features:   []string{"10 workspace", "100 thành viên", "Phòng không giới hạn", "3 AI agent riêng (khi mở)", "1.000 credit AI mỗi tháng", "Mua thêm credit khi cần"},
+		Workspaces: 10, Members: 100, Rooms: Unlimited, Bots: 3,
+		IncludedCredits: 1000, TurnCap: 100, MaxTurnCap: 300, Concurrency: 4, MaxTier: "T2"},
+	{ID: PlanBusiness, Name: "Business", Public: true, PriceVND: 4990000, Blurb: "Cho doanh nghiệp cần máy riêng và hỗ trợ ưu tiên.",
+		Features:   []string{"Workspace không giới hạn", "Thành viên không giới hạn", "Phòng không giới hạn", "10 AI agent", "3.000 credit AI mỗi tháng", "Sandbox/VPS riêng tại Việt Nam"},
+		Workspaces: Unlimited, Members: Unlimited, Rooms: Unlimited, Bots: 10,
+		IncludedCredits: 3000, TurnCap: 100, MaxTurnCap: 500, Concurrency: 8, MaxTier: "T2"},
 	{ID: PlanInternal, Name: "Internal", Blurb: "Workspace của người vận hành máy.",
-		Workspaces: Unlimited, Members: Unlimited, Rooms: Unlimited, Bots: Unlimited, AIBudgetUSD: Unlimited},
+		Workspaces: Unlimited, Members: Unlimited, Rooms: Unlimited, Bots: Unlimited,
+		IncludedCredits: Unlimited, TurnCap: Unlimited, MaxTurnCap: Unlimited, Concurrency: Unlimited, MaxTier: "T2"},
 }
 
 // PlanByID returns a plan, or Free for an id it does not know.
@@ -82,14 +104,14 @@ func PlanByID(id string) Plan {
 
 // PlanLimitError is a refusal because a workspace's plan does not allow more.
 type PlanLimitError struct {
-	Limit string // members | rooms | bots | workspaces | ai_budget
+	Limit string // members | rooms | bots | workspaces | credits
 	Plan  string
 	Used  float64
 	Max   float64
 }
 
 func (e *PlanLimitError) Error() string {
-	names := map[string]string{"members": "thành viên", "rooms": "phòng", "bots": "bot", "workspaces": "workspace", "ai_budget": "ngân sách AI tháng này ($)"}
+	names := map[string]string{"members": "thành viên", "rooms": "phòng", "bots": "bot", "workspaces": "workspace", "credits": "credit AI"}
 	return fmt.Sprintf("gói %s cho tối đa %s %s (đang dùng %s) — nâng gói để thêm",
 		PlanByID(e.Plan).Name, trimFloat(e.Max), names[e.Limit], trimFloat(e.Used))
 }
@@ -194,13 +216,14 @@ func (db *DB) SetWorkspacePlan(workspaceID, plan string, periodEnd time.Time, no
 
 // WorkspaceUsageInfo is what a workspace has, against its plan.
 type WorkspaceUsageInfo struct {
-	Plan     Plan         `json:"plan"`
-	Sub      Subscription `json:"subscription"`
-	Members  int          `json:"members"`
-	Rooms    int          `json:"rooms"`
-	Bots     int          `json:"bots"`
-	AIUSD    float64      `json:"ai_usd_this_month"`
-	MonthEnd time.Time    `json:"month_end"`
+	Plan     Plan          `json:"plan"`
+	Sub      Subscription  `json:"subscription"`
+	Members  int           `json:"members"`
+	Rooms    int           `json:"rooms"`
+	Bots     int           `json:"bots"`
+	AIUSD    float64       `json:"ai_usd_this_month"`
+	Credits  CreditBalance `json:"credits"`
+	MonthEnd time.Time     `json:"month_end"`
 }
 
 // WorkspaceUsage counts what a workspace uses.
@@ -221,6 +244,9 @@ func (db *DB) WorkspaceUsage(workspaceID string) (*WorkspaceUsageInfo, error) {
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	u.MonthEnd = start.AddDate(0, 1, 0)
 	if u.AIUSD, err = db.workspaceBurn(workspaceID, start); err != nil {
+		return nil, err
+	}
+	if u.Credits, err = db.CreditBalanceOf(workspaceID); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -265,26 +291,6 @@ func (db *DB) checkPlan(workspaceID, limit string) error {
 	}
 	if over(max, used) {
 		return &PlanLimitError{Limit: limit, Plan: u.Plan.ID, Used: float64(used), Max: float64(max)}
-	}
-	return nil
-}
-
-// CheckAIBudget refuses a bot turn in a workspace that has spent its month's
-// AI budget. A plan with no budget allows no bot turns at all.
-func (db *DB) CheckAIBudget(workspaceID string) error {
-	if workspaceID == "" {
-		return nil
-	}
-	plan, err := db.WorkspacePlan(workspaceID)
-	if err != nil || plan.AIBudgetUSD == Unlimited {
-		return err
-	}
-	u, err := db.WorkspaceUsage(workspaceID)
-	if err != nil {
-		return err
-	}
-	if u.AIUSD >= plan.AIBudgetUSD {
-		return &PlanLimitError{Limit: "ai_budget", Plan: plan.ID, Used: u.AIUSD, Max: plan.AIBudgetUSD}
 	}
 	return nil
 }
@@ -362,6 +368,7 @@ func (db *DB) DeleteWorkspace(workspaceID string) error {
 		`DELETE FROM workspace_members WHERE workspace_id = ?`,
 		`DELETE FROM workspace_invites WHERE workspace_id = ?`,
 		`DELETE FROM workspace_subscriptions WHERE workspace_id = ?`,
+		`DELETE FROM credit_ledger WHERE workspace_id = ?`,
 		`UPDATE auth_sessions SET workspace_id = '' WHERE workspace_id = ?`,
 		`DELETE FROM workspaces WHERE id = ?`,
 	} {

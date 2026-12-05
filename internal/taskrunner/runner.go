@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/router"
 	"log"
 	"strings"
 	"sync"
@@ -72,6 +74,10 @@ type Config struct {
 	// RemindAfter asks once more about a task of this agent's that has waited
 	// on a person this long. 0 disables.
 	RemindAfter time.Duration
+
+	// Billing routes each run to a model and charges its credit; nil = the
+	// default model, never refused.
+	Billing *billing.Planner
 
 	// Gated reports the approval rule a shell command falls under, if any
 	// (security.approvals). A goal's own checks never run such a command.
@@ -531,10 +537,29 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		}
 	}
 
+	// Which model, and whether the task's workspace can pay for it. A task
+	// with no credit waits on a person instead of failing: buying credit and
+	// unblocking it carries on.
+	bt, berr := r.cfg.Billing.Plan(runCtx, billing.Input{
+		Kind: router.KindTask, ChannelID: task.ChannelID, Session: sess.ID,
+		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts, Model: r.cfg.Model,
+	})
+	if berr != nil {
+		log.Printf("taskrunner: %s: %v", task.ID, berr)
+		if err := r.db.BlockTaskAsking(task.ID, r.cfg.AgentID, task.Attempts, coord.BlockedOnHuman,
+			"not started: "+berr.Error(), berr.Error()); err != nil {
+			log.Printf("taskrunner: block %s for credit: %v", task.ID, err)
+		}
+		return
+	}
+	bt.Apply(sess)
+	model := bt.Model
+
 	span := r.rec.StartTrace("task", coord.RunTypeTask, trace.Meta{
 		SessionID: sess.ID,
-		Model:     r.cfg.Model,
+		Model:     model,
 		Provider:  r.llm.Name(),
+		Tags:      trace.Tags(bt.Decision.Tags()...),
 	})
 	// What the parent's children came back with, and what a peer said about
 	// this task while nobody was running it, both belong in front of the model.
@@ -615,7 +640,8 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	progress := openProgress(r.db, task)
 	defer progress.Close()
 
-	sendErr := r.llm.SendMessage(runCtx, sess, r.cfg.Model, prompt, memoryContext, chat.StreamCallbacks{
+	bt.Arm(sess, abort)
+	sendErr := r.llm.SendMessage(runCtx, sess, model, prompt, memoryContext, chat.StreamCallbacks{
 		OnText: func(chunk string) {
 			reply.WriteString(chunk)
 			progress.Text(chunk)
@@ -688,6 +714,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		}
 	}
 	span.End(outcome.Result, spanErr)
+	if spent := bt.Done(sess, span.TraceID()); spent > 0 {
+		slog.Status("credit", bt.Footer(spent))
+	}
 	slog.Close()
 	endNote := outcome.Note
 	if endNote == "" && sendErr != nil {
@@ -783,6 +812,11 @@ func classify(before, after *coord.Task, sendErr, ctxErr error, reply string, to
 	case errors.Is(ctxErr, context.DeadlineExceeded) || errors.Is(sendErr, context.DeadlineExceeded):
 		return coord.RunOutcome{Liveness: coord.RunTimedOut, Checkpoint: checkpoint, Result: reply,
 			Note: "hit the run time cap"}
+	case errors.Is(ctxErr, billing.ErrCreditCap):
+		// The run reached the most one turn may spend. Not a failure: a
+		// person decides whether the work is worth more credit.
+		return coord.RunOutcome{Liveness: coord.RunBlocked, BlockedOn: coord.BlockedOnHuman, Checkpoint: checkpoint,
+			Result: reply, Note: "dừng ở trần credit của một lượt — bỏ chặn để chạy tiếp"}
 	case errors.Is(ctxErr, ErrSteered):
 		// Not a failure and not finished: the owner cut in. Back to the queue,
 		// pinned here, attempt refunded; the checkpoint stays as the agent

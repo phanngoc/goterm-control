@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/router"
+
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/session"
@@ -240,21 +243,6 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		clear(fmt.Sprintf("thread %s is at its %d-turn cap", key, MaxThreadTurns))
 		return
 	}
-	// A workspace that has spent its plan's AI budget this month gets an
-	// answer saying so, not a turn (coord/plans.go).
-	if ws, err := w.deps.Coord.ChannelWorkspace(m.ChannelID); err == nil {
-		if err := w.deps.Coord.CheckAIBudget(ws); err != nil {
-			if _, _, perr := w.deps.Coord.PostMessage(coord.NewChannelMessage{
-				ChannelID: m.ChannelID, ThreadRoot: key, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
-				Body: "_⛔ " + err.Error() + "_", Mirror: true,
-			}); perr != nil {
-				log.Printf("mentions: budget notice in %s: %v", key, perr)
-			}
-			clear("workspace " + ws + ": " + err.Error())
-			return
-		}
-	}
-
 	sess := session.New(channelChatID)
 	sess.ID = "ch_" + key
 	// The manager owns the database row, and messages has a foreign key to it.
@@ -295,9 +283,37 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	// message from this agent, so posting it first would make the thread look
 	// as though this agent had just spoken — and "what was said while you were
 	// away" would come back empty every time. A test caught exactly that.
+	// Which model, and whether the workspace can pay for it (billing). A
+	// refusal is said in the thread; nothing runs.
+	bt, berr := w.deps.Billing.Plan(ctx, billing.Input{
+		Kind: router.KindRoom, ChannelID: m.ChannelID, Session: sess.ID, Text: m.Body,
+		HasFiles: strings.Contains(m.Body, "/files/"), Goal: isGoal, Model: w.model(),
+	})
+	if berr != nil {
+		if _, _, perr := w.deps.Coord.PostMessage(coord.NewChannelMessage{
+			ChannelID: m.ChannelID, ThreadRoot: key, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
+			Body: "_⛔ " + berr.Error() + "_", Mirror: true,
+		}); perr != nil {
+			log.Printf("mentions: credit notice in %s: %v", key, perr)
+		}
+		clear("credit: " + berr.Error())
+		return
+	}
+	// The plan's concurrent turns: one more waits for the next sweep, unread.
+	release, ok := w.deps.Billing.Slot(bt)
+	if !ok {
+		log.Printf("mentions: %s waits — workspace %s is at its %d concurrent turns", m.ID, bt.Workspace, bt.Plan.Concurrency)
+		return
+	}
+	defer release()
+	bt.Apply(sess)
+
 	prompt := w.prompt(m, mem, key)
 	if isGoal {
 		prompt = goalText
+	} else if bt.Decision.Keyword != router.KeyNone {
+		// The keyword was for the router, not the model.
+		prompt = strings.Replace(prompt, strings.TrimSpace(m.Body), bt.Text, 1)
 	}
 
 	// Everything the room sees — the progress line, the task a long turn
@@ -305,13 +321,15 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	rt := OpenRoomTurn(w.deps, m, key, sess.CurrentTrace)
 	rt.WatchInterrupts(cancel)
 	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
+	bt.Arm(sess, cancel)
+	rt.Bill(bt, sess)
 	// `bomclaw artifact put` with no --task files under this mention's task.
 	sess.SetEnv("BOMCLAW_MENTION_ID", m.ID)
 
 	sess.MarkRunning("channel: " + truncateLine(m.Body, 40))
 	w.live.Store(m.ID, sess)
 	w.current.Store(&runningTurn{messageID: m.ID, thread: key, channelID: m.ChannelID, sess: sess, turn: rt})
-	_, err = w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, w.model(), prompt, rt.Sink())
+	_, err = w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, prompt, rt.Sink())
 	w.current.Store(nil)
 	sess.MarkIdle()
 	w.live.Delete(m.ID)
@@ -324,7 +342,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 			rt.Abandon()
 			return
 		}
-		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) {
+		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}
 		log.Printf("mentions: turn for %s: %v", m.ID, err)

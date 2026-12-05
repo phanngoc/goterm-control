@@ -208,21 +208,24 @@ func (db *DB) fillChannelFlags(chs []Channel) error {
 	for _, c := range chs {
 		ids = append(ids, c.ID)
 	}
-	rows, err := db.conn.Query(`SELECT id FROM channels WHERE read_only = 1 AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
+	rows, err := db.conn.Query(`SELECT id, read_only, ai_mode FROM channels WHERE (read_only = 1 OR ai_mode != '') AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
 	if err != nil {
-		return fmt.Errorf("read-only flags: %w", err)
+		return fmt.Errorf("room flags: %w", err)
 	}
 	defer rows.Close()
 	ro := map[string]bool{}
+	mode := map[string]string{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, m string
+		var r int
+		if err := rows.Scan(&id, &r, &m); err != nil {
 			return err
 		}
-		ro[id] = true
+		ro[id], mode[id] = r == 1, m
 	}
 	for i := range chs {
 		chs[i].ReadOnly = ro[chs[i].ID]
+		chs[i].AIMode = mode[chs[i].ID]
 	}
 	return rows.Err()
 }

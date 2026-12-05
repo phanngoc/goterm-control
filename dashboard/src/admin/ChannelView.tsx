@@ -1591,6 +1591,14 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
                 className="rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-fg">
                 {channel.read_only ? '🔓 Mở cho mọi người nhắn' : '🔒 Đặt read-only'}
               </button>
+              <select value={channel.ai_mode || ''} aria-label="Chế độ AI mặc định của phòng"
+                title="Chế độ AI mặc định cho mọi tin nhắn trong phòng; #nhanh / #kỹ / #max trong tin nhắn vẫn thắng"
+                onChange={e => { const mode = e.target.value; act(() => call('channels.set_ai_mode', { channel_id: channel.id, mode })) }}
+                className="h-6 rounded bg-gray-800 px-1 text-[11px] text-fg-muted ring-1 ring-line-strong">
+                <option value="">AI: Tự động</option>
+                <option value="nhanh">AI: Nhanh</option>
+                <option value="ky">AI: Kỹ</option>
+              </select>
               <button onClick={() => act(() => call('channels.archive', { channel_id: channel.id, archived: true }))}
                 title="Ẩn phòng khỏi danh sách; không xoá gì"
                 className="ml-auto rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-red-300">Archive phòng</button>

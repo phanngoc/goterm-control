@@ -59,6 +59,13 @@ type Session struct {
 
 	mu           sync.Mutex `json:"-"`
 	currentTrace string
+
+	// effort overrides the CLI's --effort for this session's next turns: the
+	// router's choice (internal/router). meter is told every API call's
+	// usage as it happens, so a turn can be stopped at its credit cap. Both
+	// describe this run and are not persisted.
+	effort string
+	meter  func(model string, input, output, cacheRead, cacheWrite, context int)
 	cancelFn     func() `json:"-"`
 
 	// lastContextTokens is the context size of the most recent CLI call
@@ -175,6 +182,44 @@ func (s *Session) SetTraceTags(tags ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.TraceTags = tags
+}
+
+// AddTraceTags appends tags to the ones the session already has.
+func (s *Session) AddTraceTags(tags ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.TraceTags = append(append([]string(nil), s.TraceTags...), tags...)
+}
+
+// SetEffort sets the CLI effort for this session's turns ("" = the agent's).
+func (s *Session) SetEffort(e string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.effort = e
+}
+
+// Effort is the session's CLI effort override, "" when none.
+func (s *Session) Effort() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.effort
+}
+
+// SetMeter sets what is told each API call's usage during a turn (nil = no one).
+func (s *Session) SetMeter(fn func(model string, input, output, cacheRead, cacheWrite, context int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.meter = fn
+}
+
+// Meter reports one API call's usage to the session's meter, if it has one.
+func (s *Session) Meter(model string, input, output, cacheRead, cacheWrite, context int) {
+	s.mu.Lock()
+	fn := s.meter
+	s.mu.Unlock()
+	if fn != nil {
+		fn(model, input, output, cacheRead, cacheWrite, context)
+	}
 }
 
 // GetTraceTags returns the tags every turn on this session is recorded with.

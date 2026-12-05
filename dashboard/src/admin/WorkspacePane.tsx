@@ -425,9 +425,61 @@ function PlanBox({ call }: { call: Call }) {
         {row('Thành viên', u.members, p.members)}
         {row('Phòng', u.rooms, p.rooms)}
         {row('Bot', u.bots, p.bots)}
-        {row('AI tháng này', u.ai_usd_this_month, p.ai_budget_usd, n => '$' + n.toFixed(2))}
       </div>
+      <CreditBox call={call} />
       {p.id === 'free' && <p className="text-[11px] text-gray-500">Chạm giới hạn thì không mất gì, chỉ không thêm được. Nâng gói: liên hệ quản trị viên (thanh toán qua chuyển khoản).</p>}
     </section>
+  )
+}
+
+const fmtCredit = (n: number) => (Math.abs(n) >= 10 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString('vi-VN')
+
+// CreditBox is the workspace's AI credit (coord/credits.go): what is left this
+// month, what was bought, and the turns that spent it. No model names — the
+// router picks those; people see the mode (Nhanh / Tự động / Kỹ / Max).
+function CreditBox({ call }: { call: Call }) {
+  const [c, setC] = useState<any>(null)
+  useEffect(() => { call('workspace.credits', { limit: 20 }).then(setC).catch(() => setC(null)) }, [call])
+  if (!c) return null
+  const b = c.balance
+  const tierLabel: Record<string, string> = { T0: 'Nhanh', T1: 'Tự động', T2: 'Kỹ' }
+  return (
+    <div className="space-y-2 border-t border-gray-800 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h3 className="text-xs font-semibold text-gray-300">Credit AI</h3>
+        {b.unlimited ? (
+          <span className="text-xs text-gray-400">không giới hạn · đã dùng {fmtCredit(b.spent_this_month)} tháng này</span>
+        ) : (
+          <>
+            <span className={`text-lg tabular-nums ${b.total <= 0 ? 'text-red-400' : 'text-gray-100'}`}>{fmtCredit(b.total)}</span>
+            <span className="text-xs text-gray-400">còn lại · gói tháng này {fmtCredit(b.included_left)}/{fmtCredit(b.included)} · mua thêm {fmtCredit(b.purchased_left)}</span>
+          </>
+        )}
+      </div>
+      <p className="text-[11px] text-gray-500">
+        1 credit = 1.000đ. Mỗi lượt trừ theo lượng việc thật (token + {c.sandbox_per_minute} credit mỗi phút máy chạy), tối đa một trần mỗi lượt.
+        Gõ <code className="text-gray-400">#nhanh</code>, <code className="text-gray-400">#kỹ</code> hoặc <code className="text-gray-400">#max</code> trong tin nhắn để tự chọn mức; không gõ gì thì hệ thống tự chọn.
+      </p>
+      {c.turns?.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-xs">
+            <thead className="text-[10px] uppercase tracking-wide text-gray-500"><tr><th className="py-1 pr-3 text-left">Lúc</th><th className="py-1 pr-3 text-left">Phòng</th><th className="py-1 pr-3 text-left">Mức</th><th className="py-1 text-right">Credit</th></tr></thead>
+            <tbody>
+              {c.turns.map((t: any) => (
+                <tr key={t.trace_id} className="border-t border-gray-800/70">
+                  <td className="py-1 pr-3 text-gray-400 whitespace-nowrap">{new Date(t.at).toLocaleString()}</td>
+                  <td className="py-1 pr-3 text-gray-300">{c.channels?.[t.channel_id] || (t.channel_id ? t.channel_id : 'chat')}</td>
+                  <td className="py-1 pr-3 text-gray-400">{tierLabel[t.tier] || '—'}</td>
+                  <td className="py-1 text-right tabular-nums text-gray-200">−{fmtCredit(t.credits)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {c.grants?.length > 0 && (
+        <p className="text-[11px] text-gray-500">Đã nạp: {c.grants.map((g: any) => `${g.credits > 0 ? '+' : ''}${fmtCredit(g.credits)} (${g.note || g.kind}, ${new Date(g.created_at).toLocaleDateString()})`).join(' · ')}</p>
+      )}
+    </div>
   )
 }

@@ -84,6 +84,9 @@ type Channel struct {
 	// ReadOnly rooms take lines only from those who can manage them, and
 	// from bots (channelroles.go).
 	ReadOnly bool `json:"read_only"`
+	// AIMode is the room's default for the model router: "" (automatic),
+	// "nhanh" or "ky" (credits.go).
+	AIMode string `json:"ai_mode,omitempty"`
 	// CanManage is filled by the gateway for the person asking: may they add
 	// members, archive the room, make it read-only.
 	CanManage bool `json:"can_manage"`

@@ -67,11 +67,14 @@ func TestPlansCapMembersRoomsAndWorkspaces(t *testing.T) {
 		t.Errorf("a lapsed plan is %s, want free", p.ID)
 	}
 
-	// Free has no AI budget; the default workspace is unlimited.
-	if err := db.CheckAIBudget(w.ID); !errors.Is(err, ErrPlanLimit) {
-		t.Errorf("a bot turn on Free: %v, want refused", err)
+	// Free has only its trial credit; the default workspace is unlimited.
+	if err := db.CheckCredits(w.ID, 50); !errors.Is(err, ErrPlanLimit) {
+		t.Errorf("a 50-credit turn on Free: %v, want refused", err)
 	}
-	if err := db.CheckAIBudget(DefaultWorkspaceID); err != nil {
+	if err := db.CheckCredits(w.ID, 2); err != nil {
+		t.Errorf("a 2-credit turn on Free's trial: %v", err)
+	}
+	if err := db.CheckCredits(DefaultWorkspaceID, 1e6); err != nil {
 		t.Errorf("a bot turn in the default workspace: %v", err)
 	}
 }

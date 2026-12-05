@@ -35,7 +35,7 @@ func TestProjectChangedFollowsTheProjectsOwnFiles(t *testing.T) {
 	write("out/frame.png", base.Add(30*time.Minute)) // ignored: a render, not an edit
 
 	anyAt, serverAt := projectChanged(dir)
-	if !anyAt.Equal(base.Add(2*time.Minute)) {
+	if !anyAt.Equal(base.Add(2 * time.Minute)) {
 		t.Errorf("any change = %v, want the JS edit at %v (the ignored render must not count)", anyAt, base.Add(2*time.Minute))
 	}
 	if !serverAt.Equal(base.Add(1 * time.Minute)) {
