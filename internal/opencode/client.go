@@ -47,6 +47,10 @@ type Client struct {
 	workspace string
 }
 
+// VendorKeys, when set (at gateway start), returns the vendor API keys to add
+// to a turn's environment given what it already has (credentials.VendorEnv).
+var VendorKeys func(base []string) []string
+
 // New creates an opencode client. The CLI owns its own auth and its own tool
 // loop, exactly as codex does.
 func New(systemPrompt string) *Client {
@@ -117,6 +121,12 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	cmd := fsguard.CommandContext(ctx, opencodeBin, buildArgs(modelID, sessionID, isNew)...)
 	execution.Detach(cmd)
 	cmd.Env = credentials.ApplyEnv(os.Environ(), acct)
+	// API keys for the model vendors opencode can reach (OpenAI, DeepSeek,
+	// Kimi, GLM, Qwen…), from the dashboard's credential store; an explicit
+	// variable in the gateway's own environment wins.
+	if fn := VendorKeys; fn != nil {
+		cmd.Env = append(cmd.Env, fn(cmd.Env)...)
+	}
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	// opencode takes extra config only as a whole document in this variable.

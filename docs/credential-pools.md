@@ -235,5 +235,28 @@ it. This feature does not know the difference — it will rotate whatever you
 give it. Check your plan's terms before pooling accounts you do not own, or
 many accounts you created for the purpose.
 
+
+
+## API keys for other model providers
+
+The Accounts page (Tài khoản) also stores API keys for model providers other
+than the CLI backends: OpenAI (ChatGPT API), DeepSeek, Kimi (Moonshot), GLM
+(Zhipu / Z.ai), Qwen (DashScope), MiniMax, Gemini, OpenRouter and xAI
+(`internal/credentials/vendors.go`). Same `tokens.yaml`, same rules: a value
+is write-only and listed as a mask.
+
+* An agent that runs **opencode** gets, for each provider, the first stored key
+  that serves it, as that provider's usual variable (`OPENAI_API_KEY`,
+  `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZHIPU_API_KEY`, `DASHSCOPE_API_KEY`,
+  `MINIMAX_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`) —
+  unless the gateway's own environment already sets it.
+* **kiểm tra** (`tokens.verify`) lists the provider's models with the key, from
+  the server, and says how many it found or what the provider answered. Works
+  for every API key, Anthropic Console keys in the Claude section included;
+  setup-tokens and ChatGPT access tokens are CLI credentials and are not
+  checked this way.
+* An Anthropic Console key belongs in the Claude Code section (kind "API key"),
+  where the Claude CLI agents rotate through it like any other account.
+
 </div>
 </section>

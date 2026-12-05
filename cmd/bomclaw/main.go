@@ -10,7 +10,9 @@ import (
 	"github.com/ngocp/goterm-control/internal/billing"
 	"github.com/ngocp/goterm-control/internal/claude"
 	"github.com/ngocp/goterm-control/internal/connectgw"
+	"github.com/ngocp/goterm-control/internal/credentials"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/opencode"
 	"github.com/ngocp/goterm-control/internal/router"
 	"github.com/ngocp/goterm-control/internal/sandbox"
 	"github.com/ngocp/goterm-control/internal/secrets"
@@ -527,6 +529,14 @@ func runGateway(args []string) {
 	// Task runner — claims work a peer queued and executes it with the same
 	// backend that answers chat. Off unless the config asks for it: a claimed
 	// task runs with full machine access and nobody is watching.
+	// Model vendors' API keys from the dashboard (Tài khoản) reach opencode
+	// turns as their usual variables (credentials/vendors.go).
+	if coordDB != nil {
+		vendorStore := credentials.NewTokenStore(credentials.TokenStorePath(coordDB.Path()))
+		agentID := cfg.Agent.ID
+		opencode.VendorKeys = func(base []string) []string { return credentials.VendorEnv(vendorStore, agentID, base) }
+	}
+
 	// Routing and credit for every turn this gateway starts (billing).
 	planner := newPlanner(cfg, coordDB, resolver)
 

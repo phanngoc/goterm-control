@@ -31,7 +31,13 @@ interface TokenView {
 }
 
 interface ProviderView {
-  provider: 'claude' | 'codex'
+  provider: string
+  title: string
+  vendor?: boolean
+  env?: string
+  keys_url?: string
+  placeholder?: string
+  region?: string
   rotate_every: number
   tokens: TokenView[]
   agents: string[]
@@ -141,11 +147,12 @@ interface Draft {
 
 // TokenForm adds a token, or edits one. Editing never shows the value — the
 // server does not send it — so an empty value field means "keep it".
-function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents }: {
+function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents, kindsOverride }: {
   provider: string; initial?: TokenView; taken: string[]; busy: boolean; allAgents: string[]
   onSave: (d: Draft) => Promise<boolean>; onCancel: () => void
+  kindsOverride?: { kind: Kind; label: string; help: string; placeholder: string }[]
 }) {
-  const kinds = KINDS[provider]
+  const kinds = kindsOverride ?? KINDS[provider]
   const [d, setD] = useState<Draft>(() => initial
     ? { old_name: initial.name, name: initial.name, kind: initial.kind, value: '', rotate: initial.rotate, note: initial.note ?? '',
         config_dir: initial.config_dir ?? '', agents: initial.agents ?? [] }
@@ -277,7 +284,7 @@ function ProviderSection({ call, pv, busy, act }: {
   return (
     <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-4">
       <header className="flex flex-wrap items-baseline gap-2 pb-3 border-b border-gray-800">
-        <h3 className="text-sm text-gray-100 font-medium">{PROVIDER_LABEL[pv.provider]}</h3>
+        <h3 className="text-sm text-gray-100 font-medium">{pv.title || PROVIDER_LABEL[pv.provider]}</h3>
         <span className="text-[11px] text-gray-500">
           {pv.agents.length ? `dùng bởi ${pv.agents.join(', ')}` : 'chưa có agent nào chạy provider này'}
         </span>
@@ -334,6 +341,7 @@ function ProviderSection({ call, pv, busy, act }: {
               )}
               <span className="text-[11px] text-gray-500">{t.last_used ? `dùng ${ago(t.last_used)}` : 'chưa dùng'}</span>
               <div className="ml-auto flex items-center gap-1.5">
+                {t.kind === 'api_key' && <VerifyButton call={call} provider={pv.provider} name={t.name} />}
                 <button
                   disabled={busy}
                   onClick={() => act('tokens.save', { provider: pv.provider, old_name: t.name, name: t.name, kind: t.kind, rotate: !t.rotate, note: t.note, config_dir: t.config_dir, agents: t.agents })}
@@ -396,6 +404,66 @@ function ProviderSection({ call, pv, busy, act }: {
   )
 }
 
+// VerifyButton checks a stored API key against its provider, from the server.
+function VerifyButton({ call, provider, name }: { call: Call; provider: string; name: string }) {
+  const [res, setRes] = useState<{ ok: boolean; detail: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  return (
+    <span className="inline-flex items-center gap-1.5 min-w-0">
+      <button disabled={busy} onClick={async () => {
+        setBusy(true)
+        try { setRes(await call('tokens.verify', { provider, name })) } catch (e: any) { setRes({ ok: false, detail: String(e?.message ?? e) }) } finally { setBusy(false) }
+      }} className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-emerald-300 disabled:opacity-40">
+        {busy ? 'đang kiểm…' : 'kiểm tra'}
+      </button>
+      {res && <span className={`text-[11px] truncate max-w-[16rem] ${res.ok ? 'text-emerald-300' : 'text-red-300'}`} title={res.detail}>{res.ok ? '✓ ' : '✗ '}{res.detail}</span>}
+    </span>
+  )
+}
+
+// VendorSection is one model provider's API keys (credentials/vendors.go):
+// no rotation settings — opencode agents get the first key that serves them,
+// as the variable the provider's tools read.
+function VendorSection({ call, pv, busy, act }: {
+  call: Call; pv: ProviderView; busy: boolean
+  act: (method: string, params: any, confirmText?: string) => Promise<boolean>
+}) {
+  const [adding, setAdding] = useState(false)
+  const kinds = [{ kind: 'api_key' as Kind, label: 'API key',
+    help: `Tạo key tại ${pv.keys_url}. Agent chạy opencode nhận nó qua biến ${pv.env}${pv.region ? ` · máy chủ API: ${pv.region}` : ''}.`,
+    placeholder: pv.placeholder || '' }]
+  const save = (d: Draft) => act('tokens.save', { provider: pv.provider, old_name: d.old_name, name: d.name, kind: 'api_key',
+    value: d.value, rotate: true, note: d.note, agents: d.agents })
+  return (
+    <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
+      <header className="flex flex-wrap items-baseline gap-2">
+        <h3 className="text-sm text-gray-100 font-medium">{pv.title}</h3>
+        <code className="text-[10px] text-gray-500">{pv.env}</code>
+        {pv.region && <span className="text-[10px] text-gray-500">{pv.region}</span>}
+        <a href={pv.keys_url} target="_blank" rel="noreferrer" className="ml-auto text-[11px] text-sky-300 hover:underline">lấy key ↗</a>
+      </header>
+      <ul className="mt-2 space-y-1.5">
+        {pv.tokens.length === 0 && !adding && <li className="text-[11px] text-gray-600">chưa có key</li>}
+        {pv.tokens.map(t => (
+          <li key={t.name} className="flex flex-wrap items-center gap-2 rounded ring-1 ring-gray-800 px-2 py-1.5">
+            <span className="text-xs text-gray-100 font-mono">{t.name}</span>
+            <span className="text-[11px] text-gray-500 font-mono">{t.masked}</span>
+            {!!t.agents?.length && <span className="text-[10px] px-1.5 rounded ring-1 ring-sky-500/30 text-sky-300">chỉ {t.agents.join(', ')}</span>}
+            <span className="ml-auto flex items-center gap-1.5">
+              <VerifyButton call={call} provider={pv.provider} name={t.name} />
+              <button disabled={busy} onClick={() => act('tokens.delete', { provider: pv.provider, name: t.name }, `Xoá key "${t.name}" của ${pv.title}?`)}
+                className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300">xoá</button>
+            </span>
+          </li>
+        ))}
+        {adding && <li><TokenForm provider={pv.provider} kindsOverride={kinds} taken={pv.tokens.map(x => x.name)} busy={busy}
+          onSave={async d => { const ok = await save(d); if (ok) setAdding(false); return ok }} onCancel={() => setAdding(false)} allAgents={pv.agents} /></li>}
+      </ul>
+      {!adding && <button onClick={() => setAdding(true)} className="mt-2 px-2 py-0.5 text-[11px] rounded ring-1 ring-gray-700 text-gray-300 hover:text-sky-300">+ thêm API key</button>}
+    </section>
+  )
+}
+
 // AccountsPane manages the credentials agents run on, per provider: the
 // tokens and API keys they rotate through. Values are write-only here — the
 // server keeps them and shows only a mask.
@@ -447,7 +515,18 @@ export default function AccountsPane({ call }: { call: Call }) {
       </div>
       {err && <div className="mb-3 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2 max-w-3xl">{err}</div>}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {views.map(pv => <ProviderSection key={pv.provider} call={call} pv={pv} busy={busy} act={act} />)}
+        {views.filter(pv => !pv.vendor).map(pv => <ProviderSection key={pv.provider} call={call} pv={pv} busy={busy} act={act} />)}
+      </div>
+      <div className="mt-6 mb-2 max-w-3xl">
+        <h2 className="text-sm text-gray-200 font-medium">API key của các model khác</h2>
+        <p className="mt-1 text-xs text-gray-500 leading-relaxed">
+          OpenAI (ChatGPT), DeepSeek, Kimi, GLM, Qwen, MiniMax, Gemini, OpenRouter, xAI. Agent chạy qua opencode nhận key
+          qua biến môi trường quen thuộc của từng hãng (nếu .env của gateway chưa đặt). Key Claude của Console nhập ở mục
+          Claude Code bên trên (loại "API key"). Bấm "kiểm tra" để máy chủ thử key với hãng — giá trị không bao giờ hiện lại.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        {views.filter(pv => pv.vendor).map(pv => <VendorSection key={pv.provider} call={call} pv={pv} busy={busy} act={act} />)}
       </div>
     </div>
   )

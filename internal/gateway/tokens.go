@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -49,7 +50,16 @@ type TokenLive struct {
 
 // ProviderView is one provider's section.
 type ProviderView struct {
-	Provider    string      `json:"provider"`
+	Provider string `json:"provider"`
+	// Title names it on the page; Vendor marks a model provider's API keys
+	// (credentials/vendors.go) as opposed to a CLI backend's accounts. Env,
+	// KeysURL, Placeholder and Region describe a vendor.
+	Title       string      `json:"title"`
+	Vendor      bool        `json:"vendor,omitempty"`
+	Env         string      `json:"env,omitempty"`
+	KeysURL     string      `json:"keys_url,omitempty"`
+	Placeholder string      `json:"placeholder,omitempty"`
+	Region      string      `json:"region,omitempty"`
 	RotateEvery int         `json:"rotate_every"`
 	Tokens      []TokenView `json:"tokens"`
 	// Agents lists the agents running this provider, so the page can say who
@@ -122,8 +132,23 @@ func handleTokensList(deps Deps, _ json.RawMessage) (json.RawMessage, error) {
 	}
 
 	out := []ProviderView{}
-	for _, provider := range []string{credentials.ProviderClaude, credentials.ProviderCodex} {
-		pv := ProviderView{Provider: provider, Tokens: []TokenView{}, Agents: []string{}}
+	providers := []string{credentials.ProviderClaude, credentials.ProviderCodex}
+	for _, v := range credentials.Vendors {
+		providers = append(providers, v.ID)
+	}
+	titles := map[string]string{credentials.ProviderClaude: "Claude Code", credentials.ProviderCodex: "Codex"}
+	for _, provider := range providers {
+		pv := ProviderView{Provider: provider, Title: titles[provider], Tokens: []TokenView{}, Agents: []string{}}
+		if v, ok := credentials.VendorByID(provider); ok {
+			pv.Title, pv.Vendor, pv.Env, pv.KeysURL, pv.Placeholder, pv.Region = v.Title, true, v.Env, v.KeysURL, v.Placeholder, v.Region
+			// A vendor key serves every agent that reaches models through
+			// opencode; the CLI agents use their own sections.
+			for _, a := range agents {
+				if a.Provider == "opencode" {
+					pv.Agents = append(pv.Agents, a.ID)
+				}
+			}
+		}
 		for _, a := range agents {
 			if a.Provider == provider {
 				pv.Agents = append(pv.Agents, a.ID)
@@ -192,6 +217,8 @@ func handleTokensMutate(deps Deps, method string, params json.RawMessage) (json.
 		err = store.Save(p.TokenInput)
 	case "tokens.delete":
 		err = store.Delete(p.Provider, p.Name)
+	case "tokens.verify":
+		return verifyStoredToken(store, p.Provider, p.Name)
 	case "tokens.settings":
 		if p.RotateEvery == nil {
 			return nil, fmt.Errorf("rotate_every is required")
@@ -310,4 +337,30 @@ func handleTokensUsage(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	}
 	sort.Strings(u.Agents)
 	return json.Marshal(u)
+}
+
+// verifyStoredToken checks a stored API key against its provider from the
+// server; the key itself never leaves the store.
+func verifyStoredToken(store *credentials.TokenStore, provider, name string) (json.RawMessage, error) {
+	all, err := store.Load()
+	if err != nil {
+		return nil, err
+	}
+	pt := all[provider]
+	if pt == nil {
+		return nil, fmt.Errorf("no %s key named %q", provider, name)
+	}
+	for _, t := range pt.Tokens {
+		if t.Name != name {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		detail, err := credentials.VerifyKey(ctx, provider, t.Kind, t.Value)
+		if err != nil {
+			return json.Marshal(map[string]any{"ok": false, "detail": err.Error()})
+		}
+		return json.Marshal(map[string]any{"ok": true, "detail": detail})
+	}
+	return nil, fmt.Errorf("no %s key named %q", provider, name)
 }

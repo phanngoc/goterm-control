@@ -281,17 +281,24 @@ func (s *TokenStore) SetRotateEvery(provider string, n int) error {
 	return s.save(all)
 }
 
-func knownProvider(p string) bool { return p == ProviderClaude || p == ProviderCodex }
+func knownProvider(p string) bool { return p == ProviderClaude || p == ProviderCodex || IsVendor(p) }
 
 func validTokenInput(in TokenInput) error {
 	if !knownProvider(in.Provider) {
-		return fmt.Errorf("credentials: unknown provider %q (claude or codex)", in.Provider)
+		ids := []string{ProviderClaude, ProviderCodex}
+		for _, v := range Vendors {
+			ids = append(ids, v.ID)
+		}
+		return fmt.Errorf("credentials: unknown provider %q (%s)", in.Provider, strings.Join(ids, ", "))
 	}
 	if !tokenNameOK.MatchString(in.Name) {
 		return fmt.Errorf("credentials: %q — lowercase letters, digits, '.', '-' and '_'", in.Name)
 	}
 	if strings.HasPrefix(in.Name, "@") {
 		return fmt.Errorf("credentials: names starting with @ are reserved")
+	}
+	if IsVendor(in.Provider) && in.Kind != KindAPIKey {
+		return fmt.Errorf("credentials: %s takes an API key", in.Provider)
 	}
 	if in.Kind == KindLogin {
 		if strings.TrimSpace(in.ConfigDir) == "" {
@@ -302,6 +309,7 @@ func validTokenInput(in TokenInput) error {
 	switch {
 	case in.Provider == ProviderClaude && (in.Kind == KindSetupToken || in.Kind == KindAPIKey):
 	case in.Provider == ProviderCodex && (in.Kind == KindAccessToken || in.Kind == KindAPIKey):
+	case IsVendor(in.Provider) && in.Kind == KindAPIKey:
 	default:
 		return fmt.Errorf("credentials: %s does not take a %q", in.Provider, in.Kind)
 	}
