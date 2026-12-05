@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func TestDirsRefuseOddWorkspaceIDs(t *testing.T) {
 		}
 	}
 	p, h, err := m.Dirs("w_acme")
-	if err != nil || !strings.HasSuffix(p, "w_acme/projects") || !strings.HasSuffix(h, "w_acme/home") {
+	if err != nil || !strings.HasSuffix(p, filepath.Join("w_acme", "projects")) || !strings.HasSuffix(h, filepath.Join("w_acme", "home")) {
 		t.Fatalf("dirs %s %s %v", p, h, err)
 	}
 }
