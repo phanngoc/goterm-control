@@ -52,6 +52,9 @@ type Config struct {
 	// EmailSignup: an account can be created with an email and a password,
 	// waiting for the superadmin to approve it into a workspace.
 	EmailSignup bool
+	// SelfServeWorkspaces: a signed-in person may create a workspace of
+	// their own, within their plan.
+	SelfServeWorkspaces bool
 	// BaseURL is where emailed links point ("https://bot.example.org").
 	// Configured, never derived from a request.
 	BaseURL string

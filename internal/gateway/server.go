@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -142,21 +141,14 @@ func (s *Server) Start(ctx context.Context) error {
 		}))
 	}
 
+	// The price list is public: the landing page and anyone deciding read it.
+	mux.HandleFunc("/api/plans", HandlePlans)
+
 	if s.dashboardDir != "" {
-		fs := http.FileServer(http.Dir(s.dashboardDir))
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			// SPA fallback: serve index.html for routes like /chat/xxx, /status
-			path := r.URL.Path
-			if path != "/" && path != "" {
-				// Check if it's a real file (js, css, etc.)
-				if _, err := os.Stat(s.dashboardDir + path); err != nil {
-					// Not a file — serve index.html for client-side routing
-					r.URL.Path = "/"
-				}
-			}
-			fs.ServeHTTP(w, r)
-		})
-		log.Printf("gateway: serving dashboard from %s", s.dashboardDir)
+		// Landing at /, the dashboard under /app, old addresses redirected
+		// (site.go).
+		mux.Handle("/", SiteHandler(s.dashboardDir))
+		log.Printf("gateway: serving the site and the dashboard (%s) under %s", s.dashboardDir, AppPrefix)
 	}
 
 	s.httpSrv = &http.Server{Addr: s.addr, Handler: mux}

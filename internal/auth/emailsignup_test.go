@@ -63,3 +63,31 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// Signed up, no workspace: one may be created, on Free; a second is refused.
+func TestSelfServeWorkspaceAfterSignup(t *testing.T) {
+	m, db, mux := coordManager(t, SignupInvite)
+	m.cfg.EmailSignup, m.cfg.SelfServeWorkspaces = true, true
+	if _, err := db.ImportLegacyOwner("ngoc", "x"); err != nil {
+		t.Fatal(err)
+	}
+	w, cookie := call(t, mux, http.MethodPost, "/api/signup", `{"by_email":true,"email":"mai@acme.vn","password":"correct horse"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("signup: %d %s", w.Code, w.Body.String())
+	}
+	w, cookie = call(t, mux, http.MethodPost, "/api/workspaces", `{"name":"Acme","slug":"acme"}`, cookie)
+	me := decodeMe(t, w)
+	if w.Code != http.StatusOK || me.Account == nil || me.Account.WorkspaceID == "" {
+		t.Fatalf("create workspace: %d %s", w.Code, w.Body.String())
+	}
+	if role, _ := db.WorkspaceRole(me.Account.WorkspaceID, coord.MemberUser, me.Account.AccountID); role != coord.RoleOwner {
+		t.Errorf("creator's role = %q, want owner", role)
+	}
+	if bots, _ := db.WorkspaceUsage(me.Account.WorkspaceID); bots.Bots != 0 {
+		t.Errorf("a self-serve workspace came with %d bots", bots.Bots)
+	}
+	w, _ = call(t, mux, http.MethodPost, "/api/workspaces", `{"name":"Second","slug":"second"}`, cookie)
+	if w.Code != http.StatusPaymentRequired {
+		t.Errorf("a second workspace on Free: %d, want 402", w.Code)
+	}
+}

@@ -50,6 +50,8 @@ var memberMethods = map[string]bool{
 	"workspace.get": true, "workspace.members": true, "workspace.update": true,
 	"workspace.invite": true, "workspace.invites": true, "workspace.revoke_invite": true,
 	"workspace.set_role": true, "workspace.remove_member": true,
+	// The workspace's own plan and usage (plans.go).
+	"workspace.plan": true,
 }
 
 // Authorize decides whether id may call method with params.
@@ -349,7 +351,7 @@ type inviteParams struct {
 }
 
 // InvitePath is where an invite link lands in the dashboard.
-const InvitePath = "/invite/"
+const InvitePath = "/app/invite/"
 
 func handleWorkspaceInvite(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	var p inviteParams

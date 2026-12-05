@@ -296,6 +296,12 @@ type AuthConfig struct {
 	// approves it into one (Hệ thống → Phân quyền). Default on; false turns
 	// it off.
 	EmailSignup *bool `yaml:"email_signup"`
+	// SelfServeWorkspaces lets a signed-in person start a workspace of their
+	// own — the step after signing up — within what their plan allows
+	// (coord/plans.go). Such a workspace has no bots: only the operator puts
+	// one in. Default on; false keeps workspace creation the operator's, and
+	// an email signup then waits for approval instead.
+	SelfServeWorkspaces *bool `yaml:"self_serve_workspaces"`
 	// PublicURL is the address links in emails point at, e.g.
 	// "https://bot.bomclaw.org". Default: https://<public_host>. Never taken
 	// from a request's Host header — that would let anyone aim a reset email
@@ -726,4 +732,9 @@ func (c *SecurityConfig) IsAllowed(userID int64) bool {
 // EmailSignupOn reports whether signing up with an email is offered.
 func (a AuthConfig) EmailSignupOn() bool {
 	return (a.EmailSignup == nil || *a.EmailSignup) && a.Signup != "closed"
+}
+
+// SelfServeOn reports whether people may create their own workspaces.
+func (a AuthConfig) SelfServeOn() bool {
+	return (a.SelfServeWorkspaces == nil || *a.SelfServeWorkspaces) && a.Signup != "closed"
 }

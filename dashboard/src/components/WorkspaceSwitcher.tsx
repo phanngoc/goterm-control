@@ -35,7 +35,7 @@ export default function WorkspaceSwitcher({ me, onHome }: { me: Me; onHome: () =
     setErr('')
     try {
       await postJSON('/api/workspaces', { name, slug: slugify(name) })
-      location.href = '/'
+      location.href = '/app/'
     } catch (x: any) { setErr(String(x?.message ?? x)) }
   }
 

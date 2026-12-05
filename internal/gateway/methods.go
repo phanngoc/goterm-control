@@ -324,6 +324,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleAdminChannels(deps)
 		case "admin.add_to_workspace":
 			return handleAdminAddToWorkspace(deps, params)
+		case "workspace.plan":
+			return handleWorkspacePlan(ctx, deps, params)
+		case "admin.workspaces":
+			return handleAdminWorkspaces(deps)
+		case "admin.set_plan":
+			return handleAdminSetPlan(ctx, deps, params)
 		case "burn.get":
 			return handleBurn(deps, params)
 		case "channels.dm":

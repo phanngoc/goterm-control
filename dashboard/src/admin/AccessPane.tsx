@@ -40,7 +40,7 @@ interface Channel {
 const isArchived = (c: Channel) => !!c.archived_at && !c.archived_at.startsWith('0001')
 
 export default function AccessPane({ call, meID }: { call: Call; meID: string }) {
-  const [tab, setTab] = useState<'members' | 'channels'>('members')
+  const [tab, setTab] = useState<'members' | 'channels' | 'workspaces'>('members')
   const [accounts, setAccounts] = useState<Account[]>([])
   const [channels, setChannels] = useState<Channel[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -79,12 +79,15 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
         <div className="flex rounded-md ring-1 ring-gray-700 overflow-hidden text-xs">
           <button onClick={() => setTab('members')} className={`px-3 py-1 ${tab === 'members' ? 'bg-gray-100 text-gray-900' : 'text-gray-300 hover:bg-gray-800'}`}>Thành viên · {accounts.length}</button>
           <button onClick={() => setTab('channels')} className={`px-3 py-1 ${tab === 'channels' ? 'bg-gray-100 text-gray-900' : 'text-gray-300 hover:bg-gray-800'}`}>Phòng · {channels.filter(c => c.kind === 'channel').length}</button>
+          <button onClick={() => setTab('workspaces')} className={`px-3 py-1 ${tab === 'workspaces' ? 'bg-gray-100 text-gray-900' : 'text-gray-300 hover:bg-gray-800'}`}>Workspace · gói</button>
         </div>
         <span className="text-xs text-gray-500">Chỉ superadmin thấy trang này. Manager của một phòng tự quản lý phòng đó ngay trong phòng.</span>
       </div>
       {err && <div className="rounded bg-red-950/60 px-3 py-2 text-sm text-red-200">{err} <button onClick={() => setErr(null)} className="ml-2 underline">ẩn</button></div>}
 
-      {tab === 'members' ? (
+      {tab === 'workspaces' ? (
+        <WorkspacesTable call={call} busy={busy} act={act} />
+      ) : tab === 'members' ? (
         <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
           <table className="min-w-full text-sm">
             <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
@@ -247,6 +250,56 @@ function Approve({ id, workspaces, busy, onApprove }: {
       </select>
       <button disabled={busy || !ws} onClick={() => onApprove(ws, role)}
         className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-40">Duyệt</button>
+    </div>
+  )
+}
+
+const PLAN_IDS = ['free', 'pro', 'team', 'internal']
+
+// WorkspacesTable is every workspace's plan and usage, and the manual plan
+// assignment that stands in for a payment provider (coord/plans.go).
+function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (key: string, method: string, params: any) => Promise<void> }) {
+  const [rows, setRows] = useState<any[]>([])
+  const [edit, setEdit] = useState<Record<string, { plan: string; end: string }>>({})
+  const load = useCallback(async () => { try { setRows(await call('admin.workspaces') || []) } catch { /* shown by the page */ } }, [call])
+  useEffect(() => { load() }, [load])
+  const cap = (n: number) => n === -1 ? '∞' : String(n)
+  return (
+    <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
+      <table className="min-w-full text-sm">
+        <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+          <tr>{['Workspace', 'Thành viên', 'Phòng', 'Bot', 'AI tháng này', 'Gói', 'Hết hạn', ''].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map(w => {
+            const u = w.usage, p = u.plan
+            const end0 = u.subscription.period_end && !String(u.subscription.period_end).startsWith('0001') ? String(u.subscription.period_end).slice(0, 10) : ''
+            const e = edit[w.id] ?? { plan: u.subscription.plan, end: end0 }
+            const set = (v: Partial<{ plan: string; end: string }>) => setEdit({ ...edit, [w.id]: { ...e, ...v } })
+            const over = (used: number, max: number) => max !== -1 && used >= max ? 'text-amber-300' : 'text-gray-300'
+            return (
+              <tr key={w.id} className="border-t border-gray-800">
+                <td className="px-3 py-2"><div className="text-gray-100">{w.name}</div><div className="text-[11px] text-gray-500">{w.slug}</div></td>
+                <td className={`px-3 py-2 tabular-nums ${over(u.members, p.members)}`}>{u.members}/{cap(p.members)}</td>
+                <td className={`px-3 py-2 tabular-nums ${over(u.rooms, p.rooms)}`}>{u.rooms}/{cap(p.rooms)}</td>
+                <td className="px-3 py-2 tabular-nums text-gray-300">{u.bots}/{cap(p.bots)}</td>
+                <td className="px-3 py-2 tabular-nums text-gray-300">${u.ai_usd_this_month.toFixed(2)}{p.ai_budget_usd > 0 ? ` / $${p.ai_budget_usd}` : p.ai_budget_usd === -1 ? '' : ' / $0'}</td>
+                <td className="px-3 py-2">
+                  <select id={`plan-${w.id}`} value={e.plan} onChange={ev => set({ plan: ev.target.value })} className="h-7 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700">
+                    {PLAN_IDS.map(id => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                </td>
+                <td className="px-3 py-2"><input id={`end-${w.id}`} type="date" value={e.end} onChange={ev => set({ end: ev.target.value })} className="h-7 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700" /></td>
+                <td className="px-3 py-2">
+                  <button disabled={busy !== ''} onClick={() => act(`plan:${w.id}`, 'admin.set_plan', { workspace_id: w.id, plan: e.plan, period_end: e.end }).then(load)}
+                    className="rounded bg-sky-600 px-2 py-0.5 text-xs text-white disabled:opacity-40">Lưu</button>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">Gán gói tay sau khi khách chuyển khoản. Để trống "Hết hạn" là không hết hạn; quá hạn thì workspace tự về Free (không mất dữ liệu).</p>
     </div>
   )
 }

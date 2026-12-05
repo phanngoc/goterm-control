@@ -47,6 +47,9 @@ export interface AuthConfig {
   signup: 'closed' | 'invite' | 'open'
   /** Anyone may sign up with an email; the account waits for the superadmin to approve it. */
   email_signup?: boolean
+  /** After signing up, a person creates their own workspace. */
+  self_serve?: boolean
+
   bootstrap: boolean
   accounts: boolean
   /** "Forgot password" emails a link; otherwise the operator makes one. */
@@ -126,5 +129,5 @@ export async function postJSON<T = any>(path: string, body: unknown): Promise<T>
  *  read at the handshake, so a clean start is the honest way to change it. */
 export async function switchWorkspace(id: string) {
   await postJSON('/api/workspace/switch', { workspace_id: id })
-  location.href = '/'
+  location.href = '/app/'
 }

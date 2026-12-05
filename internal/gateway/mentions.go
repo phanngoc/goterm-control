@@ -240,6 +240,20 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		clear(fmt.Sprintf("thread %s is at its %d-turn cap", key, MaxThreadTurns))
 		return
 	}
+	// A workspace that has spent its plan's AI budget this month gets an
+	// answer saying so, not a turn (coord/plans.go).
+	if ws, err := w.deps.Coord.ChannelWorkspace(m.ChannelID); err == nil {
+		if err := w.deps.Coord.CheckAIBudget(ws); err != nil {
+			if _, _, perr := w.deps.Coord.PostMessage(coord.NewChannelMessage{
+				ChannelID: m.ChannelID, ThreadRoot: key, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
+				Body: "_⛔ " + err.Error() + "_", Mirror: true,
+			}); perr != nil {
+				log.Printf("mentions: budget notice in %s: %v", key, perr)
+			}
+			clear("workspace " + ws + ": " + err.Error())
+			return
+		}
+	}
 
 	sess := session.New(channelChatID)
 	sess.ID = "ch_" + key

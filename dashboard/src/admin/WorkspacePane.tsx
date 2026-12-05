@@ -63,6 +63,8 @@ export default function WorkspacePane({ call, me }: { call: Call; me: Me }) {
         <Header ws={ws} canRename={isOwner} onRename={name => act(() => call('workspace.update', { name }))} />
         {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
 
+        <PlanBox call={call} />
+
         {ws.can_manage && <InviteBox call={call} onCreated={load} />}
 
         <section>
@@ -168,7 +170,7 @@ export default function WorkspacePane({ call, me }: { call: Call; me: Me }) {
           <section className="pt-2">
             <button className={`${btn} text-red-300`}
               onClick={() => confirm(`Rời khỏi ${ws.name}? Bạn sẽ cần một link mời mới để quay lại.`) &&
-                act(async () => { await call('workspace.remove_member', { account_id: meID }); location.href = '/' })}>
+                act(async () => { await call('workspace.remove_member', { account_id: meID }); location.href = '/app/' })}>
               Rời workspace
             </button>
           </section>
@@ -284,7 +286,7 @@ function AccountBox({ me }: { me: Me }) {
     e.preventDefault(); setMsg(''); setErr('')
     try {
       await postJSON('/api/password', { current: cur, new: next })
-      location.href = '/' // every session ended, this one too
+      location.href = '/app/' // every session ended, this one too
     } catch (e: any) { setErr(String(e?.message ?? e)) }
   }
 
@@ -379,5 +381,53 @@ function TwoFactor({ me }: { me: Me }) {
       )}
       {err && <p role="alert" className="text-xs text-red-400">{err}</p>}
     </div>
+  )
+}
+
+// PlanBox is the workspace's plan and what it uses against it
+// (coord/plans.go): members, rooms, bots, this month's AI spend.
+function PlanBox({ call }: { call: Call }) {
+  const [u, setU] = useState<any>(null)
+  useEffect(() => { call('workspace.plan').then(setU).catch(() => setU(null)) }, [call])
+  if (!u) return null
+  const p = u.plan
+  const row = (label: string, used: number, max: number, fmt: (n: number) => string = n => String(n)) => {
+    const unlimited = max === -1
+    const pct = unlimited || max === 0 ? 0 : Math.min(100, (100 * used) / max)
+    const full = !unlimited && max > 0 && used >= max
+    if (max === 0) {
+      return (
+        <div key={label} className="min-w-0 flex justify-between text-xs">
+          <span className="text-gray-400">{label}</span><span className="text-gray-500">không có trong gói</span>
+        </div>
+      )
+    }
+    return (
+      <div key={label} className="min-w-0">
+        <div className="flex justify-between text-xs"><span className="text-gray-400">{label}</span>
+          <span className={`tabular-nums ${full ? 'text-amber-300' : 'text-gray-300'}`}>{fmt(used)} / {unlimited ? '∞' : fmt(max)}</span></div>
+        <div className="mt-1 h-1.5 rounded bg-gray-800 overflow-hidden"><div className={`h-full ${full ? 'bg-amber-400' : 'bg-sky-500'}`} style={{ width: `${pct}%` }} /></div>
+      </div>
+    )
+  }
+  return (
+    <section className="rounded-lg ring-1 ring-gray-800 p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-gray-300">Gói {p.name}</h2>
+        {u.subscription?.period_end && !String(u.subscription.period_end).startsWith('0001') && (
+          <span className="text-[11px] text-gray-500">tới {new Date(u.subscription.period_end).toLocaleDateString()}</span>
+        )}
+        {p.id !== 'internal' && (
+          <a href="/pricing" target="_blank" rel="noreferrer" className="ml-auto text-xs text-sky-300 hover:underline">Xem các gói · nâng gói ↗</a>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {row('Thành viên', u.members, p.members)}
+        {row('Phòng', u.rooms, p.rooms)}
+        {row('Bot', u.bots, p.bots)}
+        {row('AI tháng này', u.ai_usd_this_month, p.ai_budget_usd, n => '$' + n.toFixed(2))}
+      </div>
+      {p.id === 'free' && <p className="text-[11px] text-gray-500">Chạm giới hạn thì không mất gì, chỉ không thêm được. Nâng gói: liên hệ quản trị viên (thanh toán qua chuyển khoản).</p>}
+    </section>
   )
 }

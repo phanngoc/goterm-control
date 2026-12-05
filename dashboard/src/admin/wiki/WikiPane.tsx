@@ -112,8 +112,8 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           </>
         )}
       </nav>
-      <a href={`/admin/messages/${encodeURIComponent(channelID)}`}
-        onClick={e => { e.preventDefault(); navigate(`/admin/messages/${encodeURIComponent(channelID)}`) }}
+      <a href={`/app/admin/messages/${encodeURIComponent(channelID)}`}
+        onClick={e => { e.preventDefault(); navigate(`/app/admin/messages/${encodeURIComponent(channelID)}`) }}
         className="border-t border-line px-3 py-2 text-[11px] text-fg-subtle hover:text-fg">← Về phòng #{name}</a>
     </aside>
   )
@@ -232,7 +232,7 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
           <button onClick={onMenu} className="mt-1 rounded px-1.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>
           <div className="min-w-0 flex-1">
             <div className="text-xs text-fg-subtle">
-              <a href="/admin/wiki" onClick={e => { e.preventDefault(); navigate('/admin/wiki') }} className="hover:text-fg">Wiki</a> › {name}
+              <a href="/app/admin/wiki" onClick={e => { e.preventDefault(); navigate('/app/admin/wiki') }} className="hover:text-fg">Wiki</a> › {name}
             </div>
             <h1 className="mt-1 text-[28px] font-semibold leading-tight text-fg">Wiki · {name}</h1>
             {channel?.purpose && <p className="mt-1 text-sm text-fg-muted">{channel.purpose}</p>}
