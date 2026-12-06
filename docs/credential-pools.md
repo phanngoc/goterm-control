@@ -8,7 +8,7 @@ layout: default
 
 # Credential Pools
 
-<p class="lead">Rotate an agent's sessions across several logins — separate Claude subscriptions, API keys, or Codex accounts — so one account's rate limit does not stop the agent.</p>
+<p class="lead">Rotate an agent's turns across several credentials — Claude setup-tokens, API keys, Codex accounts — so one account's rate limit does not stop the agent.</p>
 
 Off by default. With no `accounts:` section the agent runs on the ambient
 login, exactly as it always has.
@@ -153,14 +153,26 @@ provider, without editing `config.yaml`:
 | Claude Code | setup-token, API key | `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` |
 | Codex | access token, API key | `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY` |
 
-- **Storage.** Tokens live in `tokens.yaml`, next to the coordination
-  database (`~/.goterm-shared/data/tokens.yaml` by default), with mode 0600.
-  The page never gets a value back. It shows a mask such as
+- **Storage.** One store for every model credential (since coord v29): its
+  description in `coord.db`, table `credentials` (provider, kind, role,
+  purposes, agents, rotation, last check, expiry, a fingerprint), its value
+  sealed in the same row with AES-256-GCM under the vault master key —
+  `$BOMCLAW_VAULT_KEY`, the macOS Keychain (`bomclaw vault keychain`), or
+  `connector-vault.key` beside the database. `coord.db` alone reveals no
+  credential. The page never gets a value back: it shows a mask such as
   `sk-ant-oat01-…abcd`, and an edit with an empty value field keeps the
-  current one.
+  current one. See "One store" below.
 - **Sharing.** Every agent running that provider uses the provider's tokens.
-- **Taking effect.** A gateway re-reads the file before its next turn when it
-  has changed, so adding, editing or deleting a token needs no restart.
+- **Taking effect.** Every write bumps the store's version; a gateway compares
+  it before each turn, so adding, editing or deleting a token needs no restart.
+- **Role.** "chính" (primary) takes turns in the rotation. "dự phòng"
+  (failover) answers only when every primary is cooling down — the place for
+  a Console API key, which bills per token. It never becomes the current
+  token: the next turn looks at the rotation again.
+- **Status and expiry.** A stored API key is checked against its provider
+  daily (and on "kiểm tra"); a token that fails to authenticate in a turn is
+  marked `auth_failed` on the page. A setup-token shows the days left of its
+  one year.
 - **Rotation length.** "Đổi token sau N lượt" is the provider's
   `rotate_every`. It overrides the config value; 0 defers to the config.
 - **Opting out.** A token outside the rotation ("ngoài vòng xoay") is the
@@ -172,11 +184,16 @@ provider, without editing `config.yaml`:
   the tokens. A stored token whose name matches a config account is ignored
   for that agent.
 
-**Which accounts rotate together.** Every account that shares a session store
-can answer any conversation in it. That covers tokens, API keys, and the
-default login, meaning the subscription you logged into with plain `claude`
-(or `codex`). With a rotation set, all of these take turns. A login with a
-`config_dir` of its own keeps its own conversations.
+**Which accounts rotate together.** Every token and API key shares the CLI's
+default session store, so any of them can answer any conversation in it; with
+a rotation set, the primaries take turns. **CLI logins are not part of a pool
+any more** (since v29): a login (a `config_dir` someone ran `claude login`
+in) cannot be checked, has no secret the sandbox proxy can hold, and only
+rotates per session. The store refuses one, the import of `tokens.yaml` drops
+them (and says which in `bomclaw credentials audit`), and `config.yaml`
+accounts that are only a `config_dir` are ignored with a log line. Your own
+`claude` in a terminal is untouched. An install with no pool at all still
+runs on the ambient credentials.
 
 A conversation on the rotation is pinned to the rotation (`@rotation`), not
 to the token it started on, so deleting that token does not strand it.
@@ -242,21 +259,59 @@ many accounts you created for the purpose.
 The Accounts page (Tài khoản) also stores API keys for model providers other
 than the CLI backends: OpenAI (ChatGPT API), DeepSeek, Kimi (Moonshot), GLM
 (Zhipu / Z.ai), Qwen (DashScope), MiniMax, Gemini, OpenRouter and xAI
-(`internal/credentials/vendors.go`). Same `tokens.yaml`, same rules: a value
-is write-only and listed as a mask.
+(one catalog: `internal/providers`). Same store, same rules: a value is
+write-only and listed as a mask.
 
 * An agent that runs **opencode** gets, for each provider, the first stored key
   that serves it, as that provider's usual variable (`OPENAI_API_KEY`,
   `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZHIPU_API_KEY`, `DASHSCOPE_API_KEY`,
-  `MINIMAX_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`) —
-  unless the gateway's own environment already sets it.
+  `MINIMAX_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `XAI_API_KEY`).
+  The stored key wins over the same variable in `.env` (until v29 it was the
+  other way round, so a key typed on the page was silently never used); a
+  differing `.env` value is logged once.
+* In a customer's **sandbox** the key never enters the turn: the egress proxy
+  holds it, the turn gets `<PROVIDER>_API_KEY=<turn token>` and
+  `<PROVIDER>_BASE_URL=http://<proxy>/v/<provider>`, and the proxy puts the
+  real key on the request the way that provider wants it.
+* A key may also serve the connector gateway (purpose `connector`) — one key,
+  entered once, for agents and apps alike.
 * **kiểm tra** (`tokens.verify`) lists the provider's models with the key, from
   the server, and says how many it found or what the provider answered. Works
   for every API key, Anthropic Console keys in the Claude section included;
   setup-tokens and ChatGPT access tokens are CLI credentials and are not
   checked this way.
 * An Anthropic Console key belongs in the Claude Code section (kind "API key"),
-  where the Claude CLI agents rotate through it like any other account.
+  usually with the role "dự phòng" (failover).
+
+## One store
+
+Until v29 a model credential could live in seven places: `tokens.yaml`,
+`~/.bomclaw/.env`, `config.yaml`, `secrets.yaml`, the connector vault,
+`project-env.json` and each CLI's own login. Now:
+
+| What | Where | How it is protected |
+|---|---|---|
+| Model credentials (pool, vendors) | `coord.db` → `credentials` | value sealed per row (vault key) |
+| Infrastructure + connector keys (owner) | `secrets.yaml` | each value sealed (vault key) |
+| Customer workspace connections | `connector-vault.json` | sealed (vault key) |
+| Project variables | `coord.db` → `project_vars` | secrets sealed; see project-variables.md |
+| Bootstrap only | `~/.bomclaw/.env` | TELEGRAM_TOKEN, BOMCLAW_VAULT_KEY if used |
+
+The first open of a v29 database imports `tokens.yaml` once and leaves it on
+disk, so a binary rolled back still finds its tokens. The dashboard, on start,
+brings `.env`'s model keys in once (`ANTHROPIC_API_KEY` → claude failover
+"env", stored as a setup-token when it is one; each vendor variable → that
+vendor's "env" key), seals any value `secrets.yaml` still holds in the clear,
+and checks every stored API key daily.
+
+```bash
+bomclaw credentials audit          # every place a credential lives, and what to do
+bomclaw credentials import-env     # .env's model keys into the store (once per value)
+bomclaw credentials verify         # check stored API keys now
+bomclaw credentials purge-legacy   # delete tokens.yaml / project-env.json once checked
+bomclaw secrets seal               # seal secrets.yaml values still in the clear
+bomclaw vault keychain             # move the master key into the macOS Keychain
+```
 
 </div>
 </section>

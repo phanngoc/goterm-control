@@ -93,3 +93,17 @@ replays it on every resume until the conversation is compacted
 (`--system-prompt-snapshot`, on by default). So a skill, plugin or prompt
 change reaches a conversation that already exists only after its next
 compaction or rotation, whatever `--append-system-prompt` says on later turns.
+
+## Credentials and project variables (coord v29)
+
+Every model credential (claude setup-tokens, Console keys, codex accounts,
+vendor API keys) is one row in coord.db `credentials`, its value sealed
+under the vault master key (`$BOMCLAW_VAULT_KEY` → macOS Keychain item
+`bomclaw-vault-key` → `connector-vault.key`). `tokens.yaml` is imported once
+and then only a leftover; `bomclaw credentials audit` lists every place a
+credential still lives. CLI logins are not part of a pool any more. Project
+variables live in coord.db `project_vars` (secrets sealed, write-only), and
+in customer workspaces an agent's PROD publish waits for a person
+(`workspaces.agent_prod_approval`). Docs: `docs/credential-pools.md`,
+`docs/project-variables.md`. Never print or log a credential's value; the
+store's fingerprint (`#a1b2c3d4e5`) is what to compare.

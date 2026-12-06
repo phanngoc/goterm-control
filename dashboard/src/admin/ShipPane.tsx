@@ -36,7 +36,19 @@ export type Deployment = {
   finished_at?: string
 }
 
-type EnvVar = { name: string; value: string; scope: string; build: boolean; runtime: boolean; secret: boolean; updated_at?: string }
+type EnvVar = {
+  name: string; scope: string; kind: 'config' | 'secret'; value?: string; digest?: string; filled: boolean
+  build: boolean; runtime: boolean; required?: boolean; why?: string; generate?: string
+  actor_kind?: 'human' | 'agent'; updated_by?: string; updated_at?: string
+}
+type VarChange = { name: string; what: 'added' | 'changed' | 'removed'; kind: string; needs_build: boolean }
+type VarProposal = { id: string; name: string; scope: string; value?: string; build: boolean; runtime: boolean; unset?: boolean; proposed_by: string; created_at: string }
+type VarsView = {
+  vars: EnvVar[]; missing: Record<string, EnvVar[]>; staged: VarChange[]; staged_since?: string
+  proposals: VarProposal[]; policy: { workspace_id: string; mode: string; required: boolean; default_required: boolean }
+}
+const PUBLIC_PREFIXES = ['VITE_', 'NEXT_PUBLIC_', 'PUBLIC_', 'NUXT_PUBLIC_', 'EXPO_PUBLIC_', 'REACT_APP_', 'GATSBY_']
+const isPublicName = (n: string) => PUBLIC_PREFIXES.some(p => n.startsWith(p))
 type Backup = { name: string; bytes: number; at: string }
 type GitHubInfo = {
   repo?: string; webhook_url?: string; secret?: string; auto: boolean; branch?: string
@@ -250,19 +262,21 @@ const scopeCls: Record<string, string> = {
 }
 
 function Vars({ call, channelID }: { call: Call; channelID: string }) {
-  const [vars, setVars] = useState<EnvVar[] | null>(null)
+  const [view, setView] = useState<VarsView | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [scope, setScope] = useState('all')
   const [build, setBuild] = useState(false)
   const [runtime, setRuntime] = useState(true)
   const [secret, setSecret] = useState(false)
+  const [fill, setFill] = useState<Record<string, string>>({})
+  const [working, setWorking] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const r = await call('env.vars', { channel_id: channelID })
-      setVars(r?.vars ?? [])
+      setView(await call('env.vars', { channel_id: channelID }))
       setErr(null)
     } catch (e: any) {
       setErr(String(e?.message ?? e))
@@ -270,33 +284,141 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
   }, [call, channelID])
   useEffect(() => { void load() }, [load])
 
+  const run = async (fn: () => Promise<any>, done?: string) => {
+    setWorking(true)
+    try {
+      await fn()
+      setErr(null)
+      if (done) setNote(done)
+      await load()
+      return true
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+      return false
+    } finally {
+      setWorking(false)
+    }
+  }
+  const publicName = isPublicName(name.trim())
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
-    try {
-      await call('env.setvar', { channel_id: channelID, name: name.trim(), value, scope, build, runtime, secret })
-      setName(''); setValue('')
-      await load()
-    } catch (e: any) {
-      setErr(String(e?.message ?? e))
-    }
+    const ok = await run(() => call('env.setvar', { channel_id: channelID, name: name.trim(), value, scope,
+      build: build || publicName, runtime: publicName ? false : runtime, secret }))
+    if (ok) { setName(''); setValue('') }
   }
-  const remove = async (v: EnvVar) => {
+  const remove = (v: EnvVar) => {
     if (!confirm(`Xoá ${v.name} (${v.scope})?`)) return
+    void run(() => call('env.unsetvar', { channel_id: channelID, name: v.name, scope: v.scope }))
+  }
+  const fillSecret = async (v: EnvVar) => {
+    const val = fill[v.name + v.scope] ?? ''
+    if (!val) return
+    if (await run(() => call('env.setvar', { channel_id: channelID, name: v.name, scope: v.scope, value: val, secret: true, runtime: true }))) {
+      setFill(f => ({ ...f, [v.name + v.scope]: '' }))
+    }
+  }
+  const generate = (v: EnvVar) => run(() => call('env.generatevar', { channel_id: channelID, name: v.name, scope: v.scope, generate: v.generate || 'hex32' }),
+    `${v.name}: đã tạo giá trị ngẫu nhiên (không ai thấy giá trị).`)
+  const decide = (p: VarProposal, approve: boolean) => run(() => call('env.decideproposal', { channel_id: channelID, id: p.id, approve }))
+  const apply = async () => {
+    setWorking(true)
     try {
-      await call('env.unsetvar', { channel_id: channelID, name: v.name, scope: v.scope })
+      const r = await call('env.applyvars', { channel_id: channelID })
+      setNote(`Đã áp ${r.applied?.length ?? 0} biến phía server vào PROD, không build lại.` +
+        (r.needs_build?.length ? ` Còn cần publish cho biến build: ${r.needs_build.join(', ')}.` : ''))
+      setErr(null)
       await load()
     } catch (e: any) {
       setErr(String(e?.message ?? e))
+    } finally {
+      setWorking(false)
     }
   }
+  const setPolicy = (mode: string) => run(() => call('env.policy', { channel_id: channelID, set: true, mode }))
+
+  const vars = view?.vars ?? null
+  const missingProd = view?.missing?.prod ?? []
+  const slots = (vars ?? []).filter(v => v.kind === 'secret' && !v.filled)
+  const staged = view?.staged ?? []
+  const pol = view?.policy
 
   return (
     <div className="space-y-3">
       <p className="text-xs text-gray-400">
-        Biến riêng của dự án, theo từng môi trường. Giá trị cho một môi trường thắng giá trị “mọi môi trường” cùng tên.
-        DEV nhận khi Preview khởi động lại; PROD nhận ở lần publish tới. Biến <b>build</b> được biên dịch vào bundle nên coi như công khai.
+        Biến riêng của dự án, theo từng môi trường; giá trị của một môi trường thắng giá trị “mọi môi trường”.
+        <b> Cấu hình</b> đọc được (agent cũng sửa được). <b>Secret</b> được mã hóa ngay khi lưu và không hiện lại — chỉ còn dấu vân tay.
+        Biến <b>build</b> (tên <code>VITE_…</code>, <code>NEXT_PUBLIC_…</code>) nằm trong bundle nên công khai, không bao giờ là secret.
       </p>
       {err && <div role="alert" className="text-xs text-red-300 whitespace-pre-wrap rounded-lg bg-red-500/10 ring-1 ring-red-500/30 p-2.5">{err}</div>}
+      {note && <div className="text-xs text-emerald-300 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/30 p-2.5">{note}</div>}
+
+      {pol && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-400 rounded-lg ring-1 ring-gray-800 px-3 py-2">
+          <span>Agent publish PROD:</span>
+          <span className={pol.required ? 'text-amber-300' : 'text-emerald-300'}>{pol.required ? 'chờ người duyệt' : 'tự làm'}</span>
+          <select className={`${field} ml-auto py-0.5`} value={pol.mode} disabled={working} onChange={e => void setPolicy(e.target.value)}>
+            <option value="">mặc định ({pol.default_required ? 'cần duyệt — workspace khách' : 'tự làm — workspace của owner'})</option>
+            <option value="required">luôn cần người duyệt</option>
+            <option value="off">agent tự publish</option>
+          </select>
+        </div>
+      )}
+
+      {missingProd.length > 0 && (
+        <div className="text-xs rounded-lg ring-1 ring-amber-500/30 bg-amber-500/10 p-2.5 text-amber-200">
+          PROD sẽ không publish được cho tới khi có: {missingProd.map(v => `${v.name} (${v.why})`).join(', ')}.
+        </div>
+      )}
+
+      {slots.length > 0 && (
+        <div className="rounded-lg ring-1 ring-sky-500/30 bg-sky-500/5 p-3 space-y-2">
+          <div className="text-xs text-sky-200 font-medium">Secret agent đang xin — điền ở đây, agent không thấy giá trị</div>
+          {slots.map(v => (
+            <div key={v.name + v.scope} className="grid gap-1.5 sm:grid-cols-[auto_1fr_auto_auto] items-center text-xs">
+              <span className="font-mono text-gray-100">{v.name} <span className={`text-[10px] px-1 rounded ${scopeCls[v.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === v.scope)?.label ?? v.scope}</span>
+                {v.required && <span className="ml-1 text-[10px] text-amber-300">bắt buộc</span>}</span>
+              <input className={`${field} font-mono`} type="password" autoComplete="off" placeholder={v.why || 'giá trị'}
+                value={fill[v.name + v.scope] ?? ''} onChange={e => setFill(f => ({ ...f, [v.name + v.scope]: e.target.value }))} />
+              <button disabled={working || !(fill[v.name + v.scope] ?? '')} onClick={() => void fillSecret(v)}
+                className={`${btn} ring-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>Lưu</button>
+              <button disabled={working} onClick={() => void generate(v)} title="Máy chủ tạo giá trị ngẫu nhiên — hợp cho khóa ký cookie/webhook do chính app dùng"
+                className={`${btn} ring-gray-700 text-gray-300 hover:bg-gray-800`}>Tạo ngẫu nhiên</button>
+              {v.why && <span className="sm:col-span-4 text-[11px] text-gray-500">Để làm gì: {v.why} · xin bởi {v.updated_by}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(view?.proposals?.length ?? 0) > 0 && (
+        <div className="rounded-lg ring-1 ring-violet-500/30 bg-violet-500/5 p-3 space-y-1.5">
+          <div className="text-xs text-violet-200 font-medium">Agent đề xuất đổi biến PROD — chờ bạn duyệt</div>
+          {view!.proposals.map(p => (
+            <div key={p.id} className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-mono text-gray-100">{p.unset ? 'xoá' : 'đặt'} {p.name}{p.unset ? '' : ` = ${p.value}`}</span>
+              <span className={`text-[10px] px-1 rounded ${scopeCls[p.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === p.scope)?.label ?? p.scope}</span>
+              <span className="text-[11px] text-gray-500">bởi {p.proposed_by}</span>
+              <span className="ml-auto flex gap-1.5">
+                <button disabled={working} onClick={() => void decide(p, true)} className={`${btn} ring-emerald-500/50 bg-emerald-500/15 text-emerald-200`}>Duyệt</button>
+                <button disabled={working} onClick={() => void decide(p, false)} className={`${btn} ring-gray-700 text-gray-400`}>Từ chối</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {staged.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs rounded-lg ring-1 ring-orange-500/30 bg-orange-500/5 px-3 py-2">
+          <span className="text-orange-200">Khác bản PROD đang chạy ({view?.staged_since}):</span>
+          {staged.map(c => (
+            <span key={c.name} className="font-mono text-gray-300">{c.name}<span className="text-gray-500"> {c.what === 'added' ? 'thêm' : c.what === 'removed' ? 'bỏ' : 'đổi'}{c.needs_build ? ' · cần build' : ''}</span></span>
+          ))}
+          {staged.some(c => !c.needs_build) && (
+            <button disabled={working} onClick={() => void apply()} title="Đẩy biến phía server (runtime/secret) vào app đang chạy, không build lại — Cloudflare Worker, Fly.io"
+              className={`${btn} ml-auto ring-orange-500/50 bg-orange-500/15 text-orange-200 hover:bg-orange-500/25`}>Áp ngay</button>
+          )}
+        </div>
+      )}
+
       {vars && vars.length > 0 && (
         <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
           {vars.map(v => (
@@ -305,8 +427,13 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
                 {SCOPES.find(s => s.id === v.scope)?.label ?? v.scope}
               </span>
               <span className="font-mono text-gray-100 shrink-0">{v.name}</span>
-              <span className="font-mono text-gray-500 truncate min-w-0 flex-1" title={v.secret ? undefined : v.value}>= {v.value}</span>
+              {v.kind === 'secret'
+                ? <span className="font-mono text-gray-500 truncate min-w-0 flex-1">
+                    🔒 {v.filled ? <span title="dấu vân tay — đổi khi giá trị đổi">#{v.digest}</span> : <span className="text-amber-300">chưa điền</span>}
+                  </span>
+                : <span className="font-mono text-gray-500 truncate min-w-0 flex-1" title={v.value}>= {v.value}</span>}
               <span className="shrink-0 text-[10px] text-gray-500">{[v.build && 'build', v.runtime && 'runtime'].filter(Boolean).join(' · ')}</span>
+              {v.actor_kind && <span className="shrink-0 text-[10px] text-gray-600" title={v.updated_at}>{v.actor_kind === 'agent' ? '🤖' : '👤'} {v.updated_by}</span>}
               <button onClick={() => remove(v)} aria-label={`Xoá ${v.name}`}
                 className={`${btn} shrink-0 ring-gray-700 text-gray-400 hover:text-red-300 hover:bg-gray-800`}>Xoá</button>
             </li>
@@ -327,10 +454,13 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
           </select>
         </label>
         <div className="sm:col-span-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-400">
-          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={runtime} onChange={e => setRuntime(e.target.checked)} className="accent-sky-400" />runtime (app đang chạy)</label>
-          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={build} onChange={e => setBuild(e.target.checked)} className="accent-sky-400" />build (lúc build)</label>
-          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={secret} onChange={e => setSecret(e.target.checked)} className="accent-sky-400" />che trên màn hình</label>
-          <button type="submit" disabled={!name.trim()} className={`${btn} ml-auto ring-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>Lưu biến</button>
+          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={secret && !publicName} disabled={publicName || build}
+            onChange={e => setSecret(e.target.checked)} className="accent-sky-400" />secret (mã hóa, không hiện lại)</label>
+          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={runtime && !publicName} disabled={publicName} onChange={e => setRuntime(e.target.checked)} className="accent-sky-400" />runtime (app đang chạy)</label>
+          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={build || publicName} disabled={publicName || secret}
+            onChange={e => setBuild(e.target.checked)} className="accent-sky-400" />build (vào bundle — công khai)</label>
+          {scope === 'all' && secret && <span className="text-[11px] text-amber-300/90">“mọi môi trường”: giá trị này cũng tới Preview và DEV.</span>}
+          <button type="submit" disabled={!name.trim() || working} className={`${btn} ml-auto ring-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>Lưu biến</button>
         </div>
       </form>
     </div>
