@@ -5,8 +5,8 @@ import WikiEditor from '../../editor/WikiEditor'
 import { roundTripsCleanly } from '../../editor/lossless'
 import { navigate, wikiHref } from '../../lib/route'
 import {
-  type Call, type WikiPageInfo, type WikiVersion, type Draft, HtmlFrame, KINDS, PAGE_EXT, ago, formatOf, hostedURL,
-  kindOf, looksLikeHTML, readDraft, resolveRelative, size, when, who, writeDraft,
+  type Call, type WikiPageInfo, type WikiVersion, type WikiStale, type Draft, HtmlFrame, KINDS, PAGE_EXT, ago, formatOf, hostedURL,
+  headingSlug, kindOf, looksLikeHTML, readDraft, resolveRelative, size, when, who, writeDraft,
 } from './lib'
 import { diffLines, hunks } from './diff'
 
@@ -22,8 +22,10 @@ import { diffLines, hunks } from './diff'
 
 type Mode = 'view' | 'edit' | 'raw' | 'split'
 
-export default function PageView({ call, channelID, channelName, path, onChanged, onDeleted, onMenu }: {
+export default function PageView({ call, channelID, channelName, path, pages, onChanged, onDeleted, onMenu }: {
   call: Call; channelID: string; channelName: string; path: string
+  /** Every page of the wiki, to resolve [[Liên kết]] against. */
+  pages?: WikiPageInfo[]
   /** The page list should be read again: a save, a rename. */
   onChanged: () => void
   onDeleted: () => void
@@ -47,6 +49,9 @@ export default function PageView({ call, channelID, channelName, path, onChanged
   const [compare, setCompare] = useState(false)
   const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState('')
+  const [stale, setStale] = useState<WikiStale | null>(null)
+  const [back, setBack] = useState<{ path: string; title: string }[]>([])
+  const [refreshing, setRefreshing] = useState(false)
   const article = useRef<HTMLDivElement>(null)
   // A page just made blank opens in the editor: /admin/wiki/<room>/<page>?edit=1.
   const wantEdit = useRef(new URLSearchParams(location.search).has('edit'))
@@ -64,6 +69,10 @@ export default function PageView({ call, channelID, channelName, path, onChanged
     try {
       const r = await call('channels.wiki', { channel_id: channelID, op: 'read', path })
       setBody(r.body); setSaved(r.body); setMtime(r.mtime); setPage(r.page ?? null)
+      setStale(r.stale && (r.stale.changed?.length || r.stale.commits) ? r.stale : null)
+      // Backlinks are a newer op; a gateway without it just shows none.
+      call('channels.wiki', { channel_id: channelID, op: 'links', path })
+        .then(l => setBack(l?.back ?? [])).catch(() => setBack([]))
       const d = readDraft(channelID, path)
       setDraft(d && d.body !== r.body ? d : null)
       if (d && d.body === r.body) writeDraft(channelID, path, null)
@@ -229,15 +238,48 @@ export default function PageView({ call, channelID, channelName, path, onChanged
     return hostedURL(channelID, target)
   }, [channelID, path])
 
+  // [[Liên kết]]: resolved against the wiki's pages, opened in place.
+  const wikiLinks = useMemo(() => ({
+    pages: pages ?? [],
+    href: (p: string) => wikiHref(channelID, p),
+  }), [pages, channelID])
+
   // The outline: the document's headings, for the "On this page" column.
+  // Each heading gets its anchor (headingSlug), so a link to page#mục — what
+  // "Hỏi wiki" cites — lands on that section.
   useEffect(() => {
     if (fmt !== 'md' || editing) { setToc([]); return }
     const id = requestAnimationFrame(() => {
-      const hs = Array.from(article.current?.querySelectorAll<HTMLElement>('h1, h2, h3') ?? [])
-      setToc(hs.map(el => ({ level: Number(el.tagName[1]), text: el.textContent ?? '', el })))
+      const hs = Array.from(article.current?.querySelectorAll<HTMLElement>('h1, h2, h3, h4') ?? [])
+      const seen = new Map<string, number>()
+      for (const el of hs) {
+        let slug = headingSlug(el.textContent ?? '')
+        const n = seen.get(slug) ?? 0
+        seen.set(slug, n + 1)
+        if (n) slug += '-' + n
+        if (slug && !el.id) el.id = slug
+      }
+      setToc(hs.filter(el => el.tagName !== 'H4').map(el => ({ level: Number(el.tagName[1]), text: el.textContent ?? '', el })))
+      scrollToHash()
     })
     return () => cancelAnimationFrame(id)
   }, [fmt, editing, reading])
+
+  // A link to a section of this page that is already open: no remount, so
+  // follow the address ourselves.
+  useEffect(() => {
+    const on = () => requestAnimationFrame(scrollToHash)
+    window.addEventListener('popstate', on)
+    return () => window.removeEventListener('popstate', on)
+  }, [])
+
+  const refreshGenerated = async () => {
+    setRefreshing(true); setErr('')
+    try {
+      const r = await call('channels.wiki', { channel_id: channelID, op: 'code_gen', refresh: true })
+      flash(r?.title ? `Đã giao: ${r.title}` : 'Đã giao agent cập nhật')
+    } catch (e: any) { setErr(String(e?.message ?? e)) } finally { setRefreshing(false) }
+  }
 
   const diff = useMemo(() => compare && viewing ? diffLines(viewing.body, saved) : null, [compare, viewing, saved])
 
@@ -263,7 +305,7 @@ export default function PageView({ call, channelID, channelName, path, onChanged
   const livePreview = isHTML
     ? <HtmlFrame html={body} title={title} />
     : fmt === 'md'
-      ? <div className="chat-scroll h-full overflow-y-auto"><div className="mx-auto max-w-[820px] px-6 py-8"><MessageMarkdown doc urlTransform={urlTransform}>{body}</MessageMarkdown></div></div>
+      ? <div className="chat-scroll h-full overflow-y-auto"><div className="mx-auto max-w-[820px] px-6 py-8"><MessageMarkdown doc urlTransform={urlTransform} wikiLinks={wikiLinks}>{body}</MessageMarkdown></div></div>
       : <pre className="h-full overflow-auto px-6 py-4 font-mono text-xs text-fg-muted whitespace-pre-wrap">{body}</pre>
 
   // The title and byline, placed by each layout: above a frame, in the
@@ -275,6 +317,8 @@ export default function PageView({ call, channelID, channelName, path, onChanged
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
         {kind && <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${KINDS[kind].tone}`}>{KINDS[kind].icon} {KINDS[kind].label}</span>}
+        {page?.generated && <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+          title="Trang này do agent sinh từ code. Lần làm mới sau sẽ ghi đè những gì sửa tay (lịch sử vẫn giữ).">⚙ tự sinh</span>}
         <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${isHTML ? 'bg-orange-500/15 text-orange-300' : fmt === 'md' ? 'bg-sky-500/15 text-sky-300' : 'bg-gray-700/50 text-fg-muted'}`}>{isHTML ? 'html' : fmt}</span>
         {page?.created_by !== undefined && <span>Tạo bởi <b className="font-medium text-fg-muted">{who(page.created_by)}</b>{page.created_at ? ` · ${when(page.created_at)}` : ''}</span>}
         <span>· Sửa lần cuối {ago(viewing?.v.updated_at ?? mtime)} bởi <b className="font-medium text-fg-muted">{who(viewing?.v.updated_by ?? page?.updated_by)}</b></span>
@@ -340,6 +384,24 @@ export default function PageView({ call, channelID, channelName, path, onChanged
 
       {err && <div className="border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-[11px] text-red-300">{err}</div>}
       {richNote && <div className="border-b border-warn/40 bg-surface-raised px-3 py-1.5 text-xs text-warn">{richNote}</div>}
+      {stale && !editing && !viewing && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-amber-900/50 bg-amber-950/30 px-3 py-1.5 text-xs text-amber-200">
+          <span>⚠ Có thể lỗi thời: {stale.changed?.length ?? 0} file đổi sau khi trang được viết
+            {stale.commits ? ` (${stale.commits} commit)` : ''}
+            {stale.changed?.length ? <> — <span className="font-mono text-[11px]">{stale.changed.slice(0, 4).join(', ')}{stale.changed.length > 4 ? ` +${stale.changed.length - 4}` : ''}</span></> : null}
+          </span>
+          {page?.generated === 'code' && (
+            <button onClick={refreshGenerated} disabled={refreshing} className="rounded bg-amber-600 px-2 py-0.5 text-white disabled:opacity-50">
+              {refreshing ? 'Đang giao…' : 'Giao agent cập nhật'}
+            </button>
+          )}
+        </div>
+      )}
+      {page?.generated && editing && (
+        <div className="border-b border-violet-900/50 bg-violet-950/30 px-3 py-1.5 text-xs text-violet-200">
+          Trang tự sinh từ code: lần làm mới sau sẽ ghi đè những gì bạn sửa ở đây (bản cũ vẫn nằm trong Lịch sử).
+        </div>
+      )}
       {draft && !editing && (
         <div className="flex flex-wrap items-center gap-2 border-b border-sky-900/50 bg-sky-950/30 px-3 py-1.5 text-xs text-sky-200">
           Bạn có bản nháp chưa lưu của trang này ({ago(draft.at)}).
@@ -386,11 +448,24 @@ export default function PageView({ call, channelID, channelName, path, onChanged
                 {header(focus ? 'pt-6 pb-4' : 'pt-8 pb-6')}
                 <div ref={article} data-wiki-article>
                   {fmt === 'md'
-                    ? <MessageMarkdown doc urlTransform={urlTransform}>{reading}</MessageMarkdown>
+                    ? <MessageMarkdown doc urlTransform={urlTransform} wikiLinks={wikiLinks}>{reading}</MessageMarkdown>
                     : fmt === 'svg'
                       ? <div className="rounded bg-white p-6"><img alt={title} src={hostedURL(channelID, path, viewing?.v.version, mtime)} /></div>
                       : <pre className="whitespace-pre-wrap font-mono text-xs text-fg-muted">{shownBody}</pre>}
                 </div>
+                {back.length > 0 && !viewing && (
+                  <section className="mt-10 border-t border-line pt-4" aria-label="Được nhắc tới ở">
+                    <h2 className="mb-2 text-xs font-medium uppercase tracking-wider text-fg-subtle">Được nhắc tới ở</h2>
+                    <ul className="flex flex-wrap gap-1.5">
+                      {back.map(b => (
+                        <li key={b.path}>
+                          <a href={wikiHref(channelID, b.path)} onClick={e => { e.preventDefault(); navigate(wikiHref(channelID, b.path)) }}
+                            title={b.path} className="block rounded-full bg-surface-raised px-2.5 py-0.5 text-xs text-fg-muted ring-1 ring-line hover:text-sky-300">↩ {b.title || b.path}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 </div>
                 {toc.length >= 3 && (
                   <aside className="sticky top-8 mt-8 hidden max-h-[80vh] w-56 shrink-0 self-start overflow-y-auto xl:block" aria-label="Trên trang này">
@@ -445,6 +520,12 @@ export default function PageView({ call, channelID, channelName, path, onChanged
       {toast && <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-gray-900/90 px-3 py-1.5 text-xs text-white shadow-lg ring-1 ring-white/10">{toast}</div>}
     </div>
   )
+}
+
+function scrollToHash() {
+  const h = decodeURIComponent(location.hash.slice(1))
+  if (!h || /^L\d+$/.test(h)) return
+  document.getElementById(h)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function DiffView({ lines, from, to }: { lines: ReturnType<typeof diffLines>; from: number; to: number }) {

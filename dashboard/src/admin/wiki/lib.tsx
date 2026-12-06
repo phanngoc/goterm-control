@@ -14,6 +14,32 @@ export interface WikiPageInfo {
   created_by?: string
   created_at?: string
   version?: number
+  /** Set when a file the page covers changed after it was written. */
+  stale?: WikiStale | null
+  /** 'code' for a page the code wiki generates; '' for one people write. */
+  generated?: string
+}
+
+/** Why a page may be out of date: files it covers changed since it was saved. */
+export interface WikiStale { since?: string; changed?: string[]; commits?: number }
+
+export interface WikiSearchHit { path: string; title: string; format: string; snippet: string; updated_at?: string }
+
+export interface WikiAskSource { n: number; path: string; title: string; heading?: string; url?: string }
+
+/** A search snippet, its matches marked \u0002…\u0003 by the server, as
+ *  React nodes — never as HTML, since the snippet is the page's own text. */
+export function Snippet({ text }: { text: string }) {
+  const parts = text.split(/(\u0002[^\u0003]*\u0003)/)
+  return <>{parts.map((p, i) => p.startsWith('\u0002')
+    ? <mark key={i} className="rounded bg-amber-400/25 px-0.5 text-fg">{p.slice(1, -1)}</mark>
+    : <span key={i}>{p.replace(/[\u0002\u0003]/g, '')}</span>)}</>
+}
+
+/** headingSlug is a heading's anchor: lowercase, letters and digits of any
+ *  script kept, the rest dashes — "Kiến trúc & dữ liệu" → "kiến-trúc-dữ-liệu". */
+export function headingSlug(s: string): string {
+  return s.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
 }
 
 export interface WikiVersion {

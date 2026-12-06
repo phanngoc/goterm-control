@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Channel } from '../types'
 import { navigate, wikiHref } from '../../lib/route'
-import { type Call, type TreeNode, type WikiPageInfo, KINDS, ago, archived, buildTree, formatOf, kindOf, who } from './lib'
+import { type Call, type TreeNode, type WikiPageInfo, type WikiSearchHit, KINDS, Snippet, ago, archived, buildTree, formatOf, kindOf, who } from './lib'
+import AskPanel from './AskPanel'
 import PageView from './PageView'
 import { useLayout } from '../../lib/layout'
 import AddPageDialog, { type AddTab } from './AddPageDialog'
@@ -41,6 +42,11 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   const [adding, setAdding] = useState<{ tab: AddTab; files?: File[] } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
+  const [hits, setHits] = useState<WikiSearchHit[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [genNote, setGenNote] = useState('')
+  const [genBusy, setGenBusy] = useState(false)
   const { wikiNavHidden, setWikiNavHidden, focus, setFocus } = useLayout()
   // Leaving the wiki leaves full page: the next screen is not a page to read.
   useEffect(() => () => setFocus(false), [setFocus])
@@ -70,6 +76,31 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
 
   const open = (p: string) => navigate(wikiHref(channelID, p))
 
+  // Full-text search: the title filter answers at once, the pages' text
+  // after a pause in typing.
+  useEffect(() => {
+    if (q.length < 2) { setHits(null); setSearching(false); return }
+    setSearching(true)
+    let cancelled = false
+    const id = setTimeout(() => {
+      call('channels.wiki', { channel_id: channelID, op: 'search', q: filter.trim() })
+        .then(r => { if (!cancelled) setHits(r?.results ?? []) })
+        .catch(() => { if (!cancelled) setHits([]) })
+        .finally(() => { if (!cancelled) setSearching(false) })
+    }, 250)
+    return () => { cancelled = true; clearTimeout(id) }
+  }, [q, filter, call, channelID])
+  const inBody = (hits ?? []).filter(h => !found.some(p => p.path === h.path) || h.snippet)
+
+  const genCode = async () => {
+    if (!confirm('Giao một agent đọc code của dự án và viết (hoặc làm mới) khu code/ trong wiki? Việc này tốn token.')) return
+    setGenBusy(true); setGenNote('')
+    try {
+      const r = await call('channels.wiki', { channel_id: channelID, op: 'code_gen' })
+      setGenNote(r?.title ? `Đã giao task: ${r.title}` : 'Đã giao task sinh wiki Code')
+    } catch (e: any) { setGenNote(String(e?.message ?? e)) } finally { setGenBusy(false) }
+  }
+
   const sidebar = (
     <aside className={`${navOpen ? 'fixed inset-y-0 left-0 z-30 flex shadow-2xl' : 'hidden'} w-72 shrink-0 flex-col border-r border-line bg-surface md:static md:shadow-none ${treeFolded && !navOpen ? 'md:hidden' : 'md:flex'}`}>
       <div className="border-b border-line px-3 py-3">
@@ -92,18 +123,35 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           <button onClick={() => setAdding({ tab: 'paste' })} title="Dán hoặc tải lên plan / doc (md, html) — kể cả Claude artifact"
             className="flex-1 rounded px-2 py-1 text-xs text-fg-muted ring-1 ring-line-strong hover:text-sky-300">⇪ Nhập plan/doc</button>
         </div>
-        <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Tìm trang…"
-          className="mt-2 w-full rounded bg-surface-raised px-2 py-1 text-xs text-fg ring-1 ring-line outline-none focus:ring-line-strong" />
+        <div className="mt-2 flex gap-1.5">
+          <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Tìm trang, cả nội dung…"
+            className="min-w-0 flex-1 rounded bg-surface-raised px-2 py-1 text-xs text-fg ring-1 ring-line outline-none focus:ring-line-strong" />
+          <button onClick={() => setAsking(v => !v)} aria-pressed={asking} title="Hỏi wiki: trả lời từ các trang, có trích nguồn"
+            className={`shrink-0 rounded px-2 py-1 text-xs ring-1 ${asking ? 'bg-accent-soft text-fg ring-accent' : 'text-fg-muted ring-line-strong hover:text-sky-300'}`}>💬 Hỏi</button>
+        </div>
       </div>
       <nav className="chat-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-2 text-sm">
         <button onClick={() => navigate(wikiHref(channelID))}
           className={`mb-1 flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs ${!path ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:bg-surface-raised'}`}>
           🏠 Tổng quan
         </button>
-        {q ? (
-          found.length === 0 ? <p className="px-2 py-2 text-xs text-fg-subtle">Không có trang nào khớp.</p> :
-            found.map(p => <PageLink key={p.path} p={p} active={p.path === path} depth={0} onOpen={open} href={wikiHref(channelID, p.path)} />)
-        ) : (
+        {q ? (<>
+          {found.length > 0 && <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Tiêu đề</div>}
+          {found.map(p => <PageLink key={p.path} p={p} active={p.path === path} depth={0} onOpen={open} href={wikiHref(channelID, p.path)} />)}
+          {q.length >= 2 && (<>
+            <div className="px-2 pb-1 pt-3 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Trong nội dung{searching ? ' …' : ''}</div>
+            {hits !== null && inBody.length === 0 && !searching && <p className="px-2 text-xs text-fg-subtle">Không thấy trong nội dung trang nào.</p>}
+            {inBody.map(h => (
+              <a key={h.path} href={wikiHref(channelID, h.path)}
+                onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); open(h.path) }}
+                className={`block rounded px-2 py-1.5 ${h.path === path ? 'bg-accent-soft' : 'hover:bg-surface-raised'}`}>
+                <span className="block truncate text-[13px] text-fg">{h.title}</span>
+                {h.snippet && <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-fg-subtle"><Snippet text={h.snippet} /></span>}
+              </a>
+            ))}
+          </>)}
+          {found.length === 0 && q.length < 2 && <p className="px-2 py-2 text-xs text-fg-subtle">Không có trang nào khớp.</p>}
+        </>) : (
           <>
             <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Các trang</div>
             {pages === null ? <p className="px-2 text-xs text-fg-subtle">Đang tải…</p> :
@@ -112,6 +160,13 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           </>
         )}
       </nav>
+      <div className="border-t border-line px-3 py-2">
+        <button onClick={genCode} disabled={genBusy} title="Agent đọc code của dự án và viết khu code/ (tổng quan, kiến trúc, từng module) có trích file:dòng"
+          className="w-full rounded px-2 py-1 text-xs text-fg-muted ring-1 ring-line-strong hover:text-violet-300 disabled:opacity-50">
+          {genBusy ? 'Đang giao…' : '⚙ Sinh wiki Code'}
+        </button>
+        {genNote && <p className="mt-1 text-[11px] text-fg-subtle">{genNote}</p>}
+      </div>
       <a href={`/app/admin/messages/${encodeURIComponent(channelID)}`}
         onClick={e => { e.preventDefault(); navigate(`/app/admin/messages/${encodeURIComponent(channelID)}`) }}
         className="border-t border-line px-3 py-2 text-[11px] text-fg-subtle hover:text-fg">← Về phòng #{name}</a>
@@ -140,17 +195,18 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           className="hidden md:flex w-5 shrink-0 items-start justify-center pt-3 border-r border-line bg-surface text-fg-subtle hover:text-fg hover:bg-surface-hover">»</button>
       )}
       {navOpen && <div className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={() => setNavOpen(false)} />}
-      <main className="min-w-0 flex-1">
+      <main className="flex min-w-0 flex-1 flex-col">
         {err && <div className="border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-xs text-red-300">{err}</div>}
-        {path ? (
-          <PageView key={path} call={call} channelID={channelID} channelName={name} path={path}
+        {asking && <AskPanel call={call} channelID={channelID} onClose={() => setAsking(false)} />}
+        <div className="min-h-0 flex-1">{path ? (
+          <PageView key={path} call={call} channelID={channelID} channelName={name} path={path} pages={pages ?? undefined}
             onChanged={load}
             onDeleted={() => { load(); navigate(wikiHref(channelID)) }}
             onMenu={() => setNavOpen(true)} />
         ) : (
           <SpaceHome channel={channel} channelID={channelID} name={name} pages={pages} onOpen={open}
             onAdd={tab => setAdding({ tab })} onMenu={() => setNavOpen(true)} />
-        )}
+        )}</div>
       </main>
       {adding && (
         <AddPageDialog call={call} channelID={channelID} pages={pages ?? []}
@@ -182,6 +238,8 @@ function PageLink({ p, active, depth, onOpen, href }: { p: WikiPageInfo; active:
       style={{ paddingLeft: `${depth * 14 + 22}px` }}>
       <span className="shrink-0 text-xs">{icon(p)}</span>
       <span className="truncate">{p.title}</span>
+      {p.generated && <span className="shrink-0 text-[10px] text-violet-300" title="Trang tự sinh từ code">⚙</span>}
+      {p.stale && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="Có thể lỗi thời: code nó mô tả đã đổi" />}
     </a>
   )
 }

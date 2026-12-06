@@ -52,6 +52,11 @@ const SLASH: Slash[] = [
   { key: 'task', title: 'Danh sách việc', hint: 'Checkbox', icon: box(I.tasks), keywords: 'task todo checkbox', run: e => e.chain().focus().toggleTaskList().run() },
   { key: 'table', title: 'Bảng', hint: '3 × 3, có hàng tiêu đề', icon: box(I.table), keywords: 'table bang', run: e => e.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   { key: 'code', title: 'Khối mã', hint: 'Tô màu cú pháp', icon: box(I.codeBlock), keywords: 'code block snippet', run: e => e.chain().focus().toggleCodeBlock().run() },
+  { key: 'mermaid', title: 'Sơ đồ', hint: 'Mermaid: flowchart, sequence…', icon: box(I.codeBlock), keywords: 'mermaid diagram so do flowchart sequence',
+    run: e => e.chain().focus().insertContent({
+      type: 'codeBlock', attrs: { language: 'mermaid' },
+      content: [{ type: 'text', text: 'flowchart LR\n  A[Bắt đầu] --> B{Điều kiện?}\n  B -- Có --> C[Làm việc]\n  B -- Không --> D[Kết thúc]' }],
+    }).run() },
   { key: 'quote', title: 'Trích dẫn', icon: box(I.quote), keywords: 'quote blockquote', run: e => e.chain().focus().toggleBlockquote().run() },
   ...CALLOUT_KINDS.map<Slash>(k => ({
     key: `callout-${k}`, title: `Callout · ${CALLOUT_LABEL[k]}`, hint: `> [!${k.toUpperCase()}]`, icon: box(I.info),
