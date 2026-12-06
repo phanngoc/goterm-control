@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -21,18 +22,31 @@ import (
 
 // TokenView is one stored credential as the dashboard sees it.
 type TokenView struct {
+	ID     string                `json:"id"`
 	Name   string                `json:"name"`
 	Kind   credentials.TokenKind `json:"kind"`
 	Masked string                `json:"masked"`
 	Rotate bool                  `json:"rotate"`
 	Note   string                `json:"note,omitempty"`
-	// ConfigDir is a login's directory; Agents the agents it is limited to
-	// (empty: all). LastUsed is its newest turn on any agent.
-	ConfigDir string   `json:"config_dir,omitempty"`
-	Agents    []string `json:"agents,omitempty"`
-	LastUsed  string   `json:"last_used,omitempty"`
-	Added     string   `json:"added"`
-	Updated   string   `json:"updated"`
+	// Role is primary or failover; Purposes pool and/or connector.
+	Role     string   `json:"role"`
+	Purposes []string `json:"purposes"`
+	// Agents the agents it is limited to (empty: all). LastUsed is its
+	// newest turn on any agent.
+	Agents   []string `json:"agents,omitempty"`
+	LastUsed string   `json:"last_used,omitempty"`
+	Added    string   `json:"added"`
+	Updated  string   `json:"updated"`
+	// Fingerprint tells two copies of one key apart from two keys.
+	Fingerprint string `json:"fingerprint"`
+	// Status is what the last check (or a failed turn) said; Expires when a
+	// setup-token stops working, ExpiresInDays how long that is from now.
+	Status        string `json:"status,omitempty"`
+	StatusDetail  string `json:"status_detail,omitempty"`
+	VerifiedAt    string `json:"verified_at,omitempty"`
+	Expires       string `json:"expires,omitempty"`
+	ExpiresInDays *int   `json:"expires_in_days,omitempty"`
+	Source        string `json:"source,omitempty"`
 	// Live is how each agent running this provider is using it right now.
 	Live []TokenLive `json:"live,omitempty"`
 }
@@ -75,7 +89,7 @@ func tokenStore(deps Deps) (*credentials.TokenStore, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
-	return credentials.NewTokenStore(credentials.TokenStorePath(deps.Coord.Path())), nil
+	return credentials.OpenTokenStore(deps.Coord.Path()), nil
 }
 
 func handleTokensList(deps Deps, _ json.RawMessage) (json.RawMessage, error) {
@@ -159,12 +173,7 @@ func handleTokensList(deps Deps, _ json.RawMessage) (json.RawMessage, error) {
 			pv.RotateEvery = pt.RotateEvery
 			for _, t := range pt.Tokens {
 				managed[t.Name] = true
-				tv := TokenView{Name: t.Name, Kind: t.Kind, Masked: credentials.Mask(t.Value), Rotate: t.Rotate,
-					Note: t.Note, Added: t.Added.Format(time.RFC3339), Updated: t.Updated.Format(time.RFC3339),
-					ConfigDir: t.ConfigDir, Agents: t.Agents}
-				if t.Kind == credentials.KindLogin {
-					tv.Masked = t.ConfigDir
-				}
+				tv := tokenView(t, time.Now())
 				if at, ok := lastUsed[t.Account(provider).Key()]; ok {
 					tv.LastUsed = at.Format(time.RFC3339)
 				}
@@ -189,6 +198,28 @@ func handleTokensList(deps Deps, _ json.RawMessage) (json.RawMessage, error) {
 		out = append(out, pv)
 	}
 	return json.Marshal(out)
+}
+
+func tokenView(t credentials.StoredToken, now time.Time) TokenView {
+	tv := TokenView{ID: t.ID, Name: t.Name, Kind: t.Kind, Masked: t.Hint, Rotate: t.Rotate, Note: t.Note,
+		Role: t.Role, Purposes: t.Purposes, Agents: t.Agents, Fingerprint: t.Fingerprint,
+		Status: t.Status, StatusDetail: t.StatusDetail, Source: t.Source,
+		Added: t.Added.Format(time.RFC3339), Updated: t.Updated.Format(time.RFC3339)}
+	if tv.Masked == "" {
+		tv.Masked = credentials.Mask(t.Value)
+	}
+	if tv.Purposes == nil {
+		tv.Purposes = []string{credentials.PurposePool}
+	}
+	if !t.VerifiedAt.IsZero() {
+		tv.VerifiedAt = t.VerifiedAt.Format(time.RFC3339)
+	}
+	if !t.ExpiresAt.IsZero() {
+		tv.Expires = t.ExpiresAt.Format(time.RFC3339)
+		d := int(t.ExpiresAt.Sub(now).Hours() / 24)
+		tv.ExpiresInDays = &d
+	}
+	return tv
 }
 
 func live(agentID string, s credentials.Status) TokenLive {
@@ -219,6 +250,13 @@ func handleTokensMutate(deps Deps, method string, params json.RawMessage) (json.
 		err = store.Delete(p.Provider, p.Name)
 	case "tokens.verify":
 		return verifyStoredToken(store, p.Provider, p.Name)
+	case "tokens.import_env":
+		names, err := credentials.ImportEnv(store, os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		_ = names
+		return handleTokensList(deps, nil)
 	case "tokens.settings":
 		if p.RotateEvery == nil {
 			return nil, fmt.Errorf("rotate_every is required")
@@ -342,25 +380,26 @@ func handleTokensUsage(deps Deps, params json.RawMessage) (json.RawMessage, erro
 // verifyStoredToken checks a stored API key against its provider from the
 // server; the key itself never leaves the store.
 func verifyStoredToken(store *credentials.TokenStore, provider, name string) (json.RawMessage, error) {
-	all, err := store.Load()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ok, detail, err := credentials.VerifyStored(ctx, store, provider, name)
 	if err != nil {
 		return nil, err
 	}
-	pt := all[provider]
-	if pt == nil {
-		return nil, fmt.Errorf("no %s key named %q", provider, name)
+	return json.Marshal(map[string]any{"ok": ok, "detail": detail})
+}
+
+// handleTokensAudit answers tokens.audit: every place a credential lives on
+// this machine, and what is wrong with that — a key in .env hiding the
+// stored one, the same key in two places, tokens.yaml still holding values
+// in the clear, a token close to its end.
+func handleTokensAudit(deps Deps, _ json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
 	}
-	for _, t := range pt.Tokens {
-		if t.Name != name {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		detail, err := credentials.VerifyKey(ctx, provider, t.Kind, t.Value)
-		if err != nil {
-			return json.Marshal(map[string]any{"ok": false, "detail": err.Error()})
-		}
-		return json.Marshal(map[string]any{"ok": true, "detail": detail})
+	rep, err := credentials.Audit(deps.Coord.Path(), credentials.DefaultEnvFiles())
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("no %s key named %q", provider, name)
+	return json.Marshal(rep)
 }

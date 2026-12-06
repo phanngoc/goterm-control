@@ -273,17 +273,21 @@ func PoolsFromConfig(cfg *config.Config) (map[string]*credentials.Pool, error) {
 	if coordPath == "" {
 		coordPath = coord.DefaultPath()
 	}
-	store := credentials.NewTokenStore(credentials.TokenStorePath(coordPath))
+	store := credentials.OpenTokenStore(coordPath)
 	out := make(map[string]*credentials.Pool, len(byProvider))
 	for provider, accts := range byProvider {
 		// One store. config.yaml's accounts move into it (once; kept for
 		// this agent only, as before) and come back through it below. What
 		// it cannot hold — a secret read from an env var — stays here.
-		if rest, moved, err := store.Adopt(provider, cfg.Agent.ID, accts); err != nil {
-			log.Printf("credentials: could not move %s accounts from config.yaml into the token store: %v", provider, err)
+		if rest, moved, dropped, err := store.AdoptReport(provider, cfg.Agent.ID, accts); err != nil {
+			log.Printf("credentials: could not move %s accounts from config.yaml into the credential store: %v", provider, err)
+			accts = withoutLogins(accts)
 		} else {
 			if len(moved) > 0 {
-				log.Printf("credentials: moved %v from config.yaml into %s — accounts.pool in config.yaml can be deleted", moved, store.Path())
+				log.Printf("credentials: moved %v from config.yaml into the credential store — accounts.pool in config.yaml can be deleted", moved)
+			}
+			if len(dropped) > 0 {
+				log.Printf("credentials: %v in config.yaml are CLI logins, which are no longer part of a pool — add a setup-token (claude setup-token) or an API key instead", dropped)
 			}
 			accts = rest
 		}
@@ -308,6 +312,19 @@ func PoolsFromConfig(cfg *config.Config) (map[string]*credentials.Pool, error) {
 		out[provider] = p
 	}
 	return out, nil
+}
+
+// withoutLogins drops config accounts that are only a CLI login (a config
+// dir and no secret): logins are not part of a pool any more.
+func withoutLogins(accts []credentials.Account) []credentials.Account {
+	out := accts[:0:0]
+	for _, a := range accts {
+		if a.OAuthToken == "" && a.OAuthTokenEnv == "" && a.APIKey == "" && a.APIKeyEnv == "" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 func New(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions *session.Manager) (*Bot, error) {

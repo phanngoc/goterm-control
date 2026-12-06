@@ -3,14 +3,13 @@ package credentials
 import (
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
+		"strings"
 	"testing"
 	"time"
 )
 
 func TestTokenStoreCRUD(t *testing.T) {
-	s := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	s := OpenTokenStore(filepath.Join(t.TempDir(), "coord.db"))
 	if err := s.Save(TokenInput{Provider: ProviderClaude, Name: "a", Kind: KindSetupToken, Value: "sk-ant-oat01-aaaaaaaa1111", Rotate: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -23,9 +22,16 @@ func TestTokenStoreCRUD(t *testing.T) {
 	if tok.Name != "a2" || tok.Value != "sk-ant-oat01-aaaaaaaa1111" || tok.Rotate || tok.Note != "work" {
 		t.Fatalf("after edit: %+v", tok)
 	}
-	if runtime.GOOS != "windows" {
-		if info, _ := os.Stat(s.Path()); info.Mode().Perm() != 0o600 {
-			t.Fatalf("store mode %v", info.Mode())
+	if tok.Fingerprint != Fingerprint("sk-ant-oat01-aaaaaaaa1111") || tok.Hint != Mask("sk-ant-oat01-aaaaaaaa1111") ||
+		tok.Role != RolePrimary || tok.ExpiresAt.Sub(tok.Added) != SetupTokenLife {
+		t.Fatalf("metadata: %+v", tok)
+	}
+	// The database never holds the value in the clear.
+	_ = s.Close()
+	for _, f := range []string{s.Path(), s.Path() + "-wal"} {
+		raw, _ := os.ReadFile(f)
+		if strings.Contains(string(raw), "aaaaaaaa1111") {
+			t.Fatalf("%s holds the token in the clear", f)
 		}
 	}
 	for _, bad := range []TokenInput{
@@ -37,6 +43,8 @@ func TestTokenStoreCRUD(t *testing.T) {
 		{Provider: "gemini", Name: "b", Kind: KindSetupToken, Value: "x"},          // a vendor takes only an API key
 		{Provider: ProviderClaude, Name: "Bad Name", Kind: KindAPIKey, Value: "x"}, // name
 		{Provider: ProviderClaude, Name: "c", Kind: KindAPIKey, Value: "x\ny"},     // two lines
+		{Provider: ProviderClaude, Name: "d", Kind: KindLogin},                     // logins are gone
+		{Provider: ProviderClaude, Name: "e", Kind: KindAPIKey, Value: "x", Role: "boss"}, // role
 	} {
 		if err := s.Save(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
@@ -66,7 +74,7 @@ func TestMaskShowsKindNotSecret(t *testing.T) {
 // `claude`) rotates with the tokens: they all answer from one session store.
 // A login with a store of its own does not.
 func TestPoolFollowsTheStore(t *testing.T) {
-	s := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	s := OpenTokenStore(filepath.Join(t.TempDir(), "coord.db"))
 	p, _ := NewPool(ProviderClaude, []Account{
 		{Name: "default", ConfigDir: "~/.claude"},
 		{Name: "tam", ConfigDir: "~/.claude-tam", NoRotate: true},
@@ -74,20 +82,14 @@ func TestPoolFollowsTheStore(t *testing.T) {
 	}, time.Hour)
 	p.AttachStore(s)
 
-	bump := func(n int) {
-		later := time.Now().Add(time.Duration(n) * time.Second)
-		_ = os.Chtimes(s.Path(), later, later)
-	}
-	for i, n := range []string{"a", "b"} {
+	for _, n := range []string{"a", "b"} {
 		if err := s.Save(TokenInput{Provider: ProviderClaude, Name: n, Kind: KindSetupToken, Value: "sk-ant-oat01-" + n + "aaa1111", Rotate: true}); err != nil {
 			t.Fatal(err)
 		}
-		bump(i + 1)
 	}
 	if err := s.SetRotateEvery(ProviderClaude, 2); err != nil {
 		t.Fatal(err)
 	}
-	bump(5)
 
 	var seq []string
 	for i := 0; i < 7; i++ {
@@ -115,7 +117,6 @@ func TestPoolFollowsTheStore(t *testing.T) {
 	// Delete both tokens: the session carries on with the default login.
 	_ = s.Delete(ProviderClaude, "a")
 	_ = s.Delete(ProviderClaude, "b")
-	bump(9)
 	for i := 0; i < 3; i++ {
 		if a, err := p.Pick(GroupPin); err != nil || a.Name != "default" {
 			t.Fatalf("after delete: %q %v", a.Name, err)

@@ -21,12 +21,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/credentials"
 	"github.com/ngocp/goterm-control/internal/storage"
 
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 28
+const schemaVersion = 29
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -824,6 +825,16 @@ func (db *DB) migrate() error {
 	}
 	// v25: channel managers and read-only rooms; see channelroles.go.
 	if err := db.migrateChannelRoles(); err != nil {
+		return err
+	}
+	// v29: the credential store — every model credential's metadata, its
+	// value sealed under the vault key (internal/credentials/store.go) — and
+	// project variables, their staged changes and the agent policy
+	// (projectvars.go).
+	if err := credentials.EnsureSchema(db.conn); err != nil {
+		return err
+	}
+	if err := db.migrateProjectVars(); err != nil {
 		return err
 	}
 	// v23: approvals — a person's yes before a command that cannot be taken

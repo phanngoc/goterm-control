@@ -18,11 +18,11 @@ func TestTokensUsageChartsEachCredentialPerAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cdb.Close()
-	store := credentials.NewTokenStore(credentials.TokenStorePath(cdb.Path()))
+	store := credentials.OpenTokenStore(cdb.Path())
 	if err := store.Save(credentials.TokenInput{Provider: "claude", Name: "hue", Kind: credentials.KindSetupToken, Value: "sk-ant-oat01-hue-aaaaaaaa", Rotate: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Save(credentials.TokenInput{Provider: "claude", Name: "tam", Kind: credentials.KindLogin, ConfigDir: "~/.claude-tam", Agents: []string{"bomclaw"}}); err != nil {
+	if err := store.Save(credentials.TokenInput{Provider: "claude", Name: "tam", Kind: credentials.KindAPIKey, Value: "sk-ant-api03-tam-aaaaaaaa", Agents: []string{"bomclaw"}}); err != nil {
 		t.Fatal(err)
 	}
 	all, _ := store.Load()
@@ -86,7 +86,7 @@ func TestTokensUsageWithNoTurnsHasEmptyLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cdb.Close()
-	store := credentials.NewTokenStore(credentials.TokenStorePath(cdb.Path()))
+	store := credentials.OpenTokenStore(cdb.Path())
 	if err := store.Save(credentials.TokenInput{Provider: "claude", Name: "idle", Kind: credentials.KindSetupToken, Value: "sk-ant-oat01-idle-aaaaaaaa"}); err != nil {
 		t.Fatal(err)
 	}

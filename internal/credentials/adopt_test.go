@@ -6,38 +6,40 @@ import (
 	"time"
 )
 
-// config.yaml's accounts move into the one store: a login becomes a stored
-// login kept for the agent it came from, a literal token a stored token, and
-// one that reads its secret from the environment stays in config. A second
-// start moves nothing and shadows nothing.
+// config.yaml's accounts move into the one store: a literal token becomes a
+// stored token kept for the agent it came from, one that reads its secret
+// from the environment stays in config, and a login (a config dir, no
+// secret) is dropped — logins are no longer part of a pool. A second start
+// moves nothing and shadows nothing.
 func TestConfigAccountsMoveIntoTheStore(t *testing.T) {
-	store := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	store := OpenTokenStore(filepath.Join(t.TempDir(), "coord.db"))
 	accts := []Account{
 		{Name: "default", Provider: ProviderClaude, ConfigDir: "~/.claude"},
-		{Name: "tam", Provider: ProviderClaude, ConfigDir: "~/.claude-tam", NoRotate: true},
 		{Name: "lit", Provider: ProviderClaude, OAuthToken: "sk-ant-oat01-abcdefghijkl"},
+		{Name: "off", Provider: ProviderClaude, OAuthToken: "sk-ant-oat01-mnopqrstuvwx", NoRotate: true},
 		{Name: "env", Provider: ProviderClaude, OAuthTokenEnv: "SOME_TOKEN"},
 	}
-	rest, moved, err := store.Adopt(ProviderClaude, "bomclaw", accts)
+	rest, moved, dropped, err := store.AdoptReport(ProviderClaude, "bomclaw", accts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(moved) != 3 || len(rest) != 1 || rest[0].Name != "env" {
-		t.Fatalf("moved %v, rest %+v", moved, rest)
+	if len(moved) != 2 || len(rest) != 1 || rest[0].Name != "env" || len(dropped) != 1 || dropped[0] != "default" {
+		t.Fatalf("moved %v, rest %+v, dropped %v", moved, rest, dropped)
 	}
 	all, _ := store.Load()
 	byName := map[string]StoredToken{}
 	for _, tk := range all[ProviderClaude].Tokens {
 		byName[tk.Name] = tk
 	}
-	if d := byName["default"]; d.Kind != KindLogin || d.ConfigDir != "~/.claude" || !d.Rotate || len(d.Agents) != 1 || d.Agents[0] != "bomclaw" {
-		t.Errorf("default = %+v", d)
-	}
-	if tam := byName["tam"]; tam.Rotate {
-		t.Errorf("tam was opted out of the rotation and must stay out: %+v", tam)
-	}
-	if l := byName["lit"]; l.Kind != KindSetupToken || l.Value == "" {
+	if l := byName["lit"]; l.Kind != KindSetupToken || l.Value != "sk-ant-oat01-abcdefghijkl" || !l.Rotate ||
+		len(l.Agents) != 1 || l.Agents[0] != "bomclaw" || l.Source != "config.yaml" || l.ExpiresAt.IsZero() {
 		t.Errorf("lit = %+v", l)
+	}
+	if o := byName["off"]; o.Rotate {
+		t.Errorf("off was opted out of the rotation and must stay out: %+v", o)
+	}
+	if _, ok := byName["default"]; ok {
+		t.Error("a login was stored")
 	}
 
 	// Again: nothing new, nothing returned to shadow the stored entries.
@@ -53,12 +55,12 @@ func TestConfigAccountsMoveIntoTheStore(t *testing.T) {
 		p.AttachStore(store)
 		has := false
 		for _, n := range p.Names() {
-			if n == "default" {
+			if n == "lit" {
 				has = true
 			}
 		}
 		if has != want {
-			t.Errorf("%s pool has default = %v, want %v (names %v)", agent, has, want, p.Names())
+			t.Errorf("%s pool has lit = %v, want %v (names %v)", agent, has, want, p.Names())
 		}
 	}
 }
@@ -97,12 +99,11 @@ func TestHistoryCountsTurnsPerBucket(t *testing.T) {
 }
 
 // Deleting a moved account on the Accounts page sticks, even though the
-// agent's config.yaml still lists it. Before, the next gateway start copied it
-// straight back — the stray "tam" login reappeared that way.
+// agent's config.yaml still lists it.
 func TestADeletedMovedAccountStaysDeleted(t *testing.T) {
 	accts := []Account{
-		{Name: "default", Provider: ProviderClaude, ConfigDir: "~/.claude"},
-		{Name: "tam", Provider: ProviderClaude, ConfigDir: "~/.claude-tam", NoRotate: true},
+		{Name: "a", Provider: ProviderClaude, OAuthToken: "sk-ant-oat01-aaaaaaaaaaaa"},
+		{Name: "b", Provider: ProviderClaude, OAuthToken: "sk-ant-oat01-bbbbbbbbbbbb", NoRotate: true},
 	}
 	names := func(s *TokenStore) []string {
 		all, _ := s.Load()
@@ -112,34 +113,17 @@ func TestADeletedMovedAccountStaysDeleted(t *testing.T) {
 		}
 		return out
 	}
-
-	store := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	store := OpenTokenStore(filepath.Join(t.TempDir(), "coord.db"))
 	if _, _, err := store.Adopt(ProviderClaude, "bomclaw", accts); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Delete(ProviderClaude, "tam"); err != nil {
+	if err := store.Delete(ProviderClaude, "b"); err != nil {
 		t.Fatal(err)
 	}
 	if _, moved, _ := store.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 0 {
 		t.Fatalf("restart moved %v back", moved)
 	}
-	if got := names(store); len(got) != 1 || got[0] != "default" {
+	if got := names(store); len(got) != 1 || got[0] != "a" {
 		t.Fatalf("store = %v", got)
-	}
-
-	// A store written before Adopted existed: the first start marks what it
-	// already holds, so a delete after the upgrade sticks too.
-	old := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
-	if err := old.Save(TokenInput{Provider: ProviderClaude, Name: "tam", Kind: KindLogin, ConfigDir: "~/.claude-tam"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, moved, _ := old.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 1 || moved[0] != "default" {
-		t.Fatalf("moved %v", moved)
-	}
-	if err := old.Delete(ProviderClaude, "tam"); err != nil {
-		t.Fatal(err)
-	}
-	if _, moved, _ := old.Adopt(ProviderClaude, "bomclaw", accts); len(moved) != 0 {
-		t.Fatalf("upgraded store moved %v back", moved)
 	}
 }

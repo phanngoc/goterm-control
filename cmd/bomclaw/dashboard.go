@@ -123,6 +123,10 @@ func runDashboard(args []string) {
 	// Deploys read credentials from the Connections page first, .env second.
 	deploy.Lookup = secrets.New(secrets.PathBeside(coordDB.Path())).Lookup
 
+	// The credential store's upkeep: .env's model keys brought in once,
+	// secrets.yaml sealed, every API key checked daily (credentials.go).
+	go credentialUpkeep(ctx, coordDB.Path())
+
 	previews := gateway.NewPreviewManager(coordDB)
 	defer previews.StopAll()
 

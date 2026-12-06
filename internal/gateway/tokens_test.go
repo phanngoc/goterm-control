@@ -45,13 +45,16 @@ func TestTokensCRUDNeverReturnsTheSecret(t *testing.T) {
 	if _, err := call("tokens.save", map[string]any{"provider": "claude", "old_name": "work", "name": "work", "kind": "setup_token", "rotate": false}); err != nil {
 		t.Fatal(err)
 	}
-	store := credentials.NewTokenStore(credentials.TokenStorePath(deps.Coord.Path()))
+	store := credentials.OpenTokenStore(deps.Coord.Path())
 	all, _ := store.Load()
 	if all["claude"].Tokens[0].Value != secret || all["claude"].Tokens[0].Rotate {
 		t.Fatalf("stored = %+v", all["claude"].Tokens[0])
 	}
-	if b, _ := os.ReadFile(store.Path()); !strings.Contains(string(b), secret) {
-		t.Fatal("the store file does not hold the token")
+	_ = store.Close()
+	for _, f := range []string{store.Path(), store.Path() + "-wal"} {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), secret) {
+			t.Fatalf("%s holds the token in the clear", f)
+		}
 	}
 
 	if _, err := call("tokens.settings", map[string]any{"provider": "claude", "rotate_every": 5}); err != nil {
