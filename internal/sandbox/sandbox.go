@@ -26,10 +26,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
-	"time"
 
 	"github.com/ngocp/goterm-control/internal/egress"
+	"github.com/ngocp/goterm-control/internal/providers"
 )
 
 // Config is the sandbox's part of the agent config.
@@ -200,6 +201,10 @@ func (m *Manager) start(sc egress.Scope, cred egress.Credential, t turn) (*Prepa
 	allow := append(append([]string(nil), egress.DefaultAllow...), m.cfg.Allow...)
 	token := m.proxy.Register(egress.Policy{Workspace: sc.Workspace, Allow: allow, Credential: cred, Scope: sc})
 	t.ws, t.token = sc.Workspace, token
+	for id := range cred.Vendors {
+		t.vendors = append(t.vendors, id)
+	}
+	sort.Strings(t.vendors)
 	t.env = append(t.env, "BOMCLAW_WORKSPACE_ID="+sc.Workspace, "BOMCLAW_TURN_TOKEN="+token)
 	p, err := m.wrap(t)
 	if err != nil {
@@ -226,6 +231,9 @@ type turn struct {
 	// the gateway. extra: more folders the command may use (a checkout).
 	rewriteMCP bool
 	extra      []string
+	// vendors are the model providers whose keys the proxy holds for this
+	// turn (egress.Credential.Vendors).
+	vendors []string
 }
 
 // args is the command's arguments with the gateway reachable at base
@@ -245,18 +253,19 @@ var credentialVars = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "A
 // secret they carried (an OAuth token wins over an API key, as in the CLI).
 func TakeCredential(env []string) (egress.Credential, []string) {
 	var cred egress.Credential
-	configDir := ""
-	defer func() {
-		// A CLI login has no secret in the environment, only its folder:
-		// the access token is in its credentials file (Linux; on macOS it is
-		// in the keychain and this finds nothing).
-		if cred.Zero() && configDir != "" {
-			cred.OAuthToken = LoginAccessToken(configDir)
-		}
-	}()
 	out := env[:0:0]
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
+		// Another model provider's key: held by the proxy, like Anthropic's.
+		if p, ok := providers.ByEnv(k); ok && !p.CLI {
+			if v != "" {
+				if cred.Vendors == nil {
+					cred.Vendors = map[string]string{}
+				}
+				cred.Vendors[p.ID] = v
+			}
+			continue
+		}
 		drop := false
 		for _, c := range credentialVars {
 			if k == c {
@@ -269,7 +278,8 @@ func TakeCredential(env []string) (egress.Credential, []string) {
 		}
 		switch k {
 		case "CLAUDE_CONFIG_DIR":
-			configDir = v
+			// A CLI login's folder carries no secret the proxy can hold, and
+			// logins are no longer part of a pool: dropped, nothing more.
 		case "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN":
 			if v != "" {
 				cred.OAuthToken = v
@@ -289,28 +299,6 @@ func TakeCredential(env []string) (egress.Credential, []string) {
 		cred.APIKey = ""
 	}
 	return cred, out
-}
-
-// LoginAccessToken reads the OAuth access token of a `claude login` folder,
-// "" when there is none (or it has expired).
-func LoginAccessToken(configDir string) string {
-	raw, err := os.ReadFile(filepath.Join(configDir, ".credentials.json"))
-	if err != nil {
-		return ""
-	}
-	var f struct {
-		OAuth struct {
-			AccessToken string `json:"accessToken"`
-			ExpiresAt   int64  `json:"expiresAt"` // ms since epoch
-		} `json:"claudeAiOauth"`
-	}
-	if json.Unmarshal(raw, &f) != nil {
-		return ""
-	}
-	if f.OAuth.ExpiresAt > 0 && time.UnixMilli(f.OAuth.ExpiresAt).Before(time.Now().Add(2*time.Minute)) {
-		return ""
-	}
-	return f.OAuth.AccessToken
 }
 
 // GatewayArgs rewrites the CLI's arguments for a customer's sandbox:
@@ -415,6 +403,23 @@ func proxyEnv(env []string, addr, token string) []string {
 		// The connector gateway: curl -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/stripe/v1/…"
 		"BOMCLAW_CONNECT_URL=http://"+addr+"/connect",
 	)
+}
+
+// vendorEnv points each provider whose key the proxy holds at the proxy:
+// its key variable is the turn token, its base-URL variable the proxy path.
+// OPENAI_BASE_URL is what OpenAI's SDKs read; the others follow the same
+// <ID>_BASE_URL pattern, which opencode's provider config and most
+// OpenAI-compatible clients accept.
+func vendorEnv(env []string, addr, token string, ids []string) []string {
+	for _, id := range ids {
+		p, ok := providers.ByID(id)
+		if !ok {
+			continue
+		}
+		env = setEnv(env, p.Env, token)
+		env = setEnv(env, strings.ToUpper(id)+"_BASE_URL", "http://"+addr+egress.VendorPrefix+id)
+	}
+	return env
 }
 
 // setEnv replaces or adds one variable.

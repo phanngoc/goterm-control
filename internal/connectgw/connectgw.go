@@ -34,6 +34,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/connectors"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/egress"
+	"github.com/ngocp/goterm-control/internal/providers"
 	"github.com/ngocp/goterm-control/internal/vault"
 )
 
@@ -259,6 +260,23 @@ func header(name, field string) func(*http.Request, map[string]string) {
 	return func(r *http.Request, v map[string]string) { r.Header.Set(name, v[field]) }
 }
 
+// modelAPI is a model provider's connector, from the shared catalog
+// (internal/providers): its host, and its key put on the request the way the
+// pool and the sandbox proxy put it. The app keeps the API's own paths
+// (/v1/…), so only the scheme and host of the catalog's root are used.
+func modelAPI(id string) apiSpec {
+	p, _ := providers.ByID(id)
+	u, _ := url.Parse(p.Base)
+	return apiSpec{base: u.Scheme + "://" + u.Host, inject: func(r *http.Request, v map[string]string) {
+		p.Apply(func(k, val string) {
+			if k == "Anthropic-Version" && r.Header.Get(k) != "" {
+				return // the app chose its API version
+			}
+			r.Header.Set(k, val)
+		}, v[p.Env])
+	}}
+}
+
 func googleAPI(base, field string) apiSpec {
 	return apiSpec{base: base, google: true, tokenField: field, inject: bearer("_access")}
 }
@@ -270,8 +288,8 @@ var apis = map[string]apiSpec{
 	"stripe":     {base: "https://api.stripe.com", inject: bearer("STRIPE_SECRET_KEY")},
 	"resend":     {base: "https://api.resend.com", inject: bearer("RESEND_API_KEY")},
 	"sendgrid":   {base: "https://api.sendgrid.com", inject: bearer("SENDGRID_API_KEY")},
-	"openai":     {base: "https://api.openai.com", inject: bearer("OPENAI_API_KEY")},
-	"anthropic":  {base: "https://api.anthropic.com", inject: header("X-Api-Key", "ANTHROPIC_API_KEY")},
+	"openai":     modelAPI("openai"),
+	"anthropic":  modelAPI("anthropic"),
 	"gemini":     {base: "https://generativelanguage.googleapis.com", inject: header("X-Goog-Api-Key", "GEMINI_API_KEY")},
 	"elevenlabs": {base: "https://api.elevenlabs.io", inject: header("Xi-Api-Key", "ELEVENLABS_API_KEY")},
 	"firecrawl":  {base: "https://api.firecrawl.dev", inject: bearer("FIRECRAWL_API_KEY")},

@@ -1,8 +1,8 @@
 package sandbox
 
 import (
-	"github.com/ngocp/goterm-control/internal/egress"
 	"fmt"
+	"github.com/ngocp/goterm-control/internal/egress"
 	"net"
 	"net/http"
 	"net/http/httptest"
