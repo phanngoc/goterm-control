@@ -54,14 +54,14 @@ never printed.`)
 	root := fs.String("root", "", "workspace root (default: a temporary folder)")
 	model := fs.String("model", "claude-haiku-5-5", "model for the live call")
 	noModel := fs.Bool("no-model", false, "skip the live model call")
-	account := fs.String("account", "", "use this account from the credential store (tokens.yaml) for the live call")
+	account := fs.String("account", "", "use this account from the credential store for the live call")
 	_ = fs.Parse(args[1:])
 
 	cred := credentialFromEnv(*envFile)
 	if *account != "" {
 		cred = credentialFromStore(*account)
 		if cred == "" {
-			fatal(fmt.Errorf("account %q: no usable token in %s", *account, credentials.TokenStorePath(coord.DefaultPath())))
+			fatal(fmt.Errorf("account %q: no usable token in %s", *account, coord.DefaultPath()))
 		}
 	}
 	if *root == "" {
@@ -194,10 +194,9 @@ func credentialFromEnv(file string) string {
 	return ""
 }
 
-// credentialFromStore is a stored account's secret: its value, or a login
-// folder's access token.
+// credentialFromStore is a stored account's secret.
 func credentialFromStore(name string) string {
-	all, err := credentials.NewTokenStore(credentials.TokenStorePath(coord.DefaultPath())).Load()
+	all, err := credentials.OpenTokenStore(coord.DefaultPath()).Load()
 	if err != nil {
 		return ""
 	}
@@ -205,9 +204,6 @@ func credentialFromStore(name string) string {
 		for _, t := range pt.Tokens {
 			if t.Name != name {
 				continue
-			}
-			if t.Kind == credentials.KindLogin {
-				return sandbox.LoginAccessToken(t.ConfigDir)
 			}
 			return t.Value
 		}

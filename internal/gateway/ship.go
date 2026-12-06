@@ -132,6 +132,10 @@ type ShipRequest struct {
 	PR       int
 	Repo     string
 	Priority int
+	// TaskID and Thread are the work an agent's request belongs to, so an
+	// approval it needs is filed against it (BOMCLAW_TASK_ID,
+	// BOMCLAW_MENTION_ID).
+	TaskID, Thread string
 }
 
 func triggerOf(by coord.Member) string {
@@ -168,6 +172,9 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 	}
 	if req.By.ID == "" {
 		req.By = coord.Member{Kind: coord.MemberUser, ID: coord.OwnerUserID}
+	}
+	if err := m.prodGate(c, req); err != nil {
+		return nil, err
 	}
 	switch req.Kind {
 	case coord.DeployKindDeploy:
@@ -509,6 +516,10 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 			return failed(err)
 		}
 		progress.Commit, progress.Branch, progress.Subject = target.Commit, target.Branch, target.Subject
+		// A version switch brings back the variables that version went out
+		// with (Workers and Fly keep them per release) — say which secrets
+		// have changed since, so nobody is surprised by an old key.
+		m.noteVarDrift(c.ID, d.Slot, target.ID, step)
 		if rb, ok := prov.(deploy.Rollbacker); ok && target.VersionID != "" {
 			// The provider still has that version: switch, build nothing.
 			progress.Source = "version"
@@ -586,6 +597,12 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 	}
 	if err := m.Vars.Apply(&r, c.ID, scope); err != nil {
 		return failed(err)
+	}
+	// Which variables this deployment goes out with: names and digests, so
+	// a later screen can say what changed since and a rollback can say
+	// which secrets it brings back.
+	if !d.DryRun {
+		_ = m.coord.SetDeploymentManifest(d.ID, m.Vars.ManifestJSON(c.ID, scope))
 	}
 	progress = coord.DeploymentProgress{Commit: src.Commit, Branch: src.Branch, Subject: src.Subject,
 		Source: src.Mode, Dirty: src.Dirty, Provider: prov.Name(), Name: r.Name}

@@ -417,7 +417,9 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTokensList(deps, params)
 		case "tokens.usage":
 			return handleTokensUsage(deps, params)
-		case "tokens.save", "tokens.delete", "tokens.settings", "tokens.verify":
+		case "tokens.audit":
+			return handleTokensAudit(deps, params)
+		case "tokens.save", "tokens.delete", "tokens.settings", "tokens.verify", "tokens.import_env":
 			return handleTokensMutate(deps, method, params)
 		case "plugins.files":
 			return handlePluginFiles(deps, params)
@@ -455,7 +457,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "preview.status", "preview.start", "preview.stop", "preview.logs":
 			return handlePreview(deps, method, params)
 		case "env.status", "env.deploy", "env.logs", "env.history", "env.rollback", "env.cancel",
-			"env.vars", "env.setvar", "env.unsetvar", "env.backups", "env.backup", "env.github":
+			"env.vars", "env.setvar", "env.unsetvar", "env.backups", "env.backup", "env.github",
+			"env.requestvar", "env.generatevar", "env.decideproposal", "env.applyvars", "env.policy":
 			return handleEnv(ctx, deps, method, params)
 		case "cloud.status":
 			return handleCloud(ctx, deps, params)

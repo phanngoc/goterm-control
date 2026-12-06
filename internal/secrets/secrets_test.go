@@ -85,3 +85,38 @@ func TestTheEnvironmentIsTheFallback(t *testing.T) {
 		t.Error("the store did not win over the environment")
 	}
 }
+
+// Values are sealed on disk and read back in the clear; a file from before
+// v29 is read as it is and sealed by SealAll.
+func TestValuesAreSealedOnDisk(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BOMCLAW_VAULT_KEY", "")
+	path := PathBeside(filepath.Join(dir, "coord.db"))
+	legacy := "cloudflare:\n  CLOUDFLARE_API_TOKEN:\n    value: cfat_LEGACYLEGACYLEGACY\n"
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(path)
+	if got := s.Get("CLOUDFLARE_API_TOKEN"); got != "cfat_LEGACYLEGACYLEGACY" {
+		t.Fatalf("legacy read %q", got)
+	}
+	if n, _ := s.PlaintextCount(); n != 1 {
+		t.Fatalf("plaintext count %d", n)
+	}
+	if n, err := s.SealAll(); n != 1 || err != nil {
+		t.Fatalf("seal %d %v", n, err)
+	}
+	if err := s.Set("cloudflare", map[string]string{"CLOUDFLARE_ACCOUNT_ID": "acct123456789"}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), "LEGACYLEGACY") || strings.Contains(string(raw), "acct123456789") {
+		t.Fatalf("a value is in the clear:\n%s", raw)
+	}
+	if got := New(path).Get("CLOUDFLARE_API_TOKEN"); got != "cfat_LEGACYLEGACYLEGACY" {
+		t.Fatalf("after sealing %q", got)
+	}
+	if n, _ := s.PlaintextCount(); n != 0 {
+		t.Fatalf("still %d in the clear", n)
+	}
+}

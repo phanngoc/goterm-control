@@ -65,6 +65,11 @@ type Account struct {
 	// of any account built by a caller that had not heard of the field — which
 	// a test caught immediately, and production would have caught at 3am.
 	NoRotate bool
+
+	// Failover marks an account used only when every other account in the
+	// rotation is cooling down: a Console API key, billed per token, kept
+	// for when the subscriptions are spent. It never takes a turn otherwise.
+	Failover bool
 }
 
 // resolvedKey returns the API key, from the env var when one is named.
@@ -229,6 +234,8 @@ type Status struct {
 	Turns int `json:"turns"`
 	// Managed says it comes from the dashboard's token store.
 	Managed bool `json:"managed,omitempty"`
+	// Role is "failover" for an account used only when the rest are cooling.
+	Role string `json:"role,omitempty"`
 }
 
 type accountState struct {
@@ -272,11 +279,11 @@ type Pool struct {
 	// cooldowns and recent load per credential. Nil runs on local state only.
 	shared *Shared
 
-	// The token store, when attached: re-read when its file changes.
-	store      *TokenStore
-	storeMtime time.Time
-	baseRotate int    // rotate_every from config; the store may override it
-	agent      string // whose pool this is: stored credentials may name their agents
+	// The token store, when attached: re-read when its version changes.
+	store        *TokenStore
+	storeVersion int64
+	baseRotate   int    // rotate_every from config; the store may override it
+	agent        string // whose pool this is: stored credentials may name their agents
 }
 
 // GroupPin is what a session on the rotation is pinned to: the rotation as
@@ -360,7 +367,7 @@ func (p *Pool) SetAgent(id string) {
 	}
 	p.mu.Lock()
 	p.agent = id
-	p.storeMtime = time.Time{}
+	p.storeVersion = -1
 	p.mu.Unlock()
 }
 
@@ -371,7 +378,7 @@ func (p *Pool) AttachStore(s *TokenStore) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.store = s
-	p.storeMtime = time.Time{}
+	p.storeVersion = -1
 	p.syncLocked()
 }
 
@@ -381,11 +388,12 @@ func (p *Pool) syncLocked() {
 	if p.store == nil {
 		return
 	}
-	var mtime time.Time
-	if info, err := os.Stat(p.store.Path()); err == nil {
-		mtime = info.ModTime()
+	ver, err := p.store.Version()
+	if err != nil {
+		log.Printf("credentials: token store: %v (keeping the previous tokens)", err)
+		return
 	}
-	if mtime.Equal(p.storeMtime) && !mtime.IsZero() {
+	if ver == p.storeVersion {
 		return
 	}
 	all, err := p.store.Load()
@@ -393,7 +401,7 @@ func (p *Pool) syncLocked() {
 		log.Printf("credentials: token store: %v (keeping the previous tokens)", err)
 		return
 	}
-	p.storeMtime = mtime
+	p.storeVersion = ver
 	pt := all[p.provider]
 
 	prev := map[string]*accountState{}
@@ -444,7 +452,7 @@ func (p *Pool) SetRotateEvery(n int) {
 		n = 0
 	}
 	p.baseRotate, p.rotateEvery = n, n
-	p.storeMtime = time.Time{} // let an attached store's override apply again
+	p.storeVersion = -1 // let an attached store's override apply again
 	p.syncLocked()
 }
 
@@ -453,11 +461,30 @@ func (p *Pool) SetRotateEvery(n int) {
 func (p *Pool) tokenGroup(anchor Account) []*accountState {
 	var out []*accountState
 	for _, s := range p.accts {
-		if s.acct.rotates() && s.acct.store() == anchor.store() {
+		if s.acct.rotates() && !s.acct.Failover && s.acct.store() == anchor.store() {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// failoverFor is a failover account a session anchored on anchor may move
+// to: usable, not cooling, on the same session store. Caller holds p.mu.
+func (p *Pool) failoverFor(anchor Account, now time.Time) *accountState {
+	for _, s := range p.accts {
+		if s.acct.Failover && !s.acct.NoRotate && s.acct.usable() && !now.Before(s.coolUntil) && s.acct.store() == anchor.store() {
+			return s
+		}
+	}
+	return nil
+}
+
+// useFailover hands a turn to a failover account. Caller holds p.mu.
+func (p *Pool) useFailover(s *accountState, now time.Time) *accountState {
+	s.lastUsed = now
+	s.turns++
+	p.shared.RecordTurn(s.acct.Key(), now)
+	return s
 }
 
 // rotateToken returns the token a turn should use, advancing the rotation:
@@ -498,7 +525,14 @@ func (p *Pool) rotateToken(anchor *accountState) *accountState {
 			}
 		}
 		if found < 0 {
-			// Nothing usable. The one recovering soonest gets the turn — a
+			// Nothing usable. A failover account, when there is one, takes
+			// the turn without becoming current: the next turn looks at the
+			// rotation again, so the subscriptions are back as soon as one
+			// recovers.
+			if f := p.failoverFor(anchor.acct, now); f != nil {
+				return p.useFailover(f, now)
+			}
+			// Otherwise the one recovering soonest gets the turn — a
 			// cooldown is a guess, and an idle agent is worse than a try.
 			found = cur
 			for j, s := range group {
@@ -637,7 +671,7 @@ func (p *Pool) Pick(pinned string) (Account, error) {
 		// colleague's login is the case that needs it: usable on purpose, and
 		// never the answer to "start a chat" — otherwise every other new
 		// conversation quietly lands on somebody else's quota.
-		if s.acct.NoRotate {
+		if s.acct.NoRotate || s.acct.Failover {
 			continue
 		}
 		if now.Before(s.coolUntil) {
@@ -645,6 +679,15 @@ func (p *Pool) Pick(pinned string) (Account, error) {
 		}
 		if best == nil || s.lastUsed.Before(best.lastUsed) {
 			best = s
+		}
+	}
+	if best == nil {
+		// Everything in the rotation is cooling down: a failover account
+		// answers, if there is one.
+		for _, s := range p.accts {
+			if s.acct.Failover && !s.acct.NoRotate && s.acct.usable() && !now.Before(s.coolUntil) {
+				return p.useFailover(s, now).acct, nil
+			}
 		}
 	}
 	if best == nil {
@@ -725,6 +768,9 @@ func (p *Pool) Failover(from Account, err error) (Account, bool) {
 			return s.acct, true
 		}
 	}
+	if f := p.failoverFor(from, now); f != nil && f.acct.Name != from.Name {
+		return p.useFailover(f, now).acct, true
+	}
 	return Account{}, false
 }
 
@@ -761,6 +807,25 @@ func (p *Pool) MarkFailure(name string, err error) {
 	if key != "" {
 		p.shared.Bench(key, until, reason)
 		log.Printf("credentials: %s benched until %s: %s", name, until.Format("15:04 Jan 2"), reason)
+	}
+	// A stored credential that failed to authenticate says so on the
+	// Accounts page, not only in this agent's log: revoked and expired
+	// tokens do not recover on their own.
+	if IsAuthFailure(err) && !IsRateLimit(err) {
+		p.mu.Lock()
+		store, provider := p.store, p.provider
+		managed := false
+		for _, s := range p.accts {
+			if s.acct.Name == name && s.acct.managed {
+				managed = true
+			}
+		}
+		p.mu.Unlock()
+		if store != nil && managed {
+			if serr := store.SetStatus(provider, name, "auth_failed", truncateErr(err.Error()), time.Now()); serr != nil {
+				log.Printf("credentials: could not record %s's auth failure: %v", name, serr)
+			}
+		}
 	}
 }
 
@@ -821,6 +886,9 @@ func (p *Pool) Status() []Status {
 			st.Kind = "api_key"
 		}
 		st.Managed = s.acct.managed
+		if s.acct.Failover {
+			st.Role = RoleFailover
+		}
 		{
 			if p.rotateEvery > 0 && s.acct.rotates() {
 				if g := p.tokenGroup(s.acct); len(g) > 0 && g[p.tokCursor%len(g)] == s {

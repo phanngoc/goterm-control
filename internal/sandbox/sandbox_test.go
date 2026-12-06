@@ -67,3 +67,24 @@ func TestProxyEnvPointsAtTheProxyOnly(t *testing.T) {
 		t.Error("an old proxy survived")
 	}
 }
+
+// A vendor's key leaves the environment for the proxy, and the turn is
+// pointed at the proxy with its token in the key's place.
+func TestVendorKeysStayWithTheProxy(t *testing.T) {
+	cred, env := TakeCredential([]string{"PATH=/bin", "DEEPSEEK_API_KEY=sk-real", "OPENAI_API_KEY=sk-proj-real", "MOONSHOT_API_KEY="})
+	if cred.Vendors["deepseek"] != "sk-real" || cred.Vendors["openai"] != "sk-proj-real" || len(cred.Vendors) != 2 {
+		t.Fatalf("vendors %v", cred.Vendors)
+	}
+	for _, kv := range env {
+		if strings.Contains(kv, "sk-real") || strings.Contains(kv, "sk-proj-real") || strings.HasPrefix(kv, "MOONSHOT_API_KEY") {
+			t.Fatalf("a key stayed in the turn: %s", kv)
+		}
+	}
+	out := strings.Join(vendorEnv(env, "127.0.0.1:9", "turn-x", []string{"deepseek", "openai"}), " ")
+	for _, want := range []string{"DEEPSEEK_API_KEY=turn-x", "DEEPSEEK_BASE_URL=http://127.0.0.1:9/v/deepseek",
+		"OPENAI_API_KEY=turn-x", "OPENAI_BASE_URL=http://127.0.0.1:9/v/openai"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+}

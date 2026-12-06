@@ -21,6 +21,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/projectvars"
 )
 
 // shipProvider is a provider that keeps versions, like Cloudflare: every
@@ -419,13 +420,14 @@ func TestTheDatabaseIsBackedUpBeforeItIsReplaced(t *testing.T) {
 // Each environment gets its own values; PROD's never reach a preview.
 func TestVariablesAreScopedToTheirEnvironment(t *testing.T) {
 	m, c, p := shipProject(t, nil)
-	for _, v := range []deploy.EnvVar{
+	me := projectvars.Actor{Kind: projectvars.ActorHuman, ID: "owner"}
+	for _, v := range []projectvars.SetInput{
 		{Name: "API_URL", Value: "https://api.example", Scope: deploy.ScopeAll, Runtime: true},
 		{Name: "API_URL", Value: "https://api.prod", Scope: deploy.ScopeProd, Runtime: true},
 		{Name: "VITE_FLAG", Value: "on", Scope: deploy.ScopeProd, Build: true},
 		{Name: "DEV_ONLY", Value: "1", Scope: deploy.ScopeDev, Runtime: true},
 	} {
-		if err := m.Vars.Set(c.ID, v, false); err != nil {
+		if err := m.Vars.Set(c.ID, v, me); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -4,7 +4,8 @@ import { ago } from './format'
 
 type Call = (method: string, params?: any) => Promise<any>
 
-type Kind = 'setup_token' | 'access_token' | 'api_key' | 'login'
+type Kind = 'setup_token' | 'access_token' | 'api_key'
+type Role = 'primary' | 'failover'
 
 interface TokenLive {
   agent_id: string
@@ -17,12 +18,21 @@ interface TokenLive {
 }
 
 interface TokenView {
+  id: string
   name: string
   kind: Kind
   masked: string
   rotate: boolean
   note?: string
-  config_dir?: string
+  role: Role
+  purposes: string[]
+  fingerprint: string
+  status?: string
+  status_detail?: string
+  verified_at?: string
+  expires?: string
+  expires_in_days?: number
+  source?: string
   agents?: string[]
   last_used?: string
   added: string
@@ -59,11 +69,6 @@ const KINDS: Record<string, { kind: Kind; label: string; help: string; placehold
       help: 'Key từ console.anthropic.com — tính tiền theo token, không theo gói.',
       placeholder: 'sk-ant-api03-…',
     },
-    {
-      kind: 'login', label: 'login (thư mục)',
-      help: 'Thư mục đã chạy `CLAUDE_CONFIG_DIR=<thư mục> claude login` trên máy này. Không có giá trị bí mật nào được lưu — thư mục chính là thông tin đăng nhập.',
-      placeholder: '~/.claude-ten',
-    },
   ],
   codex: [
     {
@@ -76,15 +81,36 @@ const KINDS: Record<string, { kind: Kind; label: string; help: string; placehold
       help: 'Key từ platform.openai.com — tính tiền theo token.',
       placeholder: 'sk-proj-…',
     },
-    {
-      kind: 'login', label: 'login (thư mục)',
-      help: 'Thư mục đã chạy `CODEX_HOME=<thư mục> codex login` trên máy này.',
-      placeholder: '~/.codex-ten',
-    },
   ],
 }
 
-const KIND_LABEL: Record<Kind, string> = { setup_token: 'setup-token', access_token: 'access token', api_key: 'API key', login: 'login' }
+const KIND_LABEL: Record<Kind, string> = { setup_token: 'setup-token', access_token: 'access token', api_key: 'API key' }
+
+// StatusBadges says what the last check (or a failed turn) found, when a
+// setup-token runs out, and where a credential came from.
+function StatusBadges({ t }: { t: TokenView }) {
+  const days = t.expires_in_days
+  return (
+    <>
+      {t.role === 'failover' && (
+        <span title="Chỉ dùng khi mọi tài khoản chính đang nghỉ (hết hạn mức) — key Console tính tiền theo token"
+          className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-violet-500/30 text-violet-300">dự phòng</span>
+      )}
+      {t.status === 'ok' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-emerald-500/30 text-emerald-300">✓ kiểm {t.verified_at ? ago(t.verified_at) : ''}</span>}
+      {t.status === 'auth_failed' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-red-500/40 text-red-300">✗ không xác thực được</span>}
+      {t.status === 'error' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 text-amber-300">lỗi khi kiểm</span>}
+      {days !== undefined && days !== null && (
+        <span title={t.expires ? `hết hạn ${new Date(t.expires).toLocaleDateString()}` : ''}
+          className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${days <= 0 ? 'ring-red-500/40 text-red-300' : days < 30 ? 'ring-amber-500/30 text-amber-300' : 'ring-gray-700 text-gray-500'}`}>
+          {days <= 0 ? 'đã hết hạn' : `còn ${days} ngày`}
+        </span>
+      )}
+      {t.purposes?.includes('connector') && <span title="Connector gateway cũng dùng key này cho app" className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-sky-500/30 text-sky-300">connector</span>}
+      {t.source && t.source !== 'dashboard' && <span className="text-[10px] text-gray-600">từ {t.source}</span>}
+      {t.fingerprint && <span title="Dấu vân tay: cùng một key ở hai chỗ có cùng dấu" className="text-[10px] text-gray-600 font-mono">#{t.fingerprint}</span>}
+    </>
+  )
+}
 
 function until(stamp?: string): string {
   if (!stamp) return ''
@@ -141,7 +167,7 @@ interface Draft {
   value: string
   rotate: boolean
   note: string
-  config_dir: string
+  role: Role
   agents: string[]
 }
 
@@ -155,14 +181,12 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
   const kinds = kindsOverride ?? KINDS[provider]
   const [d, setD] = useState<Draft>(() => initial
     ? { old_name: initial.name, name: initial.name, kind: initial.kind, value: '', rotate: initial.rotate, note: initial.note ?? '',
-        config_dir: initial.config_dir ?? '', agents: initial.agents ?? [] }
-    : { name: '', kind: kinds[0].kind, value: '', rotate: true, note: '', config_dir: '', agents: [] })
+        role: initial.role ?? 'primary', agents: initial.agents ?? [] }
+    : { name: '', kind: kinds[0].kind, value: '', rotate: true, note: '', role: 'primary', agents: [] })
   const meta = kinds.find(k => k.kind === d.kind) ?? kinds[0]
   const editing = !!initial
   const problem = nameProblem(d.name, taken.filter(n => n !== initial?.name))
-    || (d.kind === 'login'
-      ? (d.config_dir.trim() === '' ? 'Nhập thư mục đăng nhập.' : '')
-      : (!editing && d.value.trim() === '' ? 'Dán giá trị token vào ô "giá trị".' : ''))
+    || (!editing && d.value.trim() === '' ? 'Dán giá trị token vào ô "giá trị".' : '')
   const valid = problem === ''
 
   return (
@@ -188,18 +212,6 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
           </select>
         </label>
       </div>
-      {d.kind === 'login' ? (
-      <label className="block">
-        <span className="block text-[10px] uppercase tracking-wider text-gray-600">thư mục</span>
-        <input
-          value={d.config_dir}
-          onChange={e => setD({ ...d, config_dir: e.target.value })}
-          placeholder={meta.placeholder}
-          className="w-full mt-0.5 px-2 py-1 text-xs bg-gray-900 rounded ring-1 ring-gray-800 focus:ring-gray-600 text-gray-200 outline-none font-mono"
-        />
-        <span className="block mt-1 text-[11px] text-gray-500">{meta.help}</span>
-      </label>
-      ) : (
       <label className="block">
         <span className="block text-[10px] uppercase tracking-wider text-gray-600">giá trị</span>
         <input
@@ -212,6 +224,16 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
         />
         <span className="block mt-1 text-[11px] text-gray-500">{meta.help}</span>
       </label>
+      {(provider === 'claude' || provider === 'codex') && (
+        <label className="block">
+          <span className="block text-[10px] uppercase tracking-wider text-gray-600">vai trò</span>
+          <select value={d.role} onChange={e => setD({ ...d, role: e.target.value as Role })}
+            className="mt-0.5 px-2 py-1 text-xs bg-gray-900 rounded ring-1 ring-gray-800 text-gray-200 outline-none">
+            <option value="primary">chính — vào vòng xoay</option>
+            <option value="failover">dự phòng — chỉ khi mọi tài khoản chính đang nghỉ</option>
+          </select>
+          <span className="block mt-1 text-[11px] text-gray-500">Key Console (tính tiền theo token) nên để dự phòng: gói subscription dùng trước, hết hạn mức mới tới nó.</span>
+        </label>
       )}
       {allAgents.length > 1 && (
         <div className="text-xs text-gray-300">
@@ -228,7 +250,7 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
                 <span className="font-mono">{a}</span>
               </label>
             ))}
-            <span className="text-[11px] text-gray-500">— bỏ chọn để agent đó không dùng (vd login riêng của một agent)</span>
+            <span className="text-[11px] text-gray-500">— bỏ chọn để agent đó không dùng</span>
           </div>
         </div>
       )}
@@ -257,7 +279,7 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
         <button onClick={onCancel} className="text-xs text-gray-500 hover:text-gray-300">huỷ</button>
         {problem
           ? <span className="text-[11px] text-amber-300">{problem}</span>
-          : <span className="ml-auto text-[11px] text-gray-600">Lưu vào file 0600 · agent dùng từ lượt kế tiếp</span>}
+          : <span className="ml-auto text-[11px] text-gray-600">Lưu trong coord.db, giá trị được mã hóa · agent dùng từ lượt kế tiếp</span>}
       </div>
     </div>
   )
@@ -274,8 +296,7 @@ function ProviderSection({ call, pv, busy, act }: {
 
   const save = (d: Draft) => act('tokens.save', {
     provider: pv.provider, old_name: d.old_name, name: d.name, kind: d.kind,
-    value: d.value, rotate: d.rotate, note: d.note,
-    config_dir: d.kind === 'login' ? d.config_dir : '', agents: d.agents,
+    value: d.value, rotate: d.rotate, note: d.note, role: d.role, agents: d.agents,
   })
 
   const n = parseInt(every || '0', 10)
@@ -339,12 +360,13 @@ function ProviderSection({ call, pv, busy, act }: {
               {!!t.agents?.length && (
                 <span title="Chỉ các agent này dùng" className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-sky-500/30 text-sky-300">chỉ {t.agents.join(', ')}</span>
               )}
+              <StatusBadges t={t} />
               <span className="text-[11px] text-gray-500">{t.last_used ? `dùng ${ago(t.last_used)}` : 'chưa dùng'}</span>
               <div className="ml-auto flex items-center gap-1.5">
                 {t.kind === 'api_key' && <VerifyButton call={call} provider={pv.provider} name={t.name} />}
                 <button
                   disabled={busy}
-                  onClick={() => act('tokens.save', { provider: pv.provider, old_name: t.name, name: t.name, kind: t.kind, rotate: !t.rotate, note: t.note, config_dir: t.config_dir, agents: t.agents })}
+                  onClick={() => act('tokens.save', { provider: pv.provider, old_name: t.name, name: t.name, kind: t.kind, rotate: !t.rotate, note: t.note, role: t.role, purposes: t.purposes, agents: t.agents })}
                   className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-gray-200"
                 >
                   {t.rotate ? 'bỏ khỏi vòng xoay' : 'cho vào vòng xoay'}
@@ -366,6 +388,7 @@ function ProviderSection({ call, pv, busy, act }: {
               </div>
             </div>
             {t.note && <p className="mt-0.5 text-[11px] text-gray-500">{t.note}</p>}
+            {t.status === 'auth_failed' && t.status_detail && <p className="mt-0.5 text-[11px] text-red-300/90">{t.status_detail}</p>}
             {(t.live?.length ?? 0) > 0
               ? <div className="mt-1 space-y-0.5">{t.live!.map(l => <LiveLine key={l.agent_id} l={l} every={pv.rotate_every} />)}</div>
               : <p className="mt-1 text-[11px] text-gray-600">chưa agent nào báo về token này (agent offline, hoặc chưa tới lượt kế tiếp)</p>}
@@ -388,7 +411,7 @@ function ProviderSection({ call, pv, busy, act }: {
       {(pv.other?.length ?? 0) > 0 && (
         <div className="mt-4 pt-3 border-t border-gray-800">
           <div className="text-[10px] uppercase tracking-wider text-gray-600 mb-1">
-            còn trong config.yaml — đọc giá trị từ biến môi trường nên không chuyển vào kho được
+            còn trong config.yaml — đọc giá trị từ biến môi trường nên không chuyển vào kho được (login CLI không còn được dùng)
           </div>
           <ul className="space-y-1">
             {pv.other!.map((l, i) => (
@@ -449,6 +472,7 @@ function VendorSection({ call, pv, busy, act }: {
             <span className="text-xs text-gray-100 font-mono">{t.name}</span>
             <span className="text-[11px] text-gray-500 font-mono">{t.masked}</span>
             {!!t.agents?.length && <span className="text-[10px] px-1.5 rounded ring-1 ring-sky-500/30 text-sky-300">chỉ {t.agents.join(', ')}</span>}
+            <StatusBadges t={t} />
             <span className="ml-auto flex items-center gap-1.5">
               <VerifyButton call={call} provider={pv.provider} name={t.name} />
               <button disabled={busy} onClick={() => act('tokens.delete', { provider: pv.provider, name: t.name }, `Xoá key "${t.name}" của ${pv.title}?`)}
@@ -461,6 +485,52 @@ function VendorSection({ call, pv, busy, act }: {
       </ul>
       {!adding && <button onClick={() => setAdding(true)} className="mt-2 px-2 py-0.5 text-[11px] rounded ring-1 ring-gray-700 text-gray-300 hover:text-sky-300">+ thêm API key</button>}
     </section>
+  )
+}
+
+interface AuditFinding { level: 'warn' | 'info'; code: string; text: string }
+interface AuditReport { key_source: string; findings: AuditFinding[]; entries: { source: string; name: string }[] }
+
+const KEY_SOURCE: Record<string, string> = {
+  keychain: 'macOS Keychain', env: 'biến BOMCLAW_VAULT_KEY', file: 'file cạnh coord.db', new: 'chưa tạo',
+}
+
+// AuditPanel is everywhere a credential still lives on this machine, and
+// what to do about it (credentials.Audit).
+function AuditPanel({ call, onImported }: { call: Call; onImported: (v: ProviderView[]) => void }) {
+  const [rep, setRep] = useState<AuditReport | null>(null)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    try { setRep(await call('tokens.audit')) } catch { /* the page works without it */ }
+  }, [call])
+  useEffect(() => { load() }, [load])
+  if (!rep) return null
+  const warns = rep.findings.filter(f => f.level === 'warn')
+  const canImport = rep.findings.some(f => f.code === 'env_not_imported')
+  return (
+    <div className={`mb-4 max-w-3xl rounded-lg ring-1 p-3 text-xs ${warns.length ? 'ring-amber-500/30 bg-amber-500/5' : 'ring-gray-800 bg-gray-900/40'}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-gray-200 font-medium">Kho khóa</span>
+        <span className="text-gray-500">giá trị mã hóa bằng khóa vault ở <span className="text-gray-300">{KEY_SOURCE[rep.key_source] ?? rep.key_source}</span></span>
+        {warns.length > 0 && <span className="text-amber-300">{warns.length} việc cần xử lý</span>}
+        <span className="ml-auto flex items-center gap-2">
+          {canImport && (
+            <button disabled={busy} onClick={async () => {
+              setBusy(true)
+              try { onImported((await call('tokens.import_env')) || []); await load() } finally { setBusy(false) }
+            }} className="px-2 py-0.5 rounded bg-gray-100 text-gray-900 hover:bg-white disabled:opacity-40">nhập key từ .env</button>
+          )}
+          <button onClick={() => setOpen(!open)} className="text-gray-400 hover:text-gray-200">{open ? 'thu gọn' : `chi tiết (${rep.findings.length})`}</button>
+        </span>
+      </div>
+      {(open ? rep.findings : warns.slice(0, 3)).map((f, i) => (
+        <p key={i} className={`mt-1 ${f.level === 'warn' ? 'text-amber-200/90' : 'text-gray-500'}`}>{f.level === 'warn' ? '! ' : '· '}{f.text}</p>
+      ))}
+      {open && (
+        <p className="mt-2 text-gray-600">Chạy <code>bomclaw credentials audit</code> để xem đủ danh sách {rep.entries.length} chỗ đang giữ credential (kho, .env, secrets.yaml, login CLI).</p>
+      )}
+    </div>
   )
 }
 
@@ -510,9 +580,10 @@ export default function AccountsPane({ call }: { call: Call }) {
         <p className="mt-1 text-xs text-gray-500 leading-relaxed">
           Token và API key các agent dùng, theo từng provider. Thêm nhiều cái để chia tải: khi một tài khoản hết hạn
           mức, agent tự chuyển sang cái kế tiếp. Giá trị chỉ ghi được, không đọc lại được — trang này chỉ hiện vài
-          ký tự cuối.
+          ký tự cuối. Mỗi tài khoản là setup-token hoặc API key — login CLI không còn dùng cho pool.
         </p>
       </div>
+      <AuditPanel call={call} onImported={setViews} />
       {err && <div className="mb-3 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2 max-w-3xl">{err}</div>}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         {views.filter(pv => !pv.vendor).map(pv => <ProviderSection key={pv.provider} call={call} pv={pv} busy={busy} act={act} />)}
@@ -521,8 +592,9 @@ export default function AccountsPane({ call }: { call: Call }) {
         <h2 className="text-sm text-gray-200 font-medium">API key của các model khác</h2>
         <p className="mt-1 text-xs text-gray-500 leading-relaxed">
           OpenAI (ChatGPT), DeepSeek, Kimi, GLM, Qwen, MiniMax, Gemini, OpenRouter, xAI. Agent chạy qua opencode nhận key
-          qua biến môi trường quen thuộc của từng hãng (nếu .env của gateway chưa đặt). Key Claude của Console nhập ở mục
-          Claude Code bên trên (loại "API key"). Bấm "kiểm tra" để máy chủ thử key với hãng — giá trị không bao giờ hiện lại.
+          qua biến môi trường quen thuộc của từng hãng — key trong kho thắng dòng cùng tên trong .env; trong sandbox của
+          khách, key ở lại proxy, agent chỉ thấy token của lượt. Key Claude của Console nhập ở mục Claude Code bên trên
+          (loại "API key", vai trò dự phòng). Bấm "kiểm tra" để máy chủ thử key với hãng — giá trị không bao giờ hiện lại.
         </p>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

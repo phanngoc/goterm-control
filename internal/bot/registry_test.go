@@ -75,9 +75,11 @@ func TestPoolsAreBuiltPerProvider(t *testing.T) {
 	// without this the test counted whatever tokens this machine has stored.
 	c.Coord.Path = filepath.Join(t.TempDir(), "coord.db")
 	c.Accounts.Pool = []config.AccountConfig{
+		{Name: "a", OAuthToken: "sk-ant-oat01-aaaaaaaaaaaa"},
+		{Name: "b", APIKey: "sk-ant-api03-bbbbbbbbbbbb"},
+		{Name: "codex-main", Provider: config.ProviderCodex, ConfigDir: "~/.codex", OAuthToken: "eyJcodexaccess"},
+		// A login (a config dir, no secret) is no longer part of a pool.
 		{Name: "default", ConfigDir: "~/.claude"},
-		{Name: "tam", ConfigDir: "~/.claude-tam"},
-		{Name: "codex-main", Provider: config.ProviderCodex, ConfigDir: "~/.codex"},
 	}
 	pools, err := PoolsFromConfig(c)
 	if err != nil {
@@ -89,7 +91,7 @@ func TestPoolsAreBuiltPerProvider(t *testing.T) {
 	}
 	claudePool := pools[config.ProviderClaude]
 	if claudePool == nil || len(claudePool.Names()) != 2 {
-		t.Fatalf("claude pool should hold the two claude logins, got %v", claudePool.Names())
+		t.Fatalf("claude pool should hold the two claude credentials and no login, got %v", claudePool.Names())
 	}
 	codexPool := pools[config.ProviderCodex]
 	if codexPool == nil || len(codexPool.Names()) != 1 {

@@ -30,7 +30,7 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		return nil, err
 	}
 	profile := darwinProfile(t, port, m.denied(t.ws))
-	env := proxyEnv(t.env, addr, t.token)
+	env := vendorEnv(proxyEnv(t.env, addr, t.token), addr, t.token, t.vendors)
 	env = setEnv(env, "HOME", t.home)
 	argv := append([]string{sandboxExec, "-p", profile, t.bin}, t.args("http://"+addr, m.cfg.Bin)...)
 	return &Prepared{Path: sandboxExec, Args: argv, Dir: t.dir, Env: env}, nil

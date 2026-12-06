@@ -151,6 +151,10 @@ func main() {
 		runSandboxRelay(os.Args[2:])
 	case "secrets", "secret":
 		runSecrets(os.Args[2:])
+	case "credentials", "credential", "creds":
+		runCredentials(os.Args[2:])
+	case "vault":
+		runVault(os.Args[2:])
 	case "connectors", "connector":
 		runConnectors(os.Args[2:])
 	case "skills", "skill":
@@ -532,7 +536,7 @@ func runGateway(args []string) {
 	// Model vendors' API keys from the dashboard (Tài khoản) reach opencode
 	// turns as their usual variables (credentials/vendors.go).
 	if coordDB != nil {
-		vendorStore := credentials.NewTokenStore(credentials.TokenStorePath(coordDB.Path()))
+		vendorStore := credentials.OpenTokenStore(coordDB.Path())
 		agentID := cfg.Agent.ID
 		opencode.VendorKeys = func(base []string) []string { return credentials.VendorEnv(vendorStore, agentID, base) }
 	}

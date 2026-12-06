@@ -47,7 +47,7 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 	if err != nil {
 		self = m.cfg.Bin
 	}
-	env := proxyEnv(t.env, innerProxy, t.token)
+	env := vendorEnv(proxyEnv(t.env, innerProxy, t.token), innerProxy, t.token, t.vendors)
 	env = setEnv(env, "HOME", "/home/agent")
 	env = setEnv(env, "TMPDIR", "/tmp")
 

@@ -11,6 +11,9 @@
 //     pool — an API key as x-api-key, a subscription token as a Bearer
 //     header. The real credential never enters the sandbox, so `env` inside a
 //     customer's turn shows nothing worth stealing.
+//   - other model providers (DeepSeek, Kimi, OpenAI…) the same way, under
+//     /v/<provider>: the turn has <PROVIDER>_BASE_URL pointing there and its
+//     key variable set to the turn token.
 //   - everything else (git, npm, curl): an HTTP proxy (HTTPS_PROXY) that only
 //     CONNECTs to hosts on the workspace's allowlist and never to a private,
 //     loopback, link-local or metadata address, whatever DNS says.
@@ -38,6 +41,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/providers"
 )
 
 // APIPrefix is the path the model API is served under: ANTHROPIC_BASE_URL is
@@ -48,7 +53,19 @@ const APIPrefix = "/anthropic"
 type Credential struct {
 	APIKey     string // sk-ant-api…: sent as x-api-key
 	OAuthToken string // sk-ant-oat…: sent as Authorization: Bearer
+	// Vendors are other model providers' keys (provider id → key), served
+	// under VendorPrefix the same way: the turn sends its token, the proxy
+	// puts the key on the request the way that provider wants it
+	// (internal/providers). None of them enters the sandbox.
+	Vendors map[string]string
 }
+
+// VendorPrefix serves other model providers: http://<proxy>/v/<provider>/…
+// forwards to that provider's API root with its key.
+const VendorPrefix = "/v/"
+
+// VendorBase is where a provider's calls go; tests point it at a fake.
+var VendorBase = func(p providers.Provider) string { return p.Base }
 
 // FromValue sorts a raw secret into the right field by its prefix.
 func FromValue(v string) Credential {
@@ -106,6 +123,7 @@ type Proxy struct {
 	resolve  func(ctx context.Context, host string) ([]net.IP, error)
 	upstream *url.URL
 	api      *httputil.ReverseProxy
+	vendor   *httputil.ReverseProxy
 	units    map[string]*unixListener // token → per-turn socket (Linux)
 	// Routes are gateway paths a turn may call with its token, keyed by
 	// prefix ("/mcp/", "/connect/").
@@ -161,10 +179,75 @@ func New() *Proxy {
 			http.Error(w, "upstream model API unreachable", http.StatusBadGateway)
 		},
 	}
+	p.vendor = &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			vr, _ := r.In.Context().Value(vendorKey{}).(vendorReq)
+			u, err := url.Parse(VendorBase(vr.provider))
+			if err != nil {
+				return
+			}
+			r.Out.URL.Scheme, r.Out.URL.Host = u.Scheme, u.Host
+			r.Out.URL.Path = strings.TrimSuffix(u.Path, "/") + "/" + strings.TrimPrefix(vr.rest, "/")
+			r.Out.URL.RawPath = ""
+			r.Out.Host = u.Host
+			q := r.Out.URL.Query()
+			q.Del("key")
+			r.Out.URL.RawQuery = q.Encode()
+			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Proxy-Authorization"} {
+				r.Out.Header.Del(h)
+			}
+			vr.provider.Apply(r.Out.Header.Set, vr.key)
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("egress: vendor API: %v", err)
+			http.Error(w, "upstream model API unreachable", http.StatusBadGateway)
+		},
+	}
 	return p
 }
 
 type policyKey struct{}
+
+type vendorKey struct{}
+
+type vendorReq struct {
+	provider providers.Provider
+	key      string
+	rest     string
+}
+
+// serveVendor answers /v/<provider>/…: the turn token in whatever header that
+// provider's SDK sends a key in, swapped for the real key.
+func (p *Proxy) serveVendor(w http.ResponseWriter, r *http.Request) {
+	id, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, VendorPrefix), "/")
+	prov, ok := providers.ByID(id)
+	if !ok || prov.CLI {
+		http.Error(w, `{"error":{"message":"unknown provider"}}`, http.StatusNotFound)
+		return
+	}
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	for _, h := range []string{"X-Api-Key", "X-Goog-Api-Key"} {
+		if tok == "" {
+			tok = r.Header.Get(h)
+		}
+	}
+	if tok == "" {
+		tok = r.URL.Query().Get("key")
+	}
+	pol := p.lookup(tok)
+	if pol == nil {
+		http.Error(w, `{"error":{"message":"turn token not valid"}}`, http.StatusUnauthorized)
+		return
+	}
+	key := pol.Credential.Vendors[id]
+	if key == "" {
+		http.Error(w, `{"error":{"message":"no key for this provider in this turn"}}`, http.StatusServiceUnavailable)
+		return
+	}
+	ctx := context.WithValue(r.Context(), vendorKey{}, vendorReq{provider: prov, key: key, rest: rest})
+	p.vendor.ServeHTTP(w, r.WithContext(ctx))
+}
 
 func addBeta(h http.Header, beta string) {
 	cur := h.Get("Anthropic-Beta")
@@ -291,6 +374,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.connect(w, r)
 	case r.URL.IsAbs():
 		p.forward(w, r)
+	case strings.HasPrefix(r.URL.Path, VendorPrefix):
+		p.serveVendor(w, r)
 	case strings.HasPrefix(r.URL.Path, APIPrefix+"/") || r.URL.Path == APIPrefix:
 		tok := r.Header.Get("X-Api-Key")
 		if tok == "" {

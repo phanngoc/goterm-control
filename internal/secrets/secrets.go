@@ -12,9 +12,12 @@
 // in .env are interchangeable, and Lookup can stand in for os.Getenv. A value
 // stored here wins; .env is the fallback, so an existing setup keeps working.
 //
-// A file beside the coordination database, 0600, written atomically — the
-// same reasons as tokens.yaml: live secrets, read by every process on the
-// machine, and never in the database every `bomclaw` command opens.
+// A file beside the coordination database, 0600, written atomically. Since
+// v29 each value is sealed under the vault's master key (internal/vault):
+// the file keeps the service and variable names readable and the values
+// encrypted, so a backup or a copy of the data folder without the key
+// reveals nothing. A file from before is read as it is and sealed on its
+// next write (or by `bomclaw secrets seal`).
 package secrets
 
 import (
@@ -27,6 +30,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ngocp/goterm-control/internal/vault"
 )
 
 // File is the store's name, beside the coordination database.
@@ -172,7 +177,22 @@ type Value struct {
 type Store struct {
 	path string
 	mu   sync.Mutex
+	ring *vault.Keyring
 }
+
+func (s *Store) keyring() (*vault.Keyring, error) {
+	if s.ring != nil {
+		return s.ring, nil
+	}
+	r, err := vault.KeyringBeside(s.path)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: vault key: %w", err)
+	}
+	s.ring = r
+	return r, nil
+}
+
+func sealContext(service, env string) string { return "secret/" + service + "/" + env }
 
 func New(path string) *Store { return &Store{path: path} }
 
@@ -192,11 +212,44 @@ func (s *Store) load() (doc, error) {
 	if err := yaml.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.path, err)
 	}
+	for svc, vals := range d {
+		for env, v := range vals {
+			if !vault.IsSealed(v.Value) {
+				continue
+			}
+			ring, err := s.keyring()
+			if err != nil {
+				return nil, err
+			}
+			plain, err := ring.Open(sealContext(svc, env), v.Value)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", s.path, env, err)
+			}
+			v.Value = plain
+			vals[env] = v
+		}
+	}
 	return d, nil
 }
 
 func (s *Store) save(d doc) error {
-	data, err := yaml.Marshal(d)
+	ring, err := s.keyring()
+	if err != nil {
+		return err
+	}
+	sealed := doc{}
+	for svc, vals := range d {
+		sealed[svc] = map[string]Value{}
+		for env, v := range vals {
+			if v.Value != "" && !vault.IsSealed(v.Value) {
+				if v.Value, err = ring.Seal(sealContext(svc, env), v.Value); err != nil {
+					return err
+				}
+			}
+			sealed[svc][env] = v
+		}
+	}
+	data, err := yaml.Marshal(sealed)
 	if err != nil {
 		return err
 	}
@@ -212,7 +265,7 @@ func (s *Store) save(d doc) error {
 		tmp.Close()
 		return err
 	}
-	header := "# Infrastructure credentials (dashboard → Admin → Connections, or `bomclaw secrets`). Live secrets: keep 0600.\n"
+	header := "# Infrastructure credentials (dashboard → Admin → Connections, or `bomclaw secrets`).\n# Values are sealed under the vault key (connector-vault.key / BOMCLAW_VAULT_KEY / Keychain). Keep 0600.\n"
 	if _, err := tmp.WriteString(header + string(data)); err != nil {
 		tmp.Close()
 		return err
@@ -274,6 +327,66 @@ func (s *Store) Unset(service string, envs ...string) error {
 		}
 	}
 	return s.save(d)
+}
+
+// SealAll rewrites the file with every value sealed, and says how many were
+// in the clear before.
+func (s *Store) SealAll() (int, error) {
+	n, err := s.PlaintextCount()
+	if err != nil || n == 0 {
+		return n, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.load()
+	if err != nil {
+		return 0, err
+	}
+	return n, s.save(d)
+}
+
+// PlaintextCount is how many values the file holds unsealed.
+func (s *Store) PlaintextCount() (int, error) {
+	raw, err := os.ReadFile(s.path)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	d := doc{}
+	if err := yaml.Unmarshal(raw, &d); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, vals := range d {
+		for _, v := range vals {
+			if v.Value != "" && !vault.IsSealed(v.Value) {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
+// Envs lists every variable that has a stored value, by service.
+func (s *Store) Envs() (map[string][]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for svc, vals := range d {
+		for env, v := range vals {
+			if v.Value != "" {
+				out[svc] = append(out[svc], env)
+			}
+		}
+		sort.Strings(out[svc])
+	}
+	return out, nil
 }
 
 // Get is a stored value, "" when none.

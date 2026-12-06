@@ -10,7 +10,7 @@ import (
 )
 
 func TestVendorKeysAreStoredAndHandedOver(t *testing.T) {
-	store := NewTokenStore(filepath.Join(t.TempDir(), TokenFile))
+	store := OpenTokenStore(filepath.Join(t.TempDir(), "coord.db"))
 	if err := store.Save(TokenInput{Provider: "deepseek", Name: "chinh", Kind: KindAPIKey, Value: "sk-ds-1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +31,18 @@ func TestVendorKeysAreStoredAndHandedOver(t *testing.T) {
 	if !strings.Contains(env, "MOONSHOT_API_KEY=sk-kimi") || !strings.Contains(env, "DEEPSEEK_API_KEY=sk-ds-1") {
 		t.Fatalf("agent bomclaw3 gets %q", env)
 	}
-	// An explicit variable in the process environment wins.
-	if got := VendorEnv(store, "bomclaw", []string{"DEEPSEEK_API_KEY=from-env"}); len(got) != 0 {
-		t.Fatalf("explicit env overridden: %v", got)
+	// The stored key wins over the same variable in .env: it is appended
+	// after it, and the last of a duplicated name is what a child sees.
+	if got := VendorEnv(store, "bomclaw", []string{"DEEPSEEK_API_KEY=from-env"}); len(got) != 1 || got[0] != "DEEPSEEK_API_KEY=sk-ds-1" {
+		t.Fatalf("stored key did not win over .env: %v", got)
+	}
+	// A key kept for the connector gateway only is not handed to agents.
+	if err := store.Save(TokenInput{Provider: "xai", Name: "app", Kind: KindAPIKey, Value: "xai-abcdefghijklmnop",
+		Purposes: []string{PurposeConnector}}); err != nil {
+		t.Fatal(err)
+	}
+	if env := strings.Join(VendorEnv(store, "bomclaw", nil), " "); strings.Contains(env, "XAI_API_KEY") {
+		t.Fatalf("a connector-only key reached an agent: %q", env)
 	}
 }
 

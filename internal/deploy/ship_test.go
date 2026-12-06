@@ -3,6 +3,7 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,11 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/projectvars"
 )
 
 func gitT(t *testing.T, dir string, args ...string) string {
@@ -186,44 +188,40 @@ func TestWaitHealthyWaitsThenGivesUp(t *testing.T) {
 	}
 }
 
-func TestEnvStoreScopesAndMasks(t *testing.T) {
+func TestEnvStoreScopesAndRefusesMissingSecrets(t *testing.T) {
 	s := EnvStoreBeside(filepath.Join(t.TempDir(), "coord.db"))
+	me := projectvars.Actor{Kind: projectvars.ActorHuman, ID: "owner"}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	must(s.Set("ch_a", EnvVar{Name: "KEY", Value: "shared-value-123", Secret: true}, false))
-	must(s.Set("ch_a", EnvVar{Name: "KEY", Value: "prod-value-456", Scope: ScopeProd, Secret: true}, false))
-	must(s.Set("ch_b", EnvVar{Name: "OTHER", Value: "x"}, false))
-	if err := s.Set("ch_a", EnvVar{Name: "1BAD", Value: "x"}, false); err == nil {
-		t.Error("a bad name was accepted")
+	must(s.Set("ch_a", projectvars.SetInput{Name: "KEY", Value: "shared-value-123", Secret: true}, me))
+	must(s.Set("ch_a", projectvars.SetInput{Name: "KEY", Value: "prod-value-456", Scope: ScopeProd, Secret: true}, me))
+	must(s.Set("ch_a", projectvars.SetInput{Name: "VITE_API", Value: "https://api.shop.vn", Scope: ScopeProd}, me))
+	var r Resolved
+	must(s.Apply(&r, "ch_a", ScopeProd))
+	if strings.Join(r.BuildVars, " ") != "VITE_API=https://api.shop.vn" || len(r.Vars) != 1 || r.Vars[0].Value != "prod-value-456" {
+		t.Fatalf("prod: build %v runtime %+v", r.BuildVars, r.Vars)
 	}
-	if err := s.Set("ch_a", EnvVar{Name: "OK", Value: "x", Scope: "staging"}, false); err == nil {
-		t.Error("a bad scope was accepted")
+	if dev := strings.Join(s.DevEnv("ch_a"), " "); dev != "KEY=shared-value-123" {
+		t.Fatalf("dev %q", dev)
 	}
-	prod, _ := s.For("ch_a", ScopeProd)
-	dev, _ := s.For("ch_a", ScopeDev)
-	if len(prod) != 1 || prod[0].Value != "prod-value-456" || len(dev) != 1 || dev[0].Value != "shared-value-123" {
-		t.Fatalf("prod %+v dev %+v", prod, dev)
+	// A required secret nobody filled stops the publish, saying what and why.
+	_, err := s.Request("ch_a", projectvars.RequestInput{Name: "SESSION_SECRET", Scope: ScopeProd, Why: "ký cookie", Required: true},
+		projectvars.Actor{Kind: projectvars.ActorAgent, ID: "bomclaw"})
+	must(err)
+	var miss *MissingError
+	if err := s.Apply(&Resolved{}, "ch_a", ScopeProd); !errors.As(err, &miss) || !strings.Contains(err.Error(), "SESSION_SECRET (ký cookie)") {
+		t.Fatalf("publish without the required secret: %v", err)
 	}
-	// A screen that only has the mask can change a flag without losing the value.
-	must(s.Set("ch_a", EnvVar{Name: "KEY", Scope: ScopeProd, Secret: true, Build: true}, true))
-	prod, _ = s.For("ch_a", ScopeProd)
-	if prod[0].Value != "prod-value-456" || !prod[0].Build {
-		t.Errorf("after a flag edit: %+v", prod[0])
-	}
-	if m := prod[0].Masked(); strings.Contains(m.Value, "prod-value") {
-		t.Errorf("mask leaks: %q", m.Value)
-	}
-	info, err := os.Stat(s.path)
-	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
-		t.Errorf("store mode %v, %v", info.Mode(), err)
-	}
-	must(s.Unset("ch_a", "KEY", ScopeProd))
-	if prod, _ = s.For("ch_a", ScopeProd); len(prod) != 1 || prod[0].Value != "shared-value-123" {
-		t.Errorf("after unset: %+v", prod)
+	// Preview is another environment: the prod slot does not block it.
+	must(s.Apply(&Resolved{}, "ch_a", ScopePreview))
+	must(s.Generate("ch_a", "SESSION_SECRET", ScopeProd, "hex32", me))
+	must(s.Apply(&Resolved{}, "ch_a", ScopeProd))
+	if m := s.ManifestJSON("ch_a", ScopeProd); !strings.Contains(m, "SESSION_SECRET") || strings.Contains(m, "prod-value-456") {
+		t.Fatalf("manifest %s", m)
 	}
 }
 

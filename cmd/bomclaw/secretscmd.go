@@ -36,6 +36,9 @@ func runSecrets(args []string) {
 	}
 
 	switch cmd {
+	case "seal":
+		sealSecretsFile(store)
+		return
 	case "list", "ls", "status":
 		views, err := store.View()
 		if err != nil {
@@ -188,6 +191,8 @@ dashboard's Admin → Connections page. Values are never printed back.
       --no-verify                   skip the check
   unset <service> [KEY…]            remove values (all of the service's when none named)
   verify <service>                  check the stored credentials against the service
+  seal                              encrypt any value still in the clear (the file
+                                    seals on every write since v29)
 
 Services and keys:
   cloudflare  CLOUDFLARE_API_TOKEN*  CLOUDFLARE_ACCOUNT_ID*

@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/providers"
 )
 
 // Model vendors: API keys for model providers other than the CLI backends.
@@ -22,45 +26,16 @@ import (
 // check a key against the vendor without ever reading it back.
 //
 // A vendor key reaches a CLI as the environment variable that vendor's SDKs
-// and opencode read (Vendor.Env), unless that variable is already set.
+// and opencode read (Vendor.Env); the stored key wins over the same variable
+// in .env.
 
-// Vendor is one model provider an API key can be stored for.
-type Vendor struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	// Env is the variable the key is handed over in.
-	Env string `json:"env"`
-	// Base is the provider's OpenAI-compatible API root; GET Base+"/models"
-	// with the key as a Bearer token checks it.
-	Base string `json:"base"`
-	// KeysURL is where a person creates a key.
-	KeysURL     string `json:"keys_url"`
-	Placeholder string `json:"placeholder"`
-	// Region notes where its API is served, for the data-location question.
-	Region string `json:"region,omitempty"`
-}
+// Vendor is one model provider an API key can be stored for: an entry of
+// the shared catalog (internal/providers).
+type Vendor = providers.Provider
 
-// Vendors in display order.
-var Vendors = []Vendor{
-	{ID: "openai", Title: "OpenAI (ChatGPT API)", Env: "OPENAI_API_KEY", Base: "https://api.openai.com/v1",
-		KeysURL: "https://platform.openai.com/api-keys", Placeholder: "sk-proj-…", Region: "Mỹ"},
-	{ID: "deepseek", Title: "DeepSeek", Env: "DEEPSEEK_API_KEY", Base: "https://api.deepseek.com/v1",
-		KeysURL: "https://platform.deepseek.com/api_keys", Placeholder: "sk-…", Region: "Trung Quốc"},
-	{ID: "moonshot", Title: "Kimi (Moonshot)", Env: "MOONSHOT_API_KEY", Base: "https://api.moonshot.ai/v1",
-		KeysURL: "https://platform.moonshot.ai/console/api-keys", Placeholder: "sk-…", Region: "Trung Quốc"},
-	{ID: "zhipu", Title: "GLM (Zhipu / Z.ai)", Env: "ZHIPU_API_KEY", Base: "https://api.z.ai/api/paas/v4",
-		KeysURL: "https://z.ai/manage-apikey/apikey-list", Placeholder: "….…", Region: "Singapore / Trung Quốc"},
-	{ID: "qwen", Title: "Qwen (Alibaba DashScope)", Env: "DASHSCOPE_API_KEY", Base: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-		KeysURL: "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key", Placeholder: "sk-…", Region: "Singapore"},
-	{ID: "minimax", Title: "MiniMax", Env: "MINIMAX_API_KEY", Base: "https://api.minimax.io/v1",
-		KeysURL: "https://www.minimax.io/platform/user-center/basic-information/interface-key", Placeholder: "eyJ…", Region: "Singapore / Trung Quốc"},
-	{ID: "gemini", Title: "Google Gemini", Env: "GEMINI_API_KEY", Base: "https://generativelanguage.googleapis.com/v1beta/openai",
-		KeysURL: "https://aistudio.google.com/apikey", Placeholder: "AIza…", Region: "Mỹ"},
-	{ID: "openrouter", Title: "OpenRouter", Env: "OPENROUTER_API_KEY", Base: "https://openrouter.ai/api/v1",
-		KeysURL: "https://openrouter.ai/settings/keys", Placeholder: "sk-or-v1-…", Region: "nhiều nơi"},
-	{ID: "xai", Title: "xAI (Grok)", Env: "XAI_API_KEY", Base: "https://api.x.ai/v1",
-		KeysURL: "https://console.x.ai", Placeholder: "xai-…", Region: "Mỹ"},
-}
+// Vendors in display order: every catalog provider whose section holds API
+// keys only (all but Anthropic, whose section is the claude pool).
+var Vendors = providers.Vendors()
 
 // VendorByID finds a vendor; ok false for a CLI backend or an unknown id.
 func VendorByID(id string) (Vendor, bool) {
@@ -79,8 +54,13 @@ func IsVendor(id string) bool {
 }
 
 // VendorEnv is the environment that hands each vendor's key to a CLI: for
-// every vendor, the first stored key that serves agent. Variables already
-// set in base are left alone — an operator's explicit .env wins.
+// every vendor, the first stored key that serves agent.
+//
+// The store wins over the process environment. Until v29 a variable already
+// set in base (from ~/.bomclaw/.env) was left alone, which meant a key typed
+// on the Accounts page was silently never used while .env had one. Now the
+// stored key is appended after base — the last value of a duplicated name is
+// the one a child process sees — and a differing .env value is logged once.
 func VendorEnv(store *TokenStore, agent string, base []string) []string {
 	if store == nil {
 		return nil
@@ -89,20 +69,23 @@ func VendorEnv(store *TokenStore, agent string, base []string) []string {
 	if err != nil {
 		return nil
 	}
-	set := map[string]bool{}
+	set := map[string]string{}
 	for _, kv := range base {
 		if k, v, ok := strings.Cut(kv, "="); ok && v != "" {
-			set[k] = true
+			set[k] = v
 		}
 	}
 	var out []string
 	for _, v := range Vendors {
 		pt := all[v.ID]
-		if pt == nil || set[v.Env] {
+		if pt == nil {
 			continue
 		}
 		for _, t := range pt.Tokens {
-			if t.Value != "" && t.ServesAgent(agent) {
+			if t.Value != "" && t.ServesAgent(agent) && t.ServesPool() {
+				if prev, ok := set[v.Env]; ok && prev != t.Value {
+					warnShadow(v.Env)
+				}
 				out = append(out, v.Env+"="+t.Value)
 				break
 			}
@@ -110,6 +93,14 @@ func VendorEnv(store *TokenStore, agent string, base []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+var shadowWarned sync.Map
+
+func warnShadow(env string) {
+	if _, done := shadowWarned.LoadOrStore(env, true); !done {
+		log.Printf("credentials: %s in the environment (.env) differs from the stored key; the stored key is used — remove it from .env", env)
+	}
 }
 
 // verifyClient is swapped in tests.
@@ -127,23 +118,27 @@ func VerifyKey(ctx context.Context, provider string, kind TokenKind, key string)
 	if key == "" {
 		return "", fmt.Errorf("no value stored")
 	}
-	var req *http.Request
+	var p providers.Provider
 	switch {
 	case provider == ProviderClaude && kind == KindAPIKey:
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, anthropicAPI+"/v1/models?limit=100", nil)
-		req.Header.Set("X-Api-Key", key)
-		req.Header.Set("Anthropic-Version", "2023-06-01")
+		p, _ = providers.ByID("anthropic")
+		p.Base = anthropicAPI + "/v1"
 	case provider == ProviderCodex && kind == KindAPIKey:
-		v, _ := VendorByID("openai")
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, v.Base+"/models", nil)
-		req.Header.Set("Authorization", "Bearer "+key)
+		p, _ = providers.ByID("openai")
+		if v, ok := VendorByID("openai"); ok {
+			p.Base = v.Base
+		}
 	case IsVendor(provider):
-		v, _ := VendorByID(provider)
-		req, _ = http.NewRequestWithContext(ctx, http.MethodGet, v.Base+"/models", nil)
-		req.Header.Set("Authorization", "Bearer "+key)
+		p, _ = VendorByID(provider)
 	default:
 		return "", fmt.Errorf("a %s %s is used by the CLI and cannot be checked from here — the next turn on it shows whether it works", provider, kind)
 	}
+	path := p.ModelsPath
+	if path == "" {
+		path = "/models"
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.Base+path, nil)
+	p.Apply(req.Header.Set, key)
 	resp, err := verifyClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("could not reach the provider: %v", err)
@@ -177,7 +172,7 @@ func VerifyKey(ctx context.Context, provider string, kind TokenKind, key string)
 // anything that could hold the key.
 func apiError(b []byte) string {
 	var e struct {
-		Error any `json:"error"`
+		Error any    `json:"error"`
 		Msg   string `json:"message"`
 	}
 	if json.Unmarshal(b, &e) != nil {
