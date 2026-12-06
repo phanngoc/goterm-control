@@ -155,7 +155,14 @@ func (p *CLIProvider) Stream(ctx context.Context, params agent.StreamParams) (<-
 					ch <- agent.StreamEvent{Type: "error", Error: fmt.Errorf("claude: %s", ev.Result)}
 					return
 				}
-				ch <- agent.StreamEvent{Type: "end", StopReason: "end_turn"}
+				end := agent.StreamEvent{Type: "end", StopReason: "end_turn"}
+				if u := ev.Usage; u != nil {
+					// The result line's usage is the sum over the call, which is
+					// what a one-shot answer is charged by.
+					end.Usage = &agent.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+						CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens}
+				}
+				ch <- end
 			}
 		}
 

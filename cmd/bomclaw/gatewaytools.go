@@ -40,6 +40,8 @@ func sandboxRoutes(db *coord.DB, envs *gateway.EnvManager, gw *connectgw.Gateway
 				srv = &mcpserver.Server{Name: "bomclaw", Version: "1", Tools: publishTools(db, envs, &sc)}
 			case "connectors":
 				srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: customerConnectorTools(db, gw, sc, dashURL)}
+			case "wiki":
+				srv = &mcpserver.Server{Name: "bomclaw-wiki", Version: "1", Instructions: wikiInstructions, Tools: wikiTools(db, &sc)}
 			case "business":
 				if store == nil {
 					http.Error(w, "business objects are not available on this BomClaw", http.StatusServiceUnavailable)

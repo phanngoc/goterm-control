@@ -140,18 +140,31 @@ func TitleBackend(cfg *config.Config, resolver *models.Resolver) (agent.ModelPro
 		}
 		return anthropicClient.New(cfg.Claude.APIKey), titleModel
 	}
+	p, m := CLIOneShot(cfg, resolver)
+	if p == nil {
+		log.Printf("titler: no one-shot backend for %s — sessions keep their default names", modelAPI(cfg))
+		return nil, titleModel
+	}
+	return p, m
+}
+
+// CLIOneShot is a one-shot text backend through the agent's own CLI (claude
+// or codex), never a direct API key: it is served by the same login and pool
+// as the agent's turns. The model is haiku on the claude CLI, the agent's
+// default elsewhere. nil when the agent's CLI has no one-shot backend.
+func CLIOneShot(cfg *config.Config, resolver *models.Resolver) (agent.ModelProvider, string) {
+	model := resolver.Default()
 	api := modelAPI(cfg)
 	p := chat.ResolveTitler(api, chat.Deps{Workspace: cfg.Claude.Workspace, SettingSources: cfg.Claude.SettingSources})
 	if p == nil {
-		log.Printf("titler: no one-shot backend for %s — sessions keep their default names", api)
-		return nil, titleModel
+		return nil, model
 	}
 	if api == models.APIClaudeCLI {
 		if m := resolver.Lookup("haiku"); m != nil {
-			titleModel = m.ID
+			model = m.ID
 		}
 	}
-	return p, titleModel
+	return p, model
 }
 
 // modelAPI is the protocol this agent's default model speaks, which is what

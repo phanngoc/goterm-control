@@ -63,6 +63,8 @@ async function main() {
     ['blank lines between blocks', 'para\n\n\n\n## H\n\n\ntext'],
     ['code block last', 'text\n\n```js\nlet a = 1\n\n\nlet b = 2\n```'],
     ['table last', 'intro\n\n| a | b |\n| - | - |\n| 1 | 2 |'],
+    ['mermaid diagram', '## Luồng\n\n```mermaid\nflowchart LR\n  A[Bắt đầu] --> B{Điều kiện?}\n  B -- Có --> C\n```'],
+    ['wiki links', 'Xem [[docs/kien-truc]] và [[plans/x.md|kế hoạch]] trước.'],
     ['agent style report', '# Báo cáo\n\n**Tóm tắt:** xong 3/5 việc.\n\n| Việc | Trạng thái |\n| --- | --- |\n| build | ✅ |\n| test | ❌ |\n\n- Chi tiết 1\n- Chi tiết 2\n\n> [!IMPORTANT]\n> Cần review trước khi merge.\n\n```json\n{"ok": true}\n```'],
   ]
 

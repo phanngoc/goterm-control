@@ -364,6 +364,7 @@ func (db *DB) DeleteWorkspace(workspaceID string) error {
 		`DELETE FROM channel_messages WHERE channel_id IN (` + inWS + `)`,
 		`DELETE FROM channel_members WHERE channel_id IN (` + inWS + `)`,
 		`DELETE FROM wiki_versions WHERE channel_id IN (` + inWS + `)`,
+		`DELETE FROM wiki_links WHERE channel_id IN (` + inWS + `)`,
 		`DELETE FROM wiki_pages WHERE channel_id IN (` + inWS + `)`,
 		`DELETE FROM channel_repos WHERE channel_id IN (` + inWS + `)`,
 		`DELETE FROM channel_telegram WHERE channel_id IN (` + inWS + `)`,

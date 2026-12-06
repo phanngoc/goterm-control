@@ -1,7 +1,9 @@
 package coord
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -54,10 +56,11 @@ const (
 	CreditAdjust    = "adjust"    // a manual correction, either sign
 	CreditConnector = "connector" // a managed connector call (email, search, storage)
 	CreditBuild     = "build"     // a publish build's sandbox minutes
+	CreditAsk       = "ask"       // a one-shot model answer outside a turn (Hỏi wiki)
 )
 
 // spendKinds are the ledger kinds that spend credit.
-const spendKinds = `'token', 'sandbox', 'connector', 'build'`
+const spendKinds = `'token', 'sandbox', 'connector', 'build', 'ask'`
 
 const creditsSchema = `CREATE TABLE IF NOT EXISTS credit_ledger (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -216,7 +219,19 @@ func (db *DB) Charge(workspaceID, kind string, credits, usd float64, channelID, 
 	if kind != CreditConnector && kind != CreditBuild {
 		return fmt.Errorf("coord: charge kind %q", kind)
 	}
-	if credits <= 0 {
+	return db.chargeLine(workspaceID, kind, "", "", "", credits, usd, channelID, requester, note)
+}
+
+// ChargeAsk spends what one model answer outside a turn cost (Hỏi wiki).
+// The line gets a trace id of its own, so it is listed as a turn.
+func (db *DB) ChargeAsk(workspaceID, model string, credits, usd float64, channelID, requester, note string) error {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return db.chargeLine(workspaceID, CreditAsk, "ask_"+hex.EncodeToString(b), "T0", model, credits, usd, channelID, requester, note)
+}
+
+func (db *DB) chargeLine(workspaceID, kind, traceID, tier, model string, credits, usd float64, channelID, requester, note string) error {
+	if credits <= 0 || workspaceID == "" {
 		return nil
 	}
 	plan, err := db.WorkspacePlan(workspaceID)
@@ -234,9 +249,9 @@ func (db *DB) Charge(workspaceID, kind string, credits, usd float64, channelID, 
 		fromPur = credits - fromInc
 	}
 	_, err = db.conn.Exec(`INSERT INTO credit_ledger
-		(workspace_id, kind, channel_id, requester, usd, credits, from_included, from_purchased, note, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'system', ?)`,
-		workspaceID, kind, channelID, requester, usd, -credits, -fromInc, -fromPur, note, ts(time.Now()))
+		(workspace_id, kind, trace_id, tier, model, channel_id, requester, usd, credits, from_included, from_purchased, note, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'system', ?)`,
+		workspaceID, kind, traceID, tier, model, channelID, requester, usd, -credits, -fromInc, -fromPur, note, ts(time.Now()))
 	return err
 }
 
@@ -279,6 +294,7 @@ type CreditTurn struct {
 	ChannelID string    `json:"channel_id,omitempty"`
 	Requester string    `json:"requester,omitempty"`
 	Tier      string    `json:"tier,omitempty"`
+	Kind      string    `json:"kind,omitempty"` // "ask" for a Hỏi wiki answer; "" for an agent turn
 	Credits   float64   `json:"credits"`
 	At        time.Time `json:"at"`
 }
@@ -288,8 +304,9 @@ func (db *DB) CreditActivity(workspaceID string, limit int) (turns []CreditTurn,
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := db.conn.Query(`SELECT trace_id, MAX(channel_id), MAX(requester), MAX(tier), -SUM(credits), MAX(created_at)
-		FROM credit_ledger WHERE workspace_id = ? AND kind IN ('token', 'sandbox') AND trace_id != ''
+	rows, err := db.conn.Query(`SELECT trace_id, MAX(channel_id), MAX(requester), MAX(tier),
+			MAX(CASE WHEN kind = 'ask' THEN 'ask' ELSE '' END), -SUM(credits), MAX(created_at)
+		FROM credit_ledger WHERE workspace_id = ? AND kind IN ('token', 'sandbox', 'ask') AND trace_id != ''
 		GROUP BY trace_id ORDER BY MAX(created_at) DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {
 		return nil, nil, err
@@ -297,7 +314,7 @@ func (db *DB) CreditActivity(workspaceID string, limit int) (turns []CreditTurn,
 	for rows.Next() {
 		var t CreditTurn
 		var at string
-		if err := rows.Scan(&t.TraceID, &t.ChannelID, &t.Requester, &t.Tier, &t.Credits, &at); err != nil {
+		if err := rows.Scan(&t.TraceID, &t.ChannelID, &t.Requester, &t.Tier, &t.Kind, &t.Credits, &at); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}

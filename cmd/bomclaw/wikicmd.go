@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/gateway"
 )
 
 // bomclaw wiki — a project's documents, from the command line. The same pages
@@ -25,7 +26,16 @@ func wikiUsage() {
   link    --channel ID --path P                          the page's address in the dashboard
   history --channel ID --path P                          the page's versions, newest first
   rm      --channel ID --path P                          delete a page
-  mv      --channel ID --path P --to Q                   rename a page
+  mv      --channel ID --path P --to Q                   rename a page (links to it follow)
+  search  --channel ID QUERY…                            full-text search, accents optional
+  links   --channel ID --path P                          where the page links, and who links to it
+  stale   --channel ID                                   pages whose covered files changed since
+  code    --channel ID [--refresh]                       queue an agent to write (or refresh) the code/ section
+
+put --covers a.go,b.go names the files a page describes (paths it cites in
+backticks are added); when a later commit changes one, the page is flagged as
+possibly out of date. --generated code marks a page of the code/ section.
+Pages link to each other with [[path]] or [[path|label]].
 
 put without --path names the page for you: --kind plan files it under plans/,
 --kind doc under docs/, named from --title (else the page's own first heading
@@ -56,6 +66,9 @@ func runWiki(args []string) {
 	kind := fs.String("kind", "", "put without --path: plan (→ plans/) or doc (→ docs/)")
 	title := fs.String("title", "", "put without --path: the page's name, slugged")
 	version := fs.Int("version", 0, "get: an earlier version of the page")
+	covers := fs.String("covers", "", "put: files the page describes, comma separated")
+	generated := fs.String("generated", "", `put: "code" for a page of the generated code section`)
+	refresh := fs.Bool("refresh", false, "code: only the generated pages that are out of date")
 	fs.Parse(rest)
 	if *channel == "" {
 		wikiUsage()
@@ -154,7 +167,16 @@ func runWiki(args []string) {
 		if by == "" {
 			by = "cli"
 		}
-		if _, err := db.WriteWiki(*channel, *page, content, "", by); err != nil {
+		meta := coord.WikiMeta{}
+		if *covers != "" {
+			meta.Covers = strings.Split(*covers, ",")
+		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "generated" {
+				meta.Generated = generated
+			}
+		})
+		if _, err := db.WriteWikiMeta(*channel, *page, content, "", by, meta); err != nil {
 			fail(err)
 		}
 		v := 1
@@ -177,6 +199,59 @@ func runWiki(args []string) {
 			fail(err)
 		}
 		fmt.Println("renamed", *page, "→", *to)
+	case "search", "find":
+		q := strings.Join(fs.Args(), " ")
+		hits, err := db.SearchWiki(*channel, q, 20)
+		if err != nil {
+			fail(err)
+		}
+		if len(hits) == 0 {
+			fmt.Println("(không tìm thấy)")
+		}
+		r := strings.NewReplacer(coord.MarkOpen, "«", coord.MarkClose, "»", "\n", " ")
+		for _, h := range hits {
+			fmt.Printf("%-40s %s\n    %s\n", h.Path, h.Title, r.Replace(h.Snippet))
+		}
+	case "links":
+		needPath()
+		out, back, err := db.WikiLinks(*channel, *page)
+		if err != nil {
+			fail(err)
+		}
+		for _, l := range out {
+			mark := ""
+			if !l.Exists {
+				mark = "  (chưa có trang)"
+			}
+			fmt.Printf("→ %s%s\n", l.Dst, mark)
+		}
+		for _, b := range back {
+			fmt.Printf("← %s  %s\n", b.Path, b.Title)
+		}
+	case "stale":
+		st, err := db.WikiStaleness(*channel)
+		if err != nil {
+			fail(err)
+		}
+		if len(st) == 0 {
+			fmt.Println("(không có trang nào lỗi thời)")
+		}
+		for p, s := range st {
+			fmt.Printf("%-40s %d commit · %s\n", p, s.Commits, strings.Join(s.Changed, ", "))
+		}
+	case "code":
+		by := os.Getenv("BOMCLAW_AGENT_ID")
+		if by == "" {
+			by = "cli"
+		}
+		t, msg, err := gateway.WikiCodeTask(db, *channel, *refresh, by)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(msg)
+		if t != nil {
+			fmt.Println("task:", t.ID)
+		}
 	default:
 		wikiUsage()
 		os.Exit(1)

@@ -81,6 +81,7 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		ContextID  string `json:"context_id"`
 		ParentID   string `json:"parent_id"`
 		AssignedTo string `json:"assigned_to"`
+		Op         string `json:"op"`
 	}
 	_ = json.Unmarshal(params, &p)
 
@@ -96,6 +97,11 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		return requireRoom(deps, id, p.ChannelID)
 	case "channels.post", "channels.read", "channels.wiki", "channels.leave",
 		"channels.members":
+		if method == "channels.wiki" && p.Op == "code_gen" {
+			// It queues an agent's work over the whole repository: the
+			// room's managers decide that, as they decide who is in it.
+			return requireManage(deps, id, p.ChannelID)
+		}
 		return requireRoom(deps, id, p.ChannelID)
 	case "channels.add_member", "channels.set_role", "channels.set_read_only", "channels.archive", "channels.set_ai_mode":
 		// Who is in a room, whether it can be spoken in, whether it is

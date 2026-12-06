@@ -18,10 +18,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/bot"
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/daemon"
 	"github.com/ngocp/goterm-control/internal/gateway"
+	"github.com/ngocp/goterm-control/internal/models"
 	"github.com/ngocp/goterm-control/internal/storage"
 )
 
@@ -133,7 +135,7 @@ func runDashboard(args []string) {
 	// The ship engine: this process serves the deploy queue, watches PROD
 	// and answers GitHub. Others (an agent's tool, the CLI) only enqueue.
 	envs := gateway.NewEnvManager(coordDB, previews)
-	envs.OnFinish = append(envs.OnFinish, envs.CommentPreview)
+	envs.OnFinish = append(envs.OnFinish, envs.CommentPreview, gateway.WikiOnDeploy(coordDB))
 
 	// Customer workspaces: their connections, BomClaw's hosting of their
 	// sites, the public app gateway (customerhosting.go). A customer's
@@ -173,6 +175,7 @@ func runDashboard(args []string) {
 	}
 	go envs.Work(ctx)
 
+	askProvider, askModel := bot.CLIOneShot(cfg, models.NewResolver(cfg.Models.Default, cfg.Models.Custom))
 	deps := gateway.Deps{
 		InviteMail:   inviteMailer(authMgr),
 		ApprovalTTL:  time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
@@ -190,6 +193,9 @@ func runDashboard(args []string) {
 		SchedulesRun: cfg.Schedules.Enabled,
 		ReviveAgent:  reviveAgent,
 		Detached:     true,
+		// The wiki's Ask: the one-shot backend session titles use.
+		OneShot:      askProvider,
+		OneShotModel: askModel,
 		// The task page shows a run in flight, and runs live in the agent.
 		Runs: func() []gateway.RunInfo {
 			addr, _ := upstream()

@@ -162,6 +162,10 @@ html.light .dark-island .av-name { color: oklch(0.82 var(--av-c) var(--av-h)); }
 .md-body strong { font-weight: 650; color: var(--c-fg); }
 .md-body a { color: var(--c-accent-fg); text-decoration: none; }
 .md-body a:hover { text-decoration: underline; text-underline-offset: 2px; }
+/* [[Liên kết]] between wiki pages: dashed when the page exists, red when not. */
+.md-body a.wiki-link { border-bottom: 1px dashed color-mix(in oklab, var(--c-accent-fg) 50%, transparent); }
+.md-body a.wiki-missing { color: #f87171; border-bottom: 1px dashed #f8717180; }
+html.light .md-body a.wiki-missing { color: #b91c1c; border-bottom-color: #b91c1c80; }
 .md-body ul, .md-body ol { margin: 0.25em 0 0.5em; padding-left: 1.5em; }
 .md-body ul { list-style: disc; }
 .md-body ol { list-style: decimal; }

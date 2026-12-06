@@ -75,6 +75,12 @@ type WikiPage struct {
 	// WikiHistory), so a plan re-uploaded over itself can still be compared
 	// with what it said yesterday.
 	Version int `json:"version"`
+	// Generated names the generator that owns the page ("code"); empty for
+	// a page people and agents write.
+	Generated string `json:"generated,omitempty"`
+	// Stale is set by whoever lists the wiki with a checkout to compare
+	// against (see wikigit.go); the database does not store it.
+	Stale *WikiStale `json:"stale,omitempty"`
 }
 
 // WikiVersion is one saved state of a page, for its history.
@@ -132,11 +138,11 @@ var wikiSchema = []string{
 }
 
 // wikiPageCols is what a listing reads of each page.
-const wikiPageCols = `path, title, format, bytes, updated_at, updated_by, created_by, created_at, version`
+const wikiPageCols = `path, title, format, bytes, updated_at, updated_by, created_by, created_at, version, generated`
 
 func scanWikiPage(sc interface{ Scan(...any) error }) (WikiPage, error) {
 	var p WikiPage
-	err := sc.Scan(&p.Path, &p.Title, &p.Format, &p.Bytes, &p.Mtime, &p.UpdatedBy, &p.CreatedBy, &p.CreatedAt, &p.Version)
+	err := sc.Scan(&p.Path, &p.Title, &p.Format, &p.Bytes, &p.Mtime, &p.UpdatedBy, &p.CreatedBy, &p.CreatedAt, &p.Version, &p.Generated)
 	return p, err
 }
 
@@ -356,6 +362,12 @@ var ErrWikiConflict = errors.New("conflict: the page changed since it was opened
 // WriteWiki saves a page. baseMtime, when set, is the mtime the editor opened
 // it at; a page that has moved on since is not overwritten. by is who saved.
 func (db *DB) WriteWiki(channelID, rel, body, baseMtime, by string) (mtime string, err error) {
+	return db.WriteWikiMeta(channelID, rel, body, baseMtime, by, WikiMeta{})
+}
+
+// WriteWikiMeta is WriteWiki that also says which files the page describes
+// and who generated it.
+func (db *DB) WriteWikiMeta(channelID, rel, body, baseMtime, by string, meta WikiMeta) (mtime string, err error) {
 	if _, err := db.wikiOwner(channelID); err != nil {
 		return "", err
 	}
@@ -370,12 +382,16 @@ func (db *DB) WriteWiki(channelID, rel, body, baseMtime, by string) (mtime strin
 		return "", fmt.Errorf("coord: page is %d bytes, over the %d a page may be", len(body), wikiMaxBytes)
 	}
 	db.importWikiFiles(channelID)
-	return db.putWiki(channelID, rel, []byte(body), baseMtime, by, time.Now())
+	return db.putWiki(channelID, rel, []byte(body), baseMtime, by, time.Now(), meta)
 }
 
-func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, at time.Time) (string, error) {
+func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, at time.Time, meta WikiMeta) (string, error) {
 	format := WikiFormat(rel)
 	title := wikiTitle(body, format, rel)
+	var prevCovers, prevGenerated string
+	_ = db.conn.QueryRow(`SELECT covers, generated FROM wiki_pages WHERE channel_id = ? AND path = ?`,
+		channelID, rel).Scan(&prevCovers, &prevGenerated)
+	pm := db.pageMeta(channelID, rel, body, meta, prevCovers, prevGenerated)
 	tx, err := db.conn.Begin()
 	if err != nil {
 		return "", err
@@ -398,8 +414,13 @@ func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, 
 	if exists && bytes.Equal(curBody, body) {
 		// The same bytes again — an upload repeated, a save with nothing
 		// changed. Not a new version: a history of identical entries hides
-		// the ones that differ.
-		return cur, nil
+		// the ones that differ. What the save says about the page (covers,
+		// generator) and the commit it was checked against still count.
+		if _, err := tx.Exec(`UPDATE wiki_pages SET covers = ?, source_sha = ?, generated = ? WHERE channel_id = ? AND path = ?`,
+			pm.covers, pm.sourceSHA, pm.generated, channelID, rel); err != nil {
+			return "", err
+		}
+		return cur, tx.Commit()
 	}
 	now := ts(at)
 	if exists && now <= cur {
@@ -417,18 +438,25 @@ func (db *DB) putWiki(channelID, rel string, body []byte, baseMtime, by string, 
 			channelID, rel, curVersion-wikiKeepVersions); err != nil {
 			return "", err
 		}
-		_, err = tx.Exec(`UPDATE wiki_pages SET format = ?, title = ?, body = ?, bytes = ?, updated_by = ?, updated_at = ?, version = ?
-			WHERE channel_id = ? AND path = ?`, format, title, body, len(body), by, now, curVersion+1, channelID, rel)
+		_, err = tx.Exec(`UPDATE wiki_pages SET format = ?, title = ?, body = ?, bytes = ?, updated_by = ?, updated_at = ?, version = ?,
+			plain = ?, covers = ?, source_sha = ?, generated = ?
+			WHERE channel_id = ? AND path = ?`, format, title, body, len(body), by, now, curVersion+1,
+			pm.plain, pm.covers, pm.sourceSHA, pm.generated, channelID, rel)
 	} else {
 		// A page made where one was deleted starts a history of its own.
 		if _, err := tx.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ?`, channelID, rel); err != nil {
 			return "", err
 		}
-		_, err = tx.Exec(`INSERT INTO wiki_pages (channel_id, path, format, title, body, bytes, created_by, updated_by, created_at, updated_at, version)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, channelID, rel, format, title, body, len(body), by, by, now, now)
+		_, err = tx.Exec(`INSERT INTO wiki_pages (channel_id, path, format, title, body, bytes, created_by, updated_by, created_at, updated_at, version,
+			plain, covers, source_sha, generated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`, channelID, rel, format, title, body, len(body), by, by, now, now,
+			pm.plain, pm.covers, pm.sourceSHA, pm.generated)
 	}
 	if err != nil {
 		return "", fmt.Errorf("coord: save wiki %s: %w", rel, err)
+	}
+	if err := writeWikiLinks(tx, channelID, rel, format, body); err != nil {
+		return "", fmt.Errorf("coord: links of %s: %w", rel, err)
 	}
 	return now, tx.Commit()
 }
@@ -449,6 +477,9 @@ func (db *DB) DeleteWiki(channelID, rel string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: %s", ErrWikiNotFound, rel)
+	}
+	if _, err = db.conn.Exec(`DELETE FROM wiki_links WHERE channel_id = ? AND src = ?`, channelID, rel); err != nil {
+		return err
 	}
 	_, err = db.conn.Exec(`DELETE FROM wiki_versions WHERE channel_id = ? AND path = ?`, channelID, rel)
 	return err
@@ -498,7 +529,54 @@ func (db *DB) RenameWiki(channelID, from, to string) error {
 	if _, err := tx.Exec(`UPDATE wiki_versions SET path = ? WHERE channel_id = ? AND path = ?`, to, channelID, from); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := tx.Exec(`UPDATE wiki_links SET src = ? WHERE channel_id = ? AND src = ?`, to, channelID, from); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.relinkAfterRename(channelID, from, to)
+	return nil
+}
+
+// relinkAfterRename rewrites the [[links]] that meant a renamed page so they
+// still reach it, each linking page saved as a new version by "rename". Best
+// effort: a page that cannot be rewritten keeps a link that now shows as
+// missing, which is visible, not silent.
+func (db *DB) relinkAfterRename(channelID, from, to string) {
+	rows, err := db.conn.Query(`SELECT src FROM wiki_links WHERE channel_id = ? AND dst = ?`, channelID, from)
+	if err != nil {
+		return
+	}
+	var srcs []string
+	for rows.Next() {
+		var s string
+		if rows.Scan(&s) == nil {
+			srcs = append(srcs, s)
+		}
+	}
+	rows.Close()
+	fromNoExt := strings.TrimSuffix(from, path.Ext(from))
+	// A link by title still works after a move and is left as written; only
+	// one that names the old path is rewritten.
+	matches := func(t string) bool {
+		t = strings.Trim(strings.TrimSpace(t), "/")
+		return t == from || t == fromNoExt
+	}
+	for _, src := range srcs {
+		body, mtime, err := db.ReadWikiBytes(channelID, src)
+		if err != nil {
+			continue
+		}
+		nb, changed := rewriteWikiLinks(string(body), to, matches)
+		if !changed {
+			// The link reached the page by its title, which did not change:
+			// only the stored destination moves.
+			_, _ = db.conn.Exec(`UPDATE wiki_links SET dst = ? WHERE channel_id = ? AND src = ? AND dst = ?`, to, channelID, src, from)
+			continue
+		}
+		_, _ = db.putWiki(channelID, src, []byte(nb), mtime, "rename", time.Now(), WikiMeta{})
+	}
 }
 
 // importWikiFiles brings a wiki that lived in files into the database, once
@@ -565,7 +643,7 @@ func (db *DB) importWikiFiles(channelID string) {
 			if err != nil {
 				return nil
 			}
-			_, _ = db.putWiki(channelID, rel, b, "", "import", info.ModTime())
+			_, _ = db.putWiki(channelID, rel, b, "", "import", info.ModTime(), WikiMeta{})
 			return nil
 		})
 	}
