@@ -13,6 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/deploy"
 	"github.com/ngocp/goterm-control/internal/gateway"
+	"github.com/ngocp/goterm-control/internal/projectvars"
 	"github.com/ngocp/goterm-control/internal/secrets"
 )
 
@@ -96,7 +97,8 @@ func runEnv(args []string) {
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
 		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Trigger: "cli", By: cliActor(),
-			WithDB: *withDB, DryRun: *dry, AllowDirty: *dirty, Commit: *commit})
+			WithDB: *withDB, DryRun: *dry, AllowDirty: *dirty, Commit: *commit,
+			TaskID: os.Getenv("BOMCLAW_TASK_ID"), Thread: os.Getenv("BOMCLAW_MENTION_ID")})
 		envFollow(m, d, err, "env deploy")
 
 	case "rollback":
@@ -107,7 +109,7 @@ func runEnv(args []string) {
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
 		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Kind: coord.DeployKindRollback, Trigger: "cli",
-			By: cliActor(), TargetID: *to})
+			By: cliActor(), TargetID: *to, TaskID: os.Getenv("BOMCLAW_TASK_ID"), Thread: os.Getenv("BOMCLAW_MENTION_ID")})
 		envFollow(m, d, err, "env rollback")
 
 	case "history":
@@ -179,7 +181,6 @@ func runEnv(args []string) {
 			fmt.Printf("%s has no variables of its own (bomclaw env set %s NAME=value --scope prod)\n", c.ID, c.ID)
 		}
 		for _, v := range vars {
-			v = v.Masked()
 			when := ""
 			if v.Build {
 				when += " build"
@@ -187,52 +188,196 @@ func runEnv(args []string) {
 			if v.Runtime {
 				when += " runtime"
 			}
-			fmt.Printf("%-8s %s=%s  [%s]\n", v.Scope, v.Name, v.Value, strings.TrimSpace(when))
+			val := v.Value
+			if v.Kind == projectvars.KindSecret {
+				val = "secret · " + firstNonEmpty(v.Digest, "chưa điền")
+				if v.Required && !v.Filled {
+					val += " · BẮT BUỘC"
+				}
+			}
+			by := ""
+			if v.ActorKind != "" {
+				by = "  (" + v.ActorKind + " " + v.UpdatedBy + ")"
+			}
+			fmt.Printf("%-8s %s=%s  [%s]%s\n", v.Scope, v.Name, val, strings.TrimSpace(when), by)
+		}
+		if props, _ := m.Vars.Proposals(c.ID); len(props) > 0 {
+			fmt.Println("\nchờ người duyệt:")
+			for _, p := range props {
+				fmt.Printf("  %s  %s %s=%s (%s) by %s\n", p.ID, map[bool]string{true: "unset", false: "set"}[p.Unset], p.Name, p.Value, p.Scope, p.ProposedBy)
+			}
 		}
 
-	case "set":
-		fs := flag.NewFlagSet("env set", flag.ExitOnError)
+	case "set", "unset":
+		fs := flag.NewFlagSet("env "+cmd, flag.ExitOnError)
 		dbPath := dbFlag(fs)
-		scope := fs.String("scope", "all", "Which environment: all, dev, preview, prod")
+		defScope := "all"
+		if cmd == "unset" {
+			defScope = ""
+		}
+		scope := fs.String("scope", defScope, "Which environment: all, dev, preview, prod")
 		build := fs.Bool("build", false, "Available to the build (compiled into the bundle — public)")
 		runtime := fs.Bool("runtime", false, "Handed to the running app (default when --build is not given)")
-		secret := fs.Bool("secret", false, "Mask it on screen")
+		secret := fs.Bool("secret", false, "A secret: sealed, write-only, never shown again (a person's value; agents use `env request`)")
 		id, args := parseMixed(fs, rest)
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
 		if len(args) == 0 {
-			fmt.Fprintln(os.Stderr, "env set: give NAME=value")
+			fmt.Fprintf(os.Stderr, "env %s: give %s\n", cmd, map[string]string{"set": "NAME=value", "unset": "NAME"}[cmd])
 			os.Exit(1)
 		}
+		by := cliActor()
+		actor := varActor(by)
+		db := openCoord(*dbPath)
+		// An agent's change that reaches PROD (its own scope, or "all") is a
+		// proposal a person approves, when the workspace's policy says so.
+		propose := by.Kind == coord.MemberAgent && (*scope == "prod" || *scope == "all" || *scope == "") &&
+			db.AgentProdApprovalRequired(c.WorkspaceID)
+		db.Close()
 		for _, kv := range args {
-			name, value, ok := strings.Cut(kv, "=")
-			if !ok {
-				fmt.Fprintf(os.Stderr, "env set: %q is not NAME=value\n", kv)
+			name, value, ok := kv, "", true
+			if cmd == "set" {
+				name, value, ok = strings.Cut(kv, "=")
+				if !ok {
+					fmt.Fprintf(os.Stderr, "env set: %q is not NAME=value\n", kv)
+					os.Exit(1)
+				}
+			}
+			in := projectvars.SetInput{Name: name, Value: value, Scope: *scope, Build: *build, Runtime: *runtime, Secret: *secret}
+			if propose {
+				if in.Scope == "" {
+					in.Scope = "all"
+				}
+				p, err := m.Vars.Propose(c.ID, in, cmd == "unset", actor)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "env %s: %v\n", cmd, err)
+					os.Exit(1)
+				}
+				notifyRoom(*dbPath, c.ID, by.ID, fmt.Sprintf("Đề xuất đổi biến PROD: %s %s (%s) — chờ người duyệt ở tab Ship → Biến môi trường (%s).", cmd, name, in.Scope, p.ID))
+				fmt.Printf("proposed %s %s (%s) as %s — it applies when a person approves it\n", cmd, name, in.Scope, p.ID)
+				continue
+			}
+			var err error
+			if cmd == "set" {
+				err = m.Vars.Set(c.ID, in, actor)
+			} else {
+				err = m.Vars.Unset(c.ID, name, *scope)
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "env %s: %v\n", cmd, err)
 				os.Exit(1)
 			}
-			v := deploy.EnvVar{Name: name, Value: value, Scope: *scope, Build: *build, Runtime: *runtime, Secret: *secret, UpdatedBy: cliActor().ID}
-			if err := m.Vars.Set(c.ID, v, false); err != nil {
-				fmt.Fprintf(os.Stderr, "env set: %v\n", err)
-				os.Exit(1)
-			}
-			fmt.Printf("set %s for %s (%s)\n", name, c.ID, *scope)
+			fmt.Printf("%s %s for %s (%s)\n", cmd, name, c.ID, firstNonEmpty(*scope, "every scope"))
 		}
-		fmt.Println("DEV picks it up when the preview restarts; PROD on the next publish.")
+		if !propose {
+			fmt.Println("DEV picks it up when the preview restarts; PROD on the next publish (or `bomclaw env apply` for server-side values).")
+		}
 
-	case "unset":
-		fs := flag.NewFlagSet("env unset", flag.ExitOnError)
+	case "request":
+		fs := flag.NewFlagSet("env request", flag.ExitOnError)
 		dbPath := dbFlag(fs)
-		scope := fs.String("scope", "", "Only this environment's value; default: every scope")
+		scope := fs.String("scope", "all", "Which environment needs it: all, dev, preview, prod")
+		why := fs.String("why", "", "What the app uses it for — the person filling it in reads this")
+		required := fs.Bool("required", true, "A publish refuses to go out without it")
+		gen := fs.String("generate", "", "Fill it now with a random value nobody sees: hex32 or base64url32")
+		id, args := parseMixed(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, "env request: give one NAME")
+			os.Exit(1)
+		}
+		by := cliActor()
+		needs, err := m.Vars.Request(c.ID, projectvars.RequestInput{Name: args[0], Scope: *scope, Why: *why,
+			Required: *required, Generate: *gen}, varActor(by))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "env request: %v\n", err)
+			os.Exit(1)
+		}
+		if !needs {
+			fmt.Printf("%s (%s) has a value — generated or already filled; the app gets it as an environment variable\n", args[0], *scope)
+			return
+		}
+		notifyRoom(*dbPath, c.ID, by.ID, fmt.Sprintf("Cần một secret cho app: %s (%s) — %s. Điền ở tab Ship → Biến môi trường; giá trị không hiện cho agent.", args[0], *scope, *why))
+		fmt.Printf("asked for %s (%s): a person fills it in on the Ship tab; you will never see the value\n", args[0], *scope)
+
+	case "generate":
+		fs := flag.NewFlagSet("env generate", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		scope := fs.String("scope", "all", "Which environment's slot")
+		method := fs.String("method", "hex32", "hex32 or base64url32")
 		id, args := parseMixed(fs, rest)
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
 		for _, name := range args {
-			if err := m.Vars.Unset(c.ID, name, *scope); err != nil {
-				fmt.Fprintf(os.Stderr, "env unset: %v\n", err)
+			if err := m.Vars.Generate(c.ID, name, *scope, *method, varActor(cliActor())); err != nil {
+				fmt.Fprintf(os.Stderr, "env generate: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Printf("unset %s\n", name)
+			fmt.Printf("generated %s (%s) — sealed, shown to nobody\n", name, *scope)
 		}
+
+	case "apply":
+		fs := flag.NewFlagSet("env apply", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		res, err := m.ApplyVars(context.Background(), c.ID, cliActor(), os.Stdout)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "env apply: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("applied %d server-side value(s) to PROD without a rebuild\n", len(res.Applied))
+		if len(res.NeedsBuild) > 0 {
+			fmt.Printf("still needs a publish (build variables): %s\n", strings.Join(res.NeedsBuild, ", "))
+		}
+
+	case "approve", "reject":
+		fs := flag.NewFlagSet("env "+cmd, flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		id, args := parseMixed(fs, rest)
+		_, m, done := envEngine(*dbPath, id)
+		defer done()
+		by := cliActor()
+		if by.Kind != coord.MemberUser {
+			fmt.Fprintln(os.Stderr, "env "+cmd+": only a person decides a proposal")
+			os.Exit(1)
+		}
+		for _, pid := range args {
+			p, err := m.Vars.Decide(pid, cmd == "approve", varActor(by))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "env %s: %v\n", cmd, err)
+				os.Exit(1)
+			}
+			fmt.Printf("%s %s: %s %s (%s)\n", p.State, p.ID, map[bool]string{true: "unset", false: "set"}[p.Unset], p.Name, p.Scope)
+		}
+
+	case "policy":
+		fs := flag.NewFlagSet("env policy", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		set := fs.String("set", "-", "required, off, or default")
+		id, _ := parseLeading(fs, rest)
+		c := envProject(*dbPath, id)
+		db := openCoord(*dbPath)
+		defer db.Close()
+		if *set != "-" {
+			if cliActor().Kind != coord.MemberUser {
+				fmt.Fprintln(os.Stderr, "env policy: an agent does not change its own limits")
+				os.Exit(1)
+			}
+			mode := *set
+			if mode == "default" {
+				mode = ""
+			}
+			if err := db.SetAgentProdPolicy(c.WorkspaceID, mode); err != nil {
+				fmt.Fprintf(os.Stderr, "env policy: %v\n", err)
+				os.Exit(1)
+			}
+		}
+		mode, _ := db.AgentProdPolicy(c.WorkspaceID)
+		fmt.Printf("workspace %s: agent publishes to PROD %s (setting: %s)\n", firstNonEmpty(c.WorkspaceID, coord.DefaultWorkspaceID),
+			map[bool]string{true: "wait for a person", false: "on their own"}[db.AgentProdApprovalRequired(c.WorkspaceID)], firstNonEmpty(mode, "default"))
 
 	case "backup":
 		fs := flag.NewFlagSet("env backup", flag.ExitOnError)
@@ -506,7 +651,22 @@ Cloudflare DNS when the Cloudflare token can edit it.
   cancel  <channel> --id      Stop a queued or running deployment
   vars | set | unset          The project's own variables per environment:
                               set <channel> NAME=value --scope dev|preview|prod|all
-                              [--build] [--runtime] [--secret]
+                              [--build] [--runtime] [--secret]. VITE_/NEXT_PUBLIC_…
+                              names are build (public) values; a secret is sealed and
+                              never shown again, and can never be a build value.
+                              An agent's change to PROD (or "all") is a proposal a
+                              person approves when the workspace's policy says so.
+  request <channel> NAME      An agent asking for a secret: --why "…" [--scope prod]
+                              [--required=false] [--generate hex32]. A person fills it
+                              in on the Ship tab; nobody shows it to the agent.
+  generate <channel> NAME     Fill a secret slot with a random value nobody sees
+  apply <channel>             Push PROD's server-side values to the running app
+                              without a rebuild (Cloudflare Workers, Fly.io)
+  approve | reject <id>       Decide an agent's proposed change (people only)
+  policy <channel> [--set required|off|default]
+                              Does an agent's PROD publish wait for a person in this
+                              project's workspace? Default: yes for customers, no for
+                              the operator's own
   backup | backups | restore  Copies of the PROD database kept on this machine
   github  <channel>           The webhook for publish-on-push and PR previews
                               (--install creates it on the repository)
@@ -538,6 +698,28 @@ func coordPath(dbPath string) string {
 		return dbPath
 	}
 	return coord.DefaultPath()
+}
+
+// varActor is cliActor as the project variables record it.
+func varActor(m coord.Member) projectvars.Actor {
+	if m.Kind == coord.MemberAgent {
+		return projectvars.Actor{Kind: projectvars.ActorAgent, ID: m.ID}
+	}
+	return projectvars.Actor{Kind: projectvars.ActorHuman, ID: m.ID}
+}
+
+// notifyRoom posts a line in the project's room so the people in it see what
+// an agent is waiting for. Best effort: the request stands either way.
+func notifyRoom(dbPath, channelID, author, body string) {
+	db := openCoord(dbPath)
+	defer db.Close()
+	kind := coord.MemberAgent
+	if !strings.HasPrefix(author, "bomclaw") {
+		kind = coord.MemberUser
+	}
+	if _, _, err := db.PostMessage(coord.NewChannelMessage{ChannelID: channelID, AuthorKind: kind, AuthorID: author, Body: body}); err != nil {
+		fmt.Fprintf(os.Stderr, "(could not post in the room: %v)\n", err)
+	}
 }
 
 // cliActor is who a command acts as: the agent whose shell this is, else the
@@ -614,4 +796,13 @@ func parseMixed(fs *flag.FlagSet, args []string) (first string, rest []string) {
 		return "", nil
 	}
 	return words[0], words[1:]
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

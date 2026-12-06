@@ -9,6 +9,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/projectvars"
 )
 
 // The ship engine as the dashboard calls it.
@@ -34,12 +35,28 @@ type envParams struct {
 	Secret  bool   `json:"secret,omitempty"`
 	// Backup is a kept copy's name (env.restore).
 	Backup string `json:"backup,omitempty"`
+
+	// env.requestvar / env.generatevar
+	Why      string `json:"why,omitempty"`
+	Required bool   `json:"required,omitempty"`
+	Generate string `json:"generate,omitempty"`
+	// env.decideproposal
+	Approve bool `json:"approve,omitempty"`
+	// env.policy: "" (default), "required" or "off"; Set marks a write.
+	Mode string `json:"mode,omitempty"`
+	Set  bool   `json:"set,omitempty"`
 }
 
 // EnvMethods are the env.* RPCs; the dispatcher and the relay both list them.
 var EnvMethods = []string{
 	"env.status", "env.deploy", "env.logs", "env.history", "env.rollback", "env.cancel",
 	"env.vars", "env.setvar", "env.unsetvar", "env.backups", "env.backup", "env.github",
+	"env.requestvar", "env.generatevar", "env.decideproposal", "env.applyvars", "env.policy",
+}
+
+// humanActor is the person calling, as the project variables record them.
+func humanActor(ctx context.Context) projectvars.Actor {
+	return projectvars.Actor{Kind: projectvars.ActorHuman, ID: caller(ctx).ID}
 }
 
 func caller(ctx context.Context) coord.Member {
@@ -115,22 +132,14 @@ func handleEnv(ctx context.Context, deps Deps, method string, params json.RawMes
 		return json.Marshal(d)
 
 	case "env.vars":
-		vars, err := m.Vars.List(p.ChannelID)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]deploy.EnvVar, 0, len(vars))
-		for _, v := range vars {
-			out = append(out, v.Masked())
-		}
-		return json.Marshal(map[string]any{"vars": out})
+		return m.varsView(p.ChannelID)
 	case "env.setvar":
 		if _, _, err := m.resolve(p.ChannelID); err != nil {
 			return nil, err
 		}
-		v := deploy.EnvVar{Name: strings.TrimSpace(p.Name), Value: p.Value, Scope: p.Scope,
-			Build: p.Build, Runtime: p.Runtime, Secret: p.Secret, UpdatedBy: caller(ctx).ID}
-		if err := m.Vars.Set(p.ChannelID, v, true); err != nil {
+		in := projectvars.SetInput{Name: strings.TrimSpace(p.Name), Value: p.Value, Scope: p.Scope,
+			Build: p.Build, Runtime: p.Runtime, Secret: p.Secret, Keep: true}
+		if err := m.Vars.Set(p.ChannelID, in, humanActor(ctx)); err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]bool{"ok": true})
@@ -139,6 +148,46 @@ func handleEnv(ctx context.Context, deps Deps, method string, params json.RawMes
 			return nil, err
 		}
 		return json.Marshal(map[string]bool{"ok": true})
+	case "env.requestvar":
+		needs, err := m.Vars.Request(p.ChannelID, projectvars.RequestInput{Name: strings.TrimSpace(p.Name), Scope: p.Scope,
+			Why: p.Why, Required: p.Required, Generate: p.Generate}, humanActor(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]bool{"ok": true, "needs_value": needs})
+	case "env.generatevar":
+		if err := m.Vars.Generate(p.ChannelID, p.Name, p.Scope, p.Generate, humanActor(ctx)); err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]bool{"ok": true})
+	case "env.decideproposal":
+		pr, err := m.Vars.Decide(p.ID, p.Approve, humanActor(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if pr.ChannelID != p.ChannelID {
+			return nil, fmt.Errorf("%s is not a proposal of %s", p.ID, p.ChannelID)
+		}
+		return json.Marshal(pr)
+	case "env.applyvars":
+		var buf strings.Builder
+		res, err := m.ApplyVars(ctx, p.ChannelID, caller(ctx), &buf)
+		if err != nil {
+			return nil, err
+		}
+		res.Logs = buf.String()
+		return json.Marshal(res)
+	case "env.policy":
+		c, err := m.coord.GetChannel(p.ChannelID)
+		if err != nil {
+			return nil, err
+		}
+		if p.Set {
+			if err := m.coord.SetAgentProdPolicy(c.WorkspaceID, p.Mode); err != nil {
+				return nil, err
+			}
+		}
+		return json.Marshal(m.policyView(c.WorkspaceID))
 
 	case "env.backups":
 		list := deploy.Backups(m.backupDir(p.ChannelID))
