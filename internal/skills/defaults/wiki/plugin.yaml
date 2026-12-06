@@ -1,0 +1,13 @@
+# Bundled with bomclaw. Seeded once; this agent's copy is its own to revise.
+name: wiki
+version: 1.0.0
+description: The room's wiki as MCP tools — search it, read a section, save a page with the files it describes, follow [[links]].
+provides: [wiki]
+# MCP only, no SKILL.md: the server's instructions and tool descriptions
+# teach the agent, so the plugin costs nothing in the skills index.
+# The room is the task's or the project folder's; in a sandboxed turn, the
+# turn's own room and no other.
+mcp:
+  bomclaw-wiki:
+    command: bomclaw
+    args: [mcp, wiki]

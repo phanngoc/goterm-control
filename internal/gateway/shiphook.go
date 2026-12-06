@@ -217,6 +217,15 @@ func (m *EnvManager) HandleGitHub(ctx context.Context, event string, body []byte
 		}
 		switch event {
 		case "push":
+			// The wiki hears of every push to the default branch, whether or
+			// not the project publishes on push.
+			if !ev.Deleted && ev.Ref == "refs/heads/"+ev.Repository.DefaultBranch {
+				if msg, err := WikiOnCommit(m.coord, c.ID); err != nil {
+					did = append(did, c.ID+": wiki: "+err.Error())
+				} else if msg != "" {
+					did = append(did, c.ID+": wiki: "+msg)
+				}
+			}
 			if spec.Auto == nil {
 				did = append(did, c.ID+": auto-deploy is off")
 				continue

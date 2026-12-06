@@ -47,8 +47,13 @@ type Deps struct {
 	Billing *billing.Planner
 	// Connect is the connector gateway (internal/connectgw): the
 	// Connections page writes keys through it into the vault.
-	Connect      *connectgw.Gateway
-	Provider     agent.ModelProvider
+	Connect  *connectgw.Gateway
+	Provider agent.ModelProvider
+	// OneShot answers a single prompt with no tools and no session: what
+	// the wiki's Ask uses (the same backend as session titles). Nil turns
+	// Ask off; search still works.
+	OneShot      agent.ModelProvider
+	OneShotModel string
 	ToolExecutor agent.ToolExecutor
 	Tools        []agent.ToolDef
 	System       string // system prompt
@@ -307,7 +312,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "channels.brief":
 			return handleProjectBrief(deps, params)
 		case "channels.wiki":
-			return handleChannelWiki(deps, params)
+			return handleChannelWikiCtx(ctx, deps, params)
 		case "channels.create":
 			return handleChannelCreate(ctx, deps, params)
 		case "channels.read":

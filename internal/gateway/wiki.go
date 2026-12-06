@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,9 +40,19 @@ type wikiParams struct {
 	ArtifactID string `json:"artifact_id,omitempty"`
 	Kind       string `json:"kind,omitempty"`
 	Title      string `json:"title,omitempty"`
+	// For op save: the files the page describes (see coord.WikiMeta).
+	Covers []string `json:"covers,omitempty"`
+	// For ops search and ask: what was typed.
+	Q string `json:"q,omitempty"`
+	// For op code_gen: only refresh the generated pages that are out of date.
+	Refresh bool `json:"refresh,omitempty"`
 }
 
 func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	return handleChannelWikiCtx(context.Background(), deps, params)
+}
+
+func handleChannelWikiCtx(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -58,6 +69,7 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		if err != nil {
 			return nil, err
 		}
+		markStale(deps, p.ChannelID, pages)
 		return json.Marshal(map[string]any{"pages": pages, "storage": "database", "base_url": WikiPrefix + p.ChannelID + "/"})
 	case "read":
 		body, mtime, err := deps.Coord.ReadWiki(p.ChannelID, p.Path)
@@ -69,6 +81,9 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		// is read under.
 		if info, err := deps.Coord.WikiInfo(p.ChannelID, p.Path); err == nil {
 			out["page"] = info
+		}
+		if st := deps.Coord.WikiPageStale(p.ChannelID, p.Path); st != nil {
+			out["stale"] = st
 		}
 		return json.Marshal(out)
 	case "history":
@@ -87,7 +102,7 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		if p.Body == nil {
 			return nil, fmt.Errorf("body is required to save")
 		}
-		mtime, err := deps.Coord.WriteWiki(p.ChannelID, p.Path, *p.Body, p.BaseMtime, "owner")
+		mtime, err := deps.Coord.WriteWikiMeta(p.ChannelID, p.Path, *p.Body, p.BaseMtime, wikiAuthor(ctx), coord.WikiMeta{Covers: p.Covers})
 		if err != nil {
 			return nil, err
 		}
@@ -155,6 +170,8 @@ func handleChannelWiki(deps Deps, params json.RawMessage) (json.RawMessage, erro
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"path": p.To, "done": true})
+	case "search", "ask", "links", "code_gen":
+		return handleWikiKnowledge(ctx, deps, p)
 	}
 	return nil, fmt.Errorf("unknown op %q", p.Op)
 }
@@ -213,6 +230,7 @@ func WikiHandler(deps Deps) http.HandlerFunc {
 		}
 		if coord.WikiFormat(rel) == "md" && r.URL.Query().Get("raw") == "" {
 			var out bytes.Buffer
+			body = []byte(hostedWikiLinks(deps.Coord, channelID, string(body)))
 			if err := wikiMarkdown.Convert(body, &out); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -221,6 +239,9 @@ func WikiHandler(deps Deps) http.HandlerFunc {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			fmt.Fprintf(w, wikiPageHead, html.EscapeString(title))
 			w.Write(out.Bytes())
+			if bytes.Contains(out.Bytes(), []byte(`class="language-mermaid"`)) {
+				fmt.Fprint(w, mermaidScript)
+			}
 			fmt.Fprint(w, `</article></body></html>`)
 			return
 		}
@@ -274,6 +295,39 @@ func serveWikiIndex(w http.ResponseWriter, r *http.Request, deps Deps, channelID
 	}
 	fmt.Fprint(w, `</ul></article></body></html>`)
 }
+
+// hostedWikiLinks turns [[links]] into markdown links to the hosted pages;
+// one to a page that does not exist yet is struck through.
+func hostedWikiLinks(db *coord.DB, channelID, body string) string {
+	return coord.RewriteWikiLinks(body, func(target, label string) string {
+		anchor := ""
+		if i := strings.IndexByte(target, '#'); i >= 0 {
+			anchor = target[i:]
+		}
+		if label == "" {
+			label = strings.TrimSuffix(target, anchor)
+		}
+		label = strings.NewReplacer("[", `\[`, "]", `\]`).Replace(label)
+		dst, ok := db.ResolveWikiLink(channelID, target)
+		if !ok || dst == "" {
+			return "~~" + label + "~~"
+		}
+		return "[" + label + "](" + WikiPrefix + channelID + "/" + escapePath(dst) + anchor + ")"
+	})
+}
+
+// mermaidScript draws the page's ```mermaid blocks, with a pinned build (the
+// dashboard's is the same version). The page is sandboxed with no origin, so
+// the script can only draw.
+const mermaidScript = `<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.esm.min.mjs';
+for (const c of document.querySelectorAll('pre > code.language-mermaid')) {
+  const d = document.createElement('pre'); d.className = 'mermaid'; d.textContent = c.textContent; c.parentElement.replaceWith(d);
+}
+mermaid.initialize({startOnLoad: false, securityLevel: 'strict',
+  theme: matchMedia('(prefers-color-scheme: light)').matches ? 'default' : 'dark'});
+await mermaid.run();
+</script>`
 
 func escapePath(p string) string {
 	segs := strings.Split(p, "/")

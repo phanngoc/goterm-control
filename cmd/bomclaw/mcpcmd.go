@@ -40,6 +40,9 @@ bomclaw mcp bop serves the Business Object Platform to an agent:
   bop_schema, bop_query, bop_context, bop_search, bop_create, bop_update,
   bop_transition, bop_note, bop_list, bop_runs
 
+bomclaw mcp wiki serves the room's wiki:
+  wiki_list, wiki_search, wiki_read, wiki_write, wiki_backlinks
+
 bomclaw mcp connectors serves the Connectors panel instead:
   connectors_list, connector_guide, connector_connect, connector_verify,
   connector_enable, connector_disable, connector_disconnect
@@ -61,6 +64,9 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 	srv := &mcpserver.Server{Name: "bomclaw", Version: "1", Tools: publishTools(db, gateway.NewEnvManager(db, nil), nil)}
 	if len(args) > 0 && args[0] == "connectors" {
 		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectorTools(db)}
+	}
+	if len(args) > 0 && args[0] == "wiki" {
+		srv = &mcpserver.Server{Name: "bomclaw-wiki", Version: "1", Instructions: wikiInstructions, Tools: wikiTools(db, nil)}
 	}
 	if len(args) > 0 && args[0] == "bop" {
 		store, err := bop.Open(bop.DefaultPath(db.Path()))

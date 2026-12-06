@@ -346,6 +346,8 @@ func mcpSet(args []any) string {
 		return "connectors"
 	case "bop":
 		return "business"
+	case "wiki":
+		return "wiki"
 	}
 	return ""
 }
