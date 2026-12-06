@@ -34,10 +34,21 @@ and given to a one-shot model told to cite them as `[n]`. The answer links
 each `[n]` to its page and heading. When nothing in the wiki matches, the
 reply says so without calling a model.
 
-The model is the backend session titles use (`bot.TitleBackend`: haiku with
-an API key, else the agent's CLI). Ask is not charged to credits yet. Only
-one question per person and room runs at a time, and each has a 90 second
-limit.
+The model runs through the agent's own CLI (`bot.CLIOneShot`: haiku on the
+claude CLI, the agent's default model on codex), on the same login and pool
+as its turns, never a direct API key. Only one question per person and room
+runs at a time, and each has a 90 second limit.
+
+An answer is paid for in AI credit by the room's workspace, like a turn
+(`docs/model-router.md`). The workspace must hold at least 1 credit before
+the model is asked; otherwise the question is refused with the same line a
+turn gets. The answer is then charged what it read and wrote: the CLI's token
+count at API list price × `coord.CreditsPerUSD` (estimated from characters
+when the backend reports no usage). It is one `ask` line in the ledger, with
+its own trace id, so the workspace's credit page lists it as **Hỏi wiki**.
+The answer shows what it cost. A question nothing in the wiki matches is not
+sent to a model and costs nothing. Internal workspaces are recorded, never
+refused.
 
 ## Links
 
@@ -81,7 +92,8 @@ Saving the page again records the new commit and clears the mark.
 ## The code section
 
 **Sinh wiki Code** (or `bomclaw wiki code --channel ch_x`) gives an agent a
-task to write `code/`. The pages are an overview, the architecture, one page
+task to write `code/`. The task is an agent turn like any other, so it is
+charged in credit like one. The pages are an overview, the architecture, one page
 per main module, and testing. Every statement cites `path:line`, and each page
 has mermaid diagrams and links to the other pages. The pages are saved with
 `generated: code` and their covers. Only the room's managers may start it,
@@ -93,7 +105,8 @@ The project steers it from `bomclaw.json`:
 { "wiki": { "code": "auto", "notes": "skip vendor/ and generated protobufs", "pages": ["Billing", "Sync engine"] } }
 ```
 
-- `"code": "manual"` is the default: the section is written when someone asks.
+- `"code": "manual"` is the default, because each refresh is an agent's work
+  paid in credit: the section is written when someone asks.
 - `"code": "auto"`: after every successful PROD publish, and every push to the
   default branch that GitHub reports, the generated pages that went out of
   date are given to an agent to refresh. A new refresh is not queued while
@@ -130,7 +143,7 @@ exception is `code_gen`, which passes `requireManage`.
 | op | params | returns |
 |---|---|---|
 | `search` | `q` | `results: [{path, title, format, snippet, updated_at}]`; matches in `snippet` are between `\u0002` and `\u0003` |
-| `ask` | `q` | `answer`, `sources: [{n, path, title, heading, url}]` |
+| `ask` | `q` | `answer`, `sources: [{n, path, title, heading, url}]`, `credits` |
 | `links` | `path` | `out: [{dst, label, title, exists}]`, `back: [{path, title}]` |
 | `code_gen` | `refresh` | `task_id`, `title`, `message` |
 | `save` | `covers` (optional) | as before |

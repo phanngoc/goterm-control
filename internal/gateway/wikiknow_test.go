@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/agent"
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -19,13 +20,14 @@ import (
 type fakeOneShot struct {
 	reply  string
 	prompt string
+	usage  *agent.Usage
 }
 
 func (f *fakeOneShot) Stream(ctx context.Context, p agent.StreamParams) (<-chan agent.StreamEvent, error) {
 	f.prompt = p.Messages[0].Content
 	ch := make(chan agent.StreamEvent, 2)
 	ch <- agent.StreamEvent{Type: "text", Text: f.reply}
-	ch <- agent.StreamEvent{Type: "end"}
+	ch <- agent.StreamEvent{Type: "end", Usage: f.usage}
 	close(ch)
 	return ch, nil
 }
@@ -204,5 +206,49 @@ func TestWikiCodeGenIsForTheRoomsManagers(t *testing.T) {
 	raw, _ = json.Marshal(map[string]any{"channel_id": f.acmeGe, "op": "search", "q": "x"})
 	if err := Authorize(f.deps, f.binh, "channels.wiki", raw); err != nil {
 		t.Fatalf("a member searching: %v", err)
+	}
+}
+
+func TestWikiAskIsChargedToTheRoomsWorkspace(t *testing.T) {
+	f := newWSFixture(t)
+	db := f.deps.Coord
+	if err := db.SetWorkspacePlan(f.acme.ID, coord.PlanPro, time.Time{}, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	db.WriteWiki(f.acmeGe, "docs/deploy.md", "# Deploy\n\n## Rollback\n\nhealth gate rolls back", "", "an")
+	// 100k input + 10k output on haiku: $0.010 + $0.005.
+	fake := &fakeOneShot{reply: "It rolls back [1].", usage: &agent.Usage{InputTokens: 100_000, OutputTokens: 10_000}}
+	deps := f.deps
+	deps.OneShot, deps.OneShotModel = fake, "claude-haiku-5-5"
+
+	ans, err := AskWiki(context.Background(), deps, f.acmeGe, "rollback", "an")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 0.015 * coord.CreditsPerUSD
+	if d := ans.Credits - want; d > 0.01 || d < -0.01 {
+		t.Fatalf("answer credits %.4f, want %.4f", ans.Credits, want)
+	}
+	b, _ := db.CreditBalanceOf(f.acme.ID)
+	if d := b.SpentThisMonth - want; d > 0.01 || d < -0.01 {
+		t.Fatalf("workspace spent %.4f, want %.4f", b.SpentThisMonth, want)
+	}
+	turns, _, _ := db.CreditActivity(f.acme.ID, 10)
+	if len(turns) != 1 || turns[0].Kind != "ask" || turns[0].ChannelID != f.acmeGe || turns[0].Requester != "an" {
+		t.Fatalf("activity: %+v", turns)
+	}
+
+	// Nothing matched: no model, nothing charged.
+	if ans, err := AskWiki(context.Background(), deps, f.acmeGe, "kubernetes", "an"); err != nil || ans.Credits != 0 {
+		t.Fatalf("no match: %+v %v", ans, err)
+	}
+
+	// A workspace out of credit is refused before the model is asked.
+	if err := db.GrantCredits(f.acme.ID, coord.CreditAdjust, -1000, "test", "op"); err != nil {
+		t.Fatal(err)
+	}
+	fake.prompt = ""
+	if _, err := AskWiki(context.Background(), deps, f.acmeGe, "rollback", "an"); !errors.Is(err, coord.ErrPlanLimit) || fake.prompt != "" {
+		t.Fatalf("out of credit: %v (model asked: %v)", err, fake.prompt != "")
 	}
 }

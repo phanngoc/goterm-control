@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/models"
 )
 
 // What the wiki knows beyond its pages: search, answers from it with their
@@ -91,6 +93,9 @@ func handleWikiKnowledge(ctx context.Context, deps Deps, p wikiParams) (json.Raw
 type WikiAnswer struct {
 	Answer  string       `json:"answer"`
 	Sources []WikiSource `json:"sources"`
+	// Credits is what the answer was charged to the room's workspace; 0 when
+	// no model was asked.
+	Credits float64 `json:"credits,omitempty"`
 }
 
 // WikiSource is one numbered passage an answer may cite as [n].
@@ -146,6 +151,16 @@ func AskWiki(ctx context.Context, deps Deps, channelID, q, who string) (*WikiAns
 	if deps.OneShot == nil {
 		return nil, ErrNoAskModel
 	}
+	// The workspace pays for the answer like for a turn: it must hold enough
+	// before the model is asked (Internal and the operator's own are never
+	// refused).
+	ws := ""
+	if c, err := deps.Coord.GetChannel(channelID); err == nil {
+		ws = c.WorkspaceID
+	}
+	if err := deps.Coord.CheckCredits(ws, askNeed); err != nil {
+		return nil, err
+	}
 	key := channelID + "\x00" + who
 	askInflight.Lock()
 	if askInflight.m[key] {
@@ -179,20 +194,55 @@ func AskWiki(ctx context.Context, deps Deps, channelID, q, who string) (*WikiAns
 		return nil, fmt.Errorf("ask: %w", err)
 	}
 	var ans strings.Builder
+	var usage *agent.Usage
+	var failed error
 	for ev := range ch {
 		switch ev.Type {
 		case "text":
 			ans.WriteString(ev.Text)
+		case "end":
+			usage = ev.Usage
 		case "error":
-			return nil, fmt.Errorf("ask: %w", ev.Error)
+			failed = ev.Error
 		}
 	}
 	answer := strings.TrimSpace(ans.String())
+	// What the model read and wrote is paid for, an answer or not.
+	usd, credits := askCost(deps.OneShotModel, usage, b.Len()+len(askSystem), ans.Len())
+	if usage != nil || answer != "" {
+		if err := deps.Coord.ChargeAsk(ws, deps.OneShotModel, credits, usd, channelID, who, "hỏi wiki"); err != nil {
+			log.Printf("wiki ask: charge %s: %v", channelID, err)
+		}
+	}
+	if failed != nil {
+		return nil, fmt.Errorf("ask: %w", failed)
+	}
 	if answer == "" {
 		return nil, fmt.Errorf("ask: the model gave no answer")
 	}
-	return &WikiAnswer{Answer: answer, Sources: citedFirst(sources, answer)}, nil
+	return &WikiAnswer{Answer: answer, Sources: citedFirst(sources, answer), Credits: math.Round(credits*100) / 100}, nil
 }
+
+// askNeed is the credit a workspace must hold to ask: a little over what an
+// answer from passages within askBudget costs on the CLI's small model.
+const askNeed = 1.0
+
+// askCost is what one answer cost, in USD at API list price and in credit.
+// Without usage from the backend, tokens are estimated from the characters
+// sent and received (about four to a token); without a price for the model,
+// askNeed is charged.
+func askCost(model string, u *agent.Usage, sentChars, gotChars int) (usd, credits float64) {
+	if u == nil {
+		u = &agent.Usage{InputTokens: sentChars / 4, OutputTokens: gotChars / 4}
+	}
+	usd, ok := models.CostUSD(model, u.InputTokens, u.OutputTokens, u.CacheRead, u.CacheWrite,
+		u.InputTokens+u.CacheRead+u.CacheWrite)
+	if !ok {
+		return 0, askNeed
+	}
+	return usd, usd * coord.CreditsPerUSD
+}
+
 
 var citeRe = regexp.MustCompile(`\[(\d{1,2})\]`)
 
@@ -324,6 +374,9 @@ const WikiCodeFolder = "code"
 const wikiCodeTitle = "Wiki: viết khu Code"
 const wikiRefreshTitle = "Wiki: cập nhật khu Code"
 
+// wikiCodeMu makes WikiCodeTask's look for an open task and its add one step.
+var wikiCodeMu sync.Mutex
+
 // WikiCodeTask queues the work that writes (or, with refresh, updates) a
 // room's generated code section. It returns no task — and says why — when
 // there is nothing to do or the same work is already queued.
@@ -359,7 +412,10 @@ func WikiCodeTask(db *coord.DB, channelID string, refresh bool, by string) (*coo
 		}
 	}
 	// One at a time: a second click, or a push while the last refresh runs,
-	// adds nothing.
+	// adds nothing. The lock makes the look and the add one step, so a PROD
+	// publish and the push of the same commit arriving together queue one.
+	wikiCodeMu.Lock()
+	defer wikiCodeMu.Unlock()
 	if open, err := db.ListTasks(coord.TaskFilter{ChannelID: channelID, Limit: 200}); err == nil {
 		for _, t := range open {
 			if (t.Title == wikiCodeTitle || t.Title == wikiRefreshTitle) && !isTerminal(t.State) {

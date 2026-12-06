@@ -14,7 +14,7 @@ export default function AskPanel({ call, channelID, onClose }: { call: Call; cha
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [res, setRes] = useState<{ q: string; answer: string; sources: WikiAskSource[] } | null>(null)
+  const [res, setRes] = useState<{ q: string; answer: string; sources: WikiAskSource[]; credits: number } | null>(null)
 
   const ask = async () => {
     const question = q.trim()
@@ -22,7 +22,7 @@ export default function AskPanel({ call, channelID, onClose }: { call: Call; cha
     setBusy(true); setErr('')
     try {
       const r = await call('channels.wiki', { channel_id: channelID, op: 'ask', q: question })
-      setRes({ q: question, answer: r.answer ?? '', sources: r.sources ?? [] })
+      setRes({ q: question, answer: r.answer ?? '', sources: r.sources ?? [], credits: r.credits ?? 0 })
     } catch (e: any) {
       const msg = String(e?.message ?? e)
       setErr(/no model/i.test(msg) ? 'Máy này chưa có model để trả lời (Hỏi wiki cần một model). Tìm kiếm vẫn dùng được.' : msg)
@@ -58,7 +58,10 @@ export default function AskPanel({ call, channelID, onClose }: { call: Call; cha
       {err && <p className="mt-2 text-red-300">{err}</p>}
       {res && (
         <div className="mt-3 max-h-[50vh] overflow-y-auto rounded-lg bg-surface p-3 ring-1 ring-line chat-scroll">
-          <div className="mb-1 text-[11px] text-fg-subtle">“{res.q}”</div>
+          <div className="mb-1 flex gap-2 text-[11px] text-fg-subtle">
+            <span className="min-w-0 truncate">“{res.q}”</span>
+            {res.credits > 0 && <span className="ml-auto shrink-0 tabular-nums">−{res.credits.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} credit</span>}
+          </div>
           <MessageMarkdown urlTransform={urlTransform}>{answer || '_(không có câu trả lời)_'}</MessageMarkdown>
           {res.sources.length > 0 && (
             <ol className="mt-3 space-y-0.5 border-t border-line pt-2">

@@ -472,7 +472,7 @@ function CreditBox({ call }: { call: Call }) {
                 <tr key={t.trace_id} className="border-t border-gray-800/70">
                   <td className="py-1 pr-3 text-gray-400 whitespace-nowrap">{new Date(t.at).toLocaleString()}</td>
                   <td className="py-1 pr-3 text-gray-300">{c.channels?.[t.channel_id] || (t.channel_id ? t.channel_id : 'chat')}</td>
-                  <td className="py-1 pr-3 text-gray-400">{tierLabel[t.tier] || '—'}</td>
+                  <td className="py-1 pr-3 text-gray-400">{t.kind === 'ask' ? 'Hỏi wiki' : tierLabel[t.tier] || '—'}</td>
                   <td className="py-1 text-right tabular-nums text-gray-200">−{fmtCredit(t.credits)}</td>
                 </tr>
               ))}

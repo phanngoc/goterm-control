@@ -175,7 +175,7 @@ func runDashboard(args []string) {
 	}
 	go envs.Work(ctx)
 
-	askProvider, askModel := bot.TitleBackend(cfg, models.NewResolver(cfg.Models.Default, cfg.Models.Custom))
+	askProvider, askModel := bot.CLIOneShot(cfg, models.NewResolver(cfg.Models.Default, cfg.Models.Custom))
 	deps := gateway.Deps{
 		InviteMail:   inviteMailer(authMgr),
 		ApprovalTTL:  time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
