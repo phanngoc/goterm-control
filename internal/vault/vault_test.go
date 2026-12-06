@@ -48,3 +48,31 @@ func TestVaultSealsAndOpens(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 }
+
+func TestKeyringSealsPerContext(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BOMCLAW_VAULT_KEY", "")
+	keychainLookup = func() (string, error) { return "", os.ErrNotExist }
+	k, err := KeyringBeside(filepath.Join(dir, "coord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := k.Seal("cred_1", "sk-ant-api03-SECRET")
+	if err != nil || !IsSealed(s) || strings.Contains(s, "SECRET") {
+		t.Fatalf("sealed %q %v", s, err)
+	}
+	if got, err := k.Open("cred_1", s); err != nil || got != "sk-ant-api03-SECRET" {
+		t.Fatalf("open %q %v", got, err)
+	}
+	if _, err := k.Open("cred_2", s); err == nil {
+		t.Fatal("a sealed value opened under another row's context")
+	}
+	// The vault and the keyring share one master key file.
+	k2, _ := KeyringBeside(filepath.Join(dir, "coord.db"))
+	if got, _ := k2.Open("cred_1", s); got != "sk-ant-api03-SECRET" {
+		t.Fatal("a second keyring beside the same database could not open it")
+	}
+	if KeySource(filepath.Join(dir, "coord.db")) != "file" {
+		t.Fatal("key source should be the file")
+	}
+}

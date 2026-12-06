@@ -9,7 +9,8 @@
 //
 // One file (connector-vault.json, 0600), each value sealed with AES-256-GCM
 // under a master key from $BOMCLAW_VAULT_KEY (base64, 32 bytes) or, when
-// unset, a key file beside the vault created on first use. The key file sits
+// unset, the macOS Keychain when the key was moved there (keyring.go), or
+// a key file beside the vault created on first use. The key file sits
 // next to the ciphertext, so on one machine it protects against a copied
 // database or a backup that took coord.db without it, not against root.
 package vault
@@ -72,31 +73,6 @@ func Open(path string, key []byte) (*Vault, error) {
 	return &Vault{path: path, aead: aead}, nil
 }
 
-func masterKey(keyPath string) ([]byte, error) {
-	if v := os.Getenv("BOMCLAW_VAULT_KEY"); v != "" {
-		k, err := base64.StdEncoding.DecodeString(v)
-		if err != nil || len(k) != 32 {
-			return nil, errors.New("vault: BOMCLAW_VAULT_KEY must be 32 bytes, base64")
-		}
-		return k, nil
-	}
-	if raw, err := os.ReadFile(keyPath); err == nil {
-		k, err := base64.StdEncoding.DecodeString(string(raw))
-		if err != nil || len(k) != 32 {
-			return nil, fmt.Errorf("vault: %s is not a 32-byte base64 key", keyPath)
-		}
-		return k, nil
-	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(keyPath, []byte(base64.StdEncoding.EncodeToString(k)), 0o600); err != nil {
-		return nil, err
-	}
-	return k, nil
-}
-
 func (v *Vault) load() (map[string]sealed, error) {
 	raw, err := os.ReadFile(v.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -114,11 +90,44 @@ func (v *Vault) load() (map[string]sealed, error) {
 
 func (v *Vault) save(m map[string]sealed) error {
 	b, _ := json.Marshal(m)
-	tmp := v.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	// A temp file of its own: two processes saving at once must not write
+	// into one shared ".tmp".
+	f, err := os.CreateTemp(filepath.Dir(v.path), ".vault-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp, v.path)
+}
+
+// update is a read-modify-write under the cross-process lock, so a write by
+// another process between the read and the write is not lost.
+func (v *Vault) update(fn func(map[string]sealed)) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	unlock, err := lockFile(v.path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := v.load()
+	if err != nil {
+		return err
+	}
+	fn(m)
+	return v.save(m)
 }
 
 // Put stores a connection's values (field name → value), replacing any.
@@ -129,14 +138,9 @@ func (v *Vault) Put(id string, values map[string]string) error {
 		return err
 	}
 	data := v.aead.Seal(nil, nonce, plain, []byte(id))
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	m, err := v.load()
-	if err != nil {
-		return err
-	}
-	m[id] = sealed{Nonce: base64.StdEncoding.EncodeToString(nonce), Data: base64.StdEncoding.EncodeToString(data)}
-	return v.save(m)
+	return v.update(func(m map[string]sealed) {
+		m[id] = sealed{Nonce: base64.StdEncoding.EncodeToString(nonce), Data: base64.StdEncoding.EncodeToString(data)}
+	})
 }
 
 // Merge updates some of a connection's values (an OAuth refresh rotating its
@@ -188,12 +192,5 @@ func (v *Vault) Get(id string) (map[string]string, error) {
 
 // Delete removes a connection's values at once.
 func (v *Vault) Delete(id string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	m, err := v.load()
-	if err != nil {
-		return err
-	}
-	delete(m, id)
-	return v.save(m)
+	return v.update(func(m map[string]sealed) { delete(m, id) })
 }
