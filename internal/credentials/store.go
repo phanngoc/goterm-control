@@ -203,7 +203,15 @@ func (s *TokenStore) LegacyPath() string {
 	return filepath.Join(filepath.Dir(s.coordPath), TokenFile)
 }
 
-// open connects, makes the tables and imports tokens.yaml once. Caller holds s.mu.
+// prepared remembers, per database path, that this process already made the
+// tables and ran the legacy import.
+var prepared sync.Map
+
+// open connects for one operation, making the tables and importing
+// tokens.yaml the first time this process sees the database. Caller holds
+// s.mu and defers closeDB: a connection is held only for the operation, so
+// nothing keeps the file open between turns (Windows cannot delete an open
+// file, and an RPC per page view must not leak a handle).
 func (s *TokenStore) open() error {
 	if s.db != nil {
 		return nil
@@ -215,32 +223,43 @@ func (s *TokenStore) open() error {
 	if err != nil {
 		return fmt.Errorf("credentials: %w", err)
 	}
+	if s.ring == nil {
+		ring, err := vault.KeyringBeside(s.coordPath)
+		if err != nil {
+			db.Close()
+			return fmt.Errorf("credentials: vault key: %w", err)
+		}
+		s.ring = ring
+	}
+	s.db = db
+	if _, done := prepared.Load(s.coordPath); done {
+		return nil
+	}
 	if err := EnsureSchema(db); err != nil {
-		db.Close()
+		s.closeDB()
 		return err
 	}
-	ring, err := vault.KeyringBeside(s.coordPath)
-	if err != nil {
-		db.Close()
-		return fmt.Errorf("credentials: vault key: %w", err)
-	}
-	s.db, s.ring = db, ring
 	if err := s.importLegacy(); err != nil {
+		s.closeDB()
 		return fmt.Errorf("credentials: import %s: %w", s.LegacyPath(), err)
 	}
+	prepared.Store(s.coordPath, true)
 	return nil
 }
 
-// Close releases the database handle.
+func (s *TokenStore) closeDB() {
+	if s.db != nil {
+		_ = s.db.Close()
+		s.db = nil
+	}
+}
+
+// Close releases the database handle, if an operation left one.
 func (s *TokenStore) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
-		return nil
-	}
-	err := s.db.Close()
-	s.db = nil
-	return err
+	s.closeDB()
+	return nil
 }
 
 // Version changes whenever the store does; the pool compares it before a pick.
@@ -250,6 +269,7 @@ func (s *TokenStore) Version() (int64, error) {
 	if err := s.open(); err != nil {
 		return 0, err
 	}
+	defer s.closeDB()
 	var v string
 	err := s.db.QueryRow(`SELECT value FROM credential_meta WHERE key = 'version'`).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -290,6 +310,7 @@ func (s *TokenStore) Meta(key string) string {
 	if s.open() != nil {
 		return ""
 	}
+	defer s.closeDB()
 	return metaGet(s.db, key)
 }
 
@@ -361,6 +382,7 @@ func (s *TokenStore) load() (map[string]*ProviderTokens, error) {
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	out := map[string]*ProviderTokens{}
 	rows, err := s.db.Query(`SELECT ` + credColumns + ` FROM credentials WHERE scope = 'machine' ORDER BY provider, added_at, name`)
 	if err != nil {
@@ -440,6 +462,7 @@ func (s *TokenStore) Save(in TokenInput) error {
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -543,6 +566,7 @@ func (s *TokenStore) Delete(provider, name string) error {
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -574,6 +598,7 @@ func (s *TokenStore) SetRotateEvery(provider string, n int) error {
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -599,6 +624,7 @@ func (s *TokenStore) SetStatus(provider, name, status, detail string, at time.Ti
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	_, err := s.db.Exec(`UPDATE credentials SET status = ?, status_detail = ?, verified_at = ?
 		WHERE provider = ? AND name = ? AND workspace_id = ''`, status, truncate(detail), ts(at), provider, name)
 	return err
@@ -611,6 +637,7 @@ func (s *TokenStore) Find(provider, name string) (StoredToken, bool, error) {
 	if err := s.open(); err != nil {
 		return StoredToken{}, false, err
 	}
+	defer s.closeDB()
 	row := s.db.QueryRow(`SELECT `+credColumns+` FROM credentials WHERE provider = ? AND name = ? AND workspace_id = ''`, provider, name)
 	_, t, err := s.scan(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -628,6 +655,7 @@ func (s *TokenStore) Fingerprints() (map[string]string, error) {
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	rows, err := s.db.Query(`SELECT fingerprint, provider, name FROM credentials WHERE fingerprint != ''`)
 	if err != nil {
 		return nil, err
@@ -779,6 +807,7 @@ func (s *TokenStore) AdoptReport(provider, agent string, accts []Account) (rest 
 	if err := s.open(); err != nil {
 		return accts, nil, nil, err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return accts, nil, nil, err
@@ -965,6 +994,7 @@ func (s *TokenStore) PurgeLegacy() (bool, error) {
 	if err := s.open(); err != nil {
 		return false, err
 	}
+	defer s.closeDB()
 	if metaGet(s.db, "legacy_imported") == "" {
 		return false, errors.New("credentials: tokens.yaml has not been imported yet")
 	}

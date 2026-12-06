@@ -178,6 +178,11 @@ type Store struct {
 // Open is the store in the coordination database at coordPath (lazy).
 func Open(coordPath string) *Store { return &Store{coordPath: coordPath} }
 
+// prepared remembers, per database path, that this process made the tables
+// and ran the legacy import.
+var prepared sync.Map
+
+// open connects for one operation (caller holds s.mu and defers closeDB).
 func (s *Store) open() error {
 	if s.db != nil {
 		return nil
@@ -186,32 +191,43 @@ func (s *Store) open() error {
 	if err != nil {
 		return err
 	}
+	if s.ring == nil {
+		ring, err := vault.KeyringBeside(s.coordPath)
+		if err != nil {
+			db.Close()
+			return fmt.Errorf("project vars: vault key: %w", err)
+		}
+		s.ring = ring
+	}
+	s.db = db
+	if _, done := prepared.Load(s.coordPath); done {
+		return nil
+	}
 	if err := EnsureSchema(db); err != nil {
-		db.Close()
+		s.closeDB()
 		return err
 	}
-	ring, err := vault.KeyringBeside(s.coordPath)
-	if err != nil {
-		db.Close()
-		return fmt.Errorf("project vars: vault key: %w", err)
-	}
-	s.db, s.ring = db, ring
 	if err := s.importLegacy(); err != nil {
+		s.closeDB()
 		return fmt.Errorf("project vars: import %s: %w", LegacyFile, err)
 	}
+	prepared.Store(s.coordPath, true)
 	return nil
 }
 
-// Close releases the database handle.
+func (s *Store) closeDB() {
+	if s.db != nil {
+		_ = s.db.Close()
+		s.db = nil
+	}
+}
+
+// Close releases the database handle, if an operation left one.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
-		return nil
-	}
-	err := s.db.Close()
-	s.db = nil
-	return err
+	s.closeDB()
+	return nil
 }
 
 var nameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -328,6 +344,7 @@ func (s *Store) Set(channelID string, in SetInput, by Actor) error {
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -419,6 +436,7 @@ func (s *Store) Unset(channelID, name, scope string) error {
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	q, args := `DELETE FROM project_vars WHERE channel_id = ? AND name = ?`, []any{channelID, name}
 	if scope != "" {
 		q += ` AND scope = ?`
@@ -466,6 +484,7 @@ func (s *Store) Request(channelID string, in RequestInput, by Actor) (needsPerso
 	if err := s.open(); err != nil {
 		return false, err
 	}
+	defer s.closeDB()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -520,6 +539,7 @@ func (s *Store) Generate(channelID, name, scope, method string, by Actor) error 
 	if err := s.open(); err != nil {
 		return err
 	}
+	defer s.closeDB()
 	scope, err = validScope(scope)
 	if err != nil {
 		return err
@@ -562,6 +582,7 @@ func (s *Store) List(channelID string) ([]Var, error) {
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	rows, err := s.db.Query(`SELECT name, scope, kind, value, sealed, digest, build, runtime, required, why, generate,
 		actor_kind, updated_by, updated_at FROM project_vars WHERE channel_id = ? ORDER BY name, scope`, channelID)
 	if err != nil {
@@ -598,6 +619,7 @@ func (s *Store) For(channelID, scope string) ([]Resolved, error) {
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	rows, err := s.db.Query(`SELECT name, scope, kind, value, sealed, digest, build, runtime FROM project_vars
 		WHERE channel_id = ? AND (scope = 'all' OR scope = ?)`, channelID, scope)
 	if err != nil {
@@ -766,6 +788,7 @@ func (s *Store) Propose(channelID string, in SetInput, unset bool, by Actor) (*P
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	p := &Proposal{ID: "pvp_" + hex.EncodeToString(b), ChannelID: channelID, Name: in.Name, Scope: scope, Value: in.Value,
@@ -782,6 +805,7 @@ func (s *Store) Proposals(channelID string) ([]Proposal, error) {
 	if err := s.open(); err != nil {
 		return nil, err
 	}
+	defer s.closeDB()
 	rows, err := s.db.Query(`SELECT id, channel_id, name, scope, value, build, runtime, unset, proposed_by, state, decided_by, created_at
 		FROM project_var_proposals WHERE channel_id = ? AND state = 'pending' ORDER BY created_at`, channelID)
 	if err != nil {
@@ -808,27 +832,13 @@ func (s *Store) Decide(id string, approve bool, by Actor) (*Proposal, error) {
 	if by.Kind != ActorHuman {
 		return nil, errors.New("only a person decides a proposal")
 	}
-	s.mu.Lock()
-	if err := s.open(); err != nil {
-		s.mu.Unlock()
-		return nil, err
-	}
-	var p Proposal
-	var build, runtime, unset int
-	err := s.db.QueryRow(`SELECT id, channel_id, name, scope, value, build, runtime, unset, proposed_by, state, created_at
-		FROM project_var_proposals WHERE id = ?`, id).Scan(&p.ID, &p.ChannelID, &p.Name, &p.Scope, &p.Value, &build, &runtime,
-		&unset, &p.ProposedBy, &p.State, &p.CreatedAt)
-	s.mu.Unlock()
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no proposal %s", id)
-	}
+	p, err := s.proposal(id)
 	if err != nil {
 		return nil, err
 	}
 	if p.State != "pending" {
 		return nil, fmt.Errorf("%s was already %s", id, p.State)
 	}
-	p.Build, p.Runtime, p.Unset = build != 0, runtime != 0, unset != 0
 	state := "rejected"
 	if approve {
 		state = "approved"
@@ -843,11 +853,37 @@ func (s *Store) Decide(id string, approve bool, by Actor) (*Proposal, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.open(); err != nil {
+		return nil, err
+	}
+	defer s.closeDB()
 	if _, err := s.db.Exec(`UPDATE project_var_proposals SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`,
 		state, by.ID, stamp(time.Now()), id); err != nil {
 		return nil, err
 	}
 	p.State, p.DecidedBy = state, by.ID
+	return p, nil
+}
+
+func (s *Store) proposal(id string) (*Proposal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.open(); err != nil {
+		return nil, err
+	}
+	defer s.closeDB()
+	var p Proposal
+	var build, runtime, unset int
+	err := s.db.QueryRow(`SELECT id, channel_id, name, scope, value, build, runtime, unset, proposed_by, state, created_at
+		FROM project_var_proposals WHERE id = ?`, id).Scan(&p.ID, &p.ChannelID, &p.Name, &p.Scope, &p.Value, &build, &runtime,
+		&unset, &p.ProposedBy, &p.State, &p.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("no proposal %s", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.Build, p.Runtime, p.Unset = build != 0, runtime != 0, unset != 0
 	return &p, nil
 }
 

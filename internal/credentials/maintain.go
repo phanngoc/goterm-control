@@ -141,6 +141,7 @@ func (s *TokenStore) claimMeta(key string) bool {
 	if s.open() != nil {
 		return false
 	}
+	defer s.closeDB()
 	res, err := s.db.Exec(`INSERT INTO credential_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,
 		key, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
