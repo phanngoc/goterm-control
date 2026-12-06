@@ -172,7 +172,7 @@ func VerifyKey(ctx context.Context, provider string, kind TokenKind, key string)
 // anything that could hold the key.
 func apiError(b []byte) string {
 	var e struct {
-		Error any `json:"error"`
+		Error any    `json:"error"`
 		Msg   string `json:"message"`
 	}
 	if json.Unmarshal(b, &e) != nil {

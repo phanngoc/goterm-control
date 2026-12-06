@@ -3,7 +3,7 @@ package credentials
 import (
 	"os"
 	"path/filepath"
-		"strings"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,15 +35,15 @@ func TestTokenStoreCRUD(t *testing.T) {
 		}
 	}
 	for _, bad := range []TokenInput{
-		{Provider: ProviderClaude, Name: "a2", Kind: KindSetupToken, Value: "x"},   // duplicate
-		{Provider: ProviderClaude, Name: "b", Kind: KindSetupToken},                // new without value
-		{Provider: ProviderClaude, Name: "b", Kind: KindAccessToken, Value: "x"},   // codex kind on claude
-		{Provider: ProviderCodex, Name: "b", Kind: KindSetupToken, Value: "x"},     // claude kind on codex
-		{Provider: "nosuch", Name: "b", Kind: KindAPIKey, Value: "x"},              // unknown provider
-		{Provider: "gemini", Name: "b", Kind: KindSetupToken, Value: "x"},          // a vendor takes only an API key
-		{Provider: ProviderClaude, Name: "Bad Name", Kind: KindAPIKey, Value: "x"}, // name
-		{Provider: ProviderClaude, Name: "c", Kind: KindAPIKey, Value: "x\ny"},     // two lines
-		{Provider: ProviderClaude, Name: "d", Kind: KindLogin},                     // logins are gone
+		{Provider: ProviderClaude, Name: "a2", Kind: KindSetupToken, Value: "x"},          // duplicate
+		{Provider: ProviderClaude, Name: "b", Kind: KindSetupToken},                       // new without value
+		{Provider: ProviderClaude, Name: "b", Kind: KindAccessToken, Value: "x"},          // codex kind on claude
+		{Provider: ProviderCodex, Name: "b", Kind: KindSetupToken, Value: "x"},            // claude kind on codex
+		{Provider: "nosuch", Name: "b", Kind: KindAPIKey, Value: "x"},                     // unknown provider
+		{Provider: "gemini", Name: "b", Kind: KindSetupToken, Value: "x"},                 // a vendor takes only an API key
+		{Provider: ProviderClaude, Name: "Bad Name", Kind: KindAPIKey, Value: "x"},        // name
+		{Provider: ProviderClaude, Name: "c", Kind: KindAPIKey, Value: "x\ny"},            // two lines
+		{Provider: ProviderClaude, Name: "d", Kind: KindLogin},                            // logins are gone
 		{Provider: ProviderClaude, Name: "e", Kind: KindAPIKey, Value: "x", Role: "boss"}, // role
 	} {
 		if err := s.Save(bad); err == nil {

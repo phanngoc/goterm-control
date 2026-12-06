@@ -282,8 +282,8 @@ type Pool struct {
 	// The token store, when attached: re-read when its version changes.
 	store        *TokenStore
 	storeVersion int64
-	baseRotate int    // rotate_every from config; the store may override it
-	agent      string // whose pool this is: stored credentials may name their agents
+	baseRotate   int    // rotate_every from config; the store may override it
+	agent        string // whose pool this is: stored credentials may name their agents
 }
 
 // GroupPin is what a session on the rotation is pinned to: the rotation as
