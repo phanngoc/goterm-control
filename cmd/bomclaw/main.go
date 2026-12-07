@@ -85,6 +85,11 @@ func main() {
 		printUsage()
 		os.Exit(1)
 	}
+	// Inside a customer's sandbox, ch / task / artifact go through the
+	// gateway (remotecli.go); everywhere else this returns false.
+	if runRemote(os.Args[1:]) {
+		return
+	}
 
 	switch os.Args[1] {
 	case "gateway":

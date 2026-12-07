@@ -45,6 +45,7 @@ func runArtifact(args []string) {
 		if *taskID == "" && *title != "" {
 			if mid := os.Getenv("BOMCLAW_MENTION_ID"); mid != "" {
 				db := openCoord(*dbPath)
+				scopedThread(db, "artifact put", mid)
 				t, err := db.EnsureMentionTask(mid, requireAgent(*agent))
 				db.Close()
 				if err != nil {
@@ -63,6 +64,10 @@ func runArtifact(args []string) {
 			TaskID: *taskID, Kind: *kind, Title: *title, Filename: *name,
 			ContentType: *contentType, URL: *url, CreatedBy: requireAgent(*agent),
 		}
+		if *file != "" && turnScope() != nil {
+			fmt.Fprintln(os.Stderr, "artifact put: --file is read on the sandbox's side; pipe the content in instead")
+			os.Exit(1)
+		}
 		if *kind != coord.ArtifactLink {
 			content, err := readContent(*file)
 			if err != nil {
@@ -77,6 +82,7 @@ func runArtifact(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "artifact put", *taskID)
 		a, err := db.PutArtifact(n)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "artifact put: %v\n", err)
@@ -99,7 +105,14 @@ func runArtifact(args []string) {
 			arts []coord.Artifact
 			err  error
 		)
+		if *taskID != "" {
+			scopedTask(db, "artifact list", *taskID)
+		}
 		switch {
+		case *contextID != "" && turnScope() != nil:
+			// A tree is reached through a task of it, which is checked.
+			fmt.Fprintln(os.Stderr, "artifact list: --context is not available inside a sandboxed turn; use --task <id> --tree")
+			os.Exit(1)
 		case *contextID != "":
 			arts, err = db.ContextArtifacts(*contextID)
 		case *taskID != "" && *tree:
@@ -132,6 +145,10 @@ func runArtifact(args []string) {
 			fmt.Fprintln(os.Stderr, "Usage: bomclaw artifact get <artifact-id> [--out FILE]")
 			os.Exit(1)
 		}
+		if *out != "" && turnScope() != nil {
+			fmt.Fprintln(os.Stderr, "artifact get: --out is written on the sandbox's side")
+			os.Exit(1)
+		}
 
 		db := openCoord(*dbPath)
 		defer db.Close()
@@ -139,6 +156,12 @@ func runArtifact(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "artifact get: %v\n", err)
 			os.Exit(1)
+		}
+		if turnScope() != nil {
+			if a.TaskID == "" {
+				outOfScope("artifact get", "artifact "+id)
+			}
+			scopedTask(db, "artifact get", a.TaskID)
 		}
 		if a.Kind == coord.ArtifactLink {
 			fmt.Println(a.URL)

@@ -29,7 +29,8 @@ func scopeOf(pol *egress.Policy) coord.Scope {
 		Task: pol.Scope.Task, Requester: pol.Scope.Requester, Via: "turn"}
 }
 
-// sandboxRoutes are /mcp/<set> and /connect/<connector>/… for sandboxed turns.
+// sandboxRoutes are /mcp/<set>, /connect/<connector>/… and /ops/run for
+// sandboxed turns.
 func sandboxRoutes(db *coord.DB, envs *gateway.EnvManager, gw *connectgw.Gateway, store *bop.Store, dashURL string) map[string]egress.Route {
 	return map[string]egress.Route{
 		"/mcp/": func(pol *egress.Policy, w http.ResponseWriter, r *http.Request, rest string) {
@@ -58,6 +59,8 @@ func sandboxRoutes(db *coord.DB, envs *gateway.EnvManager, gw *connectgw.Gateway
 		"/connect/": func(pol *egress.Policy, w http.ResponseWriter, r *http.Request, rest string) {
 			gw.Serve(w, r, scopeOf(pol), rest)
 		},
+		// bomclaw ch / task / artifact from inside the sandbox (remotecli.go).
+		"/ops/": opsRoute(db.Path()),
 	}
 }
 
