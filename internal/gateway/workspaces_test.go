@@ -76,7 +76,7 @@ func (f *wsFixture) as(id *auth.Identity, method string, params any) (json.RawMe
 func TestMembersCannotReachTheMachine(t *testing.T) {
 	f := newWSFixture(t)
 	for _, m := range []string{"secrets.list", "send", "admin.settings", "infra.snapshot", "tokens.list",
-		"plugins.install", "sessions.list", "tasks.list", "workspace.add_agent", "workspaces.list", "channels.gateways"} {
+		"plugins.install", "sessions.list", "tasks.resume", "tasks.project", "workspace.add_agent", "workspaces.list", "channels.gateways"} {
 		if _, err := f.as(f.an, m, map[string]any{}); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s by a workspace owner: %v, want forbidden", m, err)
 		}
@@ -439,5 +439,87 @@ func TestAMemberListsArtifactsOfTheirOwnRooms(t *testing.T) {
 	}
 	if err := Authorize(f.deps, f.op, "artifacts.list", json.RawMessage(`{"context_id":"any"}`)); err != nil {
 		t.Errorf("the operator by context_id: %v", err)
+	}
+}
+
+// A member's board is every room of their workspace they can read; a task's
+// session (what its agent is doing) and the box to talk to it follow the
+// same line, and a read-only room's work is watched, not steered.
+func TestAMemberSeesTheBoardAndSessionsOfTheirRooms(t *testing.T) {
+	f := newWSFixture(t)
+	mine, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "acme work", CreatedBy: "an", ChannelID: f.acmeGe})
+	theirs, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "beta work", CreatedBy: "chi", ChannelID: f.betaGe})
+	loose, _ := f.deps.Coord.CreateTask(coord.NewTask{Title: "operator work", CreatedBy: "owner"})
+
+	raw, err := f.as(f.binh, "tasks.list", map[string]any{"limit": 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var board []coord.Task
+	_ = json.Unmarshal(raw, &board)
+	if len(board) != 1 || board[0].ID != mine.ID {
+		t.Fatalf("binh's board: %+v, want only %s", board, mine.ID)
+	}
+	if _, err := f.as(f.binh, "tasks.list", map[string]any{"channel_id": "-"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("work filed under no room: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.binh, "tasks.list", map[string]any{"channel_id": f.betaGe}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another workspace's room: %v, want forbidden", err)
+	}
+
+	if _, err := f.as(f.binh, "tasks.log", map[string]any{"id": mine.ID}); err != nil {
+		t.Errorf("own room's task session: %v", err)
+	}
+	for _, id := range []string{theirs.ID, loose.ID} {
+		if _, err := f.as(f.binh, "tasks.log", map[string]any{"id": id}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("tasks.log %s: %v, want forbidden", id, err)
+		}
+		if _, err := f.as(f.binh, "tasks.followup", map[string]any{"id": id, "message": "x"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("tasks.followup %s: %v, want forbidden", id, err)
+		}
+		if _, err := f.as(f.binh, "tasks.cancel", map[string]any{"id": id}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("tasks.cancel %s: %v, want forbidden", id, err)
+		}
+	}
+
+	// Speaking into the session is written as the member, not the owner.
+	if _, err := f.as(f.binh, "tasks.followup", map[string]any{"id": mine.ID, "message": "làm kỹ phần test"}); err != nil {
+		t.Fatal(err)
+	}
+	fus, _ := f.deps.Coord.FollowUps(mine.ID)
+	if len(fus) != 1 || fus[0].Author != f.binh.AccountID {
+		t.Fatalf("follow-ups: %+v, want one by %s", fus, f.binh.AccountID)
+	}
+
+	// A room thread's session, for a thread the member can read.
+	raw, err = f.as(f.an, "channels.post", map[string]any{"channel_id": f.acmeGe, "body": "@bomclaw làm giúp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root coord.ChannelMessage
+	_ = json.Unmarshal(raw, &root)
+	if _, err := f.as(f.binh, "threads.log", map[string]any{"root_id": root.ID}); err != nil {
+		t.Errorf("own room's thread session: %v", err)
+	}
+	if _, err := f.as(f.chi, "threads.log", map[string]any{"root_id": root.ID}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("another workspace's thread session: %v, want forbidden", err)
+	}
+
+	// In a read-only room, an ordinary member watches but does not steer.
+	if err := f.deps.Coord.SetChannelReadOnly(f.acmeGe, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.binh, "tasks.followup", map[string]any{"id": mine.ID, "message": "x"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("follow-up in a read-only room: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.binh, "tasks.log", map[string]any{"id": mine.ID}); err != nil {
+		t.Errorf("watching in a read-only room: %v", err)
+	}
+
+	if _, err := f.as(f.an, "tasks.cancel", map[string]any{"id": mine.ID}); err != nil {
+		t.Fatalf("the workspace owner stopping their room's work: %v", err)
+	}
+	if got, _ := f.deps.Coord.GetTask(mine.ID); got.State != coord.TaskCanceled {
+		t.Fatalf("after cancel: %s", got.State)
 	}
 }

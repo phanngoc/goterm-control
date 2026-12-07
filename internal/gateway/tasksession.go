@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
@@ -163,7 +165,7 @@ type taskFollowUpParams struct {
 // unblock" box, so there is one place to type. Anything else is queued for
 // whoever will read it next — the next run, or the agent that finished it —
 // and that agent is rung so it does not wait out its poll.
-func handleTaskFollowUp(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleTaskFollowUp(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -182,12 +184,18 @@ func handleTaskFollowUp(deps Deps, params json.RawMessage) (json.RawMessage, err
 	// can continue: the conversation is the thread. The owner's line goes
 	// there, and the next turn — same session — answers it. One handed off to
 	// the queue is a run like any other, and reads its follow-ups the same way.
+	// Who is speaking: the owner, or the workspace member whose line it is.
+	by := "owner"
+	_, accountID := author(ctx, deps, "")
+	if me := auth.IdentityFrom(ctx); me != nil && !me.PlatformAdmin {
+		by = me.AccountID
+	}
 	if task.Kind == coord.KindMention && !task.HandedOff() {
-		return threadFollowUp(deps, task, p)
+		return threadFollowUp(deps, task, p, by, accountID)
 	}
 	// Interrupting only means something to a task that is running.
 	interrupt := p.Interrupt && task.State == coord.TaskWorking
-	f, err := deps.Coord.AddFollowUp(p.ID, "owner", p.Message, interrupt)
+	f, err := deps.Coord.AddFollowUp(p.ID, by, p.Message, interrupt)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +226,7 @@ func handleTaskFollowUp(deps Deps, params json.RawMessage) (json.RawMessage, err
 
 // threadFollowUp posts the owner's line into the thread a room task belongs
 // to, addressed to its agent; with interrupt, the turn running now stops.
-func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams) (json.RawMessage, error) {
+func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams, by, accountID string) (json.RawMessage, error) {
 	root, channelID, err := deps.Coord.ConversationThread(task)
 	if err != nil {
 		return nil, err
@@ -232,13 +240,13 @@ func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams) (json.Raw
 	}
 	interrupt := p.Interrupt && task.State == coord.TaskWorking
 	if interrupt {
-		if err := deps.Coord.AddInterrupt(task.ID, "owner", p.Message); err != nil {
+		if err := deps.Coord.AddInterrupt(task.ID, by, p.Message); err != nil {
 			return nil, err
 		}
 	}
 	msg, wake, err := deps.Coord.PostMessage(coord.NewChannelMessage{
 		ChannelID: channelID, ThreadRoot: root,
-		AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: p.Message,
+		AuthorKind: coord.MemberUser, AuthorID: accountID, Body: p.Message,
 		Notify: []coord.Member{{Kind: coord.MemberAgent, ID: agent}},
 	})
 	if err != nil {

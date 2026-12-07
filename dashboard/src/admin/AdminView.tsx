@@ -153,8 +153,9 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const wsBots = members.filter(m => m.kind === 'agent').map(m => m.id)
   const roomAgents = members.length ? wsBots : (operator ? agentIDs : [])
 
-  // Business is the workspace's own data: every member has it.
-  const tools = (operator ? TOOL_ORDER : ['inbox', 'workspace', 'business', 'wiki'] as Pane[]).map(key => ({
+  // Business is the workspace's own data: every member has it. So is the
+  // board of its rooms' work, and what each agent is doing on it.
+  const tools = (operator ? TOOL_ORDER : ['inbox', 'tasks', 'workspace', 'business', 'wiki'] as Pane[]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined
       : key === 'inbox' ? data?.stats.waiting_on_person || undefined
@@ -177,22 +178,22 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
       )}
       {pane === 'inbox' && (
         <InboxPane call={call}
-          // The board is the operator's; a member answers from here.
-          onOpenTask={operator ? (id => { onTaskId(id); onPane('tasks') }) : undefined}
+          onOpenTask={id => { onTaskId(id); onPane('tasks') }}
           onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }} />
       )}
       {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
       {operator && pane === 'burn' && <BurnPane call={call} />}
       {operator && pane === 'access' && <AccessPane call={call} meID={me.account?.id ?? 'owner'} />}
       {operator && pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}
-      {operator && pane === 'tasks' && (
+      {pane === 'tasks' && (
         <TaskBoard
-          call={call} agents={agentIDs}
+          // A member's board is their workspace's rooms, and its bots.
+          call={call} agents={operator ? agentIDs : roomAgents} operator={operator}
           openTaskID={taskId} onOpenTask={onTaskId}
           onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }}
           onOpenChannel={id => { onChannelId(id); onPane('messages') }}
           // The project's editor page, with the running project beside it.
-          onOpenFiles={channelID => window.open(`/app/files/${encodeURIComponent(channelID)}?preview=1`, '_blank', 'noopener')}
+          onOpenFiles={operator ? (channelID => window.open(`/app/files/${encodeURIComponent(channelID)}?preview=1`, '_blank', 'noopener')) : undefined}
         />
       )}
       {operator && pane === 'schedules' && <SchedulesPane call={call} agents={agentIDs} />}

@@ -43,6 +43,12 @@ var memberMethods = map[string]bool{
 	"channels.set_ai_mode": true,
 
 	"tasks.list": true, "tasks.get": true, "tasks.create": true,
+	// A task's session as it runs, and speaking into it or stopping it —
+	// for tasks of the rooms the caller can read (and post in, to write).
+	"tasks.log": true, "tasks.followup": true, "tasks.cancel": true,
+	// A room thread's session: what its agent is doing, for a thread the
+	// caller can read.
+	"threads.log": true,
 	// What is waiting on a person, and answering it — for the rooms the
 	// caller can read. See handleInboxList.
 	"inbox.list": true, "tasks.unblock": true,
@@ -76,6 +82,7 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 	var p struct {
 		ChannelID  string `json:"channel_id"`
 		ThreadRoot string `json:"thread_root"`
+		RootID     string `json:"root_id"`
 		ID         string `json:"id"`
 		TaskID     string `json:"task_id"`
 		ContextID  string `json:"context_id"`
@@ -112,13 +119,37 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		// what CanReadChannel already allows.
 		return requireRoom(deps, id, p.ChannelID)
 	case "tasks.list":
-		// The board of one room — never the machine's whole queue.
-		if p.ChannelID == "" || p.ChannelID == "-" {
-			return fmt.Errorf("%w: tasks.list needs a channel_id you can read", ErrForbidden)
+		// The board of one room, or (no channel_id) of every room the caller
+		// can read — handleTasksList draws that line. Never the machine's
+		// whole queue, and never the work filed under no room ("-").
+		if p.ChannelID == "" {
+			return nil
+		}
+		if p.ChannelID == "-" {
+			return fmt.Errorf("%w: work filed under no room is the operator's", ErrForbidden)
 		}
 		return requireRoom(deps, id, p.ChannelID)
-	case "tasks.get":
+	case "threads.log":
+		ch, err := deps.Coord.MessageChannel(p.RootID)
+		if err != nil {
+			return fmt.Errorf("%w: no such thread", ErrForbidden)
+		}
+		return requireRoom(deps, id, ch)
+	case "tasks.get", "tasks.log":
 		return requireTask(deps, id, p.ID)
+	case "tasks.followup", "tasks.cancel":
+		// Talking to the agent doing a room's work, or stopping it, is
+		// speaking in that room: held to whether the caller may post there.
+		if err := requireTask(deps, id, p.ID); err != nil {
+			return err
+		}
+		t, _ := deps.Coord.GetTask(p.ID)
+		if ok, err := deps.Coord.CanPost(t.ChannelID, coord.MemberUser, id.AccountID); err != nil {
+			return err
+		} else if !ok {
+			return fmt.Errorf("%w: %s is read-only", ErrForbidden, t.ChannelID)
+		}
+		return nil
 	case "tasks.unblock":
 		// Answering a task is speaking in its room: whoever can read the
 		// room the work belongs to can say what it was waiting to hear. Only
