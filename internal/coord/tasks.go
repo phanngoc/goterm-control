@@ -288,11 +288,24 @@ func (db *DB) ClaimTaskIn(agentID string, channelIDs []string) (*Task, error) {
 	return db.claimTask(agentID, channelIDs)
 }
 
+// openToAgent is when work nobody was named for is an agent's to take: it
+// belongs to no customer workspace (no room, a room that is gone, or the
+// operator's own workspace), or to one the agent is a member of. A customer
+// sees its own bots do its work, never a bot of the machine it never added.
+// Work named for an agent (assigned_to) is that agent's either way: who may
+// name whom is checked where the task is made.
+const openToAgent = `NOT EXISTS (
+				SELECT 1 FROM channels c
+				WHERE c.id = tasks.channel_id AND c.workspace_id NOT IN ('', ?)
+				  AND NOT EXISTS (SELECT 1 FROM workspace_members m
+				                  WHERE m.workspace_id = c.workspace_id
+				                    AND m.member_kind = ? AND m.member_id = ?))`
+
 func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 	now := time.Now()
 	in := ""
 	args := []any{TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
-		TaskSubmitted, TaskWorking, ts(now), agentID}
+		TaskSubmitted, TaskWorking, ts(now), agentID, DefaultWorkspaceID, MemberAgent, agentID}
 	if channelIDs != nil {
 		in = ` AND channel_id IN (?` + strings.Repeat(`, ?`, len(channelIDs)-1) + `)`
 		for _, id := range channelIDs {
@@ -310,7 +323,7 @@ func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 			WHERE state IN (?, ?)
 			  AND lease_until <= ?
 			  AND attempts < max_attempts
-			  AND (assigned_to = '' OR assigned_to = ?)
+			  AND (assigned_to = ? OR (assigned_to = '' AND `+openToAgent+`))
 			  AND NOT (kind = 'mention' AND continuations = 0)`+in+`
 			ORDER BY priority DESC, created_at
 			LIMIT 1
