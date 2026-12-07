@@ -41,13 +41,24 @@ func runChannel(args []string) {
 		// --all is a view of every room and belongs to nobody, so it must not
 		// demand an identity the caller may not have.
 		kind, who := "", ""
-		if !*all {
+		if !*all || turnScope() != nil {
 			kind, who = coord.MemberAgent, requireAgent(*agent)
 		}
 		channels, err := db.ListChannels(kind, who)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ch list: %v\n", err)
 			os.Exit(1)
+		}
+		// An agent may sit in several customers' workspaces; a turn sees
+		// the rooms of its own.
+		if sc := turnScope(); sc != nil {
+			mine := channels[:0]
+			for _, c := range channels {
+				if c.WorkspaceID == sc.Workspace {
+					mine = append(mine, c)
+				}
+			}
+			channels = mine
 		}
 		if len(channels) == 0 {
 			fmt.Println("no channels")
@@ -78,6 +89,7 @@ func runChannel(args []string) {
 		defer db.Close()
 
 		if *thread != "" {
+			scopedThread(db, "ch read", *thread)
 			msgs, err := db.ThreadMessages(*thread)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "ch read: %v\n", err)
@@ -90,6 +102,7 @@ func runChannel(args []string) {
 			fmt.Fprintln(os.Stderr, "Usage: bomclaw ch read <channel-id> [--thread <message-id>]")
 			os.Exit(1)
 		}
+		channelID = scopedChannel(db, "ch read", channelID)
 		msgs, err := db.ChannelMessages(channelID, *limit, time.Time{})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ch read: %v\n", err)
@@ -117,6 +130,16 @@ func runChannel(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		if turnScope() != nil {
+			channelID = scopedChannel(db, "ch post", channelID)
+			if *thread != "" && scopedThread(db, "ch post", *thread) != channelID {
+				fmt.Fprintf(os.Stderr, "ch post: thread %s is not in %s\n", *thread, channelID)
+				os.Exit(1)
+			}
+			if *taskID != "" {
+				scopedTask(db, "ch post", *taskID)
+			}
+		}
 		// An agent posting from its shell names records too; link them, as
 		// the gateway does for what it posts (records ⇄ messages).
 		if strings.Contains(body, "rec_") {
@@ -339,6 +362,21 @@ func runChannel(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ch mentions: %v\n", err)
 			os.Exit(1)
+		}
+		if sc := turnScope(); sc != nil {
+			inWS := map[string]bool{}
+			mine := msgs[:0]
+			for _, m := range msgs {
+				ok, seen := inWS[m.ChannelID]
+				if !seen {
+					ok = channelInScope(db, sc, m.ChannelID)
+					inWS[m.ChannelID] = ok
+				}
+				if ok {
+					mine = append(mine, m)
+				}
+			}
+			msgs = mine
 		}
 		if len(msgs) == 0 {
 			fmt.Println("nobody is waiting on you")

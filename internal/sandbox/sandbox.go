@@ -404,6 +404,9 @@ func proxyEnv(env []string, addr, token string) []string {
 		"BOMCLAW_SANDBOX=1",
 		// The connector gateway: curl -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/stripe/v1/…"
 		"BOMCLAW_CONNECT_URL=http://"+addr+"/connect",
+		// bomclaw ch / task / artifact, run by the gateway as this turn
+		// (cmd/bomclaw/remotecli.go).
+		"BOMCLAW_OPS_URL=http://"+addr+"/ops",
 	)
 }
 

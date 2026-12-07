@@ -21,7 +21,21 @@ import (
 
 // openCoord resolves the shared database from flags, falling back to the same
 // default path the gateways use.
+//
+// Inside a customer's sandbox the database is out of reach on purpose (it
+// holds every workspace), and the commands that work there go through the
+// gateway (remotecli.go) before getting here. Anything else says so plainly:
+// the raw error is a confusing "mkdir … file exists".
 func openCoord(dbPath string) *coord.DB {
+	if turnScope() == nil && inSandbox() {
+		fmt.Fprintf(os.Stderr, "bomclaw: this command needs the shared database, which a sandboxed turn cannot open.\n"+
+			"Available here: %s\n", remoteList())
+		os.Exit(1)
+	}
+	if turnScope() != nil && dbPath != coord.DefaultPath() {
+		fmt.Fprintln(os.Stderr, "bomclaw: --db is not available inside a sandboxed turn")
+		os.Exit(1)
+	}
 	db, err := coord.Open(dbPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "coord: %v\n", err)
@@ -49,6 +63,11 @@ func requireAgent(id string) string {
 		fmt.Fprintln(os.Stderr,
 			"error: this agent's id is unknown.\n"+
 				"Pass --agent <id>, or set BOMCLAW_AGENT_ID (the gateway exports it automatically).")
+		os.Exit(1)
+	}
+	// A sandboxed turn is the agent its token says, whatever a flag says.
+	if sc := turnScope(); sc != nil && id != sc.Agent {
+		fmt.Fprintln(os.Stderr, "error: a sandboxed turn acts only as its own agent")
 		os.Exit(1)
 	}
 	return id
@@ -126,6 +145,17 @@ func runTask(args []string) {
 		// before anybody noticed. The gateway exports it per run.
 		if channelID == "" {
 			channelID = strings.TrimSpace(os.Getenv("BOMCLAW_TASK_CHANNEL"))
+		}
+		// A sandboxed turn opens work in its workspace's rooms only, for
+		// agents of that workspace, out of its own threads.
+		if sc := turnScope(); sc != nil {
+			if *thread != "" {
+				scopedThread(db, "task new", *thread)
+			}
+			channelID = scopedChannel(db, "task new", channelID)
+			if *to != "" && !agentInScope(db, sc, *to) {
+				outOfScope("task new", "agent "+*to)
+			}
 		}
 		task, err := db.CreateTask(coord.NewTask{
 			CreatedBy: me, AssignedTo: *to, Title: *title, Body: *body,
@@ -245,6 +275,7 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "task "+sub, *id)
 
 		// A verification's verdict carries a grade: pass/fail says whether
 		// the bar was met, the score says by how much, and the economics
@@ -352,6 +383,7 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "task progress", *id)
 		if *attempts == 0 {
 			*attempts = currentAttempts(db, *id, "task progress")
 		}
@@ -453,7 +485,15 @@ func runTask(args []string) {
 		if *mine {
 			f.AgentID = *agent
 		}
-		tasks, err := db.ListTasks(f)
+		var (
+			tasks []coord.Task
+			err   error
+		)
+		if sc := turnScope(); sc != nil {
+			tasks, err = workspaceTasks(db, sc, f)
+		} else {
+			tasks, err = db.ListTasks(f)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task list: %v\n", err)
 			os.Exit(1)
@@ -558,6 +598,7 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "task show", *id)
 
 		task, err := db.GetTask(*id)
 		if err != nil {

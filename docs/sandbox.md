@@ -24,10 +24,31 @@ The egress proxy (`internal/egress`) serves the model API under `/anthropic`
 else: only allowlisted hosts (`egress.DefaultAllow` + `sandbox.allow_domains`),
 never a private, loopback, link-local or metadata address.
 
-Inside a sandbox, bomclaw's own MCP servers and plugin hooks are not started:
-they open the shared databases and deploy secrets. Customer agents therefore
-have no publish/connectors/business tools until those are served over a
-scoped HTTP MCP endpoint.
+Inside a sandbox, nothing that opens the shared databases or deploy secrets
+runs: those hold every workspace. What a customer's agent needs from bomclaw
+is served by the gateway, outside, on the proxy's port, scoped by the turn's
+token (`cmd/bomclaw/gatewaytools.go`):
+
+| Path | What | Scope |
+|------|------|-------|
+| `/mcp/<set>` | bomclaw's MCP servers (publish, connectors, wiki, business) over HTTP; the CLI's `--mcp-config` is rewritten to point here | the turn's workspace (wiki: its room) |
+| `/connect/<connector>/…` | connector calls; the gateway adds the key | the workspace's connections |
+| `/ops/run` | `bomclaw ch list\|read\|post\|mentions`, `task new\|list\|show\|progress\|done\|fail`, `artifact put\|get\|list` | the workspace's rooms, threads, tasks and artifacts |
+
+`/ops/run` is the remote CLI (`cmd/bomclaw/remotecli.go`). The agent types
+the same commands as anywhere else; inside the sandbox (`BOMCLAW_OPS_URL` and
+`BOMCLAW_TURN_TOKEN` set) the CLI sends the command line to the gateway,
+which runs the same binary on the host with `BOMCLAW_SCOPE`. Identity is the
+token's agent; `--agent`, `--db`, `--file`, `--out`, `--all` and `--context`
+are refused; every room, thread, task and artifact named is checked with the
+rule a person reading a room is held to (`coord.CanReadChannel`): the room is
+in the turn's workspace and is public there or the agent is in it, so a DM
+between two people is out of reach. Lists are filtered the same way. `artifact put --file` and
+`artifact get --out` read and write on the sandbox's side. Any other command
+that needs the database says so instead of failing on the denied folder.
+
+Plugin hooks are not started: they run `bomclaw hook`, which opens the same
+files.
 
 ## Config
 
