@@ -24,6 +24,21 @@ const (
 // note to the agent whose id it matches.
 const ScopeShared = "shared"
 
+// A customer workspace's notes are its own: written and read only by its
+// turns, never shared with the operator's agents or another workspace. They
+// live in the same table under a "ws:<workspace>" scope, which is neither
+// "shared" nor an agent's id, so every query that asks for "shared" plus an
+// agent id (the operator's view, NOTES.md) keeps not seeing them, and a
+// workspace's view asks for exactly its own scopes (NoteFilter.Scopes).
+
+// WorkspaceNoteScope is the scope of a workspace's notes.
+func WorkspaceNoteScope(workspaceID string) string { return "ws:" + workspaceID }
+
+// WorkspacePrivateNoteScope is one agent's private notes inside a workspace.
+func WorkspacePrivateNoteScope(workspaceID, agentID string) string {
+	return "ws:" + workspaceID + "/" + agentID
+}
+
 // Note is one durable thing an agent learned.
 type Note struct {
 	ID           string    `json:"id"`
@@ -100,7 +115,10 @@ func (db *DB) AddNote(n NewNote) (*Note, error) {
 type NoteFilter struct {
 	// Scope "" returns shared notes plus nothing else; set it to an agent id
 	// to get that agent's private notes as well.
-	Scope           string
+	Scope string
+	// Scopes, when set, replaces Scope: exactly these scopes and no shared
+	// notes (a workspace's view, see WorkspaceNoteScope).
+	Scopes          []string
 	Kind            string
 	IncludeReplaced bool
 	Limit           int
@@ -112,8 +130,8 @@ func (db *DB) ListNotes(f NoteFilter) ([]Note, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	where := []string{"(scope = ? OR scope = ?)"}
-	args := []any{ScopeShared, firstNonEmpty(f.Scope, ScopeShared)}
+	cond, args := noteScopeWhere("scope", f.Scope, f.Scopes)
+	where := []string{cond}
 	if !f.IncludeReplaced {
 		where = append(where, "superseded_by = ''")
 	}
@@ -141,21 +159,61 @@ func (db *DB) ListNotes(f NoteFilter) ([]Note, error) {
 // string can contain FTS operators and would either fail with a syntax error or
 // silently mean something else than the caller typed.
 func (db *DB) SearchNotes(query, scope string, limit int) ([]Note, error) {
+	return db.searchNotes(query, scope, nil, limit)
+}
+
+// SearchNotesIn is SearchNotes over exactly these scopes, without the
+// shared notes.
+func (db *DB) SearchNotesIn(query string, scopes []string, limit int) ([]Note, error) {
+	if len(scopes) == 0 {
+		return []Note{}, nil
+	}
+	return db.searchNotes(query, "", scopes, limit)
+}
+
+func (db *DB) searchNotes(query, scope string, scopes []string, limit int) ([]Note, error) {
 	if strings.TrimSpace(query) == "" {
-		return db.ListNotes(NoteFilter{Scope: scope, Limit: limit})
+		return db.ListNotes(NoteFilter{Scope: scope, Scopes: scopes, Limit: limit})
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	phrase := `"` + strings.ReplaceAll(query, `"`, `""`) + `"`
+	where, args := noteScopeWhere("n.scope", scope, scopes)
 
 	return db.queryNotes(`SELECT n.id, n.author, n.scope, n.kind, n.title, n.body,
 		n.tags, n.superseded_by, n.created_at
 		FROM shared_notes_fts
 		JOIN shared_notes n ON n.rowid = shared_notes_fts.rowid
-		WHERE shared_notes_fts MATCH ? AND n.superseded_by = '' AND (n.scope = ? OR n.scope = ?)
+		WHERE shared_notes_fts MATCH ? AND n.superseded_by = '' AND `+where+`
 		ORDER BY rank
-		LIMIT ?`, phrase, ScopeShared, firstNonEmpty(scope, ScopeShared), limit)
+		LIMIT ?`, append(append([]any{phrase}, args...), limit)...)
+}
+
+// noteScopeWhere is the scope condition of a note query: shared plus one
+// agent's private notes, or exactly the given scopes when there are any.
+func noteScopeWhere(col, scope string, scopes []string) (string, []any) {
+	if len(scopes) == 0 {
+		return "(" + col + " = ? OR " + col + " = ?)", []any{ScopeShared, firstNonEmpty(scope, ScopeShared)}
+	}
+	args := make([]any, len(scopes))
+	for i, s := range scopes {
+		args[i] = s
+	}
+	return col + " IN (?" + strings.Repeat(", ?", len(scopes)-1) + ")", args
+}
+
+// GetNote fetches one note by id.
+func (db *DB) GetNote(id string) (*Note, error) {
+	notes, err := db.queryNotes(`SELECT id, author, scope, kind, title, body, tags,
+		superseded_by, created_at FROM shared_notes WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(notes) == 0 {
+		return nil, fmt.Errorf("coord: no note %s", id)
+	}
+	return &notes[0], nil
 }
 
 func (db *DB) queryNotes(q string, args ...any) ([]Note, error) {

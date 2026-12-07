@@ -275,7 +275,30 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 // A task is claimable when its lease has expired — which covers both "never
 // started" (lease set in the past at creation) and "the agent holding it died".
 func (db *DB) ClaimTask(agentID string) (*Task, error) {
+	return db.claimTask(agentID, nil)
+}
+
+// ClaimTaskIn is ClaimTask limited to the tasks of the given rooms: a
+// customer workspace's turn takes work from its own workspace's queue, never
+// from the machine-wide one. No rooms means nothing to claim.
+func (db *DB) ClaimTaskIn(agentID string, channelIDs []string) (*Task, error) {
+	if len(channelIDs) == 0 {
+		return nil, ErrNoTask
+	}
+	return db.claimTask(agentID, channelIDs)
+}
+
+func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 	now := time.Now()
+	in := ""
+	args := []any{TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
+		TaskSubmitted, TaskWorking, ts(now), agentID}
+	if channelIDs != nil {
+		in = ` AND channel_id IN (?` + strings.Repeat(`, ?`, len(channelIDs)-1) + `)`
+		for _, id := range channelIDs {
+			args = append(args, id)
+		}
+	}
 	row := db.conn.QueryRow(`UPDATE tasks SET
 			state       = ?,
 			claimed_by  = ?,
@@ -288,13 +311,11 @@ func (db *DB) ClaimTask(agentID string) (*Task, error) {
 			  AND lease_until <= ?
 			  AND attempts < max_attempts
 			  AND (assigned_to = '' OR assigned_to = ?)
-			  AND NOT (kind = 'mention' AND continuations = 0)
+			  AND NOT (kind = 'mention' AND continuations = 0)`+in+`
 			ORDER BY priority DESC, created_at
 			LIMIT 1
 		)
-		RETURNING `+taskCols,
-		TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
-		TaskSubmitted, TaskWorking, ts(now), agentID)
+		RETURNING `+taskCols, args...)
 
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {

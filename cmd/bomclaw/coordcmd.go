@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -226,6 +227,15 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		// A turn splits its workspace's work, for its workspace's agents,
+		// handing down its workspace's artifacts.
+		scopedTask(db, "task sub", *parent)
+		if *to != "" {
+			scopedAgent(db, "task sub", *to)
+		}
+		for _, id := range inputIDs {
+			scopedArtifact(db, "task sub", id)
+		}
 		child, err := db.CreateSubTask(*parent, requireAgent(*agent), coord.NewTask{
 			AssignedTo: *to, Title: *title, Body: *body, Priority: *priority,
 			Acceptance: *acceptance, Inputs: inputIDs,
@@ -247,7 +257,20 @@ func runTask(args []string) {
 		db := openCoord(*dbPath)
 		defer db.Close()
 
-		task, err := db.ClaimTask(requireAgent(*agent))
+		me := requireAgent(*agent)
+		var (
+			task *coord.Task
+			err  error
+		)
+		// A turn takes work from its own workspace's queue only.
+		if sc := turnScope(); sc != nil {
+			var rooms []string
+			if rooms, err = scopedRooms(db, sc); err == nil {
+				task, err = db.ClaimTaskIn(me, rooms)
+			}
+		} else {
+			task, err = db.ClaimTask(me)
+		}
 		if errors.Is(err, coord.ErrNoTask) {
 			fmt.Fprintln(os.Stderr, "no claimable task")
 			os.Exit(2) // distinct from a real failure so scripts can branch
@@ -357,6 +380,7 @@ func runTask(args []string) {
 		}
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "task close", *id)
 		children, err := db.CloseTask(*id, requireAgent(*agent), *reason)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task close: %v\n", err)
@@ -411,6 +435,7 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		scopedTask(db, "task block", *id)
 		if *attempts == 0 {
 			*attempts = currentAttempts(db, *id, "task block")
 		}
@@ -760,6 +785,21 @@ func runNote(args []string) {
 		if *private {
 			scope = *agent
 		}
+		// A turn's notes are its workspace's (coord.WorkspaceNoteScope), and
+		// what it corrects must be one of them.
+		sc := turnScope()
+		if sc != nil {
+			scope = coord.WorkspaceNoteScope(sc.Workspace)
+			if *private {
+				scope = coord.WorkspacePrivateNoteScope(sc.Workspace, sc.Agent)
+			}
+			if *supersedes != "" {
+				old, err := db.GetNote(*supersedes)
+				if err != nil || !slices.Contains(noteScopes(sc), old.Scope) {
+					outOfScope("note add", "note "+*supersedes)
+				}
+			}
+		}
 		note, err := db.AddNote(coord.NewNote{
 			Author: requireAgent(*agent), Scope: scope, Kind: *kind, Title: *title,
 			Body: *body, Tags: *tags, Supersedes: *supersedes,
@@ -767,6 +807,11 @@ func runNote(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "note add: %v\n", err)
 			os.Exit(1)
+		}
+		// NOTES.md is the operator's shared notes; a workspace's are not in it.
+		if sc != nil {
+			fmt.Println(note.ID)
+			return
 		}
 		if err := db.WriteNotesFile(*notesFile); err != nil {
 			// The note is safely stored; only the readable copy failed.
@@ -783,7 +828,15 @@ func runNote(args []string) {
 		db := openCoord(*dbPath)
 		defer db.Close()
 
-		notes, err := db.SearchNotes(strings.Join(fs.Args(), " "), *agent, *limit)
+		var (
+			notes []coord.Note
+			err   error
+		)
+		if sc := turnScope(); sc != nil {
+			notes, err = db.SearchNotesIn(strings.Join(fs.Args(), " "), noteScopes(sc), *limit)
+		} else {
+			notes, err = db.SearchNotes(strings.Join(fs.Args(), " "), *agent, *limit)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "note search: %v\n", err)
 			os.Exit(1)
@@ -801,9 +854,11 @@ func runNote(args []string) {
 		db := openCoord(*dbPath)
 		defer db.Close()
 
-		notes, err := db.ListNotes(coord.NoteFilter{
-			Scope: *agent, Kind: *kind, IncludeReplaced: *all, Limit: *limit,
-		})
+		f := coord.NoteFilter{Scope: *agent, Kind: *kind, IncludeReplaced: *all, Limit: *limit}
+		if sc := turnScope(); sc != nil {
+			f.Scopes = noteScopes(sc)
+		}
+		notes, err := db.ListNotes(f)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "note list: %v\n", err)
 			os.Exit(1)
@@ -932,6 +987,10 @@ func runMsg(args []string) {
 	db := openCoord(*dbPath)
 	defer db.Close()
 
+	if turnScope() != nil {
+		scopedMsg(db, requireAgent(*agent), *to, *taskID, body)
+		return
+	}
 	m, err := db.SendMessage(requireAgent(*agent), *to, *taskID, body)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "msg: %v\n", err)
@@ -1046,4 +1105,34 @@ func threadRoom(db *coord.DB, rootID string) string {
 		return coord.GeneralChannelID
 	}
 	return channelID
+}
+
+// scopedMsg is `msg` for a sandboxed turn. An agent-to-agent DM lives in the
+// operator's workspace (EnsureDM), so a turn's message goes where its work
+// is instead: the task's room with --task, else the turn's own room, naming
+// the recipient — who is woken there, inside the workspace, as for any
+// mention.
+func scopedMsg(db *coord.DB, from, to, taskID, body string) {
+	scopedAgent(db, "msg", to)
+	room := ""
+	if taskID != "" {
+		scopedTask(db, "msg", taskID)
+		if t, err := db.GetTask(taskID); err == nil {
+			room = t.ChannelID
+		}
+	}
+	room = scopedChannel(db, "msg", room)
+	if !strings.Contains(body, "@"+to) {
+		body = "@" + to + " " + body
+	}
+	m, _, err := db.PostMessage(coord.NewChannelMessage{
+		ChannelID: room, AuthorKind: coord.MemberAgent, AuthorID: from, Body: body, TaskID: taskID,
+		Notify: []coord.Member{{Kind: coord.MemberAgent, ID: to}},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "msg: %v\n", err)
+		os.Exit(1)
+	}
+	gateway.NotifyAgents(db, to, "", "about a message in "+room)
+	fmt.Println(m.ID)
 }

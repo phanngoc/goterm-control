@@ -40,6 +40,7 @@ type remoteFixture struct {
 	shop, hr, rival  *coord.Channel
 	ownTask, rivTask *coord.Task
 	rivArtifact      string
+	an               string // the person whose message the turn answers
 }
 
 // newRemoteFixture builds two customers. The agent "bomclaw" sits in both
@@ -80,7 +81,7 @@ func newRemoteFixture(t *testing.T) *remoteFixture {
 		}
 	}
 	agent := coord.Member{Kind: coord.MemberAgent, ID: "bomclaw"}
-	f := &remoteFixture{t: t, dir: dir, dbPath: dbPath, db: db}
+	f := &remoteFixture{t: t, dir: dir, dbPath: dbPath, db: db, an: an.ID}
 	if f.shop, err = db.CreateProjectIn(acme.ID, "shop", "", an.ID, dir, []coord.Member{{Kind: coord.MemberUser, ID: an.ID}, agent}); err != nil {
 		t.Fatal(err)
 	}
@@ -295,12 +296,207 @@ func TestRemoteArtifactsStayInTheWorkspace(t *testing.T) {
 
 func TestRemoteRefusesWhatIsNotServed(t *testing.T) {
 	f := newRemoteFixture(t)
-	// A coordination command outside the first wave: named, with what works.
-	f.mustFail("not available inside this workspace's sandbox", "ch", "new", "x")
-	f.mustFail("bomclaw ch list|mentions|post|read", "task", "claim")
+	// What a person decides, or what reaches outside the workspace: named,
+	// with what works.
+	f.mustFail("not available inside this workspace's sandbox", "task", "cancel", "--id", f.rivTask.ID)
+	f.mustFail("not available inside this workspace's sandbox", "ch", "bind", f.shop.ID)
+	f.mustFail("bomclaw msg; bomclaw schedule", "note", "render")
 	// Any other command that needs the database says so, instead of a
 	// "mkdir … file exists" from the denied folder.
-	f.mustFail("a sandboxed turn cannot open", "note", "list")
+	f.mustFail("a sandboxed turn cannot open", "agents")
+}
+
+func TestRemoteTaskTreesStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	// Unassigned and first in line: a claim that looked at the whole
+	// machine's queue would take it.
+	rivOpen, err := f.db.CreateTask(coord.NewTask{CreatedBy: "bo", Title: "rival open work", ChannelID: f.rival.ID, Priority: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "kho hàng"))
+	out := f.mustRun("", "task", "claim")
+	if !strings.HasPrefix(out, tid+"\n") {
+		t.Fatalf("claimed:\n%s\nwant %s, never the other workspace's", out, tid)
+	}
+	if rt, _ := f.db.GetTask(rivOpen.ID); rt.State != coord.TaskSubmitted {
+		t.Fatalf("the rival's open task was claimed: %+v", rt)
+	}
+	f.mustFail("no claimable task", "task", "claim")
+
+	body := "Đếm tồn kho trong thư mục data/ và ghi ra stock.csv, mỗi dòng một mã hàng với số lượng."
+	child := strings.TrimSpace(f.mustRun("", "task", "sub", "--parent", tid, "--title", "đếm kho", "--body", body, "--acceptance", "1. stock.csv có"))
+	if c, err := f.db.GetTask(child); err != nil || c.ChannelID != f.shop.ID || c.ParentID != tid {
+		t.Fatalf("child %+v (%v)", c, err)
+	}
+	f.mustFail("not reachable from this turn", "task", "sub", "--parent", f.rivTask.ID, "--title", "x", "--body", body, "--acceptance", "1")
+	f.mustFail("not reachable from this turn", "task", "sub", "--parent", tid, "--title", "x", "--body", body, "--acceptance", "1", "--to", "stranger")
+	f.mustFail("not reachable from this turn", "task", "sub", "--parent", tid, "--title", "x", "--body", body, "--acceptance", "1", "--input", f.rivArtifact)
+
+	f.mustRun("", "task", "close", "--id", child, "--reason", "làm gộp vào việc cha")
+	f.mustRun("", "task", "block", "--id", tid, "--on", "human", "--ask", "kho nào?")
+	if b, _ := f.db.GetTask(tid); b.State != coord.TaskBlocked {
+		t.Fatalf("own task: %+v", b)
+	}
+	f.mustFail("not reachable from this turn", "task", "block", "--id", f.rivTask.ID, "--on", "human", "--ask", "?")
+	f.mustFail("not reachable from this turn", "task", "close", "--id", f.rivTask.ID, "--reason", "x")
+	if rt, _ := f.db.GetTask(f.rivTask.ID); rt.State != f.rivTask.State {
+		t.Fatalf("the rival task changed: %+v", rt)
+	}
+}
+
+func TestRemoteNewRoomsStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	ws := f.shop.WorkspaceID
+	// Free allows three rooms, and the fixture has made them.
+	if err := f.db.SetWorkspacePlan(ws, coord.PlanTeam, time.Now().Add(time.Hour), "test", "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	id := strings.TrimSpace(strings.SplitN(f.mustRun("", "ch", "new", "kho", "--purpose", "quản lý kho"), "\n", 2)[0])
+	c, err := f.db.GetChannel(id)
+	if err != nil || c.WorkspaceID != ws {
+		t.Fatalf("new room %+v (%v): want it in the turn's workspace", c, err)
+	}
+	if want := filepath.Join(f.dir, ws, "projects"); !strings.HasPrefix(c.Workspace, want) {
+		t.Fatalf("project folder %s: want it under the workspace's sandbox folder %s", c.Workspace, want)
+	}
+	if in, _ := f.db.IsChannelMember(id, coord.MemberUser, f.an); !in {
+		t.Fatal("the person the turn answers is not in the room it made")
+	}
+	if in, _ := f.db.IsChannelMember(id, coord.MemberUser, coord.OwnerUserID); in {
+		t.Fatal("the operator was put in a customer's room")
+	}
+	f.mustFail("already exists", "ch", "new", "hr")
+	f.mustFail("not reachable from this turn", "ch", "new", "x", "--members", "stranger")
+	f.mustFail("--projects-dir is not available", "ch", "new", "y", "--projects-dir", "/tmp")
+
+	// An open room of the workspace can be joined; another workspace's, or
+	// a DM, cannot.
+	sales, err := f.db.CreateChannelIn(ws, "sales", coord.ChannelPublic, "", f.an, []coord.Member{{Kind: coord.MemberUser, ID: f.an}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun("", "ch", "join", "sales")
+	if in, _ := f.db.IsChannelMember(sales.ID, coord.MemberAgent, "bomclaw"); !in {
+		t.Fatal("join did not add the agent")
+	}
+	dm, err := f.db.CreateChannelIn(ws, "an-chi", coord.ChannelDM, "", f.an, []coord.Member{{Kind: coord.MemberUser, ID: f.an}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustFail("not reachable from this turn", "ch", "join", dm.ID)
+	f.mustFail("not reachable from this turn", "ch", "join", f.rival.ID)
+	f.mustFail("not reachable from this turn", "ch", "join", "sales", "--who", "stranger")
+
+	if out := f.mustRun("", "ch", "repo", "list", f.shop.ID); !strings.Contains(out, "links no repo yet") {
+		t.Fatalf("repo list: %s", out)
+	}
+	f.mustFail("not reachable from this turn", "ch", "repo", "list", f.rival.ID)
+	f.mustFail("ch repo add is not available", "ch", "repo", "add", f.shop.ID, "acme/shop")
+}
+
+func TestRemoteNotesStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	ws := f.shop.WorkspaceID
+	op, err := f.db.AddNote(coord.NewNote{Author: "bomclaw", Title: "operator fact about the vault"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	riv, err := f.db.AddNote(coord.NewNote{Author: "bomclaw", Scope: coord.WorkspaceNoteScope(f.rival.WorkspaceID), Title: "rival fact about pricing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id := strings.TrimSpace(f.mustRun("", "note", "add", "--title", "acme fact about pricing", "--kind", "decision"))
+	if n, err := f.db.GetNote(id); err != nil || n.Scope != coord.WorkspaceNoteScope(ws) {
+		t.Fatalf("note %+v (%v)", n, err)
+	}
+	priv := strings.TrimSpace(f.mustRun("", "note", "add", "--title", "acme private fact", "--private"))
+	if n, _ := f.db.GetNote(priv); n.Scope != coord.WorkspacePrivateNoteScope(ws, "bomclaw") {
+		t.Fatalf("private note scope %q", n.Scope)
+	}
+	out := f.mustRun("", "note", "list")
+	if !strings.Contains(out, "acme fact") || !strings.Contains(out, "acme private") || strings.Contains(out, "operator") || strings.Contains(out, "rival") {
+		t.Fatalf("note list:\n%s", out)
+	}
+	if out := f.mustRun("", "note", "search", "fact"); !strings.Contains(out, "acme fact") || strings.Contains(out, "operator") || strings.Contains(out, "rival") {
+		t.Fatalf("note search:\n%s", out)
+	}
+	f.mustFail("not reachable from this turn", "note", "add", "--title", "x", "--supersedes", op.ID)
+	f.mustFail("not reachable from this turn", "note", "add", "--title", "x", "--supersedes", riv.ID)
+	f.mustRun("", "note", "add", "--title", "acme fact, corrected", "--supersedes", id)
+
+	// The operator's view does not show a workspace's notes.
+	mine, _ := f.db.ListNotes(coord.NoteFilter{Scope: "bomclaw", Limit: 100})
+	for _, n := range mine {
+		if strings.Contains(n.Title, "acme") {
+			t.Fatalf("the operator's notes show %q", n.Title)
+		}
+	}
+}
+
+func TestRemoteMessagesStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	if err := f.db.AddWorkspaceMember(f.shop.WorkspaceID, coord.MemberAgent, "bomclaw2", "member"); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(f.mustRun("", "msg", "--to", "bomclaw2", "kiểm", "giúp", "kho"))
+	m, err := f.db.GetMessage(id)
+	if err != nil || m.ChannelID != f.shop.ID || !strings.Contains(m.Body, "@bomclaw2") || !strings.Contains(m.Body, "kiểm giúp kho") {
+		t.Fatalf("message %+v (%v): want it in the turn's room, naming the recipient", m, err)
+	}
+	inbox, _ := f.db.Inbox("bomclaw2", true, 10)
+	if len(inbox) != 1 || inbox[0].ID != id {
+		t.Fatalf("bomclaw2's inbox: %+v", inbox)
+	}
+	tid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "x", "--channel", f.hr.ID))
+	if m2, _ := f.db.GetMessage(strings.TrimSpace(f.mustRun("", "msg", "--to", "bomclaw2", "--task", tid, "về", "task"))); m2.ChannelID != f.hr.ID {
+		t.Fatalf("a message about a task goes to the task's room, got %s", m2.ChannelID)
+	}
+	f.mustFail("not reachable from this turn", "msg", "--to", "stranger", "hi")
+	f.mustFail("not reachable from this turn", "msg", "--to", "bomclaw2", "--task", f.rivTask.ID, "hi")
+}
+
+func TestRemoteSchedulesStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	next := time.Now().Add(time.Hour)
+	if _, err := f.db.CreateSchedule(coord.NewSchedule{Name: "rival-report", CreatedBy: "bo", Kind: coord.ScheduleEvery, Spec: "1h", TZ: "UTC",
+		PayloadKind: coord.PayloadAgent, Payload: coord.AgentPayload{Title: "rival"}, NextRunAt: next, ChannelID: f.rival.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// A shell command the operator set on the customer's own room is still
+	// the host's: out of the turn's reach.
+	if _, err := f.db.CreateSchedule(coord.NewSchedule{Name: "op-backup", CreatedBy: "ops", Kind: coord.ScheduleEvery, Spec: "1h", TZ: "UTC",
+		PayloadKind: coord.PayloadCommand, Payload: coord.CommandPayload{Cmd: "true"}, NextRunAt: next, ChannelID: f.shop.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mustRun("", "schedule", "add", "--name", "acme-report", "--every", "1h", "--agent-task", "báo cáo kho")
+	s, err := f.db.FindSchedule("acme-report")
+	if err != nil || s.ChannelID != f.shop.ID || s.PayloadKind != coord.PayloadAgent || s.CreatedBy != "bomclaw" {
+		t.Fatalf("schedule %+v (%v)", s, err)
+	}
+	if !strings.Contains(string(s.Payload), `"quiet":true`) {
+		t.Fatalf("a turn's schedule must not deliver to the operator's chat: %s", s.Payload)
+	}
+	out := f.mustRun("", "schedule", "list")
+	if !strings.Contains(out, "acme-report") || strings.Contains(out, "rival-report") || strings.Contains(out, "op-backup") {
+		t.Fatalf("schedule list:\n%s", out)
+	}
+	f.mustFail("--command is not available", "schedule", "add", "--name", "x", "--every", "1h", "--command", "id")
+	f.mustFail("--owner is not available", "schedule", "add", "--name", "x", "--every", "1h", "--agent-task", "x", "--owner", "bomclaw3")
+	f.mustFail("not reachable from this turn", "schedule", "add", "--name", "x", "--every", "1h", "--agent-task", "x", "--channel", f.rival.ID)
+	f.mustFail("not reachable from this turn", "schedule", "add", "--name", "x", "--every", "1h", "--agent-task", "x", "--to", "stranger")
+	for _, sub := range []string{"show", "enable", "disable", "remove", "run-now"} {
+		f.mustFail("not reachable from this turn", "schedule", sub, "rival-report")
+		f.mustFail("not reachable from this turn", "schedule", sub, "op-backup")
+	}
+	f.mustRun("", "schedule", "disable", "acme-report")
+	f.mustRun("", "schedule", "remove", "acme-report")
+	if _, err := f.db.FindSchedule("op-backup"); err != nil {
+		t.Fatal("the operator's schedule was touched")
+	}
 }
 
 // TestRemoteUnderRealSandbox runs the client the way a customer's turn
@@ -330,7 +526,7 @@ func TestRemoteUnderRealSandbox(t *testing.T) {
 	f.wrap = []string{se, "-p", profile}
 
 	// The fence holds: nothing here can open the database directly.
-	f.mustFail("a sandboxed turn cannot open", "note", "list")
+	f.mustFail("a sandboxed turn cannot open", "agents")
 	if _, err := os.Stat(f.dbPath); err != nil {
 		t.Fatal(err)
 	}
@@ -347,15 +543,22 @@ func TestRemoteUnderRealSandbox(t *testing.T) {
 
 func TestForbiddenFlag(t *testing.T) {
 	for args, want := range map[string]string{
-		"ch post ch_x hi":                 "",
-		"ch post ch_x --db /x hi":         "db",
-		"ch post ch_x -db=/x hi":          "db",
-		"ch post ch_x --agent=x hi":       "agent",
-		"artifact put --file /etc/passwd": "file",
-		"ch post ch_x -- --db":            "",
-		"task new --title -":              "",
+		"ch post ch_x hi":                       "",
+		"ch post ch_x --db /x hi":               "db",
+		"ch post ch_x -db=/x hi":                "db",
+		"ch post ch_x --agent=x hi":             "agent",
+		"artifact put --file /etc/passwd":       "file",
+		"ch post ch_x -- --db":                  "",
+		"task new --title -":                    "",
+		"ch list --all":                         "all",
+		"note list --all":                       "",
+		"schedule add --command id":             "command",
+		"schedule add --agent-task x --cwd /":   "cwd",
+		"ch new x --projects-dir /tmp":          "projects-dir",
+		"msg --to bomclaw2 --agent bomclaw2 hi": "agent",
 	} {
-		if got := forbiddenFlag(strings.Fields(args)); got != want {
+		fields := strings.Fields(args)
+		if got := forbiddenFlag(fields[0], fields[1:]); got != want {
 			t.Errorf("%q: %q, want %q", args, got, want)
 		}
 	}

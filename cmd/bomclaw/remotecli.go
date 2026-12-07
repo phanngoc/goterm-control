@@ -20,8 +20,8 @@ import (
 	"github.com/ngocp/goterm-control/internal/egress"
 )
 
-// The remote CLI: `bomclaw ch / task / artifact` from inside a customer's
-// sandboxed turn.
+// The remote CLI: `bomclaw ch / task / artifact / note / msg / schedule` from
+// inside a customer's sandboxed turn.
 //
 // Those commands open the shared database, and the sandbox denies it — it
 // holds every workspace. So inside a sandbox the CLI does not open it: it
@@ -48,6 +48,9 @@ const (
 	turnTokEnv = "BOMCLAW_TURN_TOKEN"
 	scopeEnv   = "BOMCLAW_SCOPE"
 	sandboxEnv = "BOMCLAW_SANDBOX"
+	// projectsRootEnv is where the turn's workspace keeps its project
+	// folders, handed to the child (`ch new`).
+	projectsRootEnv = "BOMCLAW_WORKSPACE_PROJECTS"
 	// opsMaxContent is the largest artifact sent or fetched remotely. The
 	// request carries it base64-encoded in JSON (4/3 of the size), hence
 	// the larger body limit.
@@ -58,17 +61,39 @@ const (
 )
 
 // remoteCommands are the commands a sandboxed turn may run, by command and
-// subcommand.
+// subcommand. A command in remoteFlat takes no subcommand (`msg --to x hi`);
+// its entry is the empty name.
+//
+// Left out on purpose: what a person decides (task cancel/answer/resume),
+// what reaches outside the workspace or the machine (ch bind, ch archive,
+// note render, schedule --command), and the repo commands that use the
+// operator's GitHub login (ch repo add/create/primary/remove — `ch repo
+// list` checks its subcommand itself).
 var remoteCommands = map[string]map[string]bool{
-	"ch":       {"list": true, "read": true, "post": true, "mentions": true},
-	"task":     {"new": true, "list": true, "show": true, "progress": true, "done": true, "fail": true},
+	"ch":       {"list": true, "read": true, "post": true, "mentions": true, "new": true, "join": true, "repo": true},
+	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true},
 	"artifact": {"put": true, "get": true, "list": true},
+	"note":     {"add": true, "search": true, "list": true},
+	"msg":      {"": true},
+	"schedule": {"add": true, "list": true, "show": true, "enable": true, "disable": true, "remove": true, "run-now": true},
 }
 
-// remoteForbidden are flags a remote call may not carry: a database or file
-// on the gateway's host, another agent's identity, a view wider than the
-// workspace, or a task tree named without a task to check it by.
-var remoteForbidden = map[string]bool{"db": true, "agent": true, "file": true, "out": true, "all": true, "context": true}
+var remoteFlat = map[string]bool{"msg": true}
+
+// remoteOrder is the order remoteList prints them in.
+var remoteOrder = []string{"ch", "task", "artifact", "note", "msg", "schedule"}
+
+// remoteForbidden are flags a remote call may not carry, for every command
+// ("") and per command: a database, file or folder on the gateway's host,
+// another agent's identity, a view wider than the workspace, a task tree
+// named without a task to check it by, or a schedule that runs a shell
+// command on the host or on a gateway of its choosing.
+var remoteForbidden = map[string]map[string]bool{
+	"":         {"db": true, "agent": true, "file": true, "out": true, "context": true, "projects-dir": true},
+	"ch":       {"all": true},
+	"artifact": {"all": true},
+	"schedule": {"command": true, "cwd": true, "timeout": true, "owner": true},
+}
 
 type opsRequest struct {
 	Args  []string `json:"args"`
@@ -94,7 +119,11 @@ func remoteName(cmd string) string {
 // remoteList is what a sandboxed turn can run, for an error message.
 func remoteList() string {
 	var out []string
-	for _, cmd := range []string{"ch", "task", "artifact"} {
+	for _, cmd := range remoteOrder {
+		if remoteFlat[cmd] {
+			out = append(out, "bomclaw "+cmd)
+			continue
+		}
 		var subs []string
 		for s := range remoteCommands[cmd] {
 			subs = append(subs, s)
@@ -108,9 +137,10 @@ func remoteList() string {
 // inSandbox is a turn the gateway started inside a customer's sandbox.
 func inSandbox() bool { return os.Getenv(sandboxEnv) == "1" }
 
-// forbiddenFlag returns the first flag in args a remote call may not carry.
-// Go's flag package reads -x, --x, -x=v and --x=v alike, and stops at "--".
-func forbiddenFlag(args []string) string {
+// forbiddenFlag returns the first flag in args a remote call of cmd may not
+// carry. Go's flag package reads -x, --x, -x=v and --x=v alike, and stops at
+// "--".
+func forbiddenFlag(cmd string, args []string) string {
 	for _, a := range args {
 		if a == "--" {
 			break
@@ -119,7 +149,7 @@ func forbiddenFlag(args []string) string {
 			continue
 		}
 		name, _, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if remoteForbidden[name] {
+		if remoteForbidden[""][name] || remoteForbidden[cmd][name] {
 			return name
 		}
 	}
@@ -175,16 +205,22 @@ func runRemote(args []string) bool {
 		}
 		return false
 	}
-	if len(args) < 2 || !subs[args[1]] {
-		sub := ""
+	var sub string
+	var rest []string
+	switch {
+	case remoteFlat[cmd]:
+		rest = append([]string(nil), args[1:]...)
+	case len(args) >= 2 && subs[args[1]]:
+		sub, rest = args[1], append([]string(nil), args[2:]...)
+	default:
+		s := ""
 		if len(args) > 1 {
-			sub = " " + args[1]
+			s = " " + args[1]
 		}
 		fmt.Fprintf(os.Stderr, "bomclaw %s%s is not available inside this workspace's sandbox.\nAvailable here: %s\n",
-			cmd, sub, remoteList())
+			cmd, s, remoteList())
 		os.Exit(1)
 	}
-	sub, rest := args[1], append([]string(nil), args[2:]...)
 	req := opsRequest{MentionID: os.Getenv("BOMCLAW_MENTION_ID")}
 
 	var out string
@@ -220,7 +256,7 @@ func runRemote(args []string) bool {
 			cmd, sub, coord.HumanBytes(int64(len(req.Stdin))), coord.HumanBytes(opsMaxContent))
 		os.Exit(1)
 	}
-	req.Args = append([]string{cmd, sub}, rest...)
+	req.Args = commandLine(cmd, sub, rest)
 
 	resp, err := callOps(base, tok, req)
 	if err != nil {
@@ -240,6 +276,14 @@ func runRemote(args []string) bool {
 	}
 	os.Exit(resp.Code)
 	return true
+}
+
+// commandLine is cmd [sub] rest… — a flat command has no subcommand.
+func commandLine(cmd, sub string, rest []string) []string {
+	if remoteFlat[cmd] {
+		return append([]string{cmd}, rest...)
+	}
+	return append([]string{cmd, sub}, rest...)
 }
 
 func firstPositional(args []string) (string, bool) {
@@ -325,15 +369,21 @@ func runOps(ctx context.Context, dbPath string, sc coord.Scope, req opsRequest) 
 	if sc.Workspace == "" || sc.Agent == "" {
 		return fail("bomclaw: this turn has no workspace or agent; nothing can run for it")
 	}
-	if len(req.Args) < 2 {
+	if len(req.Args) < 1 {
 		return fail("bomclaw: no command")
 	}
-	cmd, sub := remoteName(req.Args[0]), req.Args[1]
+	cmd, sub, rest := remoteName(req.Args[0]), "", req.Args[1:]
+	if !remoteFlat[cmd] {
+		if len(req.Args) < 2 {
+			return fail("bomclaw: no command")
+		}
+		sub, rest = req.Args[1], req.Args[2:]
+	}
 	if !remoteCommands[cmd][sub] {
 		return fail("bomclaw %s %s is not available inside this workspace's sandbox.\nAvailable here: %s", cmd, sub, remoteList())
 	}
-	if f := forbiddenFlag(req.Args[2:]); f != "" {
-		return fail("bomclaw %s %s: --%s is not available inside a sandboxed turn", cmd, sub, f)
+	if f := forbiddenFlag(cmd, rest); f != "" {
+		return fail("bomclaw %s: --%s is not available inside a sandboxed turn", strings.TrimSpace(cmd+" "+sub), f)
 	}
 	exe, err := opsExecutable()
 	if err != nil {
@@ -343,7 +393,7 @@ func runOps(ctx context.Context, dbPath string, sc coord.Scope, req opsRequest) 
 
 	ctx, cancel := context.WithTimeout(ctx, opsDeadline)
 	defer cancel()
-	c := exec.CommandContext(ctx, exe, append([]string{cmd, sub}, req.Args[2:]...)...)
+	c := exec.CommandContext(ctx, exe, commandLine(cmd, sub, rest)...)
 	// A clean environment: the gateway's own holds tokens the child has no
 	// use for, and the child prints what it is told to.
 	env := []string{
@@ -361,6 +411,11 @@ func runOps(ctx context.Context, dbPath string, sc coord.Scope, req opsRequest) 
 	}
 	if req.MentionID != "" {
 		env = append(env, "BOMCLAW_MENTION_ID="+req.MentionID)
+	}
+	// A room the turn opens gets its folder where the turn can reach it: the
+	// workspace's sandbox folder, as the gateway's own CreateProjectIn does.
+	if coord.CustomerProjectsRoot != nil {
+		env = append(env, projectsRootEnv+"="+coord.CustomerProjectsRoot(sc.Workspace))
 	}
 	c.Env = env
 	c.Stdin = bytes.NewReader(req.Stdin)
@@ -508,13 +563,13 @@ func scopedTask(db *coord.DB, cmd, id string) {
 // workspaceTasks is `task list` for a turn: the same filter, over the rooms
 // of its workspace only, newest first.
 func workspaceTasks(db *coord.DB, sc *coord.Scope, f coord.TaskFilter) ([]coord.Task, error) {
-	chs, err := db.ListWorkspaceChannels(sc.Workspace, "")
+	rooms, err := scopedRooms(db, sc)
 	if err != nil {
 		return nil, err
 	}
 	var out []coord.Task
-	for _, c := range chs {
-		f.ChannelID = c.ID
+	for _, id := range rooms {
+		f.ChannelID = id
 		ts, err := db.ListTasks(f)
 		if err != nil {
 			return nil, err
@@ -540,4 +595,53 @@ func agentInScope(db *coord.DB, sc *coord.Scope, agent string) bool {
 		}
 	}
 	return false
+}
+
+// scopedRooms are the rooms of the turn's workspace it can reach
+// (channelInScope): every public room, and the DMs its agent is in.
+func scopedRooms(db *coord.DB, sc *coord.Scope) ([]string, error) {
+	chs, err := db.ListWorkspaceChannels(sc.Workspace, "")
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, c := range chs {
+		if channelInScope(db, sc, c.ID) {
+			out = append(out, c.ID)
+		}
+	}
+	return out, nil
+}
+
+// scopedAgent exits when a turn names an agent outside its workspace.
+func scopedAgent(db *coord.DB, cmd, agent string) {
+	if sc := turnScope(); sc != nil && !agentInScope(db, sc, agent) {
+		outOfScope(cmd, "agent "+agent)
+	}
+}
+
+// scopedArtifact checks an artifact the way `artifact get` does: it belongs
+// to a task of the workspace.
+func scopedArtifact(db *coord.DB, cmd, id string) {
+	if turnScope() == nil {
+		return
+	}
+	a, err := db.GetArtifact(id)
+	if err != nil || a.TaskID == "" {
+		outOfScope(cmd, "artifact "+id)
+	}
+	scopedTask(db, cmd, a.TaskID)
+}
+
+// noteScopes are the note scopes a turn reads: its workspace's notes, and
+// its agent's private ones there. Never the operator's shared notes.
+func noteScopes(sc *coord.Scope) []string {
+	return []string{coord.WorkspaceNoteScope(sc.Workspace), coord.WorkspacePrivateNoteScope(sc.Workspace, sc.Agent)}
+}
+
+// scheduleInScope: a turn reaches the clocks of its rooms that open a task,
+// and no others — not the machine's heartbeat, not a shell command the
+// operator set on one of its rooms.
+func scheduleInScope(db *coord.DB, sc *coord.Scope, s *coord.Schedule) bool {
+	return !s.System && s.PayloadKind == coord.PayloadAgent && channelInScope(db, sc, s.ChannelID)
 }
