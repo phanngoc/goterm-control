@@ -278,7 +278,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "approvals.decide":
 			return handleApprovalDecide(ctx, deps, params)
 		case "tasks.list":
-			return handleTasksList(deps, params)
+			return handleTasksList(ctx, deps, params)
 		case "tasks.get":
 			return handleTaskGet(deps, params)
 		case "tasks.create":
@@ -294,7 +294,7 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "tasks.log":
 			return handleTaskLog(deps, params)
 		case "tasks.followup":
-			return handleTaskFollowUp(deps, params)
+			return handleTaskFollowUp(ctx, deps, params)
 		case "threads.log":
 			return handleThreadLog(deps, params)
 		case "messages.list":

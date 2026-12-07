@@ -228,7 +228,7 @@ func TestAnInterruptingLineIsNotSteeredIntoTheTurnItStops(t *testing.T) {
 			return
 		}
 		p, _ := json.Marshal(map[string]any{"id": ids[0], "message": "DỪNG. production chứ không phải staging", "interrupt": true})
-		if _, err := handleTaskFollowUp(deps, p); err != nil {
+		if _, err := handleTaskFollowUp(context.Background(), deps, p); err != nil {
 			t.Errorf("follow-up: %v", err)
 			return
 		}

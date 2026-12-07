@@ -199,9 +199,12 @@ function Output({ call, artifacts, taskID, channelID }: { call: Call; artifacts:
 // the agent's own directory, which is why that case says so out loud rather
 // than showing an empty field — it is the reason the output is not where
 // someone went looking for it.
-function Project({ call, detail, projects, onChanged, onOpenFiles }: {
+function Project({ call, detail, projects, onChanged, onOpenFiles, readOnly }: {
   call: Call; detail: TaskDetail; projects: Channel[]; onChanged: () => void
   onOpenFiles?: (channelID: string) => void
+  /** readOnly: a workspace member sees where the work is filed; moving it
+   *  between projects is the operator's. */
+  readOnly?: boolean
 }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -212,7 +215,7 @@ function Project({ call, detail, projects, onChanged, onOpenFiles }: {
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   const t = detail.task
-  const finished = ['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
+  const finished = readOnly || ['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
 
   const file = async (channelID: string) => {
     setBusy(true)
@@ -321,8 +324,8 @@ function Project({ call, detail, projects, onChanged, onOpenFiles }: {
   )
 }
 
-function TaskDrawer({ call, id, agents, projects, onClose, onChanged, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
-  call: Call; id: string; agents: string[]; projects: Channel[]
+function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
+  call: Call; id: string; agents: string[]; projects: Channel[]; operator: boolean
   onClose: () => void; onChanged: () => void
   onOpenTask: (id: string) => void; onOpenThread?: (rootID: string) => void
   onOpenChannel?: (channelID: string) => void
@@ -405,7 +408,8 @@ function TaskDrawer({ call, id, agents, projects, onClose, onChanged, onOpenTask
 
   const t = detail?.task
   const open = t && !['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
-  const resumable = t && t.state === 'failed' && !!t.fail_reason
+  // Granting a task more runs spends more: the operator's call.
+  const resumable = operator && t && t.state === 'failed' && !!t.fail_reason
   const awaitingPerson = t?.state === 'blocked' && t.blocked_on === 'human'
   // Blocked on its children is the system's business, not the operator's —
   // offering an answer box there would invite unblocking work that is not done.
@@ -530,6 +534,7 @@ function TaskDrawer({ call, id, agents, projects, onClose, onChanged, onOpenTask
               <Project
                 call={call} detail={detail} projects={projects}
                 onChanged={() => { load(); onChanged() }} onOpenFiles={onOpenFiles}
+                readOnly={!operator}
               />
 
               {/* Where the team talked about it, when it came out of a room.
@@ -731,8 +736,11 @@ function TaskDrawer({ call, id, agents, projects, onClose, onChanged, onOpenTask
   )
 }
 
-export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
+export default function TaskBoard({ call, agents, operator = true, openTaskID, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
   call: Call; agents: string[]
+  /** operator false is a workspace member: the board of the rooms they can
+   *  read, work handed out in one of them, nothing filed under no room. */
+  operator?: boolean
   /** openTaskID is which task's detail is showing; it lives in the URL, so a
    *  task can be linked to instead of described. */
   openTaskID?: string; onOpenTask: (id: string) => void
@@ -756,9 +764,11 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
 
   const loadProjects = useCallback(() => {
     call('channels.list')
-      .then((cs: Channel[]) => setProjects((cs || []).filter(c => c.workspace)))
+      // The operator's board files work under projects (rooms with a
+      // folder); a member's under any room of theirs that is not a DM.
+      .then((cs: Channel[]) => setProjects((cs || []).filter(c => operator ? c.workspace : c.kind !== 'dm')))
       .catch(() => {})
-  }, [call])
+  }, [call, operator])
   useEffect(() => { loadProjects() }, [loadProjects])
 
   const load = useCallback(async () => {
@@ -783,8 +793,10 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
     if (externalTurn?.kind === 'task') load()
   }, [externalTurn, load])
 
+  // A member's task goes in one of their rooms: the board has to know which.
+  const needsRoom = !operator && (!project || project === '-')
   const create = async () => {
-    if (!title.trim()) return
+    if (!title.trim() || needsRoom) return
     try {
       await call('tasks.create', {
         title, body, assigned_to: to || undefined,
@@ -812,7 +824,7 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
             >
               <option value="">tất cả</option>
               {projects.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              <option value="-">việc lẻ (không thuộc dự án nào)</option>
+              {operator && <option value="-">việc lẻ (không thuộc dự án nào)</option>}
             </select>
           </div>
         )}
@@ -821,7 +833,7 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
             value={title}
             onChange={e => setTitle(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create() }}
-            placeholder="Give an agent something to do…"
+            placeholder={needsRoom ? 'Chọn một phòng ở trên để giao việc trong đó…' : 'Give an agent something to do…'}
             className="flex-1 px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
           />
           <select
@@ -834,7 +846,8 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
           </select>
           <button
             onClick={create}
-            disabled={!title.trim()}
+            disabled={!title.trim() || needsRoom}
+            title={needsRoom ? 'Chọn phòng trước' : undefined}
             className="px-4 py-2 text-sm rounded bg-gray-100 text-gray-900 font-medium hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Create
@@ -873,7 +886,7 @@ export default function TaskBoard({ call, agents, openTaskID, onOpenTask, onOpen
       </div>
 
       {openID && (
-        <TaskDrawer call={call} id={openID} agents={agents} projects={projects} onClose={() => onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
+        <TaskDrawer call={call} id={openID} agents={agents} projects={projects} operator={operator} onClose={() => onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
       )}
     </div>
   )

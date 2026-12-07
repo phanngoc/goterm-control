@@ -597,8 +597,9 @@ func agentInScope(db *coord.DB, sc *coord.Scope, agent string) bool {
 	return false
 }
 
-// scopedRooms are the rooms of the turn's workspace it can reach
-// (channelInScope): every public room, and the DMs its agent is in.
+// scopedRooms are the rooms of the turn's workspace it works across: every
+// public room of the workspace that channelInScope allows. DMs are left out —
+// a lookup by id (scopedChannel) still reaches one the agent is in.
 func scopedRooms(db *coord.DB, sc *coord.Scope) ([]string, error) {
 	chs, err := db.ListWorkspaceChannels(sc.Workspace, "")
 	if err != nil {

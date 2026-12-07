@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/auth"
@@ -110,7 +111,7 @@ type tasksListParams struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
-func handleTasksList(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+func handleTasksList(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -120,9 +121,17 @@ func handleTasksList(deps Deps, params json.RawMessage) (json.RawMessage, error)
 			return nil, fmt.Errorf("invalid params: %w", err)
 		}
 	}
-	tasks, err := deps.Coord.ListTasks(coord.TaskFilter{
-		State: p.State, AgentID: p.AgentID, ChannelID: p.ChannelID, Limit: p.Limit,
-	})
+	f := coord.TaskFilter{State: p.State, AgentID: p.AgentID, ChannelID: p.ChannelID, Limit: p.Limit}
+	// A workspace member's whole board is the rooms they can read
+	// (Authorize has already checked a single room they named).
+	if me := auth.IdentityFrom(ctx); me != nil && !me.PlatformAdmin && p.ChannelID == "" {
+		tasks, err := memberTasks(deps.Coord, me, f)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(tasks)
+	}
+	tasks, err := deps.Coord.ListTasks(f)
 	if err != nil {
 		return nil, err
 	}
@@ -707,4 +716,30 @@ func handleMessageSend(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		return nil, err
 	}
 	return json.Marshal(msg)
+}
+
+// memberTasks is a workspace member's board: the tasks of every room of their
+// workspace they can read, newest first, as the operator's board orders them.
+func memberTasks(db *coord.DB, me *auth.Identity, f coord.TaskFilter) ([]coord.Task, error) {
+	rooms, err := db.ListWorkspaceChannels(me.WorkspaceID, me.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	out := []coord.Task{}
+	for _, c := range rooms {
+		if ok, err := db.CanReadChannel(c.ID, me.AccountID); err != nil || !ok {
+			continue
+		}
+		f.ChannelID = c.ID
+		ts, err := db.ListTasks(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ts...)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
 }
