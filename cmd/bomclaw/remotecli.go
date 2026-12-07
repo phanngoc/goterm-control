@@ -285,6 +285,14 @@ func callOps(base, tok string, req opsRequest) (*opsResponse, error) {
 // opsExecutable is the binary the gateway runs a command with: itself.
 var opsExecutable = os.Executable
 
+// opsPassEnv are the gateway's variables a remote command's child keeps.
+var opsPassEnv = []string{
+	"BOMCLAW_ARTIFACTS_DIR", "BOMCLAW_RUNS_DIR", "BOMCLAW_BOP_DB", "BOMCLAW_PROJECTS_DIR",
+	"BOMCLAW_GATEWAY_ADDR", "BOMCLAW_DASHBOARD_URL",
+	"USERPROFILE", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH",
+	"LANG", "LC_ALL", "TZ",
+}
+
 // opsRoute serves /ops/run for sandboxed turns.
 func opsRoute(dbPath string) egress.Route {
 	return func(pol *egress.Policy, w http.ResponseWriter, r *http.Request, rest string) {
@@ -343,8 +351,13 @@ func runOps(ctx context.Context, dbPath string, sc coord.Scope, req opsRequest) 
 		"BOMCLAW_COORD_DB=" + dbPath, "BOMCLAW_AGENT_ID=" + sc.Agent, scopeEnv + "=" + string(scope),
 		"BOMCLAW_TASK_CHANNEL=" + sc.Channel,
 	}
-	if v := os.Getenv("BOMCLAW_BOP_DB"); v != "" {
-		env = append(env, "BOMCLAW_BOP_DB="+v)
+	// What the gateway configured and exported for every subprocess (where
+	// artifact bytes and run logs live, how to reach it), and what the OS
+	// needs to run a program at all — not its tokens.
+	for _, k := range opsPassEnv {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
 	}
 	if req.MentionID != "" {
 		env = append(env, "BOMCLAW_MENTION_ID="+req.MentionID)

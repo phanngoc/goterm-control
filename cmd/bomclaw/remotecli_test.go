@@ -52,6 +52,10 @@ func newRemoteFixture(t *testing.T) *remoteFixture {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(dir, "shared", "coord.db")
+	// Artifact bytes go where the gateway is configured to put them, which
+	// is never the default here: a child that dropped the setting would
+	// write elsewhere and the reads below would come back empty.
+	t.Setenv("BOMCLAW_ARTIFACTS_DIR", filepath.Join(dir, "configured-artifacts"))
 	db, err := coord.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -260,8 +264,11 @@ func TestRemoteArtifactsStayInTheWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	aid := strings.TrimSpace(f.mustRun("", "artifact", "put", "--task", tid, "--title", "the fix", "--kind", "patch", "--file", src))
-	if got, _ := f.db.ReadArtifact(aid); string(got) != "--- a\n+++ b\n" {
-		t.Fatalf("stored %q", got)
+	if got, err := f.db.ReadArtifact(aid); string(got) != "--- a\n+++ b\n" {
+		t.Fatalf("stored %q (%v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "configured-artifacts")); err != nil {
+		t.Fatalf("the child did not write under the configured artifacts dir: %v", err)
 	}
 	if a, _ := f.db.GetArtifact(aid); filepath.Base(a.Path) != "fix.diff" {
 		t.Fatalf("stored as %q, want the file's own name", a.Path)
