@@ -561,3 +561,41 @@ func TestClaimTaskInTakesOnlyTheGivenRooms(t *testing.T) {
 		t.Fatalf("the other room's task was claimed: %+v", o)
 	}
 }
+
+// Unassigned work of a customer workspace is taken only by its own bots; the
+// operator's rooms and work in no room stay open to every agent, and work
+// named for an agent is that agent's.
+func TestClaimTaskTakesOnlyTheWorkOfItsWorkspaces(t *testing.T) {
+	db := testDB(t)
+	owner, _ := db.CreateAccount(NewAccount{Username: "an", PasswordHash: "x"})
+	ws, err := db.CreateWorkspace("Acme", "", owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddWorkspaceMember(ws.ID, MemberAgent, "inside", RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	room, err := db.CreateChannelIn(ws.ID, "shop", ChannelPublic, "", owner.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, _ := db.CreateTask(NewTask{CreatedBy: "an", Title: "acme work", ChannelID: room.ID, Priority: 9})
+
+	if _, err := db.ClaimTask("outside"); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("an agent outside the workspace claimed its work: %v", err)
+	}
+	if _, err := db.ClaimTaskIn("outside", []string{room.ID}); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("ClaimTaskIn by an outsider: %v", err)
+	}
+	loose, _ := db.CreateTask(NewTask{CreatedBy: "owner", Title: "no room"})
+	if got, err := db.ClaimTask("outside"); err != nil || got.ID != loose.ID {
+		t.Fatalf("work in no room: %v %v, want %s", got, err, loose.ID)
+	}
+	named, _ := db.CreateTask(NewTask{CreatedBy: "owner", Title: "named", AssignedTo: "outside", ChannelID: room.ID})
+	if got, err := db.ClaimTask("outside"); err != nil || got.ID != named.ID {
+		t.Fatalf("work named for the agent: %v %v, want %s", got, err, named.ID)
+	}
+	if got, err := db.ClaimTask("inside"); err != nil || got.ID != theirs.ID {
+		t.Fatalf("the workspace's own bot: %v %v, want %s", got, err, theirs.ID)
+	}
+}
