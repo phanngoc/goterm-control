@@ -33,19 +33,42 @@ token (`cmd/bomclaw/gatewaytools.go`):
 |------|------|-------|
 | `/mcp/<set>` | bomclaw's MCP servers (publish, connectors, wiki, business) over HTTP; the CLI's `--mcp-config` is rewritten to point here | the turn's workspace (wiki: its room) |
 | `/connect/<connector>/…` | connector calls; the gateway adds the key | the workspace's connections |
-| `/ops/run` | `bomclaw ch list\|read\|post\|mentions`, `task new\|list\|show\|progress\|done\|fail`, `artifact put\|get\|list` | the workspace's rooms, threads, tasks and artifacts |
+| `/ops/run` | `bomclaw ch list\|read\|post\|mentions\|new\|join\|repo list`, `task new\|sub\|claim\|list\|show\|progress\|block\|done\|fail\|close`, `artifact put\|get\|list`, `note add\|search\|list`, `msg`, `schedule add\|list\|show\|enable\|disable\|remove\|run-now` | the workspace's rooms, threads, tasks, artifacts, notes and clocks |
 
 `/ops/run` is the remote CLI (`cmd/bomclaw/remotecli.go`). The agent types
 the same commands as anywhere else; inside the sandbox (`BOMCLAW_OPS_URL` and
 `BOMCLAW_TURN_TOKEN` set) the CLI sends the command line to the gateway,
 which runs the same binary on the host with `BOMCLAW_SCOPE`. Identity is the
-token's agent; `--agent`, `--db`, `--file`, `--out`, `--all` and `--context`
+token's agent; `--agent`, `--db`, `--file`, `--out`, `--context` and `--projects-dir` (and `--all` on `ch` and `artifact`)
 are refused; every room, thread, task and artifact named is checked with the
 rule a person reading a room is held to (`coord.CanReadChannel`): the room is
 in the turn's workspace and is public there or the agent is in it, so a DM
 between two people is out of reach. Lists are filtered the same way. `artifact put --file` and
 `artifact get --out` read and write on the sandbox's side. Any other command
 that needs the database says so instead of failing on the denied folder.
+
+What changes inside a turn, compared with the operator's shell:
+
+- `task claim` takes from the workspace's rooms only (`coord.ClaimTaskIn`).
+  `task sub` checks the parent, `--to` and every `--input` artifact.
+- `ch new` refuses a name that already exists (creating would add the agent
+  to that room), makes the room in the workspace with its folder under the
+  workspace's sandbox folder, and puts in the person the turn answers, not
+  the operator. `ch join` joins open rooms only, never a DM. `ch repo` is
+  `list` only: the others use the operator's GitHub login.
+- `note` reads and writes the workspace's own notes (scope `ws:<id>`, or
+  `ws:<id>/<agent>` with `--private`). The operator's shared notes are not
+  shown to it, and its notes are not in the operator's view or `NOTES.md`.
+- `msg` posts in the task's room (with `--task`) or the turn's room, naming
+  the recipient, instead of an agent-to-agent DM, which lives in the
+  operator's workspace. The recipient must be an agent of the workspace.
+- `schedule` makes clocks that open a task in one of the workspace's rooms,
+  always quiet: the default delivery is the operator's Telegram chat, so the
+  result stays on the task. `--command`, `--cwd`, `--timeout` and `--owner`
+  are refused, and a turn never reaches a system clock or a command clock,
+  even one set on its own room.
+- Not served: `task cancel|answer|resume` (a person's), `ch bind|archive`,
+  `note render`.
 
 Plugin hooks are not started: they run `bomclaw hook`, which opens the same
 files.

@@ -541,3 +541,23 @@ func TestAnAgentClosesADuplicateButNotARunningTask(t *testing.T) {
 		t.Errorf("the agent running it could not close its own: %v", err)
 	}
 }
+
+func TestClaimTaskInTakesOnlyTheGivenRooms(t *testing.T) {
+	db := testDB(t)
+	other, _ := db.CreateTask(NewTask{CreatedBy: "x", Title: "other room", ChannelID: "ch_other", Priority: 9})
+	mine, _ := db.CreateTask(NewTask{CreatedBy: "x", Title: "my room", ChannelID: "ch_mine"})
+
+	got, err := db.ClaimTaskIn("a1", []string{"ch_mine"})
+	if err != nil || got.ID != mine.ID {
+		t.Fatalf("claimed %v (%v), want %s", got, err, mine.ID)
+	}
+	if _, err := db.ClaimTaskIn("a1", []string{"ch_mine"}); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("second claim: %v, want ErrNoTask", err)
+	}
+	if _, err := db.ClaimTaskIn("a1", nil); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("no rooms: %v, want ErrNoTask", err)
+	}
+	if o, _ := db.GetTask(other.ID); o.State != TaskSubmitted {
+		t.Fatalf("the other room's task was claimed: %+v", o)
+	}
+}

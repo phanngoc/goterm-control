@@ -25,6 +25,13 @@ func runChannelRepo(args []string) {
 		os.Exit(1)
 	}
 	sub, rest := args[0], args[1:]
+	// The others use the operator's GitHub login and write into a project
+	// folder on the host; a sandboxed turn reads the list.
+	if turnScope() != nil && sub != "list" && sub != "ls" {
+		fmt.Fprintf(os.Stderr, "bomclaw ch repo %s is not available inside this workspace's sandbox; "+
+			"`bomclaw ch repo list` is. Ask the person to link the repo from the dashboard.\n", sub)
+		os.Exit(1)
+	}
 	switch sub {
 	case "list", "ls":
 		fs := flag.NewFlagSet("ch repo list", flag.ExitOnError)
@@ -216,6 +223,13 @@ func positionals(fs *flag.FlagSet, args []string) (string, []string) {
 }
 
 func repoChannel(db *coord.DB, id string) *coord.Channel {
+	if turnScope() != nil {
+		c, err := db.GetChannel(scopedChannel(db, "ch repo", id))
+		if err != nil {
+			fail("ch repo", err)
+		}
+		return c
+	}
 	if id == "" {
 		id = os.Getenv("BOMCLAW_PROJECT")
 	}

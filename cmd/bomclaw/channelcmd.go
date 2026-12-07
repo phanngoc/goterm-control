@@ -181,12 +181,19 @@ func runChannel(args []string) {
 		db := openCoord(*dbPath)
 		defer db.Close()
 		me := requireAgent(*agent)
-		list := []coord.Member{
-			{Kind: coord.MemberAgent, ID: me},
-			{Kind: coord.MemberUser, ID: coord.OwnerUserID},
+		sc := turnScope()
+		list := []coord.Member{{Kind: coord.MemberAgent, ID: me}}
+		switch {
+		case sc == nil:
+			list = append(list, coord.Member{Kind: coord.MemberUser, ID: coord.OwnerUserID})
+		case sc.Requester != "":
+			// The person whose message this turn answers, as the dashboard
+			// puts its creator in a room it makes.
+			list = append(list, coord.Member{Kind: coord.MemberUser, ID: sc.Requester})
 		}
 		for _, id := range strings.Split(*members, ",") {
 			if id = strings.TrimSpace(id); id != "" && id != me {
+				scopedAgent(db, "ch new", id)
 				list = append(list, coord.Member{Kind: coord.MemberAgent, ID: id})
 			}
 		}
@@ -197,9 +204,31 @@ func runChannel(args []string) {
 			c   *coord.Channel
 			err error
 		)
-		if *plain {
+		switch {
+		case sc != nil:
+			// A turn makes rooms in its workspace, and only new ones:
+			// creating with an existing room's name would add it to that
+			// room, which is how a room it may not read would let it in.
+			id, idErr := db.ChannelIDIn(sc.Workspace, name)
+			if idErr != nil {
+				fmt.Fprintf(os.Stderr, "ch new: %v\n", idErr)
+				os.Exit(1)
+			}
+			if _, e := db.ChannelWorkspace(id); e == nil {
+				fmt.Fprintf(os.Stderr, "ch new: %s already exists — `bomclaw ch join %s` if it is open to you\n", id, id)
+				os.Exit(1)
+			}
+			if root := os.Getenv(projectsRootEnv); root != "" {
+				coord.CustomerProjectsRoot = func(string) string { return root }
+			}
+			if *plain {
+				c, err = db.CreateChannelIn(sc.Workspace, name, coord.ChannelPublic, *purpose, me, list)
+			} else {
+				c, err = db.CreateProjectIn(sc.Workspace, name, *purpose, me, "", list)
+			}
+		case *plain:
 			c, err = db.CreateChannel("", name, coord.ChannelPublic, *purpose, me, list)
-		} else {
+		default:
 			c, err = db.CreateProject(name, *purpose, me, *projectsDir, list)
 		}
 		if err != nil {
@@ -236,6 +265,16 @@ func runChannel(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		// A turn joins its workspace's open rooms, with its workspace's
+		// agents. A DM is joined by being one of its two ends, never later.
+		if sc := turnScope(); sc != nil {
+			scopedAgent(db, "ch join", member)
+			c, err := db.ScopeChannel(*sc, channelID)
+			if err != nil || c.Kind != coord.ChannelPublic {
+				outOfScope("ch join", "room "+channelID)
+			}
+			channelID = c.ID
+		}
 		if err := db.JoinChannel(channelID, coord.MemberAgent, member); err != nil {
 			fmt.Fprintf(os.Stderr, "ch join: %v\n", err)
 			os.Exit(1)

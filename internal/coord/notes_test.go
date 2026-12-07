@@ -155,3 +155,28 @@ func TestRenderNotesHandlesEmpty(t *testing.T) {
 		t.Errorf("empty render is unhelpful:\n%s", out)
 	}
 }
+
+func TestWorkspaceNotesStayInTheirWorkspace(t *testing.T) {
+	db := testDB(t)
+	db.AddNote(NewNote{Author: "a1", Title: "shared fact"})
+	db.AddNote(NewNote{Author: "a1", Scope: WorkspaceNoteScope("w1"), Title: "w1 fact"})
+	db.AddNote(NewNote{Author: "a1", Scope: WorkspacePrivateNoteScope("w1", "a1"), Title: "w1 a1 fact"})
+	db.AddNote(NewNote{Author: "a1", Scope: WorkspaceNoteScope("w2"), Title: "w2 fact"})
+
+	w1 := []string{WorkspaceNoteScope("w1"), WorkspacePrivateNoteScope("w1", "a1")}
+	got, _ := db.ListNotes(NoteFilter{Scopes: w1})
+	if len(got) != 2 {
+		t.Errorf("w1 lists %d notes, want its own 2: %+v", len(got), got)
+	}
+	found, _ := db.SearchNotesIn("fact", w1, 10)
+	if len(found) != 2 {
+		t.Errorf("w1 search finds %d notes, want its own 2: %+v", len(found), found)
+	}
+	op, _ := db.ListNotes(NoteFilter{Scope: "a1"})
+	if len(op) != 1 || op[0].Title != "shared fact" {
+		t.Errorf("the operator's view shows %+v, want only the shared note", op)
+	}
+	if none, _ := db.SearchNotesIn("fact", nil, 10); len(none) != 0 {
+		t.Errorf("no scopes found %d notes", len(none))
+	}
+}

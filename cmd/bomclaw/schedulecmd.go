@@ -84,12 +84,33 @@ func runSchedule(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		// A turn's clock opens tasks in one of its rooms, for its agents,
+		// and keeps its results on the task: the default delivery is the
+		// operator's Telegram chat.
+		if sc := turnScope(); sc != nil {
+			if n.PayloadKind != coord.PayloadAgent {
+				fmt.Fprintln(os.Stderr, "schedule add: a sandboxed turn schedules --agent-task only")
+				os.Exit(1)
+			}
+			n.ChannelID = scopedChannel(db, "schedule add", n.ChannelID)
+			n.CreatedBy = sc.Agent
+			p := n.Payload.(coord.AgentPayload)
+			if p.To != "" {
+				scopedAgent(db, "schedule add", p.To)
+			}
+			p.Quiet = true
+			n.Payload = p
+		}
 		s, err := db.CreateSchedule(n)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "schedule add: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("%s  %s\nfirst run %s (%s)\n", s.ID, s.Name, s.NextRunAt.Local().Format("2006-01-02 15:04:05 MST"), untilText(s.NextRunAt))
+		if turnScope() != nil {
+			fmt.Printf("each firing opens a task in %s; its result stays on the task (`bomclaw task list`)\n", s.ChannelID)
+			return
+		}
 		fmt.Println("(a gateway with schedules.enabled=true fires it; check with `bomclaw schedule list`)")
 
 	case "list":
@@ -103,6 +124,15 @@ func runSchedule(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "schedule list: %v\n", err)
 			os.Exit(1)
+		}
+		if sc := turnScope(); sc != nil {
+			mine := all[:0]
+			for i := range all {
+				if scheduleInScope(db, sc, &all[i]) {
+					mine = append(mine, all[i])
+				}
+			}
+			all = mine
 		}
 		if len(all) == 0 {
 			fmt.Println("no schedules — add one with `bomclaw schedule add --name X --cron \"0 8 * * 1-5\" --agent-task \"...\"`")
@@ -227,6 +257,9 @@ func findSchedule(fs *flag.FlagSet, dbPath, what string) (*coord.Schedule, *coor
 	}
 	db := openCoord(dbPath)
 	s, err := db.FindSchedule(fs.Arg(0))
+	if sc := turnScope(); sc != nil && (err != nil || !scheduleInScope(db, sc, s)) {
+		outOfScope(what, "schedule "+fs.Arg(0))
+	}
 	if err != nil {
 		db.Close()
 		fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
