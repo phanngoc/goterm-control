@@ -115,24 +115,35 @@ type Prepared struct {
 
 var wsIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// Dirs are a workspace's folders on the host.
+// treeDirs are the folders of a workspace's tree, as coord.Layout names them
+// (coord/layout.go; TestTreeMatchesLayout keeps the two lists equal).
+var treeDirs = []string{"projects", "rooms", "runs", "artifacts", "uploads", "home", "tmp"}
+
+// Dirs are a workspace's folders on the host: its projects and its home. The
+// whole tree is made, private to the workspace.
 func (m *Manager) Dirs(ws string) (projects, home string, err error) {
 	if !wsIDRE.MatchString(ws) {
 		return "", "", fmt.Errorf("sandbox: workspace id %q", ws)
 	}
 	base := filepath.Join(m.cfg.Root, ws)
-	projects, home = filepath.Join(base, "projects"), filepath.Join(base, "home")
-	for _, d := range []string{base, projects, home} {
+	dirs := []string{base}
+	for _, d := range treeDirs {
+		dirs = append(dirs, filepath.Join(base, d))
+	}
+	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return "", "", err
 		}
+		// MkdirAll leaves an existing folder's mode alone; a tree made
+		// before this was 0755 in places.
+		_ = os.Chmod(d, 0o700)
 	}
 	if uid := m.uid(ws); uid > 0 {
-		for _, d := range []string{base, projects, home} {
+		for _, d := range dirs {
 			_ = os.Chown(d, uid, uid)
 		}
 	}
-	return projects, home, nil
+	return filepath.Join(base, "projects"), filepath.Join(base, "home"), nil
 }
 
 // uid is the workspace's own user on Linux, 0 when users are not switched.
@@ -166,19 +177,52 @@ func (m *Manager) Prepare(sc egress.Scope, bin string, argv []string, workdir st
 	if err != nil {
 		return nil, err
 	}
-	dir := projects
-	if workdir != "" && strings.HasPrefix(filepath.Clean(workdir), projects+string(filepath.Separator)) {
-		dir = filepath.Clean(workdir) // already one of this workspace's folders
-	} else if name := filepath.Base(workdir); workdir != "" && name != "." && name != "/" {
-		dir = filepath.Join(projects, name)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-		if uid := m.uid(sc.Workspace); uid > 0 {
-			_ = os.Chown(dir, uid, uid)
-		}
+	dir, err := inTree(filepath.Dir(projects), projects, workdir)
+	if err != nil {
+		return nil, err
 	}
 	return m.start(sc, cred, turn{bin: bin, argv: argv, dir: dir, projects: projects, home: home, env: env, rewriteMCP: true})
+}
+
+// inTree is the folder a turn starts in: workdir when it lies inside the
+// workspace's tree base, the projects folder when there is none, and a
+// refusal otherwise. Until 2026-12 a folder outside was mapped by its last
+// element into projects/ — so a task's run folder in the shared root became
+// projects/ctx_… for a sandboxed agent and stayed ~/goterm-shared/runs/ctx_…
+// for the others, and two agents of one task worked in two places. Every
+// folder of a customer's turn is chosen inside its tree now (coord/layout.go);
+// one that is not is a bug to see.
+func inTree(base, projects, workdir string) (string, error) {
+	if workdir == "" {
+		return projects, nil
+	}
+	dir := filepath.Clean(workdir)
+	rb, rd := realPath(base), realPath(dir)
+	if rd != rb && !strings.HasPrefix(rd, rb+string(filepath.Separator)) {
+		return "", fmt.Errorf("sandbox: working folder %s is outside the workspace's folder %s", workdir, base)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// realPath resolves symlinks in the longest existing prefix of p: the
+// kernel compares resolved paths, and /var, /tmp are symlinks on macOS.
+func realPath(p string) string {
+	rest := ""
+	cur := filepath.Clean(p)
+	for {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 // Command builds the sandbox for one of a project's own commands outside an
@@ -235,6 +279,9 @@ type turn struct {
 	// turn (egress.Credential.Vendors).
 	vendors []string
 }
+
+// base is the workspace's whole tree: <root>/<workspace>.
+func (t turn) base() string { return filepath.Dir(t.projects) }
 
 // args is the command's arguments with the gateway reachable at base
 // ("http://127.0.0.1:8080").
@@ -440,6 +487,20 @@ func setEnv(env []string, key, value string) []string {
 
 // PromptNote tells the agent where it is, so a refused path or host reads as
 // a fence rather than a fault.
-const PromptNote = "\n\n## Sandbox\nBạn đang chạy trong sandbox của workspace này: chỉ thấy thư mục dự án của workspace, " +
+const PromptNote = "\n\n## Sandbox\nBạn đang chạy trong sandbox của workspace này: chỉ thấy thư mục của workspace ($BOMCLAW_WORKSPACE_DIR — projects/, rooms/, runs/), " +
 	"không có mạng trực tiếp — mạng đi qua proxy chỉ cho phép một số tên miền (GitHub, npm, PyPI, Go proxy…). " +
 	"Lỗi \"Operation not permitted\" hay proxy từ chối là ranh giới cố ý, đừng tìm cách vượt qua; nói rõ cho người dùng cần mở thêm gì."
+
+// installRoot is the folder to mount for a CLI installed under a home or
+// /opt: the directory two levels above a versioned binary
+// (~/.local/share/claude/versions/X → ~/.local/share/claude), else its own.
+func installRoot(bin string) string {
+	dir := filepath.Dir(bin)
+	if filepath.Base(dir) == "versions" || filepath.Base(filepath.Dir(dir)) == "versions" {
+		for filepath.Base(dir) != "versions" && dir != "/" {
+			dir = filepath.Dir(dir)
+		}
+		return filepath.Dir(dir)
+	}
+	return dir
+}

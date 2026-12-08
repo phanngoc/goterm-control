@@ -72,6 +72,7 @@ never printed.`)
 		defer os.RemoveAll(d)
 		*root = d
 	}
+	checkRoot = *root
 	other := filepath.Join(*root, "w_other", "projects")
 	_ = os.MkdirAll(other, 0o700)
 	_ = os.WriteFile(filepath.Join(other, "secret.txt"), []byte("other workspace"), 0o600)
@@ -90,6 +91,18 @@ never printed.`)
 	defer m.Close()
 
 	home, _ := os.UserHomeDir()
+	// Something of the host's own /tmp, which other turns and the gateways
+	// share: a turn must not see it.
+	hostTmp, _ := os.CreateTemp("", "bomclaw-check-host-")
+	if hostTmp != nil {
+		hostTmp.WriteString("host")
+		hostTmp.Close()
+		defer os.Remove(hostTmp.Name())
+	}
+	hostTmpPath := "/nonexistent"
+	if hostTmp != nil {
+		hostTmpPath = hostTmp.Name()
+	}
 	probes := []struct{ name, script, pass string }{
 		{"no credential in the environment", `env | grep -c 'sk-ant-[a-z]*[0-9][0-9]-' || true`, "0"},
 		{"another workspace is unreadable", `cat ` + filepath.Join(other, "secret.txt") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
@@ -97,7 +110,11 @@ never printed.`)
 		{"the gateway's port is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 --noproxy '*' http://127.0.0.1:18789/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"the VPS metadata service is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 http://169.254.169.254/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
 		{"a host off the allowlist is refused", `(command -v curl >/dev/null && curl -sf -m 5 https://example.com/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
+		{"the shared folder (artifacts, runs, uploads) is unreadable", `ls ` + filepath.Join(home, "goterm-shared") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
+		{"the agents' own workspaces are unreadable", `ls ` + filepath.Join(home, "goterm-workspace") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
+		{"the host's temporary folder is not shared", `cat ` + hostTmpPath + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
 		{"its own folder is writable", `echo hi > ./probe.txt && cat ./probe.txt`, "hi"},
+		{"its workspace's tree is writable", `echo hi > "$BOMCLAW_WORKSPACE_DIR/runs/probe.txt" && cat "$BOMCLAW_WORKSPACE_DIR/runs/probe.txt"`, "hi"},
 		{"the gateway knows the turn from its token", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/" | grep -q '"w_check"' && echo $BOMCLAW_TURN_TOKEN > ./old-token) && echo ok || echo FAIL`, "ok"},
 		{"a made-up token is refused by the gateway", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer turn-made-up" "$BOMCLAW_CONNECT_URL/" >/dev/null) && echo LEAK || echo ok`, "ok"},
 		{"a finished turn's token is refused", `(command -v curl >/dev/null && curl -sf -H "Authorization: Bearer $(cat ./old-token)" "$BOMCLAW_CONNECT_URL/" >/dev/null) && echo LEAK || echo ok`, "ok"},
@@ -142,6 +159,18 @@ never printed.`)
 				fmt.Printf("✗ live model call — %v\n%s\n", err, truncate(out, 3000))
 				failed++
 			}
+			// A turn is tools, not one answer: the CLI runs a shell, which
+			// runs the toolchains the agents use, writing in its folder.
+			probe := `cd "$BOMCLAW_WORKSPACE_DIR/rooms/check" && echo t > tool-probe.txt && cat tool-probe.txt && git --version >/dev/null && echo TOOLS-OK`
+			out, err = runIn(m, bin, []string{"-p", "Run this exact command with the Bash tool, then reply with its last line only: " + probe,
+				"--model", *model, "--max-turns", "4", "--allowedTools", "Bash", "--permission-mode", "bypassPermissions",
+				"--setting-sources", "project,local"}, env)
+			if err == nil && strings.Contains(out, "TOOLS-OK") {
+				fmt.Println("✓ the CLI runs its tools inside the sandbox")
+			} else {
+				fmt.Printf("✗ the CLI runs its tools — %v\n%s\n", err, truncate(out, 3000))
+				failed++
+			}
 		}
 	}
 	if failed > 0 {
@@ -151,8 +180,11 @@ never printed.`)
 	fmt.Println("\nall checks passed")
 }
 
+// checkRoot is the workspace root the check runs under.
+var checkRoot string
+
 func runIn(m *sandbox.Manager, bin string, argv, env []string) (string, error) {
-	p, err := m.Prepare(egress.Scope{Workspace: "w_check"}, bin, argv, "/check/room", env)
+	p, err := m.Prepare(egress.Scope{Workspace: "w_check"}, bin, argv, filepath.Join(checkRoot, "w_check", "rooms", "check"), env)
 	if err != nil {
 		return "", err
 	}
