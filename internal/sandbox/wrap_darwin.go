@@ -223,6 +223,17 @@ func (p darwinPolicy) render() string {
 	for _, d := range p.extra {
 		rule("(allow file-read* file-write* (subpath " + quote(real(d)) + "))")
 	}
+	// 6. Other processes. "allow default" left them open, and every turn
+	// runs as the operator's uid: a turn read the gateway's environment
+	// (its .env: the bot's token, the model key) and another turn's token
+	// from its argv through sysctl kern.procargs2 — measured 2026-12-08 —
+	// and could hand a command to launchd, LaunchServices or AppleEvents,
+	// which run it outside the sandbox (docs/design/byo-agents.md, C2).
+	// What the turn started itself stays reachable: same-sandbox covers its
+	// children, which the CLI must be able to wait on and stop.
+	for _, r := range processRules {
+		rule(r)
+	}
 	// 5. A program checks each component of a path it opens (realpath, the
 	// CLI's settings lookup); stat on the folders above what it may use —
 	// not their listing — lets that pass.
@@ -267,4 +278,21 @@ func real(p string) string {
 func quote(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 	return `"` + r.Replace(s) + `"`
+}
+
+// processRules shut a turn off from every process but its own (render, 6).
+var processRules = []string{
+	"(deny process-info*)",
+	"(allow process-info* (target self))",
+	"(allow process-info* (target same-sandbox))",
+	`(deny sysctl-read (sysctl-name-prefix "kern.procargs"))`,
+	"(deny signal)",
+	"(allow signal (target self))",
+	"(allow signal (target same-sandbox))",
+	"(deny lsopen)",
+	"(deny appleevent-send)",
+	// The keychain (the vault's key, CLI logins) and LaunchServices.
+	`(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.agent") (global-name "com.apple.coreservices.launchservicesd"))`,
+	// The tools that start a program outside the sandbox or read the keychain.
+	`(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/bin/security") (literal "/usr/bin/sudo") (literal "/usr/bin/login"))`,
 }
