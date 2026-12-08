@@ -208,3 +208,13 @@ func TestMemoryCapRestarts(t *testing.T) {
 }
 
 func fmtSscan(s string, n *int) (int, error) { return fmt.Sscan(s, n) }
+
+// A first start on a machine: the folder does not exist yet, and the socket
+// must still come up (Serve starts beside Run, which makes the folder).
+func TestSocketComesUpInAFolderNotYetMade(t *testing.T) {
+	fast(t)
+	dir := filepath.Join(shortDir(t), "rt")
+	_, stop := runSV(t, dir)
+	defer stop()
+	waitFor(t, "socket", func() bool { _, err := (Client{Dir: dir}).List(); return err == nil })
+}

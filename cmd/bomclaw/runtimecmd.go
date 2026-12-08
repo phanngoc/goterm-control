@@ -45,7 +45,16 @@ func runRuntime(args []string) {
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		go func() { <-sig; log.Println("runtime: shutting down (apps keep running)"); cancel() }()
 		errc := make(chan error, 1)
-		go func() { errc <- s.Serve(ctx) }()
+		go func() {
+			err := s.Serve(ctx)
+			if err != nil {
+				// Without the socket nothing can ask or tell the supervisor
+				// anything; better to exit and be restarted than run deaf.
+				log.Printf("runtime: socket: %v", err)
+				cancel()
+			}
+			errc <- err
+		}()
 		log.Printf("runtime: supervising %s", *dir)
 		if err := s.Run(ctx); err != nil {
 			log.Fatalf("runtime: %v", err)

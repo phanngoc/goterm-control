@@ -28,6 +28,10 @@ type response struct {
 
 // Serve answers the socket until ctx ends. Run must be running too.
 func (s *Supervisor) Serve(ctx context.Context) error {
+	// The folder may not exist yet: Serve starts beside Run, which makes it.
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
 	path := SocketPath(s.Dir)
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
