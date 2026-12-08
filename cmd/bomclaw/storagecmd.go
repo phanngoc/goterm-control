@@ -51,8 +51,6 @@ func runStorage(args []string) {
 
 	failed := 0
 	if cfg.Coord.IsEnabled() {
-		dbDir := filepath.Dir(cfg.Coord.Path)
-		add("coord.db, bop.db, vault key", dbDir, "data (shared)", "/opt/bomclaw/data/")
 		if cfg.Sandbox.Enabled {
 			coord.SetWorkspacesRoot(cfg.Sandbox.Root)
 		}
@@ -61,6 +59,7 @@ func runStorage(args []string) {
 			log.Fatalf("coord: %v", err)
 		}
 		defer db.Close()
+		add("coord.db, bop.db, vault key", filepath.Dir(db.Path()), "data (shared)", "/opt/bomclaw/data/")
 		add("artifacts (operator)", db.ArtifactsDir(), "files (shared)", "/home/bomclaw/goterm-shared/artifacts")
 		add("run folders (operator)", db.RunsDir(), "files (shared)", "/home/bomclaw/goterm-shared/runs")
 		add("uploads, wiki, NOTES.md (operator)", filepath.Dir(coord.DefaultUploadsDir()), "files (shared)", "/home/bomclaw/goterm-shared/")
@@ -78,7 +77,8 @@ func runStorage(args []string) {
 		fmt.Println()
 
 		// What would not survive the move.
-		switch src := vault.KeySource(cfg.Coord.Path); src {
+		// The path the database opened at: coord.path is often unset (default).
+		switch src := vault.KeySource(db.Path()); src {
 		case "file", "env":
 			fmt.Printf("✓ vault key: %s — moves with the data folder (or BOMCLAW_VAULT_KEY)\n", src)
 		case "keychain":
