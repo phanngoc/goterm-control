@@ -79,7 +79,11 @@ func (db *DB) RecordWorkspacesRoot(dir string) error {
 	if d != "" {
 		d = filepath.Clean(d)
 	}
-	return db.SetMeta(workspacesRootKey, d)
+	if err := db.SetMeta(workspacesRootKey, d); err != nil {
+		return err
+	}
+	storedRoot.Store(&d)
+	return nil
 }
 
 // workspacesRoot is the root this process uses: its own setting or

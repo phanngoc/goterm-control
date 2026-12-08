@@ -103,3 +103,35 @@ The command exits 1 while anything is left outside.
   serve customer workspaces.
 - The one-shot CLI provider (wiki Ask) runs on the host with the CLI's default
   tools. Its prompt is a customer's text.
+
+## Moving to another machine
+
+The database is portable (schema v33). The two places it names a folder the
+system works in, `channels.workspace` and `channel_repos.path`, are stored as:
+
+| Stored | Meaning |
+|--------|---------|
+| `~/goterm-projects/trading` | under the home of the user bomclaw runs as (`/Users/ngocp` on the Mac, `/home/bomclaw` on the VPS) |
+| `@ws/<workspace>/projects/web` | under the workspaces root (`sandbox.root`: `~/bomclaw-ws` on the Mac, `/srv/bomclaw/ws` on the VPS) |
+| `/anything/else` | as written |
+
+`coord.StorePath` writes this form and `coord.LoadPath` reads it on the
+current machine, so a copied `coord.db` works on the VPS without rewriting
+rows. Text that only records history (messages, run logs, task results)
+keeps the paths it was written with.
+
+The vault key is the file `connector-vault.key` beside `coord.db`. It moves
+with the data folder. On the VPS it can stay a file or go into
+`BOMCLAW_VAULT_KEY`. The macOS Keychain is opt-in (`bomclaw vault keychain`)
+and does not exist on Linux, so leave the file in place.
+
+`bomclaw storage --config <agent config>` lists every place one agent keeps
+data and where each goes on the VPS. It fails if anything would not survive
+the move: a folder still stored by this machine's absolute path, or a vault
+key held only by the Keychain. It also lists config lines that name the home
+absolutely; write `~/…` there instead (`sandbox.root` accepts `~` too).
+Moving is then: stop the gateways, copy what `bomclaw storage` lists, start
+on the VPS.
+
+A rollback to a binary older than v33 reads `~/…` as a relative path. To
+roll back, restore the coord.db backup taken before the deploy.

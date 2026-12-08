@@ -1135,6 +1135,7 @@ func scanChannel(s scanner) (*Channel, error) {
 		return nil, err
 	}
 	c.CreatedAt, c.ArchivedAt = parseTS(created), parseTS(archived)
+	c.Workspace = LoadPath(c.Workspace)
 	return &c, nil
 }
 

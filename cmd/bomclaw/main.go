@@ -150,6 +150,8 @@ func main() {
 		runEnv(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
+	case "storage":
+		runStorage(os.Args[2:])
 	case "sandbox":
 		runSandbox(os.Args[2:])
 	case "sandbox-relay":

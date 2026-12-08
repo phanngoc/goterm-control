@@ -610,6 +610,10 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Sandbox.Root == "" {
 		cfg.Sandbox.Root = "/srv/bomclaw/ws"
+	} else if strings.HasPrefix(cfg.Sandbox.Root, "~/") {
+		// "~/bomclaw-ws" keeps one config shape across machines.
+		home, _ := os.UserHomeDir()
+		cfg.Sandbox.Root = home + cfg.Sandbox.Root[1:]
 	}
 	if cfg.Sandbox.MemoryMB == 0 {
 		cfg.Sandbox.MemoryMB = 1024

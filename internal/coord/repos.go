@@ -91,6 +91,7 @@ func scanRepo(row interface{ Scan(...any) error }) (*ChannelRepo, error) {
 		return nil, err
 	}
 	r.CreatedAt = parseTS(created)
+	r.Path = LoadPath(r.Path)
 	return &r, nil
 }
 
@@ -134,7 +135,7 @@ func (db *DB) AddRepo(channelID, repo, path, branch, label, by string, primary b
 			}
 		}
 		if _, err := tx.Exec(`INSERT INTO channel_repos (`+repoCols+`) VALUES (?, ?, 'github', ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, channelID, name, "https://github.com/"+name, role, strings.TrimSpace(path), strings.TrimSpace(branch),
+			id, channelID, name, "https://github.com/"+name, role, StorePath(strings.TrimSpace(path)), strings.TrimSpace(branch),
 			strings.TrimSpace(label), by, ts(time.Now())); err != nil {
 			return nil, fmt.Errorf("link %s to %s: %w", name, channelID, err)
 		}
@@ -154,7 +155,7 @@ func (db *DB) AddRepo(channelID, repo, path, branch, label, by string, primary b
 				path = CASE WHEN ? <> '' THEN ? ELSE path END,
 				branch = CASE WHEN ? <> '' THEN ? ELSE branch END,
 				label = CASE WHEN ? <> '' THEN ? ELSE label END
-			WHERE id = ?`, path, strings.TrimSpace(path), branch, strings.TrimSpace(branch), label, strings.TrimSpace(label), id); err != nil {
+			WHERE id = ?`, path, StorePath(strings.TrimSpace(path)), branch, strings.TrimSpace(branch), label, strings.TrimSpace(label), id); err != nil {
 			return nil, err
 		}
 	}
