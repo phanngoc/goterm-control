@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -173,11 +174,26 @@ func (db *DB) migrate() error {
 // (empty = the operator's own). One agent's store holds every workspace's
 // conversations; without this, one workspace's could not be exported or
 // erased apart from the rest (docs/design/byo-agents.md, N1).
+//
+// The dashboard opens agent 1's store too, and a deploy starts both at once:
+// on 2026-12-08 the dashboard added the column first and agent 1's gateway
+// died on "duplicate column name", to be restarted by launchd. Adding a
+// column that is already there is therefore success, not an error.
 func (db *DB) migrateV7ToV8() error {
-	if _, err := db.conn.Exec(`ALTER TABLE sessions ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`); err != nil {
+	if err := db.addColumn("sessions", "workspace_id", `TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	_, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id)`)
+	return err
+}
+
+// addColumn adds a column unless it is already there: two processes opening
+// the same store run the same migration, and the loser must not fail.
+func (db *DB) addColumn(table, column, decl string) error {
+	_, err := db.conn.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
+	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
+		return nil
+	}
 	return err
 }
 

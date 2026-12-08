@@ -75,3 +75,28 @@ func TestSessionsRecordAndEraseTheirWorkspace(t *testing.T) {
 		t.Error("an empty workspace id purged the operator's sessions")
 	}
 }
+
+// The dashboard and agent 1's gateway open the same store and migrate it at
+// the same moment on a deploy. The one that finds the column already added
+// must carry on, not die (2026-12-08).
+func TestV8MigrationSurvivesTheColumnAlreadyThere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "goterm.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The column exists (a fresh store has it); pretend the version did
+	// not get written yet, as for the process that lost the race.
+	if err := db.setVersion(7); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatalf("second open: %v", err)
+	}
+	defer db.Close()
+	if v, _ := db.currentVersion(); v != schemaVersion {
+		t.Fatalf("version %d, want %d", v, schemaVersion)
+	}
+}
