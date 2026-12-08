@@ -245,6 +245,9 @@ func (m *Manager) start(sc egress.Scope, cred egress.Credential, t turn) (*Prepa
 	allow := append(append([]string(nil), egress.DefaultAllow...), m.cfg.Allow...)
 	token := m.proxy.Register(egress.Policy{Workspace: sc.Workspace, Allow: allow, Credential: cred, Scope: sc})
 	t.ws, t.token = sc.Workspace, token
+	// Nothing of the gateway's own environment but an allowlist (env.go):
+	// its .env holds the bot's token and the paths of the shared databases.
+	t.env = scrubInherited(t.env, os.Environ())
 	for id := range cred.Vendors {
 		t.vendors = append(t.vendors, id)
 	}
