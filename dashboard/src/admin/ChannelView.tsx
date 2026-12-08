@@ -101,19 +101,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     setFilesOpenState(v)
     try { localStorage.setItem('bomclaw.threadFilesOpen', v ? '1' : '0') } catch { /* not worth a crash */ }
   }
-  // Which agent you are talking to. Always exactly one: a message to the room
-  // in general is a message nobody answers, and a thread with three agents in
-  // it answering at once is the same question asked three times.
-  //
-  // Or nobody: in a room of people, a line for the people is the ordinary
-  // case, and having to address a bot to say anything at all would make the
-  // bots the only ones worth talking to. NOBODY is that choice, kept apart
-  // from '' (not chosen yet) so the default below does not undo it.
-  const [to, setTo] = useState<string>('')
-  useEffect(() => {
-    setTo(t => (t === NOBODY || agents.includes(t)) ? t : (agents[0] || NOBODY))
-  }, [agents])
-  const bot = to && to !== NOBODY ? to : ''
+  // Who a line is for is written in it, as in Slack: "@bomclaw2 …" wakes
+  // bomclaw2, and a line that names nobody interrupts nobody. The server reads
+  // the same @names out of the body; this copy only lets the box say who will
+  // be called before you send, and tells "Giao việc" whose job it is.
   const [err, setErr] = useState<string | null>(null)
   // The room's tasks by id, so a "took the task" line can show the task —
   // its title first, where it stands — instead of a sentence with a uuid in it.
@@ -359,12 +350,6 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // same text — which is how the room ended up with a line in it twice.
   // One sender for two boxes: the channel's main line, and a thread. Which one
   // is decided by the caller, not by a mode the composer is left sitting in.
-  // The owner's Direct room with an agent is the same conversation as that
-  // agent's Telegram chat: a line at the top of it is answered at the top, on
-  // the conversation's own session, not in a thread under it.
-  // Its id is dm_<sorted pair>, and the owner's side of the pair is "owner".
-  const isOwnDirect = (id: string) =>
-    id.startsWith('dm_') && id.slice(3).split('__').includes('owner')
 
   // Resolves true once the line is posted, so the box knows to let go of the
   // files it was holding.
@@ -372,7 +357,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     const typed = (inThread ? threadBody : body).trim()
     const text = [typed, attachmentBlock(files)].filter(Boolean).join('\n\n')
     if (!text || !active || sending.current) return false
-    if (asTask && !inThread && !bot) return false
+    const named = mentionedAgents(typed, agents)
+    const taskAgent = named[0] || dmAgent
+    if (asTask && !inThread && !taskAgent) return false
     if (inThread && !threadRoot) return false
     sending.current = true
     try {
@@ -380,15 +367,18 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // A job, not a question: it goes on the board, the agent claims it,
         // and its card — title first, live session in its thread — appears
         // here the moment it starts.
-        const title = typed.split('\n')[0].slice(0, 120) || 'Việc mới'
-        const task: Task = await call('tasks.create', { title, body: text, assigned_to: bot, channel_id: active })
+        // "@bomclaw2 sửa trang login" is addressed to bomclaw2; its title is
+        // the rest of the line.
+        const title = typed.split('\n')[0].replace(MENTION_RE, (m, w) => agents.includes(w) ? '' : m)
+          .replace(/\s+/g, ' ').trim().slice(0, 120) || 'Việc mới'
+        const task: Task = await call('tasks.create', { title, body: text, assigned_to: taskAgent, channel_id: active })
         // Its card goes up now, not when an agent gets round to it: a job that
         // vanishes until claimed looks like a job that was never sent. The
         // card is the task's thread — the run reports there, and its session
         // plays back from it. No mention, so it summons nobody by itself.
         await call('channels.post', {
           channel_id: active, task_id: task.id,
-          body: `📋 giao việc cho ${bot}: \`${task.id.slice(0, 10)}\`\n${title}`,
+          body: `📋 giao việc cho ${taskAgent}: \`${task.id.slice(0, 10)}\`\n${title}`,
         })
         setBody('')
         setAsTask(false)
@@ -398,7 +388,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         return true
       }
       const posted: ChannelMessage = await call('channels.post', {
-        channel_id: active, body: text, notify: bot ? [bot] : [],
+        channel_id: active, body: text,
+        // In a direct room an unaddressed line is for its agent. Anywhere
+        // else the @names in the body are the whole of the addressing.
+        notify: dmAgent && named.length === 0 ? [dmAgent] : [],
         ...(inThread ? { thread_root: threadRoot } : {}),
       })
       if (inThread) setThreadBody(''); else setBody('')
@@ -427,8 +420,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // words in your name the moment it is touched is a button you cannot try,
   // and the first thing it did was put a sentence nobody wrote into a thread.
   // Edit it, or delete it, then send — the way you would any other message.
-  const reviewFile = (a: Artifact) => {
-    setThreadBody(`Xem lại giúp mình artifact \`${a.id}\` (${a.title}) — đọc nội dung rồi nói thẳng chỗ nào sai, thiếu, hoặc đáng ngờ.`)
+  const reviewFile = (a: Artifact, who: string) => {
+    setThreadBody(`@${who} Xem lại giúp mình artifact \`${a.id}\` (${a.title}) — đọc nội dung rồi nói thẳng chỗ nào sai, thiếu, hoặc đáng ngờ.`)
   }
 
   const ordered = useMemo(() => [...msgs].reverse(), [msgs])
@@ -437,6 +430,9 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     if (tool) onTool?.('')
   }
   const current = channels.find(c => c.id === active)
+  // A direct room has one agent in it, and talking there is talking to it:
+  // no @ needed. Naming someone else still goes to them instead.
+  const dmAgent = active.startsWith('dm_') ? current?.members?.find(m => m.kind === 'agent')?.id ?? '' : ''
   const { railHidden, setRailHidden, focus } = useLayout()
   // Full page folds it too, but only while reading: leaving keeps your choice.
   const railFolded = railHidden || focus
@@ -701,9 +697,11 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         ) : (
         <Composer
           value={body} onChange={setBody} onSend={files => post(false, files)}
-          to={to} setTo={setTo} agents={agents}
+          agents={agents} fallback={dmAgent ? [dmAgent] : []}
           asTask={asTask} setAsTask={setAsTask}
-          placeholder={asTask ? `Mô tả việc giao cho ${bot || 'agent'} — dòng đầu là tiêu đề` : isOwnDirect(active) ? `Nhắn ${bot || 'agent'}` : bot ? `Nhắn cả phòng, gọi @${bot}` : 'Nhắn cả phòng'}
+          placeholder={asTask
+            ? (dmAgent ? `Mô tả việc giao cho ${dmAgent} — dòng đầu là tiêu đề` : '@agent rồi mô tả việc — dòng đầu là tiêu đề')
+            : dmAgent ? `Nhắn ${dmAgent}` : agents.length ? 'Nhắn cả phòng — gõ @ để gọi agent' : 'Nhắn cả phòng'}
         />
         )}
       </div>
@@ -741,7 +739,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // turn — plays the session of the turns taken there.
         const runnerTask = !!rootTask && rootTask.kind !== 'mention'
         const threadAgent = [...thread].reverse().find(m => m.author_kind === 'agent')?.author_id
-          || (isOwnDirect(active) ? current?.members?.find(m => m.kind === 'agent')?.id : '') || bot
+          || dmAgent
         const hasSession = runnerTask || !!threadAgent
         const tab = hasSession ? threadTab : 'talk'
         return (
@@ -819,8 +817,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                   {files.map(a => (
                     <FileRow
                       key={a.id} a={a} call={call} channelID={active}
-                      onReview={() => reviewFile(a)}
-                      reviewer={bot}
+                      onReview={() => reviewFile(a, threadAgent || agents[0])}
+                      reviewer={threadAgent || agents[0] || ''}
                     />
                   ))}
                 </div>
@@ -830,8 +828,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           {/* Typing happens where you are reading. */}
           <Composer
             value={threadBody} onChange={setThreadBody} onSend={files => post(true, files)}
-            to={to} setTo={setTo} agents={agents}
-            placeholder="Reply in thread"
+            agents={agents}
+            // A reply that names nobody goes to the agents already answering here.
+            fallback={threadAgent ? [threadAgent] : []}
+            placeholder="Trả lời trong thread"
           />
           </>)}
         </aside>
@@ -1279,9 +1279,13 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
   )
 }
 
-function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asTask, setAsTask }: {
+function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask }: {
   value: string; onChange: (s: string) => void; onSend: (files: string[]) => Promise<boolean>
-  to: string; setTo: (s: string) => void; agents: string[]; placeholder: string
+  /** Every agent there is, to tell an @agent from an @person in the text. */
+  agents: string[]
+  /** Who an unaddressed line goes to: a direct room's agent, a thread's. */
+  fallback: string[]
+  placeholder: string
   /** When given, a "Giao việc" switch: send the line as a task, not a message. */
   asTask?: boolean; setAsTask?: (v: boolean) => void
 }) {
@@ -1292,29 +1296,35 @@ function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asT
     if (att.uploading) return
     if (await onSend(att.paths)) att.clear()
   }
+  // Who this line will call, read from the text the way the server will read
+  // it: the @agents named, or else whoever an unaddressed line goes to here.
+  const named = useMemo(() => mentionedAgents(value, agents), [value, agents])
+  const calls = named.length ? named : fallback
+  const taskReady = !asTask || calls.length > 0
   return (
     <div className="bg-surface px-4 pb-4 pt-1 max-md:px-2 max-md:pb-2">
       <RichComposer
         value={value} onChange={onChange} onSend={send}
-        canSend={!att.uploading && (!asTask || (!!to && to !== NOBODY))}
+        canSend={!att.uploading && taskReady}
         onFiles={att.add}
         hasFiles={att.paths.length > 0}
         attachments={<AttachmentChips items={att.items} onRemove={att.remove} />}
         placeholder={`${placeholder}…`}
         tools={<>
-          {/* Who you are talking to. The author is always you — a person at a
-             browser is a person — so the only choice here is which agent the
-             line is addressed at. Picking one rings its doorbell without
-             making anyone type the name a second time. */}
-          <select
-            value={to}
-            onChange={e => setTo(e.target.value)}
-            title="Which agent this is for"
-            className="h-7 max-w-[11rem] truncate rounded-full bg-gray-900 px-2 text-xs text-sky-300 ring-1 ring-sky-500/40 outline-none"
-          >
-            <option value={NOBODY}>{agents.length ? 'không gọi bot' : 'mọi người'}</option>
-            {agents.map(a => <option key={a} value={a}>to: {a}</option>)}
-          </select>
+          {/* There is no picker: you address an agent by naming it, as in
+             Slack. This only says what the line you are writing will do. */}
+          {calls.length > 0 ? (
+            <span className="flex min-w-0 max-w-[16rem] items-center gap-1 truncate text-xs" title={named.length ? 'Các agent được nhắc trong tin sẽ được gọi' : 'Tin không nhắc ai sẽ tới agent này'}>
+              <span className="shrink-0 text-fg-subtle">{asTask ? 'giao cho' : 'gọi'}</span>
+              {(asTask ? calls.slice(0, 1) : calls).map(a => (
+                <span key={a} className="truncate rounded bg-mention px-1.5 font-mono text-[11px] text-mention-fg">@{a}</span>
+              ))}
+            </span>
+          ) : agents.length > 0 && (
+            <span className={`text-xs ${asTask ? 'text-fuchsia-300' : 'text-fg-subtle'}`}>
+              {asTask ? 'gõ @ để chọn agent nhận việc' : 'gõ @ để gọi agent · không nhắc ai thì không bot nào bị gọi'}
+            </span>
+          )}
           {setAsTask && (
             <button
               type="button"
@@ -1333,6 +1343,23 @@ function Composer({ value, onChange, onSend, to, setTo, agents, placeholder, asT
     </div>
   )
 }
+
+/** The agents a body names, in order, once each — the same @names the server
+ *  wakes (coord/channels.go mentionPattern). An @ inside a word is an address,
+ *  and code is not prose, so neither counts. */
+function mentionedAgents(text: string, agents: string[]): string[] {
+  if (!text.includes('@') || agents.length === 0) return []
+  const prose = text.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ')
+  const known = new Set(agents)
+  const out: string[] = []
+  for (const m of prose.matchAll(MENTION_RE)) {
+    const at = m.index ?? 0
+    if (at > 0 && /[\w.]/.test(prose[at - 1])) continue
+    if (known.has(m[1]) && !out.includes(m[1])) out.push(m[1])
+  }
+  return out
+}
+const MENTION_RE = /@([A-Za-z][A-Za-z0-9_-]{1,31})/g
 
 // FileRow is one piece of work product: open it, or ask an agent about it.
 function FileRow({ a, call, channelID, onReview, reviewer }: {
@@ -1491,8 +1518,6 @@ function MoreMenu({ items }: { items: { label: string; icon: ReactNode; onPick?:
   )
 }
 
-// NOBODY is the composer's "address no bot" choice; see `to` in ChannelView.
-const NOBODY = '~'
 
 // StartDM opens a private room with one of the workspace's bots — Slack's
 // "new message" to an app.
