@@ -11,7 +11,7 @@ VPS runs about 12 turns at once and any number of idle workspaces.
 
 | Layer | Linux | macOS (dev) |
 |-------|-------|-------------|
-| Files | bubblewrap mounts only `/usr` (ro), the CLI install (ro), the workspace's `projects/` and `home/` | sandbox-exec denies the gateways' folders, `~/.claude`, `~/.ssh`, the operator's projects, other workspaces |
+| Files | bubblewrap mounts only `/usr` (ro), the CLI install (ro), the workspace's whole tree (`<root>/<ws>`) and its `home/` | sandbox-exec shuts the whole home, `/private/tmp` and the host's TMPDIR, then opens toolchains (ro) and the workspace's tree — see [workspace-folders.md](workspace-folders.md) |
 | Processes | own pid namespace, `--die-with-parent` | — |
 | Resources | `systemd-run --scope` per turn: MemoryMax, CPUQuota, TasksMax | — |
 | Network | no network device; a relay inside forwards to the turn's proxy socket | only the proxy's loopback port |
@@ -78,7 +78,7 @@ files.
 ```yaml
 sandbox:
   enabled: true
-  root: /srv/bomclaw/ws        # <root>/<workspace>/{projects,home}
+  root: /srv/bomclaw/ws        # <root>/<workspace>/{projects,rooms,runs,artifacts,uploads,home,tmp}
   allow_domains: ["*.vercel.app"]
   memory_mb: 1024
   cpu_percent: 100

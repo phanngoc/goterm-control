@@ -126,6 +126,10 @@ func (c *Client) SetIsolation(settingSources, effort string) {
 // every turn; see chat.SystemPromptRefresher.
 func (c *Client) RefreshesSystemPrompt() bool { return true }
 
+// RunsSandboxed: claude runs a customer workspace's turn in its sandbox
+// whenever the gateway has one (chat.SandboxRunner).
+func (c *Client) RunsSandboxed() bool { return activeSandbox.Load() != nil }
+
 // isolationArgs keeps the operator's own Claude Code setup out of the agent's
 // turns.
 //
@@ -408,10 +412,15 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// changes nothing — until the conversation is compacted, when the prompt
 	// is rendered afresh from this launch. Carrying memory then is what keeps
 	// a long session from losing it at exactly the point it lost its history.
-	sandboxed := activeSandbox.Load().Active(sess.SandboxWorkspace())
+	sandboxed, err := mustSandbox(sess)
+	if err != nil {
+		return err
+	}
 	systemPrompt := c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
 	if sandboxed {
-		systemPrompt += sandbox.PromptNote
+		// The operator's system_prompt is about his machine; a customer's
+		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
+		systemPrompt = chat.CustomerSystemPrompt + c.extra(chat.WorkspaceFor(sess, c.workspace)) + sandbox.PromptNote
 	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext
@@ -451,7 +460,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// project works in that project's folder, which is where the other
 	// agents and the person will look for what it produced.
 	if dir := chat.WorkspaceFor(sess, c.workspace); dir != "" {
-		_ = os.MkdirAll(dir, 0755)
+		if !sandboxed {
+			// A sandboxed turn's folder is in its workspace's tree, made by
+			// whoever chose it; creating it here on the host would plant a
+			// folder wherever a wrong path pointed.
+			_ = os.MkdirAll(dir, 0755)
+		}
 		cmd.Dir = dir
 	}
 
@@ -484,18 +498,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// A customer workspace's turn: the same command, inside its sandbox, with
 	// the credential handed to the egress proxy instead of the CLI.
 	if sandboxed {
-		bin, lerr := exec.LookPath(claudeBin)
-		if lerr != nil {
-			return fmt.Errorf("sandbox: %w", lerr)
+		done, serr := intoSandbox(sess, cmd, args)
+		if serr != nil {
+			return serr
 		}
-		ss := sess.SandboxScope()
-		prep, perr := activeSandbox.Load().Prepare(egress.Scope{Workspace: ss.Workspace, Channel: ss.Channel,
-			Requester: ss.Requester, Task: ss.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")}, bin, args, cmd.Dir, cmd.Env)
-		if perr != nil {
-			return fmt.Errorf("sandbox: %w", perr)
-		}
-		defer prep.Close()
-		cmd.Path, cmd.Args, cmd.Dir, cmd.Env = prep.Path, prep.Args, prep.Dir, prep.Env
+		defer done()
 	}
 
 	stdout, err := cmd.StdoutPipe()
@@ -989,6 +996,48 @@ func (c *Client) SetSystemExtra(f func(workspace string) string) { c.systemExtra
 
 // prompt is the operating instructions for THIS turn: the fixed system prompt
 // plus whatever systemExtra says right now.
+// extra is the per-turn part of the system prompt alone (skills, guards).
+func (c *Client) extra(workspace string) string {
+	if c.systemExtra == nil {
+		return ""
+	}
+	return c.systemExtra(workspace)
+}
+
+// mustSandbox reports whether sess's turn runs in its workspace's sandbox,
+// and refuses one that must and cannot: a customer workspace's turn with the
+// sandbox off. Running it on the host instead would hand a customer the
+// operator's disk (docs/workspace-folders.md).
+func mustSandbox(sess *session.Session) (bool, error) {
+	ws := sess.SandboxWorkspace()
+	if ws == "" {
+		return false, nil
+	}
+	m := activeSandbox.Load()
+	if m == nil || !m.Active(ws) {
+		return false, fmt.Errorf("sandbox: workspace %s must run sandboxed and the sandbox is off on this gateway (sandbox.enabled)", ws)
+	}
+	return true, nil
+}
+
+// intoSandbox turns cmd — the CLI with args, its Dir and Env already set as
+// for the host — into the same command inside the turn's sandbox. The
+// returned func ends the turn's network access; call it after the CLI exits.
+func intoSandbox(sess *session.Session, cmd *exec.Cmd, args []string) (func(), error) {
+	bin, err := exec.LookPath(claudeBin)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: %w", err)
+	}
+	ss := sess.SandboxScope()
+	prep, err := activeSandbox.Load().Prepare(egress.Scope{Workspace: ss.Workspace, Channel: ss.Channel,
+		Requester: ss.Requester, Task: ss.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")}, bin, args, cmd.Dir, cmd.Env)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: %w", err)
+	}
+	cmd.Path, cmd.Args, cmd.Dir, cmd.Env = prep.Path, prep.Args, prep.Dir, prep.Env
+	return prep.Close, nil
+}
+
 func (c *Client) prompt(workspace string) string {
 	if c.systemExtra == nil {
 		return c.systemPrompt

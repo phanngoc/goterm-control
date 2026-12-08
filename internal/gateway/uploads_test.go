@@ -12,7 +12,7 @@ import (
 
 func TestUploadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	h := UploadsHandler(dir)
+	h := UploadsHandler(dir, nil)
 
 	req := httptest.NewRequest(http.MethodPost, UploadsPrefix, strings.NewReader("\x89PNG fake"))
 	req.Header.Set("X-Filename", "../../Ảnh chụp màn hình.png")
@@ -48,7 +48,7 @@ func TestUploadRoundTrip(t *testing.T) {
 
 func TestUploadRejects(t *testing.T) {
 	dir := t.TempDir()
-	h := UploadsHandler(dir)
+	h := UploadsHandler(dir, nil)
 
 	empty := httptest.NewRecorder()
 	h(empty, httptest.NewRequest(http.MethodPost, UploadsPrefix, strings.NewReader("")))

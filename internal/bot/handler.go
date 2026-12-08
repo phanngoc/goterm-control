@@ -744,6 +744,14 @@ func (h *Handler) RunTurn(ctx context.Context, sess *session.Session, chatID int
 // conversation (chat.SystemPromptRefresher) is handed memory — never history —
 // on every turn, so that render has it.
 func (h *Handler) NewSessionContext(sess *session.Session) string {
+	// A customer workspace's turn: its own history, never the agent's memory,
+	// which is the operator's.
+	if sess.SandboxWorkspace() != "" {
+		if sess.GetSessionID() != "" {
+			return ""
+		}
+		return h.buildHistoryContext(sess.ID, 8)
+	}
 	if sess.GetSessionID() != "" {
 		if h.refreshesSystemPrompt() {
 			return h.memory.BuildContext(time.Now())
