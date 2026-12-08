@@ -173,7 +173,7 @@ func (t *Turn) Apply(sess *session.Session) {
 	sess.SetEffort(effort)
 	// A customer workspace's turn runs in its sandbox (claude.UseSandbox),
 	// and the gateway scopes its tools and connectors by who it is.
-	if t.db != nil && t.Plan.ID != coord.PlanInternal {
+	if t.db != nil && !coord.Trusted(t.Workspace) {
 		sess.SetSandboxScope(session.SandboxScope{Workspace: t.Workspace, Channel: t.in.ChannelID,
 			Requester: t.in.Requester, Task: t.in.TaskID})
 	} else {

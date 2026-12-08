@@ -67,11 +67,7 @@ const BuildCreditsPerMinute = coord.SandboxCreditsPerMinute
 // fresh app key.
 func customerIsolation(db *coord.DB, sb *sandbox.Manager, gw *connectgw.Gateway, origin string) func(context.Context, *coord.Channel) (context.Context, error) {
 	return func(ctx context.Context, c *coord.Channel) (context.Context, error) {
-		plan, err := db.WorkspacePlan(c.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		if plan.ID == coord.PlanInternal {
+		if coord.Trusted(c.WorkspaceID) {
 			return ctx, nil
 		}
 		if sb == nil {

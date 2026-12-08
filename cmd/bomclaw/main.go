@@ -604,10 +604,7 @@ func runGateway(args []string) {
 			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
 			AgentID: cfg.Agent.ID,
 			Routes:  sandboxRoutes(coordDB, gateway.NewEnvManager(coordDB, nil), connectGW, bopStore, publicOrigin(coordDB)),
-		}, func(ws string) bool {
-			p, err := coordDB.WorkspacePlan(ws)
-			return err == nil && p.ID == coord.PlanInternal
-		})
+		}, coord.Trusted)
 		if err != nil {
 			log.Fatalf("sandbox: %v", err)
 		}

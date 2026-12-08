@@ -163,6 +163,15 @@ func (db *DB) WorkspacePlan(workspaceID string) (Plan, error) {
 	return PlanByID(s.Plan), nil
 }
 
+// Trusted reports the one workspace whose turns run on the host, outside any
+// sandbox: the operator's own. Every other workspace is a customer's and is
+// isolated, whatever its plan says. Until 2026-12 this was read off the plan
+// (PlanInternal), so a superadmin who gave a customer the Internal plan — a
+// comp, a test — took its sandbox away with it, and a plan that could not be
+// read let a preview run on the host (docs/design/byo-agents.md, M1). The
+// plan is what a workspace pays; this is what it may touch.
+func Trusted(workspaceID string) bool { return workspaceID == DefaultWorkspaceID }
+
 // WorkspaceSubscription is the recorded subscription, with the defaults
 // filled in for a workspace that has none.
 func (db *DB) WorkspaceSubscription(workspaceID string) (Subscription, error) {
