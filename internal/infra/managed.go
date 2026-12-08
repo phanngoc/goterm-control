@@ -102,7 +102,10 @@ func (in *Infra) secretPaths() []string {
 		filepath.Join(h, ".goterm-shared", "data"),
 		filepath.Join(h, ".pm2"),
 		filepath.Join(h, ".goterm-shared", "pm2"),
-		in.runtimeDir(),
+		// The specs: every app's environment. Not the whole runtime folder:
+		// an app's own stdout/stderr are files in runtime/logs, and node
+		// fstat()s them at start and aborts when that is denied (2026-12-08).
+		filepath.Join(in.runtimeDir(), "apps"),
 	}
 }
 

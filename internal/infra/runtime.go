@@ -358,3 +358,46 @@ func jlistEnv(raw []byte) map[string]pm2Def {
 	}
 	return out
 }
+
+// RefreshApps rebuilds every app's spec and sandbox profile from the request
+// it was made from: what a change to the profile rules needs, since each
+// app's .sb is written once, at run. A running app keeps its process (its
+// argv did not change; it gets the new profile at its next start); one the
+// supervisor parked as errored is started again.
+func (in *Infra) RefreshApps(ctx context.Context) ([]string, error) {
+	specs, errs := supervisor.ListSpecs(in.runtimeDir())
+	var report []string
+	for _, err := range errs {
+		report = append(report, "unreadable: "+err.Error())
+	}
+	sts, _ := in.rt().List()
+	state := map[string]string{}
+	for _, st := range sts {
+		state[st.Name] = st.State
+	}
+	for _, old := range specs {
+		var a App
+		if len(old.Meta) == 0 || json.Unmarshal(old.Meta, &a) != nil || a.Name == "" {
+			report = append(report, "kept "+old.Name+": no recorded request")
+			continue
+		}
+		sp, err := in.spec(a)
+		if err != nil {
+			report = append(report, "kept "+old.Name+": "+err.Error())
+			continue
+		}
+		sp.Stopped = old.Stopped
+		if err := supervisor.WriteSpec(in.runtimeDir(), sp); err != nil {
+			return report, err
+		}
+		line := "refreshed " + old.Name
+		if state[old.Name] == "errored" {
+			if err := in.rt().Start(old.Name); err == nil {
+				line += " (was errored, started)"
+			}
+		}
+		report = append(report, line)
+	}
+	in.rt().Kick()
+	return report, nil
+}

@@ -33,6 +33,8 @@ const infraUsage = `Usage: bomclaw infra <command> [flags]
                               folder, PORT/HOST/BASE_PATH), sandboxed; the stray is stopped first
   remove <label>              unload a LaunchAgent whose program or folder is gone, and move its
                               plist to ~/.goterm-shared/pm2/backup/launchd/
+  refresh                     rewrite every app's spec and sandbox profile from its recorded
+                              request (after a change to the profile rules)
   migrate-pm2 [--dry-run]     move every pm2 app into the runtime supervisor, then delete it
                               from pm2 (stopped apps stay stopped)
 
@@ -170,6 +172,12 @@ func runInfra(args []string) {
 		}
 	case "migrate-pm2":
 		report, err := in.MigratePM2(ctx, *dryRun)
+		infraExit(err)
+		for _, l := range report {
+			fmt.Println(l)
+		}
+	case "refresh":
+		report, err := in.RefreshApps(ctx)
 		infraExit(err)
 		for _, l := range report {
 			fmt.Println(l)

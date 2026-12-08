@@ -116,8 +116,13 @@ func TestASpecStartsCleanAndSandboxed(t *testing.T) {
 	}
 	// The profile keeps apps out of the supervisor's specs: they hold
 	// every app's environment.
-	if p := in.Profile(proj); !strings.Contains(p, in.runtimeDir()) {
-		t.Errorf("runtime dir readable from the sandbox:\n%s", p)
+	p := in.Profile(proj)
+	if !strings.Contains(p, `(subpath "`+filepath.Join(in.runtimeDir(), "apps")+`")`) {
+		t.Errorf("the specs are readable from the sandbox:\n%s", p)
+	}
+	// Its own log files must stay reachable: node fstat()s stdout at start.
+	if strings.Contains(p, `(subpath "`+in.runtimeDir()+`")`) {
+		t.Errorf("the whole runtime folder is denied, logs included:\n%s", p)
 	}
 
 	raw, _ := in.spec(App{Name: "raw", Project: "shop", Cwd: proj, Command: []string{vite}, NoSandbox: true})
