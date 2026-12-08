@@ -106,7 +106,7 @@ account.
 1. Build: `GOOS=linux GOARCH=amd64 go build -o bomclaw-linux-amd64 ./cmd/bomclaw`
    (with the dashboard built into `internal/gateway`, as `deploy.sh` does).
 2. On the VPS: `sudo ./deploy/linux/install.sh ./bomclaw-linux-amd64`.
-3. Stop the Mac gateways; copy each agent's `config.yaml` and `.env`, `coord.db`,
+3. Stop the Mac gateways; run `bomclaw storage --config <each agent's config>` and copy what it lists (the database is portable since v33, see [workspace-folders.md](workspace-folders.md#moving-to-another-machine)): each agent's `config.yaml` and `.env`, `coord.db`,
    `tokens.yaml` and `goterm.db` files. Point `coord.path` at
    `/opt/bomclaw/data/coord.db`. Never copy the repo's config over a live one.
 4. Fill `/etc/litestream.yml`; `systemctl enable --now litestream`.

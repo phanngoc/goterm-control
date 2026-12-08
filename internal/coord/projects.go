@@ -84,7 +84,7 @@ func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir
 	if err := seedAgentsFile(ws, c, purpose); err != nil {
 		return nil, err
 	}
-	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, ws, c.ID); err != nil {
+	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, StorePath(ws), c.ID); err != nil {
 		return nil, fmt.Errorf("record workspace for %s: %w", c.ID, err)
 	}
 	c.Workspace = ws

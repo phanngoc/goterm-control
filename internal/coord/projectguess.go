@@ -44,7 +44,7 @@ func (db *DB) ProjectHints() ([]ProjectHint, error) {
 			rows.Close()
 			return nil, err
 		}
-		h.Paths = []string{ws}
+		h.Paths = []string{LoadPath(ws)}
 		byID[h.ChannelID] = &h
 		order = append(order, h.ChannelID)
 	}
@@ -54,7 +54,7 @@ func (db *DB) ProjectHints() ([]ProjectHint, error) {
 		for repos.Next() {
 			var id, p string
 			if repos.Scan(&id, &p) == nil && byID[id] != nil {
-				byID[id].Paths = append(byID[id].Paths, p)
+				byID[id].Paths = append(byID[id].Paths, LoadPath(p))
 			}
 		}
 		repos.Close()
