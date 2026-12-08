@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/safefs"
 )
 
 // BomClaw's own connectors: on BomClaw's accounts, on for every workspace by
@@ -415,10 +416,30 @@ var keyRE = regexp.MustCompile(`^[A-Za-z0-9._\-][A-Za-z0-9._\-/]{0,400}$`)
 
 func (g *Gateway) storeDir(ws string) string { return filepath.Join(g.StorageRoot, ws, "storage") }
 
+// realDir reports a folder that is itself a folder, not a link to one.
+// WalkDir does not follow links below its root, but it does start at one.
+func realDir(dir string) bool {
+	fi, err := os.Lstat(dir)
+	return err == nil && fi.IsDir()
+}
+
+// wsRoot opens a workspace's folder as an os.Root: the folder the sandbox
+// cannot replace, below which every storage name is resolved.
+func (g *Gateway) wsRoot(base string) (*os.Root, error) {
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(base)
+}
+
 // StorageUsed is a workspace's managed storage in bytes.
 func (g *Gateway) StorageUsed(ws string) int64 {
 	var n int64
-	_ = filepath.WalkDir(g.storeDir(ws), func(_ string, d fs.DirEntry, err error) error {
+	dir := g.storeDir(ws)
+	if !realDir(dir) {
+		return 0
+	}
+	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if fi, err := d.Info(); err == nil {
 				n += fi.Size()
@@ -447,16 +468,23 @@ func (g *Gateway) storage(w http.ResponseWriter, r *http.Request, s coord.Scope,
 		jsonError(w, http.StatusBadRequest, "keys use letters, digits, . _ - and /")
 		return
 	}
+	// Every access goes through the workspace's root, never a plain path:
+	// storage/ is inside the tree the workspace's sandbox writes, so the
+	// agent can put a link there, and this code runs outside the sandbox as
+	// the gateway's user. A link to ~/.bomclaw served coord.db and the vault
+	// key (docs/design/byo-agents.md, C1). os.Root refuses any name that
+	// leads out of <root>/<ws>; safefs.Open hands back regular files only.
+	base := filepath.Dir(dir)
+	name := filepath.Join(filepath.Base(dir), filepath.FromSlash(key))
 	path := filepath.Join(dir, filepath.FromSlash(key))
 	switch r.Method {
 	case http.MethodGet:
-		f, err := os.Open(path)
+		f, fi, err := safefs.Open(base, name)
 		if err != nil {
 			jsonError(w, http.StatusNotFound, "no such object")
 			return
 		}
 		defer f.Close()
-		fi, _ := f.Stat()
 		http.ServeContent(w, r, filepath.Base(path), fi.ModTime(), f)
 		g.log("", s, "storage", "GET", "storage", "/"+key, 200, fi.Size(), 0)
 	case http.MethodPut:
@@ -466,24 +494,30 @@ func (g *Gateway) storage(w http.ResponseWriter, r *http.Request, s coord.Scope,
 			jsonError(w, http.StatusInsufficientStorage, fmt.Sprintf("gói %s lưu tối đa %d GB", plan.Name, plan.StorageGB))
 			return
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
+		root, err := g.wsRoot(base)
+		if err != nil {
+			jsonError(w, http.StatusInternalServerError, "storage is not reachable")
 			return
 		}
-		tmp := path + ".part"
-		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		defer root.Close()
+		if err := root.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			jsonError(w, http.StatusBadRequest, "that key cannot be written")
+			return
+		}
+		tmp := name + ".part"
+		f, err := root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
-			jsonError(w, http.StatusInternalServerError, err.Error())
+			jsonError(w, http.StatusBadRequest, "that key cannot be written")
 			return
 		}
 		n, err := io.Copy(f, io.LimitReader(r.Body, maxStoreObject+1))
 		f.Close()
 		if err != nil || n > maxStoreObject {
-			os.Remove(tmp)
+			root.Remove(tmp)
 			jsonError(w, http.StatusRequestEntityTooLarge, "objects are at most 100 MB")
 			return
 		}
-		if err := os.Rename(tmp, path); err != nil {
+		if err := root.Rename(tmp, name); err != nil {
 			jsonError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -492,7 +526,13 @@ func (g *Gateway) storage(w http.ResponseWriter, r *http.Request, s coord.Scope,
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"key": key, "bytes": n})
 	case http.MethodDelete:
-		if err := os.Remove(path); err != nil {
+		root, err := g.wsRoot(base)
+		if err != nil {
+			jsonError(w, http.StatusNotFound, "no such object")
+			return
+		}
+		defer root.Close()
+		if err := root.Remove(name); err != nil {
 			jsonError(w, http.StatusNotFound, "no such object")
 			return
 		}
@@ -510,6 +550,9 @@ func (g *Gateway) storageList(w http.ResponseWriter, dir, prefix string) {
 		At    time.Time `json:"modified"`
 	}
 	out := []obj{}
+	if !realDir(dir) {
+		dir = "" // a link where the folder should be: list nothing
+	}
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasSuffix(p, ".part") {
 			return nil

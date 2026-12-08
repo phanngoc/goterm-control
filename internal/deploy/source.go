@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/safefs"
 )
 
 // What a publish is built from. It used to be the project folder as it stood:
@@ -195,7 +198,19 @@ func PrepareSource(ctx context.Context, projectDir string, o SourceOptions, log 
 // copyLocalEnv carries a project's untracked .env files into the checkout.
 // They are ignored by git on purpose and a build that reads them would
 // otherwise succeed with half its configuration missing.
+//
+// A customer's project folder is written by its sandboxed agent, and this runs
+// outside the sandbox: a .env that is a link to the operator's own .env, or a
+// project folder swapped for a link to ~/.bomclaw, would carry the gateway's
+// secrets into the build and from there into what gets published
+// (docs/design/byo-agents.md, H3). So the folder must resolve inside its
+// workspace, a link is never copied, and each file is read through an
+// os.Root at the folder.
 func copyLocalEnv(from, to string, step func(string, ...any)) {
+	if err := safefs.Confined(coord.WorkspacesRoot(), from); err != nil {
+		step("source: .env files NOT copied: %v", err)
+		return
+	}
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return
@@ -203,10 +218,13 @@ func copyLocalEnv(from, to string, step func(string, ...any)) {
 	var copied []string
 	for _, e := range entries {
 		n := e.Name()
-		if e.IsDir() || !(n == ".env" || strings.HasPrefix(n, ".env.")) || n == ".env.example" || n == ".env.sample" {
+		if !e.Type().IsRegular() || !(n == ".env" || strings.HasPrefix(n, ".env.")) || n == ".env.example" || n == ".env.sample" {
+			if e.Type()&os.ModeSymlink != 0 && (n == ".env" || strings.HasPrefix(n, ".env.")) {
+				step("source: %s is a link, not copied", n)
+			}
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(from, n))
+		b, err := safefs.ReadFile(from, n)
 		if err != nil {
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,11 +17,11 @@ import (
 )
 
 type fixture struct {
-	db           *coord.DB
-	g            *Gateway
-	acme, other  string
-	an, binh     string
-	room         string
+	db          *coord.DB
+	g           *Gateway
+	acme, other string
+	an, binh    string
+	room        string
 }
 
 func setup(t *testing.T) *fixture {
@@ -184,6 +185,68 @@ func TestStorageIsPerWorkspaceAndSafe(t *testing.T) {
 	}
 	if w := call(f.g, s, "GET", "storage/", nil); !strings.Contains(w.Body.String(), "docs/a.txt") {
 		t.Fatalf("list: %s", w.Body.String())
+	}
+}
+
+// An agent writes its workspace's storage folder from inside its sandbox, so
+// it can plant links there; the gateway serves that folder from outside the
+// sandbox. A link must never lead it to a file of the operator or of another
+// workspace (docs/design/byo-agents.md, C1).
+func TestStorageDoesNotFollowLinksOut(t *testing.T) {
+	f := setup(t)
+	s := coord.Scope{Workspace: f.acme, Via: "turn"}
+	secretDir := t.TempDir()
+	secret := filepath.Join(secretDir, "coord.db")
+	if err := os.WriteFile(secret, []byte("every workspace"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Another workspace's object, reachable by name from acme's tree.
+	if w := call(f.g, coord.Scope{Workspace: f.other, Via: "turn"}, "PUT", "storage/b.txt", bytes.NewBufferString("other's")); w.Code != http.StatusCreated {
+		t.Fatalf("put other: %d", w.Code)
+	}
+	store := filepath.Join(f.g.StorageRoot, f.acme, "storage")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"file":  secret,
+		"dir":   secretDir,
+		"other": filepath.Join(f.g.StorageRoot, f.other, "storage", "b.txt"),
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(store, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, key := range []string{"file", "dir/coord.db", "other"} {
+		if w := call(f.g, s, "GET", "storage/"+key, nil); w.Code == http.StatusOK {
+			t.Errorf("GET %s followed a link out: %q", key, w.Body.String())
+		}
+	}
+	// A write through the link must not land on the target.
+	call(f.g, s, "PUT", "storage/dir/coord.db", bytes.NewBufferString("overwritten"))
+	if b, _ := os.ReadFile(secret); string(b) != "every workspace" {
+		t.Fatalf("PUT through a link overwrote %s: %q", secret, b)
+	}
+	call(f.g, s, "DELETE", "storage/dir/coord.db", nil)
+	if _, err := os.Stat(secret); err != nil {
+		t.Fatalf("DELETE through a link removed %s", secret)
+	}
+	// The whole storage folder swapped for a link: nothing behind it.
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretDir, store); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(f.g, s, "GET", "storage/coord.db", nil); w.Code == http.StatusOK {
+		t.Errorf("storage/ as a link served %q", w.Body.String())
+	}
+	if w := call(f.g, s, "GET", "storage/", nil); strings.Contains(w.Body.String(), "coord.db") {
+		t.Errorf("storage/ as a link listed %s", w.Body.String())
+	}
+	if n := f.g.StorageUsed(f.acme); n != 0 {
+		t.Errorf("usage counted the link's target: %d", n)
 	}
 }
 
