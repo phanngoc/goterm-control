@@ -104,6 +104,19 @@ func (c *Client) GoalCommand(ctx context.Context, sess *session.Session, modelID
 		cmd.Dir = dir
 	}
 	cmd.Env = credentials.ApplyEnv(filteredEnv(envVarsToRemove), acct)
+	// A customer's conversation lives in its sandbox (its HOME), and the
+	// command runs there too, like every other run of it.
+	sandboxed, err := mustSandbox(sess)
+	if err != nil {
+		return "", err
+	}
+	if sandboxed {
+		done, err := intoSandbox(sess, cmd, args)
+		if err != nil {
+			return "", err
+		}
+		defer done()
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err

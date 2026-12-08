@@ -577,7 +577,13 @@ func runGateway(args []string) {
 			log.Fatalf("sandbox: the connector gateway could not start")
 		}
 		root := cfg.Sandbox.Root
-		coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(root, ws, "projects") }
+		// Every customer workspace's folders live under the sandbox root
+		// (coord/layout.go); exported so the CLI an agent runs and the remote
+		// CLI a sandboxed turn reaches resolve the same tree.
+		coord.SetWorkspacesRoot(root)
+		if err := os.Setenv(coord.WorkspacesRootEnv, root); err != nil {
+			log.Printf("gateway: could not export %s: %v", coord.WorkspacesRootEnv, err)
+		}
 		var bopStore *bop.Store
 		if st, err := bop.Open(bop.DefaultPath(coordDB.Path())); err == nil {
 			st.SetLinkChecker(gateway.BOPLinkChecker(coordDB))
@@ -979,7 +985,7 @@ func runGateway(args []string) {
 		// agent may read them, and served back so the room can show them.
 		// Each room's wiki, hosted: pages open as pages, sandboxed.
 		srv.Handle(gateway.WikiPrefix, gateway.RoomRoute(deps, authMgr, gateway.WikiPrefix, gateway.WikiHandler(deps)))
-		srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir())))
+		srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir(), deps.Coord)))
 		srv.Handle("/api/settings", authMgr.RequireAuthExceptLocal(gateway.SettingsHandler(deps)))
 		srv.Handle("/api/settings/model", authMgr.RequireAuthExceptLocal(gateway.SettingsHandler(deps)))
 		srv.Handle("/api/settings/restart", authMgr.RequireAuthExceptLocal(gateway.RestartHandler(deps)))

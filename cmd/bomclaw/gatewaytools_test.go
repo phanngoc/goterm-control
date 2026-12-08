@@ -26,8 +26,8 @@ func TestMCPRouteIsScopedToTheTurnsWorkspace(t *testing.T) {
 	binh, _ := db.CreateAccount(coord.NewAccount{Username: "binh", PasswordHash: "x"})
 	acme, _ := db.CreateWorkspace("Acme", "", an.ID)
 	other, _ := db.CreateWorkspace("Other", "", binh.ID)
-	coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(dir, ws, "projects") }
-	defer func() { coord.CustomerProjectsRoot = nil }()
+	coord.SetWorkspacesRoot(dir)
+	defer coord.SetWorkspacesRoot("")
 	mine, err := db.CreateProjectIn(acme.ID, "shop", "", an.ID, dir, []coord.Member{{Kind: coord.MemberUser, ID: an.ID}})
 	if err != nil {
 		t.Fatal(err)

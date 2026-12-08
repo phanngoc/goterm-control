@@ -697,7 +697,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         ) : (
         <Composer
           value={body} onChange={setBody} onSend={files => post(false, files)}
-          agents={agents} fallback={dmAgent ? [dmAgent] : []}
+          agents={agents} fallback={dmAgent ? [dmAgent] : []} channel={active}
           asTask={asTask} setAsTask={setAsTask}
           placeholder={asTask
             ? (dmAgent ? `Mô tả việc giao cho ${dmAgent} — dòng đầu là tiêu đề` : '@agent rồi mô tả việc — dòng đầu là tiêu đề')
@@ -828,7 +828,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           {/* Typing happens where you are reading. */}
           <Composer
             value={threadBody} onChange={setThreadBody} onSend={files => post(true, files)}
-            agents={agents}
+            agents={agents} channel={active}
             // A reply that names nobody goes to the agents already answering here.
             fallback={threadAgent ? [threadAgent] : []}
             placeholder="Trả lời trong thread"
@@ -1279,19 +1279,21 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
   )
 }
 
-function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask }: {
+function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask, channel }: {
   value: string; onChange: (s: string) => void; onSend: (files: string[]) => Promise<boolean>
   /** Every agent there is, to tell an @agent from an @person in the text. */
   agents: string[]
   /** Who an unaddressed line goes to: a direct room's agent, a thread's. */
   fallback: string[]
   placeholder: string
+  /** The room: dropped files land in its workspace's folder. */
+  channel?: string
   /** When given, a "Giao việc" switch: send the line as a task, not a message. */
   asTask?: boolean; setAsTask?: (v: boolean) => void
 }) {
   // Pictures dropped or pasted here wait as chips until the line is sent. A
   // file still uploading holds the send back rather than going without it.
-  const att = useAttachments()
+  const att = useAttachments(channel)
   const send = async () => {
     if (att.uploading) return
     if (await onSend(att.paths)) att.clear()

@@ -50,6 +50,7 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 	env := vendorEnv(proxyEnv(t.env, innerProxy, t.token), innerProxy, t.token, t.vendors)
 	env = setEnv(env, "HOME", "/home/agent")
 	env = setEnv(env, "TMPDIR", "/tmp")
+	env = setEnv(env, "BOMCLAW_WORKSPACE_DIR", t.base())
 
 	bw := []string{"bwrap", "--die-with-parent", "--new-session", "--unshare-all", "--cap-drop", "ALL",
 		"--ro-bind", "/usr", "/usr",
@@ -71,7 +72,10 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 	bw = append(bw,
 		"--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev",
 		"--ro-bind", self, innerBomclaw,
-		"--bind", t.projects, t.projects,
+		// The workspace's whole tree at its own path — projects, rooms, runs,
+		// artifacts, uploads — so a path one agent names is the same path for
+		// the next (coord/layout.go). Its home is mounted again as $HOME.
+		"--bind", t.base(), t.base(),
 		"--bind", t.home, "/home/agent",
 		"--bind", sockDir, "/run/turn",
 	)
@@ -105,20 +109,6 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		return nil, err
 	}
 	return &Prepared{Path: path, Args: argv, Dir: t.dir, Env: env, Close: cleanup}, nil
-}
-
-// installRoot is the folder to mount for a CLI installed under a home or
-// /opt: the directory two levels above a versioned binary
-// (~/.local/share/claude/versions/X → ~/.local/share/claude), else its own.
-func installRoot(bin string) string {
-	dir := filepath.Dir(bin)
-	if filepath.Base(dir) == "versions" || filepath.Base(filepath.Dir(dir)) == "versions" {
-		for filepath.Base(dir) != "versions" && dir != "/" {
-			dir = filepath.Dir(dir)
-		}
-		return filepath.Dir(dir)
-	}
-	return dir
 }
 
 func sliceName(ws string) string {

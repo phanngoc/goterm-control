@@ -24,12 +24,15 @@ const ATTACH_HEADER = '📎 Đính kèm'
 
 let seq = 0
 
-async function upload(file: File): Promise<{ path: string; url: string }> {
+async function upload(file: File, channel?: string): Promise<{ path: string; url: string }> {
   const res = await fetch('/api/uploads/', {
     method: 'POST',
     headers: {
       'Content-Type': file.type || 'application/octet-stream',
       'X-Filename': encodeURIComponent(file.name || 'image.png'),
+      // The room decides whose folder the file lands in: a customer
+      // workspace's own, where only its agents and members reach it.
+      ...(channel ? { 'X-Channel': channel } : {}),
     },
     body: file,
   })
@@ -41,7 +44,7 @@ async function upload(file: File): Promise<{ path: string; url: string }> {
   return res.json()
 }
 
-export function useAttachments() {
+export function useAttachments(channel?: string) {
   const [items, setItems] = useState<Attachment[]>([])
   const alive = useRef(new Set<string>())
 
@@ -54,7 +57,7 @@ export function useAttachments() {
         key, name: file.name || 'image.png', isImage, state: 'uploading',
         preview: isImage ? URL.createObjectURL(file) : undefined,
       }])
-      upload(file).then(
+      upload(file, channel).then(
         r => {
           if (!alive.current.has(key)) return
           setItems(xs => xs.map(x => x.key === key ? { ...x, state: 'ready', path: r.path, url: r.url } : x))
@@ -65,7 +68,7 @@ export function useAttachments() {
         },
       )
     }
-  }, [])
+  }, [channel])
 
   const remove = useCallback((key: string) => {
     alive.current.delete(key)
@@ -98,7 +101,9 @@ export function attachmentBlock(paths: string[]): string {
 
 export interface PostedFile { path: string; url: string; name: string; isImage: boolean }
 
-const UPLOAD_LINE = /^- (\/\S*\/goterm-shared\/uploads\/(\d{4}-\d{2}-\d{2})\/([^/\s]+))\s*$/
+// The operator's uploads (~/goterm-shared/uploads/<day>/<file>) or a customer
+// workspace's (<root>/<workspace>/uploads/<day>/<file>).
+const UPLOAD_LINE = /^- (\/\S*\/(?:goterm-shared|(w_[A-Za-z0-9_-]+))\/uploads\/(\d{4}-\d{2}-\d{2})\/([^/\s]+))\s*$/
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|avif)$/i
 
 /** Splits a posted message into its text and the files it carries. */
@@ -110,10 +115,11 @@ export function splitAttachments(body: string): { text: string; files: PostedFil
   for (const l of lines) {
     const m = UPLOAD_LINE.exec(l)
     if (!m) return { text: body, files: [] } // not ours: show it as written
-    const name = m[3].replace(/^[0-9a-f]{8}_/, '')
+    const [, full, ws, day, file] = m
+    const name = file.replace(/^[0-9a-f]{8}_/, '')
     files.push({
-      path: m[1], name, isImage: IMAGE_EXT.test(m[3]),
-      url: `/api/uploads/${m[2]}/${encodeURIComponent(m[3])}`,
+      path: full, name, isImage: IMAGE_EXT.test(file),
+      url: `/api/uploads/${ws ? `w/${ws}/` : ''}${day}/${encodeURIComponent(file)}`,
     })
   }
   if (!files.length) return { text: body, files: [] }

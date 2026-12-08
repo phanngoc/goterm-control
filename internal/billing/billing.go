@@ -108,9 +108,13 @@ func (p *Planner) Plan(ctx context.Context, in Input) (*Turn, error) {
 	t.db = p.DB
 	ws := in.Workspace
 	if ws == "" && in.ChannelID != "" {
-		if w, err := p.DB.ChannelWorkspace(in.ChannelID); err == nil {
-			ws = w
+		w, err := p.DB.ChannelWorkspace(in.ChannelID)
+		if err != nil {
+			// Not "the operator's, then": that would run a customer's room
+			// outside its sandbox the moment its row could not be read.
+			return t, fmt.Errorf("workspace of room %s: %w", in.ChannelID, err)
 		}
+		ws = w
 	}
 	if ws == "" {
 		ws = coord.DefaultWorkspaceID

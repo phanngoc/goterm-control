@@ -94,6 +94,17 @@ replays it on every resume until the conversation is compacted
 change reaches a conversation that already exists only after its next
 compaction or rotation, whatever `--append-system-prompt` says on later turns.
 
+## Workspace folders (coord v32)
+
+A customer workspace's files all live in `<sandbox.root>/<workspace-id>/`:
+`projects/` (a channel is a project), `rooms/` (a room in no project),
+`runs/`, `artifacts/`, `uploads/`, `home/`, `tmp/`. Choose such a folder only
+through `coord.WorkspaceLayout`/`RoomDir`/`TaskWorkspace`, never by building
+a path. A customer's turn runs sandboxed or not at all: codex and opencode
+refuse customer turns until they have a sandbox path. Check with
+`bomclaw sandbox check` and `bomclaw workspace folders`. Design:
+`docs/workspace-folders.md`.
+
 ## Credentials and project variables (coord v29)
 
 Every model credential (claude setup-tokens, Console keys, codex accounts,

@@ -102,6 +102,9 @@ func (c *Client) recordOutcome(acct credentials.Account, err error) {
 func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID string,
 	userText string, memoryContext string, cb chat.StreamCallbacks) (err error) {
 
+	if err := chat.RequireUnsandboxed(sess, "opencode"); err != nil {
+		return err
+	}
 	acct, err := c.account(sess)
 	if err != nil {
 		return err

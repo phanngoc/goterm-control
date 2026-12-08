@@ -46,7 +46,8 @@ func TestDarwinSandboxFences(t *testing.T) {
 		`echo mine > ./note.txt && cat ./note.txt`,
 		`/usr/bin/curl -s -m 3 --noproxy '*' http://127.0.0.1:` + gwPort + ` && echo LEAK-NET || echo DENIED-NET`,
 	}, "\n")
-	p, err := m.Prepare(egress.Scope{Workspace: "w_acme"}, "/bin/sh", []string{"-c", script}, "/somewhere/room-x",
+	room := filepath.Join(root, "w_acme", "rooms", "room-x")
+	p, err := m.Prepare(egress.Scope{Workspace: "w_acme"}, "/bin/sh", []string{"-c", script}, room,
 		append(os.Environ(), "ANTHROPIC_API_KEY=sk-ant-oat01-SECRET"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestDarwinSandboxFences(t *testing.T) {
 	if strings.Contains(got, "LEAK") || !strings.HasPrefix(strings.TrimSpace(got), "0") {
 		t.Errorf("a fence leaked:\n%s", got)
 	}
-	if !strings.HasSuffix(p.Dir, filepath.Join("w_acme", "projects", "room-x")) {
+	if !strings.HasSuffix(p.Dir, filepath.Join("w_acme", "rooms", "room-x")) {
 		t.Errorf("workdir %s", p.Dir)
 	}
 }

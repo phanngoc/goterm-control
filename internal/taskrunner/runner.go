@@ -382,6 +382,16 @@ func (r *Runner) stuck(t coord.Task) {
 	go r.onStuck(t)
 }
 
+// claim takes the next task this agent may run. A backend that cannot run a
+// customer workspace's turn in its sandbox (codex, opencode) leaves a
+// customer's open work to a peer that can.
+func (r *Runner) claim() (*coord.Task, error) {
+	if chat.CanSandbox(r.llm) {
+		return r.db.ClaimTask(r.cfg.AgentID)
+	}
+	return r.db.ClaimTaskOwn(r.cfg.AgentID)
+}
+
 // claimAndStart takes one task if a slot is free and runs it in the
 // background. It reports whether it started something, so the loop can keep
 // draining while slots remain.
@@ -394,7 +404,7 @@ func (r *Runner) claimAndStart(ctx context.Context) bool {
 	default:
 		return false // every slot busy; a run ending pokes us
 	}
-	task, err := r.db.ClaimTask(r.cfg.AgentID)
+	task, err := r.claim()
 	if err != nil {
 		<-r.slots
 		if err != coord.ErrNoTask {
@@ -453,7 +463,7 @@ func (r *Runner) claimAndRun(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	task, err := r.db.ClaimTask(r.cfg.AgentID)
+	task, err := r.claim()
 	if err == coord.ErrNoTask {
 		return false
 	}
@@ -483,6 +493,19 @@ func orAny(s, fallback string) string {
 }
 
 func (r *Runner) execute(ctx context.Context, task *coord.Task) {
+	// A customer's task named for an agent that cannot run it sandboxed:
+	// parked for a person, with the reason, instead of failing attempt after
+	// attempt (docs/workspace-folders.md).
+	if !chat.CanSandbox(r.llm) {
+		if ws, err := r.db.TaskWorkspaceID(task); err == nil && ws != coord.DefaultWorkspaceID {
+			why := r.llm.Name() + " chưa chạy được trong sandbox của workspace khách — giao việc này cho một agent Claude"
+			log.Printf("taskrunner: %s: %s", task.ID, why)
+			if err := r.db.BlockTaskAsking(task.ID, r.cfg.AgentID, task.Attempts, coord.BlockedOnHuman, "not started: "+why, why); err != nil {
+				log.Printf("taskrunner: park %s: %v", task.ID, err)
+			}
+			return
+		}
+	}
 	timeoutCtx, cancelTimeout := withRunCap(ctx, r.cfg.Timeout)
 	defer cancelTimeout()
 	// Layered so losing the lease can stop the work and say why. The cause is
@@ -601,7 +624,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	if rf, ok := r.llm.(chat.SystemPromptRefresher); ok {
 		refreshes = rf.RefreshesSystemPrompt()
 	}
-	if (!resumed || refreshes) && r.cfg.Memory.Enabled() {
+	// The agent's memory is the operator's (shared notes, his projects); a
+	// customer workspace's task gets none of it.
+	if (!resumed || refreshes) && r.cfg.Memory.Enabled() && sess.SandboxWorkspace() == "" {
 		memoryContext = r.cfg.Memory.BuildContext(time.Now())
 	}
 	span.SetInputs(prompt)

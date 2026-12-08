@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/auth"
+	"github.com/ngocp/goterm-control/internal/coord"
 )
 
 // Files dropped or pasted into a dashboard message box.
@@ -31,10 +36,12 @@ const UploadsPrefix = "/api/uploads/"
 const MaxUploadBytes = 25 << 20
 
 // UploadsDir is where dropped files land.
-func UploadsDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "goterm-shared", "uploads")
-}
+func UploadsDir() string { return coord.DefaultUploadsDir() }
+
+// uploadWorkspacePrefix marks a customer workspace's upload in a URL:
+// /api/uploads/w/<workspace>/<day>/<file>. The operator's keep the old
+// /api/uploads/<day>/<file>.
+const uploadWorkspacePrefix = "w/"
 
 type uploadResult struct {
 	Path string `json:"path"` // absolute, for the agent
@@ -46,20 +53,76 @@ type uploadResult struct {
 
 // UploadsHandler takes POST /api/uploads/ (raw body, file name in the
 // X-Filename header) and serves GET /api/uploads/<day>/<file>.
-func UploadsHandler(dir string) http.HandlerFunc {
+// UploadsHandler saves and serves dropped files. A file belongs to a
+// workspace and lands in that workspace's tree (coord/layout.go), where only
+// its own agents' sandboxes reach it; only that workspace's members (and the
+// operator) can fetch it back. db nil keeps everything in dir, as before
+// workspaces existed.
+func UploadsHandler(dir string, db *coord.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost:
-			saveUpload(w, r, dir)
+			target, prefix, err := uploadTarget(r, dir, db)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+			saveUpload(w, r, target, prefix)
 		case http.MethodGet, http.MethodHead:
-			serveUpload(w, r, dir)
+			serveUpload(w, r, dir, db)
 		default:
 			http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
 		}
 	}
 }
 
-func saveUpload(w http.ResponseWriter, r *http.Request, dir string) {
+// uploadTarget is the folder a dropped file goes in and the URL prefix it is
+// served under: the workspace of the room it is dropped in (X-Channel), or
+// the sender's own workspace.
+func uploadTarget(r *http.Request, dir string, db *coord.DB) (string, string, error) {
+	if db == nil {
+		return dir, "", nil
+	}
+	id := auth.IdentityFrom(r.Context())
+	ws := coord.DefaultWorkspaceID
+	if ch := strings.TrimSpace(r.Header.Get("X-Channel")); ch != "" {
+		w, err := db.ChannelWorkspace(ch)
+		if err != nil {
+			return "", "", fmt.Errorf("no room %s", ch)
+		}
+		if id != nil && !id.PlatformAdmin {
+			ok, err := db.CanReadChannel(ch, id.AccountID)
+			if err != nil || !ok {
+				return "", "", fmt.Errorf("you are not in %s", ch)
+			}
+		}
+		ws = w
+	} else if id != nil && !id.PlatformAdmin && id.WorkspaceID != "" {
+		ws = id.WorkspaceID
+	}
+	if id != nil && !id.PlatformAdmin && !uploadMember(r.Context(), db, ws, id) {
+		return "", "", fmt.Errorf("you are not in workspace %s", ws)
+	}
+	l, err := db.WorkspaceLayout(ws)
+	if err != nil {
+		return "", "", err
+	}
+	if !l.Isolated() {
+		return dir, "", nil
+	}
+	if err := l.Ensure(); err != nil {
+		return "", "", err
+	}
+	return l.Uploads, uploadWorkspacePrefix + ws + "/", nil
+}
+
+// uploadMember reports whether a login belongs to workspace ws.
+func uploadMember(_ context.Context, db *coord.DB, ws string, id *auth.Identity) bool {
+	role, err := db.WorkspaceRole(ws, coord.MemberUser, id.AccountID)
+	return err == nil && role != ""
+}
+
+func saveUpload(w http.ResponseWriter, r *http.Request, dir, prefix string) {
 	name := uploadName(r.Header.Get("X-Filename"))
 	if r.ContentLength > MaxUploadBytes {
 		http.Error(w, "file too large (max 25 MB)", http.StatusRequestEntityTooLarge)
@@ -104,15 +167,40 @@ func saveUpload(w http.ResponseWriter, r *http.Request, dir string) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(uploadResult{
 		Path: full,
-		URL:  UploadsPrefix + day + "/" + url.PathEscape(file),
+		URL:  UploadsPrefix + prefix + day + "/" + url.PathEscape(file),
 		Name: name,
 		Size: n,
 		Type: r.Header.Get("Content-Type"),
 	})
 }
 
-func serveUpload(w http.ResponseWriter, r *http.Request, dir string) {
+func serveUpload(w http.ResponseWriter, r *http.Request, dir string, db *coord.DB) {
 	rel := strings.TrimPrefix(r.URL.Path, UploadsPrefix)
+	// Whose file: a customer workspace's under w/<id>/, else the operator's.
+	ws := coord.DefaultWorkspaceID
+	if strings.HasPrefix(rel, uploadWorkspacePrefix) {
+		rest := strings.TrimPrefix(rel, uploadWorkspacePrefix)
+		i := strings.IndexByte(rest, '/')
+		if i <= 0 || db == nil {
+			http.NotFound(w, r)
+			return
+		}
+		ws, rel = rest[:i], rest[i+1:]
+		l, err := db.WorkspaceLayout(ws)
+		if err != nil || !l.Isolated() {
+			http.NotFound(w, r)
+			return
+		}
+		dir = l.Uploads
+	}
+	if db != nil {
+		if id := auth.IdentityFrom(r.Context()); id != nil && !id.PlatformAdmin && !uploadMember(r.Context(), db, ws, id) {
+			// Not "forbidden": a file of another workspace does not exist
+			// for this login.
+			http.NotFound(w, r)
+			return
+		}
+	}
 	// Exactly <day>/<file>: no listing, no climbing out.
 	parts := strings.Split(rel, "/")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" ||

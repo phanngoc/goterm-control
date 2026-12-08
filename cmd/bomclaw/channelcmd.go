@@ -218,9 +218,6 @@ func runChannel(args []string) {
 				fmt.Fprintf(os.Stderr, "ch new: %s already exists — `bomclaw ch join %s` if it is open to you\n", id, id)
 				os.Exit(1)
 			}
-			if root := os.Getenv(projectsRootEnv); root != "" {
-				coord.CustomerProjectsRoot = func(string) string { return root }
-			}
 			if *plain {
 				c, err = db.CreateChannelIn(sc.Workspace, name, coord.ChannelPublic, *purpose, me, list)
 			} else {
