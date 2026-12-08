@@ -28,7 +28,7 @@ type FolderFinding struct {
 // artifacts are moved and their row repointed. A project folder is reported,
 // never moved: it may be a repository something else points at.
 func (db *DB) AuditWorkspaceFolders(fix bool) ([]FolderFinding, error) {
-	if WorkspacesRoot() == "" {
+	if db.workspacesRoot() == "" {
 		return nil, fmt.Errorf("coord: no workspaces root (sandbox.root with sandbox.enabled) — customer workspaces have no tree to audit against")
 	}
 	list, err := db.ListWorkspaces()

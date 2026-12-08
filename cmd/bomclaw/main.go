@@ -584,6 +584,13 @@ func runGateway(args []string) {
 		if err := os.Setenv(coord.WorkspacesRootEnv, root); err != nil {
 			log.Printf("gateway: could not export %s: %v", coord.WorkspacesRootEnv, err)
 		}
+		// And in the database, for a process no gateway started (the
+		// operator's own terminal). Only ever set, never cleared: three
+		// gateways share the row, and one with the sandbox off must not take
+		// the others' tree away.
+		if err := coordDB.RecordWorkspacesRoot(root); err != nil {
+			log.Printf("gateway: record workspaces root: %v", err)
+		}
 		var bopStore *bop.Store
 		if st, err := bop.Open(bop.DefaultPath(coordDB.Path())); err == nil {
 			st.SetLinkChecker(gateway.BOPLinkChecker(coordDB))

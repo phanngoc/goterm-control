@@ -270,3 +270,19 @@ func TestClaimTaskOwnSkipsCustomerWork(t *testing.T) {
 		t.Fatalf("ClaimTask: %v %v", got, err)
 	}
 }
+
+// A process no gateway started finds the root the gateway recorded.
+func TestWorkspacesRootFromTheDatabase(t *testing.T) {
+	db := testDB(t)
+	root := t.TempDir()
+	if err := db.RecordWorkspacesRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	prev := workspacesRoot.Swap(nil) // as in a fresh process
+	t.Cleanup(func() { workspacesRoot.Store(prev) })
+	t.Setenv(WorkspacesRootEnv, "")
+	l, err := db.WorkspaceLayout("w_acme")
+	if err != nil || l.Root != filepath.Join(root, "w_acme") {
+		t.Fatalf("layout %+v %v", l, err)
+	}
+}

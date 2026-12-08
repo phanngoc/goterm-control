@@ -67,6 +67,33 @@ func WorkspacesRoot() string {
 	return ""
 }
 
+// workspacesRootKey is the meta row a gateway records its root in, so a
+// process it did not start — the operator's own `bomclaw artifact get` in a
+// terminal — resolves the same tree. The environment says nothing there.
+const workspacesRootKey = "workspaces_root"
+
+// RecordWorkspacesRoot writes this machine's root ("" with the sandbox off)
+// where every process that opens the database finds it.
+func (db *DB) RecordWorkspacesRoot(dir string) error {
+	d := strings.TrimSpace(dir)
+	if d != "" {
+		d = filepath.Clean(d)
+	}
+	return db.SetMeta(workspacesRootKey, d)
+}
+
+// workspacesRoot is the root this process uses: its own setting or
+// environment, else what a gateway recorded in the database.
+func (db *DB) workspacesRoot() string {
+	if workspacesRoot.Load() != nil {
+		return WorkspacesRoot() // set in this process, even to "" (tests)
+	}
+	if r := WorkspacesRoot(); r != "" {
+		return r
+	}
+	return db.Meta(workspacesRootKey)
+}
+
 // DefaultUploadsDir is where the operator's workspace keeps dropped files.
 func DefaultUploadsDir() string {
 	home, _ := os.UserHomeDir()
@@ -122,7 +149,7 @@ var ErrBadWorkspaceID = errors.New("coord: workspace id cannot name a folder")
 
 // WorkspaceLayout is the folders of workspace ws.
 func (db *DB) WorkspaceLayout(ws string) (Layout, error) {
-	root := WorkspacesRoot()
+	root := db.workspacesRoot()
 	if ws == "" || ws == DefaultWorkspaceID || root == "" {
 		return Layout{
 			Workspace: ws, Projects: DefaultProjectsDir(), Runs: db.RunsDir(),
