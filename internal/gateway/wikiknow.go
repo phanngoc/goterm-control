@@ -256,7 +256,6 @@ func askCost(model string, u *agent.Usage, sentChars, gotChars int) (usd, credit
 	return usd, usd * coord.CreditsPerUSD
 }
 
-
 var citeRe = regexp.MustCompile(`\[(\d{1,2})\]`)
 
 // citedFirst keeps every source (the numbers in the answer refer to them)
