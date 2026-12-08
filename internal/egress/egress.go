@@ -390,6 +390,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"no credential for this turn"}}`, http.StatusServiceUnavailable)
 			return
 		}
+		if !apiPathAllowed(r.Method, strings.TrimPrefix(r.URL.Path, APIPrefix)) {
+			log.Printf("egress: model API %s %s refused (workspace %s)", r.Method, r.URL.Path, pol.Workspace)
+			http.Error(w, `{"type":"error","error":{"type":"permission_error","message":"only the Messages API is reachable from a sandboxed turn"}}`, http.StatusForbidden)
+			return
+		}
 		p.api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), policyKey{}, pol)))
 	default:
 		for prefix, route := range p.Routes {
@@ -409,6 +414,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		http.NotFound(w, r)
 	}
+}
+
+// apiPathAllowed is what a turn may call on the model API with the pool's
+// credential. The credential is shared by every turn that draws it, so an
+// API that keeps state under the key — Files, Batches, Skills, the admin
+// endpoints — would let one workspace's turn list and download what another
+// put there (docs/design/byo-agents.md, M3). Measured 2026-12-08: the claude
+// CLI calls POST /v1/messages and nothing else through the proxy.
+func apiPathAllowed(method, path string) bool {
+	switch path {
+	case "/v1/messages", "/v1/messages/count_tokens":
+		return method == http.MethodPost
+	case "/v1/models":
+		return method == http.MethodGet
+	}
+	return method == http.MethodGet && strings.HasPrefix(path, "/v1/models/") && !strings.Contains(strings.TrimPrefix(path, "/v1/models/"), "/")
 }
 
 // proxyAuth is the turn token from Proxy-Authorization (Basic, any user).
@@ -513,6 +534,12 @@ func (p *Proxy) dialAllowed(ctx context.Context, pol *Policy, hostport string) (
 	if !Allowed(pol.Allow, host) {
 		return nil, fmt.Errorf("%w: %s is not on this workspace's allowlist", ErrBlocked, host)
 	}
+	// An allowed name is a web service; its other ports are not part of
+	// what was allowed (SSH, SMTP, a database a CDN edge also answers on)
+	// (docs/design/byo-agents.md, M2).
+	if port != "443" && port != "80" {
+		return nil, fmt.Errorf("%w: port %s of %s (only 443 and 80)", ErrBlocked, port, host)
+	}
 	var ips []net.IP
 	if ip := net.ParseIP(host); ip != nil {
 		ips = []net.IP{ip}
@@ -549,6 +576,15 @@ func Allowed(patterns []string, host string) bool {
 	return false
 }
 
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 var privateNets = func() []*net.IPNet {
 	var out []*net.IPNet
 	for _, c := range []string{
@@ -568,6 +604,21 @@ var privateNets = func() []*net.IPNet {
 func Private(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
+	} else if len(ip) == net.IPv6len {
+		// IPv6 forms that carry an IPv4 address the network may route to it:
+		// NAT64 (64:ff9b::/96), 6to4 (2002::/16), IPv4-compatible (::/96).
+		// Each is judged by the address inside. Teredo (2001::/32) tunnels
+		// to an address it obfuscates: refused outright.
+		switch {
+		case ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && allZero(ip[4:12]):
+			return Private(net.IP(ip[12:16]))
+		case ip[0] == 0x20 && ip[1] == 0x02:
+			return Private(net.IP(ip[2:6]))
+		case allZero(ip[:12]) && !allZero(ip[12:16]) && !ip.Equal(net.IPv6loopback):
+			return Private(net.IP(ip[12:16]))
+		case ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x00 && ip[3] == 0x00:
+			return true
+		}
 	}
 	for _, n := range privateNets {
 		if n.Contains(ip) {
