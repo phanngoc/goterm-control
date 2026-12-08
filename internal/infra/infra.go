@@ -142,8 +142,13 @@ type Listener struct {
 // Snapshot is everything at once, taken together so the cross-references
 // (which port is whose) agree.
 type Snapshot struct {
-	At        time.Time  `json:"at"`
-	Host      Host       `json:"host"`
+	At   time.Time `json:"at"`
+	Host Host      `json:"host"`
+	// Apps are the runtime supervisor's: the way project servers run now.
+	Apps         []AppStatus `json:"apps"`
+	RuntimeError string      `json:"runtime_error,omitempty"`
+	// PM2 is what pm2 still runs, if it is installed: shown until
+	// `bomclaw infra migrate-pm2` has moved it.
 	PM2       []PM2App   `json:"pm2"`
 	PM2Bin    string     `json:"pm2_bin,omitempty"`
 	PM2Error  string     `json:"pm2_error,omitempty"`
@@ -157,8 +162,11 @@ type Infra struct {
 	Run    Runner
 	Home   string
 	PM2Bin string // "" = discover
-	UID    int
-	Now    func() time.Time
+	// RuntimeDir is the supervisor's folder; "" = ~/.goterm-shared/runtime
+	// under Home (or $BOMCLAW_RUNTIME_DIR).
+	RuntimeDir string
+	UID        int
+	Now        func() time.Time
 	// Projects maps a project folder to its name (the room's), so whatever
 	// runs inside one is shown as that project's.
 	Projects  map[string]string
@@ -200,11 +208,17 @@ func (in *Infra) pm2() string {
 // Snapshot reads everything. It never fails as a whole: a part that cannot be
 // read is reported in Errors and the rest is still shown.
 func (in *Infra) Snapshot(ctx context.Context) Snapshot {
-	s := Snapshot{At: in.Now(), PM2: []PM2App{}, Services: []Service{}, Listeners: []Listener{}}
+	s := Snapshot{At: in.Now(), Apps: []AppStatus{}, PM2: []PM2App{}, Services: []Service{}, Listeners: []Listener{}}
 	s.Host = in.host(ctx)
 
+	apps, err := in.apps()
+	if err != nil {
+		s.RuntimeError = err.Error()
+	}
+	s.Apps = apps
+
 	if bin := in.pm2(); bin == "" {
-		s.PM2Error = "pm2 not found (PATH, ~/.nvm, /opt/homebrew)"
+		s.PM2Error = "pm2 not installed"
 	} else {
 		s.PM2Bin = bin
 		apps, err := in.pm2List(ctx, bin)
@@ -228,6 +242,9 @@ func (in *Infra) Snapshot(ctx context.Context) Snapshot {
 	in.crossRef(ctx, &s)
 	for i := range s.PM2 {
 		s.PM2[i].Project = in.projectOf(s.PM2[i].Cwd)
+	}
+	for i := range s.Apps {
+		s.Apps[i].ProjectOf = in.projectOf(s.Apps[i].Cwd)
 	}
 	for i := range s.Services {
 		s.Services[i].Project = in.projectOf(s.Services[i].Cwd)
@@ -524,6 +541,11 @@ func (in *Infra) listeners(ctx context.Context) ([]Listener, error) {
 // gateway's, and stops when it does.
 func (in *Infra) crossRef(ctx context.Context, s *Snapshot) {
 	owner := map[int]string{}
+	for _, a := range s.Apps {
+		if a.PID > 0 {
+			owner[a.PID] = KindApp + ":" + a.Name
+		}
+	}
 	for _, a := range s.PM2 {
 		if a.PID > 0 {
 			owner[a.PID] = "pm2:" + a.Name
@@ -567,7 +589,13 @@ func (in *Infra) crossRef(ctx context.Context, s *Snapshot) {
 			continue
 		}
 		kind, name, _ := strings.Cut(l.ManagedBy, ":")
-		if kind == "pm2" {
+		if kind == KindApp {
+			for j := range s.Apps {
+				if s.Apps[j].Name == name && !containsInt(s.Apps[j].Ports, l.Port) {
+					s.Apps[j].Ports = append(s.Apps[j].Ports, l.Port)
+				}
+			}
+		} else if kind == "pm2" {
 			for j := range s.PM2 {
 				if s.PM2[j].Name == name && !containsInt(s.PM2[j].Ports, l.Port) {
 					s.PM2[j].Ports = append(s.PM2[j].Ports, l.Port)

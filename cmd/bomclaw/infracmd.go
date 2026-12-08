@@ -18,27 +18,30 @@ import (
 
 const infraUsage = `Usage: bomclaw infra <command> [flags]
 
-  ls                          pm2 apps by project, LaunchAgents, listening ports, host load
-  restart|stop|start <name>   a pm2 app (by name) or a LaunchAgent (by label)
-  delete <pm2-app>            remove a pm2 app (its ecosystem file brings it back)
+  ls                          apps by project, LaunchAgents, listening ports, host load
+  restart|stop|start <name>   an app (by name), a leftover pm2 app, or a LaunchAgent (by label)
+  delete <app>                forget an app: its process stops, its definition is removed
   kill <pid>                  SIGTERM a stray server: listening, and managed by nothing
   logs <name> [--lines N]     the tail of its stdout/stderr logs
 
   run --name N [--project P] [--cwd DIR] [--env K=V]... [--max-memory 1G]
       [--allow-read PATH]... [--allow-write PATH]... [--no-sandbox] -- <command> [args...]
-                              run a project's server under pm2, sandboxed; re-running replaces it
+                              run a project's server under the runtime supervisor, sandboxed;
+                              re-running replaces it
   adopt <pid|:port> [--name N] [--project P]
-                              move a stray server into pm2 as it was started (same command,
+                              move a stray server into the runtime as it was started (same command,
                               folder, PORT/HOST/BASE_PATH), sandboxed; the stray is stopped first
   remove <label>              unload a LaunchAgent whose program or folder is gone, and move its
                               plist to ~/.goterm-shared/pm2/backup/launchd/
+  migrate-pm2 [--dry-run]     move every pm2 app into the runtime supervisor, then delete it
+                              from pm2 (stopped apps stay stopped)
 
 Flags: --json (ls), --all (ls: include macOS/app listeners), --db <coord.db>
 
-Project services run under pm2. run/adopt write ~/.goterm-shared/pm2/managed/<project>.json
-(namespace = project) with a sandbox-exec profile per app: writes only inside the project
-folder, temp and package caches; no reading ~/.ssh, ~/.aws, the bomclaw secret stores or pm2's
-dump; a clean environment with HOST=127.0.0.1. Hand-written <project>.config.cjs files still work.
+Project services run under bomclaw's runtime supervisor (bomclaw runtime install). run/adopt
+write ~/.goterm-shared/runtime/apps/<name>.json with a sandbox-exec profile per app (macOS):
+writes only inside the project folder, temp and package caches; no reading ~/.ssh, ~/.aws, the
+bomclaw secret stores or the runtime's specs; exactly the spec's environment, HOST=127.0.0.1.
 The dashboard's Admin → Infra shows and does the same.`
 
 func runInfra(args []string) {
@@ -47,8 +50,9 @@ func runInfra(args []string) {
 	all := fs.Bool("all", false, "Include macOS and app listeners")
 	lines := fs.Int("lines", 80, "logs: how many lines")
 	dbPath := fs.String("db", coord.DefaultPath(), "Shared coordination database (project names)")
-	name := fs.String("name", "", "run/adopt: pm2 app name")
-	project := fs.String("project", "", "run/adopt: project (pm2 namespace)")
+	name := fs.String("name", "", "run/adopt: app name")
+	project := fs.String("project", "", "run/adopt: project")
+	dryRun := fs.Bool("dry-run", false, "migrate-pm2: only say what would move")
 	cwd := fs.String("cwd", "", "run: the project folder (default: current folder)")
 	maxMem := fs.String("max-memory", "", "run: restart above this memory (default 1G)")
 	noSandbox := fs.Bool("no-sandbox", false, "run: do not confine it")
@@ -164,6 +168,12 @@ func runInfra(args []string) {
 		if r.Output != "" {
 			fmt.Println(r.Output)
 		}
+	case "migrate-pm2":
+		report, err := in.MigratePM2(ctx, *dryRun)
+		infraExit(err)
+		for _, l := range report {
+			fmt.Println(l)
+		}
 	case "logs", "log":
 		if len(pos) != 1 {
 			fs.Usage()
@@ -228,13 +238,19 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-// infraKind decides what a bare name means: a pid for kill, else a pm2 app if
-// one has that name, else a LaunchAgent label.
+// infraKind decides what a bare name means: a pid for kill, else an app, a
+// pm2 app if one has that name, else a LaunchAgent label.
 func infraKind(ctx context.Context, in *infra.Infra, verb, name string) string {
 	if verb == "kill" {
 		return infra.KindPID
 	}
-	for _, a := range in.Snapshot(ctx).PM2 {
+	snap := in.Snapshot(ctx)
+	for _, a := range snap.Apps {
+		if a.Name == name {
+			return infra.KindApp
+		}
+	}
+	for _, a := range snap.PM2 {
 		if a.Name == name {
 			return infra.KindPM2
 		}
@@ -248,22 +264,42 @@ func printInfra(s infra.Snapshot, all bool) {
 		h.Load[0], h.Load[1], h.Load[2], h.CPUs, gib(h.MemUsed), gib(h.MemTotal), gib(h.DiskFree), gib(h.DiskTotal))
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "PM2 (%s)\tPROJECT\tSTATUS\tPID\tPORTS\tCPU\tMEM\t↺\n", orNone(s.PM2Bin))
-	for _, a := range s.PM2 {
+	fmt.Fprintln(w, "APPS (runtime)\tPROJECT\tSTATUS\tPID\tPORTS\tCPU\tMEM\t↺")
+	for _, a := range s.Apps {
 		st := a.Status
-		if a.Crashloop {
-			st += " ⚠ crashloop"
+		if a.Status == "errored" && a.LastExit != "" {
+			st += " (" + a.LastExit + ")"
 		}
 		if a.Sandboxed {
 			st += " ⛨"
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%d\t%s\t%.0f%%\t%s\t%d\n", a.Name, orNone(a.Project, a.Namespace), st, a.PID,
+		if a.Healthy != nil && !*a.Healthy {
+			st += " ⚠ no answer"
+		}
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%.0f%%\t%s\t%d\n", a.Name, orNone(a.ProjectOf, a.Project), st, pidOr(a.PID),
 			ports(a.Ports), a.CPU, mib(a.Mem), a.Restarts)
 	}
-	if s.PM2Error != "" {
-		fmt.Fprintf(w, "  ! %s\n", s.PM2Error)
+	if s.RuntimeError != "" {
+		fmt.Fprintf(w, "  ! %s\n", s.RuntimeError)
 	}
 	w.Flush()
+	if len(s.PM2) > 0 {
+		fmt.Println()
+		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintf(w, "PM2 (%s) — move with: bomclaw infra migrate-pm2\tPROJECT\tSTATUS\tPID\tPORTS\tCPU\tMEM\t↺\n", orNone(s.PM2Bin))
+		for _, a := range s.PM2 {
+			st := a.Status
+			if a.Crashloop {
+				st += " ⚠ crashloop"
+			}
+			if a.Sandboxed {
+				st += " ⛨"
+			}
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%d\t%s\t%.0f%%\t%s\t%d\n", a.Name, orNone(a.Project, a.Namespace), st, a.PID,
+				ports(a.Ports), a.CPU, mib(a.Mem), a.Restarts)
+		}
+		w.Flush()
+	}
 	fmt.Println()
 	w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "LAUNCHD\tPROJECT\tSTATE\tPID\tPORTS")

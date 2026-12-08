@@ -1,29 +1,33 @@
 package infra
 
-// Managed apps: a project's long-running server, run by pm2 inside a sandbox.
+// Managed apps: a project's long-running server, run by bomclaw's own runtime
+// supervisor (internal/supervisor) inside a sandbox. pm2 did this until
+// 2026-12-08; MigratePM2 moves what it still runs.
 //
-// Before this, "put it in pm2" meant hand-writing a .cjs ecosystem file, and
-// most servers never got there: on 2026-11-27 six were listening with nothing
-// to restart or stop them (a Vite dev server from August, three agent-started
-// node servers, a preview left over from a run). Run and Adopt make the managed
-// way the short way: one command writes the entry, the sandbox profile and the
-// log paths, and starts it.
+// Before managed apps, "put it in pm2" meant hand-writing a .cjs ecosystem
+// file, and most servers never got there: on 2026-11-27 six were listening
+// with nothing to restart or stop them. Run and Adopt make the managed way the
+// short way: one command writes the spec and the sandbox profile, and the
+// supervisor starts it.
 //
 // The sandbox (macOS sandbox-exec, the same mechanism as internal/fsguard):
 //
 //   - writes only inside the project folder, temp dirs and tool caches;
 //   - cannot read credentials: ~/.ssh, ~/.aws, the agents' and the shared
-//     secrets stores, pm2's own dump (it holds every app's environment);
-//   - starts with a clean environment: /usr/bin/env -i, then only PATH, HOME,
-//     HOST, LANG, USER, TMPDIR and what it is given. pm2's filter_env does not
-//     do this — pm2 merges in the environment of whoever ran `pm2 start`, and
-//     a test app on 2026-11-27 saw the calling shell's session tokens and
-//     SSH agent socket. env -i execs in place, so pm2 still tracks the app.
+//     secrets stores, the supervisor's specs (they hold every app's
+//     environment) and pm2's old dump;
+//   - starts with exactly the spec's environment: PATH, HOME, HOST, LANG,
+//     USER, TMPDIR and what it is given. The supervisor adds nothing of its
+//     own — pm2 merged in the environment of whoever ran `pm2 start`, and a
+//     test app on 2026-11-27 saw the calling shell's session tokens.
 //
 // What it cannot do: confine listening to loopback. SBPL only knows "*" and
 // "localhost" as hosts, and "localhost" also matches a wildcard bind (tested
 // 2026-11-27). HOST=127.0.0.1 is passed instead, and a managed app that
 // listens on all interfaces is flagged (Listener.Exposed).
+//
+// On Linux there is no sandbox-exec: an app runs with the clean environment
+// and the supervisor's limits, unconfined, and says so (Sandboxed=false).
 
 import (
 	"context"
@@ -39,8 +43,8 @@ import (
 )
 
 // sandboxExec runs a command under an SBPL profile, then execs it in place:
-// the pid pm2 tracks is the program's own. envBin -i does the same with an
-// emptied environment.
+// the pid the supervisor tracks is the program's own. envBin is how pm2
+// entries emptied their environment; only read now, to recognise them.
 const (
 	sandboxExec = "/usr/bin/sandbox-exec"
 	envBin      = "/usr/bin/env"
@@ -66,8 +70,8 @@ type App struct {
 	NoSandbox bool `json:"no_sandbox,omitempty"`
 }
 
-// ManagedDir holds the generated ecosystem files, profiles and logs. The
-// hand-written <project>.config.cjs files sit one level up and are left alone.
+// ManagedDir is where pm2 ecosystem files were generated, before the runtime
+// supervisor. Read by MigratePM2 only.
 func (in *Infra) ManagedDir() string {
 	return filepath.Join(in.Home, ".goterm-shared", "pm2", "managed")
 }
@@ -97,6 +101,8 @@ func (in *Infra) secretPaths() []string {
 		filepath.Join(h, ".goterm"), filepath.Join(h, ".goterm2"), filepath.Join(h, ".goterm3"),
 		filepath.Join(h, ".goterm-shared", "data"),
 		filepath.Join(h, ".pm2"),
+		filepath.Join(h, ".goterm-shared", "pm2"),
+		in.runtimeDir(),
 	}
 }
 
@@ -117,7 +123,9 @@ func (in *Infra) Profile(cwd string, grants ...[]string) string {
 	b.WriteString("(version 1)\n(allow default)\n")
 	b.WriteString(";; writes: the project, temp, package caches\n")
 	fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", sbQuote(in.Home))
-	allow := append([]string{cwd, in.ManagedDir()}, in.writablePaths()...)
+	// No log folder: the supervisor opens an app's logs and hands it the
+	// descriptors, so the app needs no access to where they live.
+	allow := append([]string{cwd}, in.writablePaths()...)
 	b.WriteString("(allow file-write*")
 	for _, p := range allow {
 		fmt.Fprintf(&b, "\n  (subpath %s)", sbQuote(p))
@@ -173,36 +181,30 @@ func sbQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-// ecosystem is pm2's JSON ecosystem file.
+// ecosystem is pm2's JSON ecosystem file: what `infra run` wrote before the
+// runtime supervisor. Read only now, by MigratePM2.
 type ecosystem struct {
 	Apps []pm2Entry `json:"apps"`
 }
 
 type pm2Entry struct {
-	Name             string            `json:"name"`
-	Namespace        string            `json:"namespace"`
-	Cwd              string            `json:"cwd"`
-	Script           string            `json:"script"`
-	Args             []string          `json:"args"`
-	Interpreter      string            `json:"interpreter"`
-	Env              map[string]string `json:"env,omitempty"`
-	OutFile          string            `json:"out_file"`
-	ErrorFile        string            `json:"error_file"`
-	MaxMemoryRestart string            `json:"max_memory_restart,omitempty"`
-	Autorestart      bool              `json:"autorestart"`
-	RestartDelay     int               `json:"restart_delay"`
-	ExpBackoff       int               `json:"exp_backoff_restart_delay"`
-	// Bomclaw keeps the request it was made from, so a re-run or an adopt of
-	// the same app can rewrite the entry without parsing args back.
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	// Bomclaw is the request the entry was made from.
 	Bomclaw App `json:"bomclaw"`
 }
 
-func (in *Infra) ecosystemPath(project string) string {
-	return filepath.Join(in.ManagedDir(), project+".json")
+func readEcosystem(path string) (ecosystem, error) {
+	var eco ecosystem
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return eco, err
+	}
+	return eco, json.Unmarshal(b, &eco)
 }
 
-// baseEnv is what every managed app starts with; the daemon's own environment
-// (whatever shell started pm2, keys included) is filtered out.
+// baseEnv is what every managed app starts with, and all it starts with:
+// the supervisor hands an app exactly its spec's environment.
 func (in *Infra) baseEnv(bin string) map[string]string {
 	path := strings.Join(uniq([]string{filepath.Dir(bin), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}), ":")
 	env := map[string]string{"PATH": path, "HOME": in.Home, "HOST": "127.0.0.1", "LANG": "en_US.UTF-8"}
@@ -254,52 +256,6 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// entry builds the pm2 entry, and writes the app's sandbox profile.
-func (in *Infra) entry(a App) (pm2Entry, error) {
-	bin, err := resolveBin(a.Cwd, a.Command[0])
-	if err != nil {
-		return pm2Entry{}, err
-	}
-	a.Command = append([]string{bin}, a.Command[1:]...)
-	env := in.baseEnv(bin)
-	for k, v := range a.Env {
-		env[k] = v
-	}
-	logs := filepath.Join(in.ManagedDir(), "logs")
-	if err := os.MkdirAll(logs, 0o755); err != nil {
-		return pm2Entry{}, err
-	}
-	e := pm2Entry{
-		Name: a.Name, Namespace: a.Project, Cwd: a.Cwd, Interpreter: "none",
-		Script:    envBin,
-		OutFile:   filepath.Join(logs, a.Name+".out.log"),
-		ErrorFile: filepath.Join(logs, a.Name+".err.log"),
-		// A failing start backs off (100ms doubling, pm2 caps it at 15s)
-		// instead of restarting 565,000 times.
-		Autorestart: true, ExpBackoff: 100,
-		MaxMemoryRestart: firstNonEmpty(a.MaxMemory, "1G"),
-		Bomclaw:          a,
-	}
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	e.Args = []string{"-i"}
-	for _, k := range keys {
-		e.Args = append(e.Args, k+"="+env[k])
-	}
-	if !a.NoSandbox {
-		sb := filepath.Join(in.ManagedDir(), a.Name+".sb")
-		if err := os.WriteFile(sb, []byte(in.Profile(a.Cwd, a.AllowRead, a.AllowWrite)), 0o644); err != nil {
-			return pm2Entry{}, err
-		}
-		e.Args = append(e.Args, sandboxExec, "-f", sb)
-	}
-	e.Args = append(e.Args, a.Command...)
-	return e, nil
-}
-
 func firstNonEmpty(ss ...string) string {
 	for _, s := range ss {
 		if s != "" {
@@ -307,156 +263,6 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
-}
-
-// upsert writes the entry into its project's ecosystem file, replacing one of
-// the same name, and drops that name from any other project's file.
-func (in *Infra) upsert(e pm2Entry) (string, error) {
-	files, _ := in.globFiles(filepath.Join(in.ManagedDir(), "*.json"))
-	for _, f := range files {
-		if f == in.ecosystemPath(e.Namespace) {
-			continue
-		}
-		eco, err := readEcosystem(f)
-		if err != nil {
-			continue
-		}
-		if kept := without(eco.Apps, e.Name); len(kept) != len(eco.Apps) {
-			eco.Apps = kept
-			if err := writeEcosystem(f, eco); err != nil {
-				return "", err
-			}
-		}
-	}
-	path := in.ecosystemPath(e.Namespace)
-	eco, err := readEcosystem(path)
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	eco.Apps = append(without(eco.Apps, e.Name), e)
-	sort.Slice(eco.Apps, func(i, j int) bool { return eco.Apps[i].Name < eco.Apps[j].Name })
-	return path, writeEcosystem(path, eco)
-}
-
-func without(apps []pm2Entry, name string) []pm2Entry {
-	out := apps[:0:0]
-	for _, a := range apps {
-		if a.Name != name {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-func readEcosystem(path string) (ecosystem, error) {
-	var eco ecosystem
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return eco, err
-	}
-	return eco, json.Unmarshal(b, &eco)
-}
-
-func writeEcosystem(path string, eco ecosystem) error {
-	if eco.Apps == nil {
-		eco.Apps = []pm2Entry{}
-	}
-	b, _ := json.MarshalIndent(eco, "", "  ")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-// Run writes the app's entry and (re)starts it under pm2.
-func (in *Infra) RunApp(ctx context.Context, a App) (Result, error) {
-	if !appName.MatchString(a.Name) {
-		return Result{}, fmt.Errorf("app name %q: lowercase letters, digits, . _ - (max 63)", a.Name)
-	}
-	if a.Project == "" {
-		a.Project = a.Name
-	}
-	if !appName.MatchString(a.Project) {
-		return Result{}, fmt.Errorf("project %q: lowercase letters, digits, . _ - (max 63)", a.Project)
-	}
-	if len(a.Command) == 0 {
-		return Result{}, fmt.Errorf("no command")
-	}
-	if !filepath.IsAbs(a.Cwd) {
-		return Result{}, fmt.Errorf("cwd %q must be absolute", a.Cwd)
-	}
-	if st, err := os.Stat(a.Cwd); err != nil || !st.IsDir() {
-		return Result{}, fmt.Errorf("cwd %s: not a folder", a.Cwd)
-	}
-	for _, p := range append(append([]string{}, a.AllowRead...), a.AllowWrite...) {
-		if !filepath.IsAbs(p) || filepath.Clean(p) == in.Home || filepath.Clean(p) == "/" {
-			return Result{}, fmt.Errorf("grant %q: an absolute path narrower than home", p)
-		}
-	}
-	if a.Cwd == in.Home || a.Cwd == "/" {
-		return Result{}, fmt.Errorf("cwd %s: a project needs its own folder, the sandbox would allow writing all of it", a.Cwd)
-	}
-	bin := in.pm2()
-	if bin == "" {
-		return Result{}, fmt.Errorf("pm2 not found")
-	}
-	if err := os.MkdirAll(in.ManagedDir(), 0o755); err != nil {
-		return Result{}, err
-	}
-	e, err := in.entry(a)
-	if err != nil {
-		return Result{}, err
-	}
-	path, err := in.upsert(e)
-	if err != nil {
-		return Result{}, err
-	}
-	// A previous app of this name (hand-made, or from an older entry) goes
-	// first: pm2 start on an existing name only restarts the old definition.
-	for _, x := range in.pm2Names(ctx, bin) {
-		if x == a.Name {
-			if _, err := in.Run(ctx, bin, "delete", a.Name); err != nil {
-				return Result{}, fmt.Errorf("pm2 delete %s: %w", a.Name, err)
-			}
-		}
-	}
-	out, err := in.Run(ctx, bin, "start", path, "--only", a.Name)
-	if err != nil {
-		return Result{}, fmt.Errorf("pm2 start %s: %w", a.Name, err)
-	}
-	_, _ = in.Run(ctx, bin, "save")
-	how := "sandboxed"
-	if a.NoSandbox {
-		how = "unsandboxed"
-	}
-	return Result{OK: true, Ran: fmt.Sprintf("pm2 start %s --only %s (%s)", path, a.Name, how), Output: pm2Said(string(out))}, nil
-}
-
-// ansi matches terminal color codes; pm2 colors its table even into a pipe.
-var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-
-// pm2Said keeps pm2's own messages and drops the process table it prints
-// after every start.
-func pm2Said(out string) string {
-	var keep []string
-	for _, l := range strings.Split(ansi.ReplaceAllString(out, ""), "\n") {
-		t := strings.TrimSpace(l)
-		if t == "" || strings.ContainsAny(string([]rune(t)[:1]), "│┌└├┐┘┤─") {
-			continue
-		}
-		keep = append(keep, t)
-	}
-	return lastLines(strings.Join(keep, "\n"), 6)
-}
-
-func (in *Infra) pm2Names(ctx context.Context, bin string) []string {
-	apps, _ := in.pm2List(ctx, bin)
-	names := make([]string, len(apps))
-	for i, a := range apps {
-		names[i] = a.Name
-	}
-	return names
 }
 
 // carriedEnv are the variables an adopted server keeps from its old process:

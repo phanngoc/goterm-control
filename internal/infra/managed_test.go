@@ -2,9 +2,9 @@ package infra
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -84,7 +84,7 @@ func TestTheProfileConfinesWritesAndHidesSecrets(t *testing.T) {
 	}
 }
 
-func TestAnEntryStartsCleanAndSandboxed(t *testing.T) {
+func TestASpecStartsCleanAndSandboxed(t *testing.T) {
 	unixHostOnly(t)
 	home := t.TempDir()
 	proj := filepath.Join(home, "shop")
@@ -93,62 +93,53 @@ func TestAnEntryStartsCleanAndSandboxed(t *testing.T) {
 	os.WriteFile(vite, []byte("#!/bin/sh\n"), 0o755)
 	in := &Infra{Home: home}
 
-	e, err := in.entry(App{Name: "shop-web", Project: "shop", Cwd: proj, Command: []string{"vite", "--port", "5173"}, Env: map[string]string{"PORT": "5173"}})
+	sp, err := in.spec(App{Name: "shop-web", Project: "shop", Cwd: proj, Command: []string{"vite", "--port", "5173"}, Env: map[string]string{"PORT": "5173"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Script != envBin || e.Args[0] != "-i" || e.Interpreter != "none" || e.Namespace != "shop" {
-		t.Fatalf("entry: %+v", e)
+	if sp.Project != "shop" || sp.Port != 5173 || sp.MaxMemory != 1<<30 {
+		t.Fatalf("spec: %+v", sp)
 	}
-	joined := strings.Join(e.Args, " ")
-	for _, want := range []string{"HOST=127.0.0.1", "PORT=5173", "HOME=" + home, sandboxExec + " -f ", vite + " --port 5173"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("args lack %q: %s", want, joined)
+	for k, want := range map[string]string{"HOST": "127.0.0.1", "PORT": "5173", "HOME": home} {
+		if sp.Env[k] != want {
+			t.Errorf("env %s = %q, want %q", k, sp.Env[k], want)
 		}
 	}
-	if !sandboxed(e.Script, e.Args) {
-		t.Error("not detected as sandboxed")
+	joined := strings.Join(sp.Argv, " ")
+	if runtime.GOOS == "darwin" {
+		if !sp.Sandboxed || !strings.HasPrefix(joined, sandboxExec+" -f ") || !strings.HasSuffix(joined, vite+" --port 5173") {
+			t.Errorf("argv: %s", joined)
+		}
+		if b, err := os.ReadFile(filepath.Join(in.runtimeDir(), "profiles", "shop-web.sb")); err != nil || !strings.Contains(string(b), proj) {
+			t.Errorf("profile: %v %s", err, b)
+		}
 	}
-	if b, err := os.ReadFile(filepath.Join(in.ManagedDir(), "shop-web.sb")); err != nil || !strings.Contains(string(b), proj) {
-		t.Errorf("profile: %v %s", err, b)
+	// The profile keeps apps out of the supervisor's specs: they hold
+	// every app's environment.
+	if p := in.Profile(proj); !strings.Contains(p, in.runtimeDir()) {
+		t.Errorf("runtime dir readable from the sandbox:\n%s", p)
 	}
 
-	e2, _ := in.entry(App{Name: "raw", Project: "shop", Cwd: proj, Command: []string{vite}, NoSandbox: true})
-	if sandboxed(e2.Script, e2.Args) || strings.Contains(strings.Join(e2.Args, " "), sandboxExec) {
-		t.Errorf("no-sandbox entry is sandboxed: %v", e2.Args)
-	}
-	if e2.Args[0] != "-i" {
-		t.Error("no-sandbox must still start with a clean environment")
+	raw, _ := in.spec(App{Name: "raw", Project: "shop", Cwd: proj, Command: []string{vite}, NoSandbox: true})
+	if raw.Sandboxed || strings.Contains(strings.Join(raw.Argv, " "), sandboxExec) {
+		t.Errorf("no-sandbox spec is sandboxed: %v", raw.Argv)
 	}
 }
 
-func TestUpsertMovesAnAppBetweenProjects(t *testing.T) {
-	in := &Infra{Home: t.TempDir(), globFiles: filepath.Glob}
-	os.MkdirAll(in.ManagedDir(), 0o755)
-	if _, err := in.upsert(pm2Entry{Name: "web", Namespace: "a"}); err != nil {
-		t.Fatal(err)
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{"1G": 1 << 30, "512M": 512 << 20, "300K": 300 << 10, "1.5G": 3 << 29, "100": 100} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v", in, got, err)
+		}
 	}
-	in.upsert(pm2Entry{Name: "api", Namespace: "a"})
-	in.upsert(pm2Entry{Name: "web", Namespace: "b", Cwd: "/new"})
-
-	a, _ := readEcosystem(in.ecosystemPath("a"))
-	b, _ := readEcosystem(in.ecosystemPath("b"))
-	if len(a.Apps) != 1 || a.Apps[0].Name != "api" {
-		t.Errorf("a: %+v", a.Apps)
-	}
-	if len(b.Apps) != 1 || b.Apps[0].Cwd != "/new" {
-		t.Errorf("b: %+v", b.Apps)
-	}
-	raw, _ := os.ReadFile(in.ecosystemPath("b"))
-	var generic map[string]any
-	if json.Unmarshal(raw, &generic) != nil || generic["apps"] == nil {
-		t.Errorf("not a pm2 ecosystem: %s", raw)
+	if _, err := parseSize("lots"); err == nil {
+		t.Error("accepted nonsense")
 	}
 }
 
 func TestRunRefusesWhatTheSandboxCannotContain(t *testing.T) {
 	unixHostOnly(t)
-	in := &Infra{Home: t.TempDir(), PM2Bin: "/bin/true"}
+	in := &Infra{Home: t.TempDir()}
 	cases := map[string]App{
 		"bad name":     {Name: "Web App", Cwd: in.Home + "/x", Command: []string{"node"}},
 		"relative cwd": {Name: "web", Cwd: "x", Command: []string{"node"}},
@@ -222,16 +213,8 @@ func TestAGrantOpensOneFileAfterTheDenies(t *testing.T) {
 	if deny < 0 || read < deny || write < deny {
 		t.Errorf("grants must follow the denies:\n%s", p)
 	}
-	if _, err := (&Infra{Home: "/Users/u", PM2Bin: "/bin/true"}).RunApp(t.Context(),
+	if _, err := (&Infra{Home: "/Users/u"}).RunApp(t.Context(),
 		App{Name: "x", Cwd: "/tmp", Command: []string{"true"}, AllowRead: []string{"/Users/u"}}); err == nil {
 		t.Error("a grant of all of home was accepted")
-	}
-}
-
-func TestPM2SaidDropsTheColoredTable(t *testing.T) {
-	out := "\x1b[32m[PM2]\x1b[39m Starting /x in fork_mode\n" +
-		"┌────┬──────┐\n│ \x1b[1m\x1b[36m0\x1b[39m\x1b[22m  │ okx-bot │\n└────┴──────┘\n"
-	if got := pm2Said(out); got != "[PM2] Starting /x in fork_mode" {
-		t.Errorf("pm2Said = %q", got)
 	}
 }
