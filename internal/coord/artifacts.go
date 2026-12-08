@@ -54,18 +54,21 @@ const (
 
 // Artifact is one piece of work product, addressable by id.
 type Artifact struct {
-	ID          string    `json:"id"`
-	ContextID   string    `json:"context_id"`
-	TaskID      string    `json:"task_id"`
-	Kind        string    `json:"kind"`
-	Title       string    `json:"title"`
-	ContentType string    `json:"content_type,omitempty"`
-	Path        string    `json:"path,omitempty"` // relative to the artifacts root
-	URL         string    `json:"url,omitempty"`
-	Preview     string    `json:"preview,omitempty"`
-	Bytes       int64     `json:"bytes"`
-	CreatedBy   string    `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string `json:"id"`
+	ContextID   string `json:"context_id"`
+	TaskID      string `json:"task_id"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
+	ContentType string `json:"content_type,omitempty"`
+	Path        string `json:"path,omitempty"` // relative to its workspace's artifacts root
+	// Workspace is whose tree the bytes are in (v32); "" is the operator's
+	// shared root, where every artifact older than v32 lives.
+	Workspace string    `json:"workspace_id,omitempty"`
+	URL       string    `json:"url,omitempty"`
+	Preview   string    `json:"preview,omitempty"`
+	Bytes     int64     `json:"bytes"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
 
 	// Role is filled by the queries that join artifact_links, so a caller can
 	// tell an input handed down from an output the task produced.
@@ -148,19 +151,19 @@ func (db *DB) PutArtifact(n NewArtifact) (*Artifact, error) {
 	}
 
 	if n.Kind != ArtifactLink {
-		rel, err := db.writeArtifactFile(task, n)
+		ws, rel, err := db.writeArtifactFile(task, n)
 		if err != nil {
 			return nil, err
 		}
-		a.Path = rel
+		a.Path, a.Workspace = rel, ws
 		a.Preview = previewOf(n.Content)
 	}
 
 	_, err = db.conn.Exec(`INSERT INTO artifacts
-		(id, context_id, task_id, kind, title, content_type, path, url, preview, bytes, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, context_id, task_id, kind, title, content_type, path, url, preview, bytes, created_by, created_at, workspace_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.ContextID, a.TaskID, a.Kind, a.Title, a.ContentType,
-		a.Path, a.URL, a.Preview, a.Bytes, a.CreatedBy, ts(a.CreatedAt))
+		a.Path, a.URL, a.Preview, a.Bytes, a.CreatedBy, ts(a.CreatedAt), a.Workspace)
 	if err != nil {
 		return nil, fmt.Errorf("put artifact: %w", err)
 	}
@@ -169,14 +172,23 @@ func (db *DB) PutArtifact(n NewArtifact) (*Artifact, error) {
 	return a, nil
 }
 
-// writeArtifactFile lays the bytes down under <root>/<context>/<task>/ and
-// returns the path relative to the root, which is what the row stores — so
-// moving the root (a different machine, a restored backup) does not strand
-// every artifact.
-func (db *DB) writeArtifactFile(task *Task, n NewArtifact) (string, error) {
-	dir := filepath.Join(db.ArtifactsDir(), task.ContextID, task.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("artifact dir %s: %w", dir, err)
+// writeArtifactFile lays the bytes down under <root>/<context>/<task>/, where
+// root is the artifacts folder of the task's workspace, and returns that
+// workspace ("" for the operator's shared root) and the path relative to the
+// root, which is what the row stores — so moving the root (a different
+// machine, a restored backup) does not strand every artifact.
+func (db *DB) writeArtifactFile(task *Task, n NewArtifact) (string, string, error) {
+	root, ws, err := db.artifactRootFor(task)
+	if err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(root, task.ContextID, task.ID)
+	perm := os.FileMode(0o755)
+	if ws != "" {
+		perm = 0o700
+	}
+	if err := os.MkdirAll(dir, perm); err != nil {
+		return "", "", fmt.Errorf("artifact dir %s: %w", dir, err)
 	}
 	name := artifactFilename(n)
 	full := filepath.Join(dir, name)
@@ -189,17 +201,72 @@ func (db *DB) writeArtifactFile(task *Task, n NewArtifact) (string, error) {
 		ext := filepath.Ext(name)
 		full = filepath.Join(dir, fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, ext), i, ext))
 		if i > 100 {
-			return "", fmt.Errorf("artifact %q: too many name collisions in %s", name, dir)
+			return "", "", fmt.Errorf("artifact %q: too many name collisions in %s", name, dir)
 		}
 	}
 	if err := os.WriteFile(full, n.Content, 0o644); err != nil {
-		return "", fmt.Errorf("write artifact %s: %w", full, err)
+		return "", "", fmt.Errorf("write artifact %s: %w", full, err)
 	}
-	rel, err := filepath.Rel(db.ArtifactsDir(), full)
+	rel, err := filepath.Rel(root, full)
 	if err != nil {
-		return "", fmt.Errorf("relative path for %s: %w", full, err)
+		return "", "", fmt.Errorf("relative path for %s: %w", full, err)
 	}
-	return rel, nil
+	return ws, rel, nil
+}
+
+// artifactRootFor is where a task's artifacts go: its workspace's own tree
+// when it has one, else the shared root. The workspace returned is "" for the
+// shared root, which is what the column holds for it.
+func (db *DB) artifactRootFor(task *Task) (root, ws string, err error) {
+	id, err := db.TaskWorkspaceID(task)
+	if err != nil {
+		return "", "", fmt.Errorf("workspace of %s: %w", task.ID, err)
+	}
+	l, err := db.WorkspaceLayout(id)
+	if err != nil {
+		return "", "", err
+	}
+	if !l.Isolated() {
+		return db.ArtifactsDir(), "", nil
+	}
+	if err := l.Ensure(); err != nil {
+		return "", "", err
+	}
+	return l.Artifacts, id, nil
+}
+
+// artifactRoot is the folder an artifact row's path is relative to.
+func (db *DB) artifactRoot(ws string) (string, error) {
+	if ws == "" {
+		return db.ArtifactsDir(), nil
+	}
+	l, err := db.WorkspaceLayout(ws)
+	if err != nil {
+		return "", err
+	}
+	if !l.Isolated() {
+		// Its tree is not configured in this process (no root): the bytes are
+		// not reachable from here, and guessing the shared root would read
+		// another file of the same name.
+		return "", fmt.Errorf("coord: artifacts of workspace %s live in its folder, which this process does not know (%s unset)", ws, WorkspacesRootEnv)
+	}
+	return l.Artifacts, nil
+}
+
+// ArtifactFile is where an artifact's bytes are on disk.
+func (db *DB) ArtifactFile(a *Artifact) (string, error) {
+	if a.Path == "" {
+		return "", fmt.Errorf("artifact %s is a %s, not a file", a.ID, a.Kind)
+	}
+	root, err := db.artifactRoot(a.Workspace)
+	if err != nil {
+		return "", err
+	}
+	full, ok := underRoot(root, a.Path)
+	if !ok {
+		return "", fmt.Errorf("artifact %s: stored path %q leaves its root", a.ID, a.Path)
+	}
+	return full, nil
 }
 
 var unsafeFilename = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -243,7 +310,7 @@ func previewOf(content []byte) string {
 	return truncateRunes(strings.TrimSpace(string(content)), PreviewRunes)
 }
 
-const artifactCols = `id, context_id, task_id, kind, title, content_type, path, url, preview, bytes, created_by, created_at`
+const artifactCols = `id, context_id, task_id, kind, title, content_type, path, url, preview, bytes, created_by, created_at, workspace_id`
 
 // GetArtifact returns one artifact row.
 func (db *DB) GetArtifact(id string) (*Artifact, error) {
@@ -264,7 +331,10 @@ func (db *DB) ReadArtifact(id string) ([]byte, error) {
 	if a.Path == "" {
 		return nil, fmt.Errorf("artifact %s is a %s, not a file (url: %s)", id, a.Kind, a.URL)
 	}
-	full := filepath.Join(db.ArtifactsDir(), a.Path)
+	full, err := db.ArtifactFile(a)
+	if err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(full)
 	if err != nil {
 		return nil, fmt.Errorf("read artifact %s at %s: %w", id, full, err)
@@ -347,7 +417,7 @@ func scanArtifact(s scanner) (*Artifact, error) {
 	var a Artifact
 	var created string
 	if err := s.Scan(&a.ID, &a.ContextID, &a.TaskID, &a.Kind, &a.Title, &a.ContentType,
-		&a.Path, &a.URL, &a.Preview, &a.Bytes, &a.CreatedBy, &created); err != nil {
+		&a.Path, &a.URL, &a.Preview, &a.Bytes, &a.CreatedBy, &created, &a.Workspace); err != nil {
 		return nil, err
 	}
 	a.CreatedAt = parseTS(created)
@@ -366,7 +436,7 @@ func scanArtifactsWithRole(rows interface {
 		var a Artifact
 		var created string
 		if err := rows.Scan(&a.ID, &a.ContextID, &a.TaskID, &a.Kind, &a.Title, &a.ContentType,
-			&a.Path, &a.URL, &a.Preview, &a.Bytes, &a.CreatedBy, &created, &a.Role); err != nil {
+			&a.Path, &a.URL, &a.Preview, &a.Bytes, &a.CreatedBy, &created, &a.Workspace, &a.Role); err != nil {
 			return nil, err
 		}
 		a.CreatedAt = parseTS(created)
@@ -401,21 +471,23 @@ func (db *DB) PurgeArtifacts(before time.Time) (rows, files int, err error) {
 	// A context qualifies when it has no non-terminal task left and its last
 	// movement is older than the cutoff. updated_at on a terminal task is when
 	// it stopped moving.
-	cur, err := tx.Query(`SELECT id, path FROM artifacts WHERE `+purgeableWhere,
+	cur, err := tx.Query(`SELECT id, path, workspace_id FROM artifacts WHERE `+purgeableWhere,
 		purgeableArgs(before)...)
 	if err != nil {
 		return 0, 0, fmt.Errorf("purge artifacts: %w", err)
 	}
-	var ids, paths []string
+	type stored struct{ path, ws string }
+	var ids []string
+	var paths []stored
 	for cur.Next() {
-		var id, path string
-		if err := cur.Scan(&id, &path); err != nil {
+		var id, path, ws string
+		if err := cur.Scan(&id, &path, &ws); err != nil {
 			cur.Close()
 			return 0, 0, fmt.Errorf("purge artifacts: %w", err)
 		}
 		ids = append(ids, id)
 		if path != "" {
-			paths = append(paths, path)
+			paths = append(paths, stored{path, ws})
 		}
 	}
 	cur.Close()
@@ -438,8 +510,13 @@ func (db *DB) PurgeArtifacts(before time.Time) (rows, files int, err error) {
 		return 0, 0, fmt.Errorf("purge artifacts: %w", err)
 	}
 
-	root := db.ArtifactsDir()
-	for _, rel := range paths {
+	for _, p := range paths {
+		rel := p.path
+		root, err := db.artifactRoot(p.ws)
+		if err != nil {
+			log.Printf("coord: artifact file %q: %v", rel, err)
+			continue
+		}
 		full, ok := underRoot(root, rel)
 		if !ok {
 			// A stored path that climbs out of the artifacts root is not ours

@@ -288,6 +288,16 @@ func (db *DB) ClaimTask(agentID string) (*Task, error) {
 	return db.claimTask(agentID, nil)
 }
 
+// ClaimTaskOwn is ClaimTask for an agent whose backend cannot run a customer
+// workspace's turn (chat.SandboxRunner): it never takes a customer's work
+// nobody named it for — a sandboxed peer will — and still takes what was
+// named for it, so the runner can say why it will not do it.
+func (db *DB) ClaimTaskOwn(agentID string) (*Task, error) {
+	return db.claimTaskWhere(agentID, nil, ` AND (assigned_to = ? OR NOT EXISTS (
+				SELECT 1 FROM channels c WHERE c.id = tasks.channel_id AND c.workspace_id NOT IN ('', ?)))`,
+		agentID, DefaultWorkspaceID)
+}
+
 // ClaimTaskIn is ClaimTask limited to the tasks of the given rooms: a
 // customer workspace's turn takes work from its own workspace's queue, never
 // from the machine-wide one. No rooms means nothing to claim.
@@ -312,6 +322,10 @@ const openToAgent = `NOT EXISTS (
 				                    AND m.member_kind = ? AND m.member_id = ?))`
 
 func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
+	return db.claimTaskWhere(agentID, channelIDs, "")
+}
+
+func (db *DB) claimTaskWhere(agentID string, channelIDs []string, extra string, extraArgs ...any) (*Task, error) {
 	now := time.Now()
 	in := ""
 	args := []any{TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
@@ -322,6 +336,7 @@ func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 			args = append(args, id)
 		}
 	}
+	args = append(args, extraArgs...)
 	row := db.conn.QueryRow(`UPDATE tasks SET
 			state       = ?,
 			claimed_by  = ?,
@@ -334,7 +349,7 @@ func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 			  AND lease_until <= ?
 			  AND attempts < max_attempts
 			  AND (assigned_to = ? OR (assigned_to = '' AND `+openToAgent+`))
-			  AND NOT (kind = 'mention' AND continuations = 0)`+in+`
+			  AND NOT (kind = 'mention' AND continuations = 0)`+in+extra+`
 			ORDER BY priority DESC, created_at
 			LIMIT 1
 		)

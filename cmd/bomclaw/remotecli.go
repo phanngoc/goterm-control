@@ -48,9 +48,6 @@ const (
 	turnTokEnv = "BOMCLAW_TURN_TOKEN"
 	scopeEnv   = "BOMCLAW_SCOPE"
 	sandboxEnv = "BOMCLAW_SANDBOX"
-	// projectsRootEnv is where the turn's workspace keeps its project
-	// folders, handed to the child (`ch new`).
-	projectsRootEnv = "BOMCLAW_WORKSPACE_PROJECTS"
 	// opsMaxContent is the largest artifact sent or fetched remotely. The
 	// request carries it base64-encoded in JSON (4/3 of the size), hence
 	// the larger body limit.
@@ -414,8 +411,8 @@ func runOps(ctx context.Context, dbPath string, sc coord.Scope, req opsRequest) 
 	}
 	// A room the turn opens gets its folder where the turn can reach it: the
 	// workspace's sandbox folder, as the gateway's own CreateProjectIn does.
-	if coord.CustomerProjectsRoot != nil {
-		env = append(env, projectsRootEnv+"="+coord.CustomerProjectsRoot(sc.Workspace))
+	if root := coord.WorkspacesRoot(); root != "" {
+		env = append(env, coord.WorkspacesRootEnv+"="+root)
 	}
 	c.Env = env
 	c.Stdin = bytes.NewReader(req.Stdin)

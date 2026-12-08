@@ -59,15 +59,23 @@ func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir
 	}
 	ws := filepath.Join(projectsDir, slug(name))
 	if workspaceID != "" && workspaceID != DefaultWorkspaceID {
-		w, err := db.WorkspaceByID(workspaceID)
+		l, err := db.WorkspaceLayout(workspaceID)
 		if err != nil {
 			return nil, err
 		}
-		ws = filepath.Join(projectsDir, w.Slug, slug(name))
-		if CustomerProjectsRoot != nil {
-			// Sandbox on: a customer's projects live in its sandbox folder,
-			// where its turns and its publish builds can reach them.
-			ws = filepath.Join(CustomerProjectsRoot(workspaceID), slug(name))
+		if l.Isolated() {
+			// A customer's projects live in its own tree, where its turns and
+			// its publish builds can reach them (layout.go).
+			if err := l.Ensure(); err != nil {
+				return nil, err
+			}
+			ws = filepath.Join(l.Projects, slug(name))
+		} else {
+			w, err := db.WorkspaceByID(workspaceID)
+			if err != nil {
+				return nil, err
+			}
+			ws = filepath.Join(projectsDir, w.Slug, slug(name))
 		}
 	}
 	if err := os.MkdirAll(ws, 0o755); err != nil {
@@ -82,10 +90,6 @@ func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir
 	c.Workspace = ws
 	return c, nil
 }
-
-// CustomerProjectsRoot, when set (sandbox.enabled), is the folder a customer
-// workspace's projects are created in: <sandbox root>/<workspace>/projects.
-var CustomerProjectsRoot func(workspaceID string) string
 
 // seedAgentsFile writes the starting brief, and never overwrites one that is
 // already there — a project folder that outlived its row still holds the only

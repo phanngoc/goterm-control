@@ -196,12 +196,17 @@ const workspaceUsage = `usage:
   bomclaw workspace remove-user <slug> <username>
   bomclaw workspace add-agent <slug> <agent-id>
   bomclaw workspace remove-agent <slug> <agent-id>
-  bomclaw workspace invite <slug> [--email e] [--role member|admin] [--uses N] [--ttl-hours H]`
+  bomclaw workspace invite <slug> [--email e] [--role member|admin] [--uses N] [--ttl-hours H]
+  bomclaw workspace folders [--fix] [--json]   what of each customer workspace lives outside its folder`
 
 func runWorkspace(args []string) {
 	if len(args) == 0 {
 		fmt.Println(workspaceUsage)
 		os.Exit(2)
+	}
+	if args[0] == "folders" {
+		runWorkspaceFolders(args[1:])
+		return
 	}
 	db, fs, pos := openAccountsDB(args[1:], "workspace")
 	defer db.Close()

@@ -252,10 +252,17 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		sess = w.deps.Sessions.Adopt(sess)
 	}
 	// Answering a project's room means working in that project's folder. A
-	// room with no project leaves this empty and the agent works where it
-	// always has.
+	// room with no project works in its own folder when its workspace has a
+	// tree (a customer's: coord/layout.go), and otherwise leaves this empty:
+	// the agent works where it always has.
 	if c, err := w.deps.Coord.GetChannel(m.ChannelID); err == nil {
-		sess.SetWorkspace(c.Workspace)
+		dir, derr := w.deps.Coord.EnsureRoomDir(c)
+		if derr != nil {
+			log.Printf("mentions: folder of %s: %v", m.ChannelID, derr)
+			clear("room folder: " + derr.Error())
+			return
+		}
+		sess.SetWorkspace(dir)
 	}
 	// What this turn is, for its trace. Without these the trace of a channel
 	// reply had a session id and nothing tying it to the room — so from a line

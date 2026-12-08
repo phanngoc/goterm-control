@@ -25,8 +25,8 @@ func TestWikiMCPIsTheTurnsOwnRoom(t *testing.T) {
 	defer db.Close()
 	an, _ := db.CreateAccount(coord.NewAccount{Username: "an", PasswordHash: "x"})
 	acme, _ := db.CreateWorkspace("Acme", "", an.ID)
-	coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(dir, ws, "projects") }
-	defer func() { coord.CustomerProjectsRoot = nil }()
+	coord.SetWorkspacesRoot(dir)
+	defer coord.SetWorkspacesRoot("")
 	members := []coord.Member{{Kind: coord.MemberUser, ID: an.ID}}
 	mine, err := db.CreateProjectIn(acme.ID, "shop", "", an.ID, dir, members)
 	if err != nil {

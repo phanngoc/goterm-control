@@ -148,7 +148,8 @@ func runDashboard(args []string) {
 	var buildSandbox *sandbox.Manager
 	if cfg.Sandbox.Enabled {
 		root := cfg.Sandbox.Root
-		coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(root, ws, "projects") }
+		coord.SetWorkspacesRoot(root)
+		_ = os.Setenv(coord.WorkspacesRootEnv, root)
 		if buildSandbox, err = sandbox.New(sandbox.Config{Enabled: true, Root: root, Allow: cfg.Sandbox.AllowDomains,
 			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase}, nil); err != nil {
 			log.Fatalf("sandbox: %v", err)
@@ -223,7 +224,7 @@ func runDashboard(args []string) {
 	// Pictures dropped into a message box. The public dashboard is this
 	// server, not the agent's gateway, so the route has to be here too.
 	srv.Handle(gateway.WikiPrefix, gateway.RoomRoute(deps, authMgr, gateway.WikiPrefix, gateway.WikiHandler(deps)))
-	srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir())))
+	srv.Handle(gateway.UploadsPrefix, authMgr.RequireAuth(gateway.UploadsHandler(gateway.UploadsDir(), deps.Coord)))
 	// The editor's terminal. Its own auth check (a login, never the loopback
 	// exemption) lives in the handler: it hands out a shell.
 	srv.Handle(gateway.TerminalPath, gateway.TerminalHandler(coordDB, authMgr))

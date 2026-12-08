@@ -62,8 +62,8 @@ func newRemoteFixture(t *testing.T) *remoteFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	coord.CustomerProjectsRoot = func(ws string) string { return filepath.Join(dir, ws, "projects") }
-	t.Cleanup(func() { coord.CustomerProjectsRoot = nil })
+	coord.SetWorkspacesRoot(dir)
+	t.Cleanup(func() { coord.SetWorkspacesRoot("") })
 
 	an, _ := db.CreateAccount(coord.NewAccount{Username: "an", PasswordHash: "x"})
 	bo, _ := db.CreateAccount(coord.NewAccount{Username: "bo", PasswordHash: "x"})
@@ -268,8 +268,16 @@ func TestRemoteArtifactsStayInTheWorkspace(t *testing.T) {
 	if got, err := f.db.ReadArtifact(aid); string(got) != "--- a\n+++ b\n" {
 		t.Fatalf("stored %q (%v)", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(f.dir, "configured-artifacts")); err != nil {
-		t.Fatalf("the child did not write under the configured artifacts dir: %v", err)
+	// A customer's artifact lands in its own workspace's tree, never in the
+	// shared root the operator's artifacts use (coord/layout.go).
+	if a, _ := f.db.GetArtifact(aid); a.Workspace != f.shop.WorkspaceID {
+		t.Fatalf("artifact filed under workspace %q, want %q", a.Workspace, f.shop.WorkspaceID)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, f.shop.WorkspaceID, "artifacts")); err != nil {
+		t.Fatalf("the child did not write under the workspace's artifacts folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "configured-artifacts")); err == nil {
+		t.Fatalf("a customer's artifact went to the shared artifacts root")
 	}
 	if a, _ := f.db.GetArtifact(aid); filepath.Base(a.Path) != "fix.diff" {
 		t.Fatalf("stored as %q, want the file's own name", a.Path)

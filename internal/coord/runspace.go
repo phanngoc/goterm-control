@@ -53,12 +53,21 @@ func (db *DB) RunsDir() string {
 func (db *DB) SetRunsDir(dir string) { db.runsDir = dir }
 
 // RunspacePath is where a context works. It says nothing about whether the
-// folder exists.
+// folder exists. A context of a customer workspace works under that
+// workspace's runs/, never in the shared root.
 func (db *DB) RunspacePath(contextID string) string {
 	if contextID == "" {
 		return ""
 	}
-	return filepath.Join(db.RunsDir(), contextID)
+	ws, err := db.contextWorkspaceID(contextID)
+	if err != nil {
+		return ""
+	}
+	l, err := db.WorkspaceLayout(ws)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(l.Runs, contextID)
 }
 
 // TaskWorkspace is the directory a run of this task belongs in, and whether
@@ -66,8 +75,9 @@ func (db *DB) RunspacePath(contextID string) string {
 // nothing else — no directory is created — so a read-only caller like
 // `bomclaw task show` can ask without leaving a folder behind.
 //
-// The rule is one line: a ROOT task with a project runs in the project folder;
-// everything else runs in its context's shared scratch.
+// The rule is one line: a ROOT task works where its room works (the project's
+// folder, or a room's own folder in a customer workspace); everything else
+// runs in its context's shared scratch, inside the task's workspace.
 //
 // The first version of this said simply "a project wins", for the whole tree.
 // That was right while decomposition was rare — the system had produced six
@@ -89,8 +99,9 @@ func (db *DB) RunspacePath(contextID string) string {
 // rule would move a running task's working directory between two runs, and the
 // files it wrote in the first one would be somewhere it is no longer standing.
 //
-// An empty return means "the agent's own workspace", which is what a task with
-// no context (there is none in practice) gets.
+// An empty return means "the agent's own workspace", which only a task of the
+// operator's workspace ever gets: a customer's task always has a folder in its
+// workspace's tree (layout.go), whichever agent carries it.
 func (db *DB) TaskWorkspace(t *Task) (dir string, shared bool) {
 	if t == nil {
 		return "", false
@@ -104,15 +115,23 @@ func (db *DB) TaskWorkspace(t *Task) (dir string, shared bool) {
 	// nothing, so the work it was handed over to finish starts again.
 	if t.Kind == KindMention && t.ParentID == "" {
 		if _, room := db.MentionThread(t); room != "" {
-			if c, err := db.GetChannel(room); err == nil && c.Workspace != "" {
-				return c.Workspace, false
+			if c, err := db.GetChannel(room); err == nil {
+				if d, err := db.RoomDir(c); err == nil && d != "" {
+					return d, false
+				}
 			}
 		}
-		return "", false
+		if !db.taskIsolated(t) {
+			return "", false
+		}
+		// A customer's mention whose room is gone: its tree's scratch, in
+		// its own workspace, rather than anywhere on the host.
 	}
 	if t.ParentID == "" && t.ChannelID != "" {
-		if c, err := db.GetChannel(t.ChannelID); err == nil && c.Workspace != "" {
-			return c.Workspace, false
+		if c, err := db.GetChannel(t.ChannelID); err == nil {
+			if d, err := db.RoomDir(c); err == nil && d != "" {
+				return d, false
+			}
 		}
 		// A channel that is a room and not a project falls through: #general
 		// has no folder, and a task filed there still needs somewhere to work.
@@ -124,21 +143,55 @@ func (db *DB) TaskWorkspace(t *Task) (dir string, shared bool) {
 	return path, true
 }
 
+// taskIsolated reports a task of a workspace with its own tree.
+func (db *DB) taskIsolated(t *Task) bool {
+	ws, err := db.TaskWorkspaceID(t)
+	if err != nil {
+		return false
+	}
+	l, err := db.WorkspaceLayout(ws)
+	return err == nil && l.Isolated()
+}
+
 // EnsureTaskWorkspace is TaskWorkspace with the folder actually there. Only a
 // run needs this; three gateways may reach it at once and MkdirAll is
 // idempotent, so there is nothing to coordinate.
 func (db *DB) EnsureTaskWorkspace(t *Task) (dir string, shared bool, err error) {
 	dir, shared = db.TaskWorkspace(t)
-	if dir == "" || !shared {
+	if dir == "" {
+		return "", shared, nil
+	}
+	ws, werr := db.TaskWorkspaceID(t)
+	if werr != nil {
+		return "", false, fmt.Errorf("workspace of %s: %w", t.ID, werr)
+	}
+	l, lerr := db.WorkspaceLayout(ws)
+	if lerr != nil {
+		return "", false, lerr
+	}
+	if err := l.Ensure(); err != nil {
+		return "", false, err
+	}
+	if l.Isolated() && !l.Contains(dir) {
+		// The invariant the whole layout exists for: a customer's task works
+		// inside its own workspace's tree or not at all.
+		return "", false, fmt.Errorf("task %s would work in %s, outside workspace %s", t.ID, dir, ws)
+	}
+	inRooms := l.Rooms != "" && strings.HasPrefix(dir, l.Rooms+string(filepath.Separator))
+	if !shared && !inRooms {
 		// A project folder is created by CreateProject and is not this
 		// function's to conjure: a project whose folder has gone is a problem
 		// to see, not to paper over.
 		return dir, shared, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	perm := os.FileMode(0o755)
+	if l.Isolated() {
+		perm = 0o700
+	}
+	if err := os.MkdirAll(dir, perm); err != nil {
 		return "", false, fmt.Errorf("run folder %s: %w", dir, err)
 	}
-	return dir, true, nil
+	return dir, shared, nil
 }
 
 // PurgeRunspaces removes the folders of task trees that finished before the
@@ -174,10 +227,17 @@ func (db *DB) PurgeRunspaces(before time.Time) (int, error) {
 		return 0, err
 	}
 
-	root := db.RunsDir()
 	n := 0
 	for _, id := range contexts {
-		full, ok := underRoot(root, id)
+		ws, err := db.contextWorkspaceID(id)
+		if err != nil {
+			continue
+		}
+		l, err := db.WorkspaceLayout(ws)
+		if err != nil {
+			continue
+		}
+		full, ok := underRoot(l.Runs, id)
 		if !ok {
 			continue // a context id that escapes the root is not ours to delete
 		}
