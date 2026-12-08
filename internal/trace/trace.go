@@ -1,14 +1,16 @@
 // Package trace records what an agent actually did, as a tree of runs in the
 // shared coordination database.
 //
-// The model is LangSmith's: one turn is a root run, the model call is a child,
-// and every tool the model invoked is a child of that. A trace is everything
-// sharing a trace id; dotted_order carries the ancestry so the tree comes back
-// nested from one ordered query.
+// The model is LangSmith's and Langfuse's: one turn is a root run, each run of
+// an agent CLI is a child (llm), each API request that CLI made is a child of
+// that (generation), and every tool the model invoked hangs under the request
+// that asked for it. A trace is everything sharing a trace id; dotted_order
+// carries the ancestry so the tree comes back nested from one ordered query.
 //
-// Recording is fire-and-forget on a background writer. Tracing is diagnostics:
-// it must never slow a turn down and must never be the reason a turn fails, so
-// a full queue drops spans and says so in the log rather than blocking.
+// Recording is fire-and-forget on a background writer that commits in
+// batches. Tracing is diagnostics: it must never slow a turn down and must
+// never be the reason a turn fails, so a full queue drops spans and says so in
+// the log rather than blocking.
 package trace
 
 import (
@@ -23,8 +25,17 @@ import (
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
-// queueSize is generous enough for a burst of tool calls inside one turn.
-const queueSize = 512
+const (
+	// queueSize is generous enough for a burst of tool calls inside one turn.
+	queueSize = 2048
+	// flushEvery and flushAt bound how long a write waits and how many go
+	// into one transaction. Half a second is below what a person watching a
+	// trace notices; a transaction per span was the writer's whole cost.
+	flushEvery = 500 * time.Millisecond
+	flushAt    = 200
+)
+
+type op func(coord.Execer) error
 
 // Recorder writes runs for one agent. A nil *Recorder is valid and does
 // nothing, so callers never need to check before starting a span.
@@ -32,7 +43,7 @@ type Recorder struct {
 	db      *coord.DB
 	agentID string
 
-	ch     chan func()
+	ch     chan op
 	closed chan struct{}
 	once   sync.Once
 
@@ -49,7 +60,7 @@ func New(db *coord.DB, agentID string) *Recorder {
 	r := &Recorder{
 		db:      db,
 		agentID: agentID,
-		ch:      make(chan func(), queueSize),
+		ch:      make(chan op, queueSize),
 		closed:  make(chan struct{}),
 	}
 	go r.loop()
@@ -58,9 +69,53 @@ func New(db *coord.DB, agentID string) *Recorder {
 
 func (r *Recorder) loop() {
 	defer close(r.closed)
-	for fn := range r.ch {
-		fn()
+	tick := time.NewTicker(flushEvery)
+	defer tick.Stop()
+	var buf []op
+	for {
+		select {
+		case fn, ok := <-r.ch:
+			if !ok {
+				r.flush(buf)
+				return
+			}
+			buf = append(buf, fn)
+			if len(buf) >= flushAt {
+				r.flush(buf)
+				buf = nil
+			}
+		case <-tick.C:
+			if len(buf) > 0 {
+				r.flush(buf)
+				buf = nil
+			}
+		}
 	}
+}
+
+// flush commits ops in one transaction. One op failing is logged and the rest
+// still go in; the transaction itself is retried a few times, because the
+// database is shared with two other gateways and can be busy.
+func (r *Recorder) flush(ops []op) {
+	if len(ops) == 0 {
+		return
+	}
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		err = r.db.Batch(func(ex coord.Execer) error {
+			for _, fn := range ops {
+				if e := fn(ex); e != nil {
+					log.Printf("trace: %v", e)
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			return
+		}
+		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
+	}
+	log.Printf("trace: dropped %d writes: %v", len(ops), err)
 }
 
 // Close drains outstanding writes. Safe to call more than once.
@@ -78,7 +133,12 @@ func (r *Recorder) Close() {
 }
 
 // submit queues a write, dropping it if the writer is behind.
-func (r *Recorder) submit(fn func()) {
+func (r *Recorder) submit(fn op) {
+	defer func() {
+		// A span ending after Close (a turn outliving shutdown) has nowhere
+		// to go; that is not worth a panic.
+		_ = recover()
+	}()
 	select {
 	case r.ch <- fn:
 	default:
@@ -105,6 +165,9 @@ type Meta struct {
 	Model     string
 	Provider  string
 	Tags      string // JSON array
+	// ChannelID is the room the trace belongs to, when it does; every run of
+	// the trace carries it (and the room's workspace) for filtering.
+	ChannelID string
 }
 
 // Tags builds the JSON array runs.tags stores.
@@ -131,18 +194,30 @@ func Tags(tags ...string) string {
 	return string(b)
 }
 
+// ChannelOf finds the room in a trace's tags ("channel:<id>"), for callers
+// that know their tags but not their room.
+func ChannelOf(tags []string) string {
+	for _, t := range tags {
+		if id, ok := strings.CutPrefix(t, "channel:"); ok {
+			return id
+		}
+	}
+	return ""
+}
+
 // Span is one open run. Every method tolerates a nil receiver.
 type Span struct {
 	rec         *Recorder
 	id          string
 	traceID     string
+	parentID    string
 	dottedOrder string
 	meta        Meta
 	startedAt   time.Time
 
-	mu     sync.Mutex
-	ended  bool
-	inputs string
+	mu       sync.Mutex
+	ended    bool
+	children []*Span
 }
 
 // StartTrace opens a root run — one whole agent turn.
@@ -157,39 +232,63 @@ func (r *Recorder) StartTrace(name, runType string, meta Meta) *Span {
 		dottedOrder: coord.DottedOrderSegment(now, id),
 		meta:        meta, startedAt: now,
 	}
-	r.insert(s, "", name, runType)
+	r.insert(s, name, runType, SpanOpts{})
 	return s
 }
 
-// Child opens a nested run under s.
+// SpanOpts describes a child beyond its name and type.
+type SpanOpts struct {
+	// Start is when it began; zero means now.
+	Start time.Time
+	// ExternalID is the provider's id for it (tool_use_id, message id).
+	ExternalID string
+	// Model overrides the trace's model, for a request to another one.
+	Model string
+	// Level overrides the default level (phases are DEBUG).
+	Level string
+}
+
+// Child opens a nested run under s, starting now.
 func (s *Span) Child(name, runType string) *Span {
+	return s.ChildWith(name, runType, SpanOpts{})
+}
+
+// ChildWith opens a nested run under s as o describes.
+func (s *Span) ChildWith(name, runType string, o SpanOpts) *Span {
 	if s == nil || s.rec == nil {
 		return nil
 	}
-	now := time.Now()
+	start := o.Start
+	if start.IsZero() {
+		start = time.Now()
+	}
 	id := uuid.NewString()
 	c := &Span{
-		rec: s.rec, id: id, traceID: s.traceID,
-		dottedOrder: s.dottedOrder + "." + coord.DottedOrderSegment(now, id),
-		meta:        s.meta, startedAt: now,
+		rec: s.rec, id: id, traceID: s.traceID, parentID: s.id,
+		dottedOrder: s.dottedOrder + "." + coord.DottedOrderSegment(start, id),
+		meta:        s.meta, startedAt: start,
 	}
-	s.rec.insert(c, s.id, name, runType)
+	s.mu.Lock()
+	s.children = append(s.children, c)
+	s.mu.Unlock()
+	s.rec.insert(c, name, runType, o)
 	return c
 }
 
-func (r *Recorder) insert(s *Span, parentID, name, runType string) {
+func (r *Recorder) insert(s *Span, name, runType string, o SpanOpts) {
+	model := s.meta.Model
+	if o.Model != "" {
+		model = o.Model
+	}
 	run := &coord.Run{
-		ID: s.id, TraceID: s.traceID, ParentRunID: parentID,
+		ID: s.id, TraceID: s.traceID, ParentRunID: s.parentID,
 		DottedOrder: s.dottedOrder, AgentID: r.agentID,
 		SessionID: s.meta.SessionID, ChatID: s.meta.ChatID,
 		Name: name, RunType: runType, StartedAt: s.startedAt,
-		Model: s.meta.Model, Provider: s.meta.Provider, Tags: s.meta.Tags,
+		Model: model, Provider: s.meta.Provider, Tags: s.meta.Tags,
+		ChannelID: s.meta.ChannelID, ExternalID: o.ExternalID, Level: o.Level,
 	}
-	r.submit(func() {
-		if err := r.db.InsertRun(run); err != nil {
-			log.Printf("trace: insert run: %v", err)
-		}
-	})
+	r.submit(func(ex coord.Execer) error { return coord.InsertRunEx(ex, run) })
 }
 
 // Mark records a finished stretch of s that had no call to wrap: time spent
@@ -197,21 +296,31 @@ func (r *Recorder) insert(s *Span, parentID, name, runType string) {
 // end are when it happened, which may be before s itself was opened — a turn's
 // queue wait is over by the time there is a turn to hang it on.
 func (s *Span) Mark(name string, start, end time.Time, note string) {
+	s.instant(name, coord.RunTypePhase, start, end, note)
+}
+
+// Event records an instant under s: a goal's verdict, a steer.
+func (s *Span) Event(name string, at time.Time, note string) {
+	s.instant(name, coord.RunTypeEvent, at, at, note)
+}
+
+func (s *Span) instant(name, runType string, start, end time.Time, note string) {
 	if s == nil || s.rec == nil || end.Before(start) {
 		return
 	}
 	id := uuid.NewString()
 	c := &Span{
-		rec: s.rec, id: id, traceID: s.traceID,
+		rec: s.rec, id: id, traceID: s.traceID, parentID: s.id,
 		dottedOrder: s.dottedOrder + "." + coord.DottedOrderSegment(start, id),
-		meta:        s.meta, startedAt: start,
+		meta:        s.meta, startedAt: start, ended: true,
 	}
-	s.rec.insert(c, s.id, name, coord.RunTypePhase)
-	rec := s.rec
-	rec.submit(func() {
-		if err := rec.db.EndRun(id, end, note, "", 0, 0); err != nil {
-			log.Printf("trace: end phase: %v", err)
-		}
+	level := ""
+	if runType == coord.RunTypePhase {
+		level = coord.LevelDebug
+	}
+	s.rec.insert(c, name, runType, SpanOpts{Level: level})
+	s.rec.submit(func(ex coord.Execer) error {
+		return coord.EndRunEx(ex, coord.RunEnd{ID: id, End: end, Outputs: note})
 	})
 }
 
@@ -221,29 +330,32 @@ func (s *Span) SetUsage(u coord.Usage) {
 	if s == nil || s.rec == nil || u == (coord.Usage{}) {
 		return
 	}
-	rec, id := s.rec, s.id
-	rec.submit(func() {
-		if err := rec.db.SetRunUsage(id, u); err != nil {
-			log.Printf("trace: run usage: %v", err)
-		}
-	})
+	id := s.id
+	s.rec.submit(func(ex coord.Execer) error { return coord.SetRunUsageEx(ex, id, u) })
 }
 
-// SetInputs attaches the run's input payload. Recorded on End so a single
-// UPDATE carries both, and so a caller may refine inputs mid-run.
-func (s *Span) SetInputs(inputs string) {
-	if s == nil {
+// SetDetail records what the run learned while it ran: a generation's
+// usage, cost and first token, a level and why.
+func (s *Span) SetDetail(d coord.RunDetail) {
+	if s == nil || s.rec == nil {
 		return
 	}
-	s.mu.Lock()
-	s.inputs = inputs
-	s.mu.Unlock()
-	rec, id := s.rec, s.id
-	rec.submit(func() {
-		if _, err := rec.db.Conn().Exec(`UPDATE runs SET inputs = ? WHERE id = ?`, inputs, id); err != nil {
-			log.Printf("trace: set inputs: %v", err)
-		}
-	})
+	id := s.id
+	s.rec.submit(func(ex coord.Execer) error { return coord.SetRunDetailEx(ex, id, d) })
+}
+
+// Warn marks the run WARNING, with why. It does not end it.
+func (s *Span) Warn(msg string) {
+	s.SetDetail(coord.RunDetail{Level: coord.LevelWarning, StatusMessage: msg})
+}
+
+// SetInputs attaches the run's input payload.
+func (s *Span) SetInputs(inputs string) {
+	if s == nil || s.rec == nil {
+		return
+	}
+	id := s.id
+	s.rec.submit(func(ex coord.Execer) error { return coord.PutRunIO(ex, id, &inputs, nil) })
 }
 
 // TraceID identifies the trace this span belongs to — the handle a task or a
@@ -255,32 +367,79 @@ func (s *Span) TraceID() string {
 	return s.traceID
 }
 
+// ID is this run's id.
+func (s *Span) ID() string {
+	if s == nil {
+		return ""
+	}
+	return s.id
+}
+
 // End closes the run. A non-nil err marks it failed.
 func (s *Span) End(outputs string, err error) {
 	s.EndWithTokens(outputs, err, 0, 0)
 }
 
-// EndWithTokens closes the run and records token usage.
+// EndWithTokens closes the run and records token usage. Whatever under it is
+// still open is closed first, as not closed by whoever opened it: a tool
+// whose result never came back, a request cut off. Nothing in a finished
+// trace stays "running".
 func (s *Span) EndWithTokens(outputs string, err error, inTok, outTok int) {
 	if s == nil || s.rec == nil {
 		return
 	}
+	now := time.Now()
+	s.closeOpen(now)
+	s.end(coord.RunEnd{End: now, Outputs: outputs, Err: errText(err), InTok: inTok, OutTok: outTok})
+}
+
+// EndOpts says how EndAt closes a run.
+type EndOpts struct {
+	Level         string
+	StatusMessage string
+	// KeepTokens leaves tokens written by SetDetail alone.
+	KeepTokens bool
+}
+
+// EndAt closes the run as of end, without touching what is under it: a
+// request is over when its response is, while the tools it asked for go on.
+func (s *Span) EndAt(end time.Time, outputs string, err error, o EndOpts) {
+	if s == nil || s.rec == nil {
+		return
+	}
+	s.end(coord.RunEnd{End: end, Outputs: outputs, Err: errText(err), Level: o.Level,
+		StatusMessage: o.StatusMessage, KeepTokens: o.KeepTokens})
+}
+
+func (s *Span) end(e coord.RunEnd) bool {
 	s.mu.Lock()
 	if s.ended {
 		s.mu.Unlock()
-		return // double End is a caller bug, not a reason to write twice
+		return false // double End is a caller bug, not a reason to write twice
 	}
 	s.ended = true
 	s.mu.Unlock()
+	e.ID = s.id
+	e.Root = s.parentID == ""
+	s.rec.submit(func(ex coord.Execer) error { return coord.EndRunEx(ex, e) })
+	return true
+}
 
-	msg := ""
-	if err != nil {
-		msg = err.Error()
+// closeOpen ends every descendant still open, deepest first.
+func (s *Span) closeOpen(at time.Time) {
+	s.mu.Lock()
+	kids := append([]*Span(nil), s.children...)
+	s.mu.Unlock()
+	for _, c := range kids {
+		c.closeOpen(at)
+		c.end(coord.RunEnd{End: at, Err: "not closed by provider", Level: coord.LevelWarning,
+			StatusMessage: "still open when its parent ended", KeepOutputs: true, KeepTokens: true})
 	}
-	rec, id, now := s.rec, s.id, time.Now()
-	rec.submit(func() {
-		if err := rec.db.EndRun(id, now, outputs, msg, inTok, outTok); err != nil {
-			log.Printf("trace: end run: %v", err)
-		}
-	})
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

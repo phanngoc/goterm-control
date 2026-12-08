@@ -40,6 +40,76 @@ type StreamCallbacks struct {
 	// to beyond the agent's own. in counts every prompt token, cached or
 	// not. Nil to ignore.
 	OnGoalUsage func(in, out int)
+	// OnTrace reports the structure of the call for the trace (see
+	// TraceEvent): each API request the CLI made and each tool, with the ids
+	// that pair a start with its end. It is separate from OnToolCall and
+	// OnToolResult, which carry no ids and are what the chat, room and task
+	// log show; a tool's two kinds of callback may arrive in either order
+	// relative to each other. Nil to ignore.
+	OnTrace func(ev TraceEvent)
+}
+
+// Trace hands ev to OnTrace, stamping it now when it carries no time.
+func (cb StreamCallbacks) Trace(ev TraceEvent) {
+	if cb.OnTrace == nil {
+		return
+	}
+	if ev.At.IsZero() {
+		ev.At = time.Now()
+	}
+	cb.OnTrace(ev)
+}
+
+// TraceKind names what a TraceEvent reports.
+type TraceKind int
+
+const (
+	// TraceGenStart opens one API request of the CLI (a "generation").
+	TraceGenStart TraceKind = iota + 1
+	// TraceGenEnd closes it, with its usage and when its first token came.
+	TraceGenEnd
+	// TraceToolStart is a tool call the model made.
+	TraceToolStart
+	// TraceToolEnd is that call's result.
+	TraceToolEnd
+)
+
+// TraceEvent is one structural event of a provider call.
+//
+// IDs are the provider's own (Claude's message id and tool_use_id, codex's
+// item id); a provider that has none makes one up, so a start and its end
+// always share an ID. ParentID is set on events that belong to a subagent: it
+// is the id of the tool call that started the subagent, so the subagent's
+// requests and tools hang under that call.
+type TraceEvent struct {
+	Kind     TraceKind
+	ID       string
+	ParentID string
+	Name     string // tool name, or model for a generation
+	Input    string
+	Output   string
+	IsError  bool
+	// At is when the event happened: the start of a generation or tool for
+	// a *Start, the end for an *End.
+	At time.Time
+	// FirstToken is when the request's first token arrived (TraceGenEnd).
+	FirstToken time.Time
+	Usage      GenUsage // TraceGenEnd
+	// Thinking is the start of what the model thought during the request,
+	// cut to a preview (TraceGenEnd).
+	Thinking string
+	// ThinkingLen is how long that thinking was before it was cut.
+	ThinkingLen int
+	// StopReason is why the request ended, when the provider says
+	// (end_turn, tool_use, max_tokens).
+	StopReason string
+}
+
+// GenUsage is one API request's token usage.
+type GenUsage struct {
+	Input, Output, CacheRead, CacheWrite int
+	// Context is everything the request read: input plus cache.
+	Context int
 }
 
 // Phase names a provider reports through StreamCallbacks.OnPhase.

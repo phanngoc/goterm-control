@@ -561,7 +561,12 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		Model:     model,
 		Provider:  r.llm.Name(),
 		Tags:      trace.Tags(bt.Decision.Tags()...),
+		ChannelID: task.ChannelID,
 	})
+	// A task this run hands on remembers it came from here.
+	if tid := span.TraceID(); tid != "" {
+		sess.SetEnv("BOMCLAW_TRACE_ID", tid)
+	}
 	// What the parent's children came back with, and what a peer said about
 	// this task while nobody was running it, both belong in front of the model.
 	children, _ := r.db.Children(task.ID)
@@ -636,6 +641,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	var reply strings.Builder
 	todoPending := false
 	call := span.Child(r.llm.Name(), coord.RunTypeLLM)
+	callTrace := trace.NewTurn(call)
 	// Say what is happening in the room that asked for it. Nil when this task
 	// did not come from a conversation, and every call below tolerates that.
 	progress := openProgress(r.db, task)
@@ -655,6 +661,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		OnPhase: func(name string, start, end time.Time, note string) {
 			call.Mark(name, start, end, note)
 		},
+		OnTrace: callTrace.Handle,
 		OnToolResult: func(name string, res tools.ToolResult) {
 			slog.ToolResult(name, res.Output, res.IsError)
 		},
@@ -672,16 +679,13 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 					todoPending = true
 				}
 			}
-			sp := call.Child(name, coord.RunTypeTool)
-			sp.SetInputs(input)
-			// Tool results are not paired here: the CLI backends report a
-			// result callback per call, and the span closes on the next line.
-			sp.End("", nil)
+			// The tool's span comes from OnTrace, paired with its result by id.
 		},
 	})
 	in, out := sess.Tokens()
 	cr, cw, cost := sess.Usage()
 	call.SetUsage(coord.Usage{CacheRead: cr, CacheWrite: cw, CostUSD: cost, Context: sess.LastContextTokens()})
+	callTrace.CheckCost(cost)
 	call.EndWithTokens(reply.String(), sendErr, in, out)
 
 	// What did the agent do to the task while it ran? Its own commands

@@ -33,7 +33,7 @@ func TestACommandScheduleLeavesATrace(t *testing.T) {
 	s.fireCommand(context.Background(), sc, time.Now())
 	rec.Close() // spans are written asynchronously
 
-	traces, err := db.ListTraces(coord.TraceFilter{Limit: 10})
+	traces, err := db.ListTraces(coord.TraceFilter{Kind: coord.TraceKindSchedule, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,13 +44,13 @@ func TestACommandScheduleLeavesATrace(t *testing.T) {
 	if tr.RunType != coord.RunTypeCommand {
 		t.Errorf("run_type = %q, want %q", tr.RunType, coord.RunTypeCommand)
 	}
-	if !strings.Contains(tr.Inputs, "RAN") {
-		t.Errorf("the trace does not say what was run: %q", tr.Inputs)
+	if !strings.Contains(tr.InputPreview, "RAN") {
+		t.Errorf("the trace does not say what was run: %q", tr.InputPreview)
 	}
-	if !strings.Contains(tr.Outputs, "RAN") {
-		t.Errorf("the trace does not carry the output: %q", tr.Outputs)
+	if !strings.Contains(tr.OutputPreview, "RAN") {
+		t.Errorf("the trace does not carry the output: %q", tr.OutputPreview)
 	}
-	if !strings.Contains(tr.Tags, sc.ID) {
+	if !strings.Contains(strings.Join(tr.Tags, ","), sc.ID) {
 		t.Errorf("the trace is not tagged with its schedule, so it cannot be found\n"+
 			"from the schedule that caused it: %q", tr.Tags)
 	}
@@ -78,7 +78,7 @@ func TestAFailedCommandCarriesItsExitCode(t *testing.T) {
 	s.fireCommand(context.Background(), sc, time.Now())
 	rec.Close()
 
-	traces, err := db.ListTraces(coord.TraceFilter{Limit: 10})
+	traces, err := db.ListTraces(coord.TraceFilter{Kind: coord.TraceKindSchedule, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +88,9 @@ func TestAFailedCommandCarriesItsExitCode(t *testing.T) {
 	if traces[0].Status != "error" {
 		t.Errorf("status = %q, want error", traces[0].Status)
 	}
-	if !strings.Contains(traces[0].Error, "3") {
-		t.Errorf("error = %q — the exit code is the whole diagnosis", traces[0].Error)
+	runs, _ := db.GetTrace(traces[0].TraceID)
+	if len(runs) == 0 || !strings.Contains(runs[0].Error, "3") {
+		t.Errorf("error = %+v — the exit code is the whole diagnosis", runs)
 	}
 }
 
@@ -140,7 +141,7 @@ func TestAnAgentScheduleOpensNoTraceOfItsOwn(t *testing.T) {
 	s.fireAgent(sc, time.Now())
 	rec.Close()
 
-	traces, err := db.ListTraces(coord.TraceFilter{Limit: 10})
+	traces, err := db.ListTraces(coord.TraceFilter{Kind: coord.TraceKindSchedule, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

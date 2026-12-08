@@ -245,10 +245,13 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 			switch ev.Item.Type {
 			case "command_execution":
 				pending[ev.Item.ID] = ev.Item.Command
+				cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: ev.Item.ID, Name: "Bash", Input: ev.Item.Command})
 				if cb.OnToolCall != nil {
 					cb.OnToolCall("Bash", ev.Item.Command)
 				}
 			case "mcp_tool_call":
+				cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: ev.Item.ID, Name: mcpToolName(ev.Item),
+					Input: formatInput(ev.Item.Arguments)})
 				if cb.OnToolCall != nil {
 					cb.OnToolCall(mcpToolName(ev.Item), formatInput(ev.Item.Arguments))
 				}
@@ -343,17 +346,21 @@ func (c *Client) handleCompletedItem(it *threadItem, pending map[string]string, 
 				result.Output = "screenshot at " + path
 			}
 		}
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: it.ID, Output: it.AggregatedOutput, IsError: result.IsError})
 		if cb.OnToolResult != nil {
 			cb.OnToolResult("Bash", result)
 		}
 
 	case "file_change":
-		if cb.OnToolResult == nil {
-			return
-		}
 		var b strings.Builder
 		for _, ch := range it.Changes {
 			fmt.Fprintf(&b, "%s %s\n", ch.Kind, ch.Path)
+		}
+		// Codex reports a file change once, already made.
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: it.ID, Name: "Edit", Input: strings.TrimRight(b.String(), "\n")})
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: it.ID, Output: strings.TrimRight(b.String(), "\n"), IsError: it.Status == "failed"})
+		if cb.OnToolResult == nil {
+			return
 		}
 		cb.OnToolResult("Edit", tools.ToolResult{
 			Output:  strings.TrimRight(b.String(), "\n"),
@@ -361,12 +368,13 @@ func (c *Client) handleCompletedItem(it *threadItem, pending map[string]string, 
 		})
 
 	case "mcp_tool_call":
-		if cb.OnToolResult == nil {
-			return
-		}
 		out := string(it.Result)
 		if it.Error != "" {
 			out = it.Error
+		}
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: it.ID, Output: out, IsError: it.Status == "failed" || it.Error != ""})
+		if cb.OnToolResult == nil {
+			return
 		}
 		cb.OnToolResult(mcpToolName(it), tools.ToolResult{
 			Output:  out,
@@ -374,6 +382,8 @@ func (c *Client) handleCompletedItem(it *threadItem, pending map[string]string, 
 		})
 
 	case "web_search":
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: it.ID, Name: "WebSearch", Input: it.Query})
+		cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: it.ID})
 		if cb.OnToolCall != nil {
 			cb.OnToolCall("WebSearch", it.Query)
 		}

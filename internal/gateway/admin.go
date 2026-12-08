@@ -49,56 +49,6 @@ func handleAdminOverview(deps Deps) (json.RawMessage, error) {
 	})
 }
 
-// --- traces ----------------------------------------------------------------
-
-type tracesListParams struct {
-	AgentID string `json:"agent_id,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Search  string `json:"search,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-}
-
-func handleTracesList(deps Deps, params json.RawMessage) (json.RawMessage, error) {
-	if deps.Coord == nil {
-		return nil, errNoCoord()
-	}
-	var p tracesListParams
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, fmt.Errorf("invalid params: %w", err)
-		}
-	}
-	traces, err := deps.Coord.ListTraces(coord.TraceFilter{
-		AgentID: p.AgentID, Status: p.Status, Search: p.Search, Limit: p.Limit,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(traces)
-}
-
-type traceGetParams struct {
-	TraceID string `json:"trace_id"`
-}
-
-func handleTraceGet(deps Deps, params json.RawMessage) (json.RawMessage, error) {
-	if deps.Coord == nil {
-		return nil, errNoCoord()
-	}
-	var p traceGetParams
-	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, fmt.Errorf("invalid params: %w", err)
-	}
-	if p.TraceID == "" {
-		return nil, fmt.Errorf("trace_id is required")
-	}
-	runs, err := deps.Coord.GetTrace(p.TraceID)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(runs)
-}
-
 // --- tasks -----------------------------------------------------------------
 
 type tasksListParams struct {

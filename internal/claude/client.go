@@ -239,6 +239,9 @@ type cliMessage struct {
 	Role    string     `json:"role"`
 	Content []cliBlock `json:"content"`
 	Usage   *cliUsage  `json:"usage,omitempty"`
+	// StopReason is why the response ended (end_turn, tool_use, ...), when
+	// the line carries it.
+	StopReason string `json:"stop_reason,omitempty"`
 }
 
 // contextTokens is how much prompt one API call carried: everything the model
@@ -552,6 +555,9 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}()
 
 	pending := map[string]pendingCall{}
+	// The structure of the call for the trace: requests, tools, subagents.
+	gens := newGenTracker(cb.OnTrace)
+	defer gens.finish()
 
 	// Where the time before the first visible output went: the CLI coming up,
 	// then the model's first token. Reported once per invocation.
@@ -612,6 +618,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			}
 			switch ev.Event.Type {
 			case "message_start":
+				gens.messageStart(ev.ParentToolUseID, time.Now())
 				if own && !firstToken && !readyAt.IsZero() {
 					firstToken = true
 					phase(chat.PhaseFirstToken, readyAt, time.Now(), fmt.Sprintf("ttft_ms=%d", ev.TTFTMs))
@@ -628,6 +635,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				}
 				switch d.Type {
 				case "thinking_delta":
+					gens.think(ev.ParentToolUseID, d.Thinking)
 					if d.Thinking != "" && cb.OnThinking != nil {
 						cb.OnThinking(d.Thinking)
 					}
@@ -651,6 +659,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			if readyAt.IsZero() {
 				readyAt = time.Now()
 				phase(chat.PhaseCLIStart, spawned, readyAt, "")
+				gens.ready(readyAt)
 			}
 			if ev.SessionID != "" && isNewSession && sess.GetSessionID() != ev.SessionID {
 				sess.SetSessionID(ev.SessionID)
@@ -661,6 +670,8 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			if ev.Message == nil {
 				continue
 			}
+			lineAt := time.Now()
+			gens.assistant(ev.ParentToolUseID, ev.Message, modelID, lineAt)
 			if own {
 				if n := ev.Message.Usage.contextTokens(); n > 0 {
 					lastContext = n
@@ -713,6 +724,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 						}
 					}
 					pending[b.ID] = p
+					gens.toolStart(ev.ParentToolUseID, b.ID, b.Name, formatInput(b.Input), lineAt)
 					if cb.OnToolCall != nil {
 						cb.OnToolCall(b.Name, formatInput(b.Input))
 					}
@@ -740,6 +752,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				}
 				p, _ := pending[b.ToolUseID]
 				delete(pending, b.ToolUseID)
+				gens.toolEnd(ev.ParentToolUseID, b.ToolUseID, b.Content, b.IsError, time.Now())
 
 				result := tools.ToolResult{
 					Output:  b.Content,
@@ -759,6 +772,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			}
 
 		case "result":
+			gens.finish()
 			sess.IncrementMessages()
 			if (goalSet || judged) && cb.OnGoalUsage != nil {
 				if in, out := judgeUsage(ev.ModelUsage, ev.Usage); in+out > 0 {

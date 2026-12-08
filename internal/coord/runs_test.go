@@ -130,11 +130,11 @@ func TestListTracesRollsUpTheTree(t *testing.T) {
 	if all[0].AgentID != "a2" {
 		t.Errorf("newest trace first: got %q", all[0].AgentID)
 	}
-	if all[0].SpanCount != 4 || all[0].ToolCount != 2 {
-		t.Errorf("rollup: spans=%d tools=%d, want 4 and 2", all[0].SpanCount, all[0].ToolCount)
+	if all[0].Spans != 4 || all[0].Tools != 2 {
+		t.Errorf("rollup: spans=%d tools=%d, want 4 and 2", all[0].Spans, all[0].Tools)
 	}
-	if all[0].TotalTokens != 1250 {
-		t.Errorf("total tokens = %d, want 1250", all[0].TotalTokens)
+	if all[0].Tokens != 1250 {
+		t.Errorf("total tokens = %d, want 1250", all[0].Tokens)
 	}
 
 	only, _ := db.ListTraces(TraceFilter{AgentID: "a1"})

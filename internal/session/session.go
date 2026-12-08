@@ -342,10 +342,19 @@ func (s *Session) AddTokens(input, output int) {
 
 // SetCurrentTrace records the trace of the turn now running, so whatever the
 // turn spawns (a task record of a mention) can point at it.
+//
+// The id also goes into the CLI's environment as BOMCLAW_TRACE_ID, so a task
+// the turn creates with `bomclaw task create` records where it came from.
 func (s *Session) SetCurrentTrace(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.currentTrace = id
+	if id != "" {
+		if s.Env == nil {
+			s.Env = map[string]string{}
+		}
+		s.Env["BOMCLAW_TRACE_ID"] = id
+	}
 }
 
 // CurrentTrace is the trace of the turn now running, or "".
