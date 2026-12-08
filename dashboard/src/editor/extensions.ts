@@ -108,7 +108,7 @@ function markdown() {
 
 /** Chat: inline marks, lists, quotes, code. No headings or tables — a message
  *  is a sentence or three, and an h1 in a thread is shouting. */
-export function chatExtensions(placeholder: string): AnyExtension[] {
+export function chatExtensions(placeholder: string | (() => string)): AnyExtension[] {
   return [
     StarterKit.configure({
       heading: false, underline: false, codeBlock: false, horizontalRule: false,
@@ -116,7 +116,7 @@ export function chatExtensions(placeholder: string): AnyExtension[] {
     }),
     CodeBlockLowlight.configure({ lowlight, defaultLanguage: null }),
     TaskList, TaskItem.configure({ nested: true }),
-    Placeholder.configure({ placeholder }),
+    Placeholder.configure({ placeholder: typeof placeholder === 'function' ? () => placeholder() : placeholder }),
     markdown(), SmartEscape,
   ]
 }

@@ -51,6 +51,10 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
 }, ref) {
   // The editor is built once; what it calls lives in refs so it never goes stale.
   const live = useRef({ onSend, onChange, onFiles, ready: false })
+  // The placeholder says who a line goes to, which changes with the room
+  // (a direct room's agent) after the editor exists: read it live, not once.
+  const placeholderRef = useRef(placeholder)
+  placeholderRef.current = placeholder
   const menuOpen = useRef(false)
   const lastMd = useRef(value)
   const [dragging, setDragging] = useState(false)
@@ -79,7 +83,7 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
 
   const editor = useEditor({
     extensions: [
-      ...chatExtensions(placeholder),
+      ...chatExtensions(() => placeholderRef.current),
       ...mentionExtensions(open => { menuOpen.current = open }),
       sendKeys,
     ],
@@ -123,6 +127,12 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
   }, [editor, value])
 
   useEffect(() => { editor?.setEditable(!disabled) }, [editor, disabled])
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    // Redraw the placeholder decoration, and keep the label read aloud in step.
+    editor.view.dispatch(editor.state.tr.setMeta('placeholder', placeholder))
+    editor.view.dom.setAttribute('aria-label', placeholder || 'Soạn tin nhắn')
+  }, [editor, placeholder])
   useImperativeHandle(ref, () => ({ focus: () => editor?.commands.focus('end') }), [editor])
 
   const empty = useEditorState({ editor, selector: s => s.editor?.isEmpty ?? true })
