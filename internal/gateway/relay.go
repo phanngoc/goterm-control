@@ -56,8 +56,13 @@ var DetachedMethods = map[string]bool{
 	"economics.get":   true,
 	"economics.judge": true,
 
-	"traces.list": true,
-	"traces.get":  true,
+	"traces.list":     true,
+	"traces.get":      true,
+	"traces.io":       true,
+	"traces.session":  true,
+	"traces.stats":    true,
+	"traces.insights": true,
+	"traces.bookmark": true,
 
 	"inbox.list":       true,
 	"approvals.list":   true,

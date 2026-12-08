@@ -897,7 +897,8 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		// What this conversation is, when it is not just a chat: a channel turn
 		// carries its room and the line that summoned it, so a message in the
 		// room can be opened as the trace it produced.
-		Tags: trace.Tags(sess.GetTraceTags()...),
+		Tags:      trace.Tags(sess.GetTraceTags()...),
+		ChannelID: trace.ChannelOf(sess.GetTraceTags()),
 	})
 	turnSpan.SetInputs(userText)
 	sess.SetCurrentTrace(turnSpan.TraceID())
@@ -982,41 +983,13 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	})
 	defer stopPartial()
 
-	// llmSpan is the span for the model call currently in flight; tool spans
-	// hang off it. It is replaced on each auto-continue iteration, so both it
-	// and the open tool spans live behind one mutex.
+	// llmSpan is the span for the model call currently in flight, and
+	// callTrace records its requests and tools under it from the provider's
+	// trace events, paired by id. Both are replaced on each auto-continue
+	// iteration, so they live behind one mutex.
 	var spanMu sync.Mutex
 	var llmSpan *trace.Span
-	openTools := map[string][]*trace.Span{}
-
-	// pushTool/popTool pair a tool call with its result. The callbacks carry
-	// only the tool name, not the CLI's own call id, so pairing is FIFO per
-	// name — correct for these CLIs, which run tools one at a time.
-	pushTool := func(name, inputJSON string) {
-		spanMu.Lock()
-		defer spanMu.Unlock()
-		sp := llmSpan.Child(name, coord.RunTypeTool)
-		if sp == nil {
-			return
-		}
-		sp.SetInputs(inputJSON)
-		openTools[name] = append(openTools[name], sp)
-	}
-	popTool := func(name string, res tools.ToolResult) {
-		spanMu.Lock()
-		defer spanMu.Unlock()
-		queue := openTools[name]
-		if len(queue) == 0 {
-			return // a result with no matching call: nothing to close
-		}
-		sp := queue[0]
-		openTools[name] = queue[1:]
-		var err error
-		if res.IsError {
-			err = fmt.Errorf("%s failed", name)
-		}
-		sp.End(res.Output, err)
-	}
+	var callTrace *trace.Turn
 
 	// latestTodos holds the most recent TodoWrite snapshot from the model.
 	// Updated under textMu since OnToolCall and the loop body that reads it
@@ -1036,7 +1009,6 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		},
 		OnToolCall: func(name string, inputJSON string) {
 			addEvent(transcript.Event{Type: transcript.EventToolCall, ToolName: name, ToolInput: inputJSON})
-			pushTool(name, inputJSON)
 			label := chat.ToolLabel(name, inputJSON)
 			// Compact tool progress with short snippet: Bash(cd stock_d) → Read(main.go).
 			// A plan edit is shown as the plan, not as a step of the work.
@@ -1073,10 +1045,16 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			defer spanMu.Unlock()
 			llmSpan.Mark(name, start, end, note)
 		},
+		OnTrace: func(ev chat.TraceEvent) {
+			spanMu.Lock()
+			ct := callTrace
+			spanMu.Unlock()
+			ct.Handle(ev)
+		},
 		OnGoalVerdict: func(reason string) {
 			now := time.Now()
 			spanMu.Lock()
-			llmSpan.Mark("goal-verdict", now, now, reason)
+			llmSpan.Event("goal-verdict", now, reason)
 			spanMu.Unlock()
 			addEvent(transcript.Event{Type: transcript.EventUserMessage, Content: "[goal judge] not met yet: " + reason})
 			if h.noteVerdict(sess, reason, streamer) {
@@ -1091,14 +1069,13 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			}
 			now := time.Now()
 			spanMu.Lock()
-			llmSpan.Mark("goal-judge", now, now, fmt.Sprintf("judge tokens: in=%d out=%d", in, out))
+			llmSpan.Event("goal-judge", now, fmt.Sprintf("judge tokens: in=%d out=%d", in, out))
 			spanMu.Unlock()
 			h.updateGoal(sess.ID, func(g *goalRecord) { g.JudgeIn += in; g.JudgeOut += out })
 		},
 		OnToolResult: func(name string, toolResult tools.ToolResult) {
 			// Log to transcript only — tool results not shown to user
 			addEvent(transcript.Event{Type: transcript.EventToolResult, ToolName: name, Content: toolResult.Output, IsError: toolResult.IsError})
-			popTool(name, toolResult)
 			textMu.Lock()
 			plan.result(name, toolResult.Output)
 			textMu.Unlock()
@@ -1147,6 +1124,8 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		spanMu.Lock()
 		llmSpan = turnSpan.Child(h.llm.Name(), coord.RunTypeLLM)
 		call := llmSpan
+		callTrace = trace.NewTurn(call)
+		thisCall := callTrace
 		spanMu.Unlock()
 		call.SetInputs(currentText)
 		// The CLI clients report usage by adding to the session counters, so
@@ -1163,6 +1142,7 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		crAfter, cwAfter, costAfter := sess.Usage()
 		call.SetUsage(coord.Usage{CacheRead: crAfter - crBefore, CacheWrite: cwAfter - cwBefore,
 			CostUSD: costAfter - costBefore, Context: sess.LastContextTokens()})
+		thisCall.CheckCost(costAfter - costBefore)
 		call.EndWithTokens(reply, sendErr, inAfter-inBefore, outAfter-outBefore)
 
 		// The provider no longer has the conversation this session points at

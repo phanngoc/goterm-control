@@ -23,6 +23,8 @@ type event struct {
 
 type part struct {
 	Type   string     `json:"type"` // text | tool | step-start | step-finish | reasoning
+	ID     string     `json:"id,omitempty"`
+	CallID string     `json:"callID,omitempty"`
 	Text   string     `json:"text,omitempty"`
 	Tool   string     `json:"tool,omitempty"`
 	State  *toolState `json:"state,omitempty"`
@@ -50,6 +52,11 @@ type toolState struct {
 	Input  json.RawMessage `json:"input,omitempty"`
 	Output string          `json:"output,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	// Time is when the tool ran, in unix milliseconds.
+	Time *struct {
+		Start int64 `json:"start"`
+		End   int64 `json:"end"`
+	} `json:"time,omitempty"`
 }
 
 // inputJSON renders a tool's arguments for the callback, which takes a string.

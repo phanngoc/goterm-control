@@ -72,7 +72,7 @@ func (db *DB) Stats() (*Stats, error) {
 	if err := db.conn.QueryRow(`SELECT
 			coalesce(sum(CASE WHEN parent_run_id = '' THEN 1 ELSE 0 END), 0),
 			coalesce(sum(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0),
-			coalesce(sum(input_tokens + output_tokens), 0),
+			coalesce(sum(CASE WHEN run_type != 'generation' THEN input_tokens + output_tokens ELSE 0 END), 0),
 			coalesce(sum(CASE WHEN run_type = 'tool' THEN 1 ELSE 0 END), 0),
 			coalesce(CAST(avg(CASE WHEN parent_run_id = '' AND duration_ms > 0
 			                       THEN duration_ms END) AS INTEGER), 0)

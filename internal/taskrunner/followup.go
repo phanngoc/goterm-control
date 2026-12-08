@@ -171,9 +171,12 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	prompt := followUpPrompt(task, f, resumed)
 
 	span := r.rec.StartTrace("task follow-up", coord.RunTypeTask, trace.Meta{
-		SessionID: sess.ID, Model: r.cfg.Model, Provider: r.llm.Name(),
+		SessionID: sess.ID, Model: r.cfg.Model, Provider: r.llm.Name(), ChannelID: task.ChannelID,
 	})
 	span.SetInputs(prompt)
+	if tid := span.TraceID(); tid != "" {
+		sess.SetEnv("BOMCLAW_TRACE_ID", tid)
+	}
 
 	slog := coord.NewTaskLogWriter(r.db, task.ID, f.ID, r.cfg.AgentID)
 	how := "tiếp tục phiên cũ"
@@ -193,7 +196,9 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 
 	var reply strings.Builder
 	call := span.Child(r.llm.Name(), coord.RunTypeLLM)
+	callTrace := trace.NewTurn(call)
 	sendErr := r.llm.SendMessage(runCtx, sess, r.cfg.Model, prompt, "", chat.StreamCallbacks{
+		OnTrace: callTrace.Handle,
 		OnText: func(chunk string) {
 			reply.WriteString(chunk)
 			slog.Text(chunk)
@@ -203,9 +208,6 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 			label := chat.ToolLabel(name, input)
 			sess.NoteTool(label)
 			slog.Tool(label, input)
-			sp := call.Child(name, coord.RunTypeTool)
-			sp.SetInputs(input)
-			sp.End("", nil)
 		},
 		OnToolResult: func(name string, res tools.ToolResult) {
 			slog.ToolResult(name, res.Output, res.IsError)

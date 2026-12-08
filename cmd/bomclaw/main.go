@@ -447,6 +447,14 @@ func runGateway(args []string) {
 				log.Printf("coord: requeued %d task(s) interrupted by the last restart: %s",
 					len(freed), strings.Join(freed, ", "))
 			}
+			// Same for the trace: a run this agent had open when it stopped
+			// will never be closed by anyone. Before any turn of this
+			// process starts, so nothing live is caught.
+			if n, err := coordDB.MarkLostRuns(cfg.Agent.ID, time.Now()); err != nil {
+				log.Printf("coord: close runs left open by the last restart: %v", err)
+			} else if n > 0 {
+				log.Printf("coord: closed %d trace run(s) left open by the last restart", n)
+			}
 			startCoordUpkeep(ctx, coordDB, cfg, *bind, *port, resolver.Default())
 			gwTrace = trace.New(coordDB, cfg.Agent.ID)
 			defer gwTrace.Close()

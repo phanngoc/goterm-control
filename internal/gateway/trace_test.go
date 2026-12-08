@@ -93,8 +93,8 @@ func TestStreamingSendIsTraced(t *testing.T) {
 	if root.Name != "gateway.send" {
 		t.Errorf("root run = %q, want gateway.send", root.Name)
 	}
-	if root.Inputs != "run echo" {
-		t.Errorf("root inputs = %q, want the user's message", root.Inputs)
+	if root.InputPreview != "run echo" {
+		t.Errorf("root inputs = %q, want the user's message", root.InputPreview)
 	}
 	if root.Status != coord.StatusSuccess {
 		t.Errorf("root status = %q", root.Status)
@@ -123,8 +123,8 @@ func TestStreamingSendIsTraced(t *testing.T) {
 	if tool != 1 {
 		t.Errorf("got %d tool spans, want 1", tool)
 	}
-	if root.TotalTokens != 228 {
-		t.Errorf("rolled-up tokens = %d, want 228 (100+5+120+3)", root.TotalTokens)
+	if root.Tokens != 228 {
+		t.Errorf("rolled-up tokens = %d, want 228 (100+5+120+3)", root.Tokens)
 	}
 }
 

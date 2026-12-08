@@ -271,6 +271,16 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTracesList(deps, params)
 		case "traces.get":
 			return handleTraceGet(deps, params)
+		case "traces.io":
+			return handleTracesIO(deps, params)
+		case "traces.session":
+			return handleTracesSession(deps, params)
+		case "traces.stats":
+			return handleTracesStats(deps, params)
+		case "traces.insights":
+			return handleTracesInsights(deps, params)
+		case "traces.bookmark":
+			return handleTracesBookmark(deps, params)
 		case "inbox.list":
 			return handleInboxList(ctx, deps)
 		case "approvals.list":

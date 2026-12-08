@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 30
+const schemaVersion = 31
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -788,6 +788,11 @@ func (db *DB) migrate() error {
 	// v24: a wiki page counts its versions; wiki_versions keeps the earlier
 	// ones (see wiki.go).
 	if err := db.ensureColumn("wiki_pages", "version", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	// v31: trace v2 — levels, previews, payloads in run_io, rollups on
+	// roots, bookmarks, the trace a task came from; see runs.go.
+	if err := db.migrateTraceV2(); err != nil {
 		return err
 	}
 	// v30: search, links and covered files of wiki pages; see wikiknow.go.

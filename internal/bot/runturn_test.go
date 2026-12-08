@@ -39,7 +39,10 @@ func (c *scriptedClient) SendMessage(ctx context.Context, sess *session.Session,
 	c.mu.Unlock()
 
 	cb.OnText("Hello ")
+	// The provider reports the call's structure, with ids, to the trace.
+	cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: "toolu_1", Name: "Bash", Input: `{"command":"ls"}`})
 	cb.OnToolCall("Bash", `{"command":"ls"}`)
+	cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: "toolu_1", Output: "a b"})
 	cb.OnToolResult("Bash", tools.ToolResult{Output: "a b"})
 	cb.OnText("done")
 
@@ -205,8 +208,8 @@ func TestRunTurnIsTheTelegramPath(t *testing.T) {
 	if llm != 1 || tool != 1 {
 		t.Errorf("spans: llm=%d tool=%d, want 1 and 1", llm, tool)
 	}
-	if traces[0].TotalTokens != 107 {
-		t.Errorf("rolled-up tokens = %d, want 107 (counted once, on the llm span)", traces[0].TotalTokens)
+	if traces[0].Tokens != 107 {
+		t.Errorf("rolled-up tokens = %d, want 107 (counted once, on the llm span)", traces[0].Tokens)
 	}
 }
 

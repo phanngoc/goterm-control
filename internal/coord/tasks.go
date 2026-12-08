@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -203,6 +204,11 @@ type NewTask struct {
 	// Inputs are artifact ids handed down with the work; CreateSubTask links
 	// them with role=input so the child can read them without being told a path.
 	Inputs []string
+	// OriginTrace is the trace the task was created in. Empty takes
+	// $BOMCLAW_TRACE_ID: a CLI the gateway spawned for a turn carries the
+	// turn's trace there, and `bomclaw task create` run by that CLI is the
+	// common way a turn hands work on. The gateway's own process never has it.
+	OriginTrace string
 }
 
 // CreateTask records new work. It refuses to go past MaxDepth so a pair of
@@ -247,18 +253,22 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 		t.MaxContinuations = n.MaxContinuations
 	}
 
+	origin := n.OriginTrace
+	if origin == "" {
+		origin = os.Getenv("BOMCLAW_TRACE_ID")
+	}
 	_, err := db.conn.Exec(`INSERT INTO tasks
 		(id, context_id, created_by, assigned_to, claimed_by, state, priority,
 		 title, body, result, trace_id, lease_until, attempts, max_attempts, depth,
 		 created_at, updated_at,
 		 parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
-		 max_continuations, blocked_on, fail_reason, acceptance, channel_id)
+		 max_continuations, blocked_on, fail_reason, acceptance, channel_id, origin_trace)
 		VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, '', '', ?, 0, ?, ?, ?, ?,
-		        ?, ?, ?, '', '', 0, ?, '', '', ?, ?)`,
+		        ?, ?, ?, '', '', 0, ?, '', '', ?, ?, ?)`,
 		t.ID, t.ContextID, t.CreatedBy, t.AssignedTo, t.State, t.Priority,
 		t.Title, t.Body, ts(t.LeaseUntil), t.MaxAttempts, t.Depth,
 		ts(t.CreatedAt), ts(t.UpdatedAt),
-		t.ParentID, t.Kind, t.ScheduleID, t.MaxContinuations, t.Acceptance, t.ChannelID)
+		t.ParentID, t.Kind, t.ScheduleID, t.MaxContinuations, t.Acceptance, t.ChannelID, origin)
 	if err != nil {
 		return nil, fmt.Errorf("create task: %w", err)
 	}

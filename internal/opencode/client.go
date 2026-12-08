@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/plugins"
 
@@ -252,6 +253,7 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 			// started event to pair with. So the call and its result are
 			// announced together rather than the sink being told about a call
 			// that, as far as it knows, never came back.
+			traceTool(cb, ev.Part, name)
 			if cb.OnToolCall != nil {
 				cb.OnToolCall(name, ev.Part.State.inputJSON())
 			}
@@ -402,4 +404,30 @@ func (c *Client) kit(workspace string) *plugins.Kit {
 		return nil
 	}
 	return c.plugins(workspace)
+}
+
+// traceTool reports a finished tool to the trace: opencode announces a tool
+// once, already done, so its start and end go out together, at the times the
+// tool says it ran when it says.
+func traceTool(cb chat.StreamCallbacks, p *part, name string) {
+	if cb.OnTrace == nil {
+		return
+	}
+	id := p.CallID
+	if id == "" {
+		id = p.ID
+	}
+	if id == "" {
+		id = fmt.Sprintf("oc-%d", time.Now().UnixNano())
+	}
+	start, end := time.Now(), time.Now()
+	if t := p.State.Time; t != nil && t.Start > 0 {
+		start = time.UnixMilli(t.Start)
+		if t.End >= t.Start {
+			end = time.UnixMilli(t.End)
+		}
+	}
+	res := toolResult(p.State)
+	cb.Trace(chat.TraceEvent{Kind: chat.TraceToolStart, ID: id, Name: name, Input: p.State.inputJSON(), At: start})
+	cb.Trace(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: id, Output: res.Output, IsError: res.IsError, At: end})
 }
