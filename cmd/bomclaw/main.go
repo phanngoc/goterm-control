@@ -643,6 +643,8 @@ func runGateway(args []string) {
 			// P3: how many tasks this agent runs side by side. Chat keeps its
 			// own lane; this only stops a long task from blocking a short one.
 			Concurrency: cfg.Tasks.Concurrency,
+			// The machine's turn limit, the same one chat turns take.
+			Gate:        taskGate(cfg, coordDB),
 			VerifyGoals: cfg.Tasks.VerifyGoals,
 			RemindAfter: time.Duration(max(cfg.Tasks.RemindAfterHours, 0)) * time.Hour,
 			// A goal's own checks are run by the system; they must not be a
@@ -2043,4 +2045,17 @@ func configureFSGuard(cfg *config.Config, announce bool) {
 	} else {
 		log.Printf("fs guard: off")
 	}
+}
+
+// taskGate is the machine-wide turn limit for the task lane, or nil when it
+// is off. A nil *coord.TurnGate must not become a non-nil interface.
+func taskGate(cfg *config.Config, db *coord.DB) execution.Gate {
+	if db == nil {
+		return nil
+	}
+	n := coord.MachineTurnSlots(cfg.Turns.MachineMax)
+	if n <= 0 {
+		return nil
+	}
+	return &coord.TurnGate{DB: db, Agent: cfg.Agent.ID, Max: n}
 }

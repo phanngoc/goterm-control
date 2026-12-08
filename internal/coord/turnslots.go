@@ -139,6 +139,9 @@ func (g *TurnGate) Acquire(ctx context.Context) (func(), error) {
 			if g.OnWait != nil {
 				g.OnWait(held)
 			}
+			if f := turnWaitNotice(ctx); f != nil {
+				f(held)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -207,4 +210,17 @@ func MachineTurnSlots(configured int) int {
 		return 0
 	}
 	return AutoTurnSlots(total)
+}
+
+type turnWaitKey struct{}
+
+// WithTurnWait attaches to a turn's context what to do when its turn has to
+// wait for a machine slot: tell the person, through the turn's own sink.
+func WithTurnWait(ctx context.Context, notice func(held int)) context.Context {
+	return context.WithValue(ctx, turnWaitKey{}, notice)
+}
+
+func turnWaitNotice(ctx context.Context) func(int) {
+	f, _ := ctx.Value(turnWaitKey{}).(func(int))
+	return f
 }

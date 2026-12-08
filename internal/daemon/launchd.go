@@ -98,6 +98,9 @@ func (s *launchdService) Install(ctx context.Context, args InstallArgs) error {
 		command = "gateway"
 	}
 	progArgs := append([]string{args.BinaryPath}, strings.Fields(command)...)
+	if args.NoCommand {
+		progArgs = []string{args.BinaryPath}
+	}
 	if args.ConfigPath != "" {
 		progArgs = append(progArgs, "--config", args.ConfigPath)
 	}

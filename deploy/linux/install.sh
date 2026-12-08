@@ -3,6 +3,7 @@
 # workspaces sandboxed. Run as root on a fresh machine:
 #
 #   sudo ./deploy/linux/install.sh /path/to/bomclaw-linux-amd64
+#   (with bomclaw-runtime-linux-amd64 beside it: go build ./cmd/bomclaw-runtime)
 #
 # What it does, and nothing else:
 #   - installs bubblewrap, curl, git, sqlite3, litestream;
@@ -40,6 +41,12 @@ id bomclaw >/dev/null 2>&1 || useradd --system --create-home --home-dir /home/bo
 install -d -o bomclaw -g bomclaw -m 0750 /opt/bomclaw /opt/bomclaw/data /opt/bomclaw/logs
 install -d -o bomclaw -g bomclaw -m 0711 /srv/bomclaw /srv/bomclaw/ws
 install -o root -g root -m 0755 "$BIN" /opt/bomclaw/bomclaw
+# The runtime supervisor's own small binary (7 MB RSS against the full
+# binary's ~40), built beside bomclaw: go build ./cmd/bomclaw-runtime.
+RT="$(dirname "$BIN")/bomclaw-runtime"
+[[ -x "$RT" ]] || RT="${BIN%bomclaw*}bomclaw-runtime${BIN##*bomclaw}"
+if [[ -x "$RT" ]]; then install -o root -g root -m 0755 "$RT" /opt/bomclaw/bomclaw-runtime
+else echo "warning: no bomclaw-runtime beside $BIN; bomclaw-runtime.service will not start" >&2; fi
 
 # The CLI the agents run.
 command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code

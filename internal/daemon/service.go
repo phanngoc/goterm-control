@@ -21,6 +21,8 @@ type InstallArgs struct {
 	// Command is the bomclaw subcommand the service runs. Empty means
 	// "gateway"; the dashboard service sets "dashboard".
 	Command string
+	// NoCommand: the binary takes no subcommand (bomclaw-runtime).
+	NoCommand bool
 	// AbandonProcessGroup: the service's children outlive it (launchd).
 	AbandonProcessGroup bool
 }

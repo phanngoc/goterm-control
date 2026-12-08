@@ -10,7 +10,7 @@ User=bomclaw
 Group=bomclaw
 WorkingDirectory=/home/bomclaw
 Environment=HOME=/home/bomclaw
-ExecStart=/opt/bomclaw/bomclaw runtime serve
+ExecStart=/opt/bomclaw/bomclaw-runtime
 Restart=always
 RestartSec=2
 # process, not control-group: a restart of the supervisor (every deploy) must

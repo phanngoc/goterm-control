@@ -117,3 +117,34 @@ func TestAutoTurnSlots(t *testing.T) {
 		t.Error("MachineTurnSlots does not resolve the config")
 	}
 }
+
+// A turn that must wait says so through its own context (the bot turns it
+// into "đang xếp hàng" in the person's reply); one that gets a slot at once
+// says nothing.
+func TestAWaitingTurnIsToldItWaits(t *testing.T) {
+	db := testDB(t)
+	g := &TurnGate{DB: db, Agent: "x", Max: 1, Poll: 5 * time.Millisecond}
+	quiet := false
+	rel, _ := g.Acquire(WithTurnWait(context.Background(), func(int) { quiet = true }))
+	if quiet {
+		t.Fatal("told to wait with a slot free")
+	}
+	told := make(chan int, 1)
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		rel()
+	}()
+	rel2, err := g.Acquire(WithTurnWait(context.Background(), func(held int) { told <- held }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel2()
+	select {
+	case held := <-told:
+		if held != 1 {
+			t.Fatalf("held %d, want 1", held)
+		}
+	default:
+		t.Fatal("a turn that waited was not told")
+	}
+}

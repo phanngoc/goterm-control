@@ -142,7 +142,7 @@ fi
 COMMIT=$(git -C "$WT" log --oneline -1 | cut -c1-80)
 say "building $COMMIT"
 
-(cd "$WT" && go build -o "$WT/bomclaw.out" ./cmd/bomclaw/)
+(cd "$WT" && go build -o "$WT/bomclaw.out" ./cmd/bomclaw/ && go build -o "$WT/bomclaw-runtime.out" ./cmd/bomclaw-runtime/)
 (
   cd "$WT/dashboard"
   # node_modules stays in the worktree; reinstall only when the lockfile moved.
@@ -169,6 +169,17 @@ if ! codesign -dv "$BIN.new" 2>&1 | grep -q '^Identifier=com.bomclaw.gateway$'; 
   exit 4
 fi
 
+# The runtime supervisor's small binary: signed like the main one, swapped
+# the same way. Its service is restarted in phase 2 (apps keep running).
+cp "$WT/bomclaw-runtime.out" "$LIVE/bomclaw-runtime.new"
+if $TO codesign -f -s "$SIGN_ID" --identifier com.bomclaw.runtime "$LIVE/bomclaw-runtime.new" >/dev/null 2>&1 &&
+  codesign -dv "$LIVE/bomclaw-runtime.new" 2>&1 | grep -q '^Identifier=com.bomclaw.runtime$'; then
+  mv "$LIVE/bomclaw-runtime.new" "$LIVE/bomclaw-runtime"
+else
+  rm -f "$LIVE/bomclaw-runtime.new"
+  echo "deploy: bomclaw-runtime not signed; the old one stays" >&2
+fi
+
 cp "$BIN" "$BIN.bak-$(date +%Y%m%d-%H%M%S)"
 # shellcheck disable=SC2012
 ls -t "$BIN".bak-* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
@@ -188,6 +199,7 @@ cp "$WT/scripts/deploy.sh" "$LIVE/deploy.sh.new" && chmod +x "$LIVE/deploy.sh.ne
 
 if [ "$MODE" = dashboard ]; then
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard"
+  launchctl kickstart -k "gui/$(id -u)/com.bomclaw.runtime" 2>/dev/null || true
   sleep 2
   if curl -sf -o /dev/null http://127.0.0.1:18780/health; then
     say "dashboard deployed: $COMMIT (the gateways run the new binary from their next restart)"

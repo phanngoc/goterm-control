@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -66,13 +67,19 @@ func runRuntime(args []string) {
 		runtimeExit(err)
 		bin, err := resolveBinaryPath()
 		runtimeExit(err)
+		// The small binary when it is there (cmd/bomclaw-runtime, 7 MB RSS
+		// against this one's ~40); `bomclaw runtime serve` otherwise.
+		command := "runtime serve"
+		if small := filepath.Join(filepath.Dir(bin), "bomclaw-runtime"); fileIsExec(small) {
+			bin, command = small, ""
+		}
 		env := map[string]string{}
 		if home, err := os.UserHomeDir(); err == nil {
 			env["HOME"] = home
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		runtimeExit(svc.Install(ctx, daemon.InstallArgs{BinaryPath: bin, Command: "runtime serve",
+		runtimeExit(svc.Install(ctx, daemon.InstallArgs{BinaryPath: bin, Command: command, NoCommand: command == "",
 			Environment: env, Description: "BomClaw runtime supervisor", Force: true, AbandonProcessGroup: true}))
 		fmt.Printf("Runtime supervisor installed (%s)\n", svc.UnitPath())
 	case "uninstall", "restart":
@@ -107,6 +114,11 @@ func runRuntime(args []string) {
 		fs.Usage()
 		os.Exit(1)
 	}
+}
+
+func fileIsExec(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
 }
 
 func runtimeExit(err error) {

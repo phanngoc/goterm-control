@@ -119,11 +119,21 @@ func (r *Runner) claimFollowUpAndStart(ctx context.Context) bool {
 	default:
 		return false
 	}
+	releaseGate := func() {}
+	if r.cfg.Gate != nil {
+		rel, err := r.cfg.Gate.Acquire(ctx)
+		if err != nil {
+			<-r.slots
+			return false
+		}
+		releaseGate = rel
+	}
 	f, task, err := r.db.ClaimFollowUp(r.cfg.AgentID, func(taskID string) bool {
 		_, busy := r.live.Load(taskID)
 		return busy
 	})
 	if err != nil {
+		releaseGate()
 		<-r.slots
 		if err != coord.ErrNoTask {
 			log.Printf("taskrunner: claim follow-up: %v", err)
@@ -134,6 +144,7 @@ func (r *Runner) claimFollowUpAndStart(ctx context.Context) bool {
 	r.runs.Add(1)
 	go func() {
 		defer func() {
+			releaseGate()
 			<-r.slots
 			r.runs.Done()
 			r.Poke()
