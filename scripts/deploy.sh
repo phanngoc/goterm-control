@@ -8,6 +8,7 @@
 #   scripts/deploy.sh all                  also restart the three gateways
 #   scripts/deploy.sh all --force          even if other agent turns are running
 #   scripts/deploy.sh ... --report <room>  post the outcome in that room (default $BOMCLAW_PROJECT)
+#   scripts/deploy.sh ... --ref <ref>      build that commit or branch instead of origin/main
 #
 # Why a script: the steps have rules that cost an outage when one is skipped —
 # a signature that did not land kills the gateways at exec (2026-09-06), a
@@ -31,17 +32,19 @@ shift 2>/dev/null || true
 FORCE=0
 DETACHED=0
 REPORT=${BOMCLAW_PROJECT:-}
+REF=origin/main
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --detached) DETACHED=1 ;;
     --report) REPORT=$2; shift ;;
+    --ref) REF=$2; shift ;;
     *) echo "deploy: unknown flag $1" >&2; exit 2 ;;
   esac
   shift
 done
 case "$MODE" in dashboard|all) ;; *)
-  sed -n '2,11p' "$0" >&2; exit 2 ;;
+  sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac
 
 LIVE=$HOME/.bomclaw
@@ -87,6 +90,9 @@ if [ "$DETACHED" -eq 1 ]; then
   pkill -f "claude -p .*--resume" || true
   for g in $GATEWAYS; do launchctl start "$g" || true; done
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard" || true
+  # The runtime supervisor, if installed: its apps keep running through
+  # this and are adopted by the new one (internal/supervisor).
+  launchctl kickstart -k "gui/$(id -u)/com.bomclaw.runtime" 2>/dev/null || true
   ok=$(health)
   rm -f "$LIVE/.deploying"
   if [ "$ok" -eq 4 ]; then
@@ -125,13 +131,13 @@ fi
 
 if [ -d "$WT" ]; then
   git -C "$WT" fetch -q origin main
-  git -C "$WT" checkout -q --detach origin/main
+  git -C "$WT" checkout -q --detach "$REF"
 else
   # The first deploy makes the worktree, from whichever checkout this script
   # was run in. Not from one under ~/Documents: launchd's agents cannot read it.
   REPO=$(cd "$(dirname "$0")/.." && pwd)
   git -C "$REPO" fetch -q origin main
-  git -C "$REPO" worktree add -q --detach "$WT" origin/main
+  git -C "$REPO" worktree add -q --detach "$WT" "$REF"
 fi
 COMMIT=$(git -C "$WT" log --oneline -1 | cut -c1-80)
 say "building $COMMIT"

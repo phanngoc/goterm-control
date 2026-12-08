@@ -7,7 +7,8 @@ type Call = (method: string, params?: any) => Promise<any>
 // project's PROD runs on — accounts, plans, metrics (CloudPane). This machine
 // is what runs here and the few things to do about it (MachinePane, below).
 //
-// One screen for what used to take four tools: pm2 (project services), launchd
+// One screen for what used to take four tools: project services (bomclaw's
+// runtime supervisor; pm2 until it is migrated), launchd
 // (the agents, the tunnel, scheduled jobs), and lsof for whatever nobody
 // manages — the dev server left behind, the duplicate static server. Every
 // action is checked server-side against a fresh snapshot (internal/infra), so
@@ -40,6 +41,40 @@ interface PM2App {
   project?: string
   crashloop?: boolean
   sandboxed?: boolean
+  // Rows are apps of bomclaw's runtime supervisor ('app') or what pm2 still
+  // runs until `bomclaw infra migrate-pm2` ('pm2'); both show in one table.
+  kind?: 'app' | 'pm2'
+  last_exit?: string
+  healthy?: boolean
+}
+
+// RuntimeApp is one app of the runtime supervisor (internal/infra AppStatus).
+interface RuntimeApp {
+  name: string
+  project: string
+  project_of?: string
+  status: string
+  pid?: number
+  mem: number
+  cpu: number
+  started_at?: number
+  restarts: number
+  last_exit?: string
+  cwd: string
+  command: string[]
+  ports?: number[]
+  healthy?: boolean
+  sandboxed: boolean
+}
+
+function appRow(a: RuntimeApp): PM2App {
+  return {
+    name: a.name, namespace: a.project, status: a.status === 'running' ? 'online' : a.status,
+    pid: a.pid ?? 0, cpu: a.cpu, mem: a.mem, started_at: a.started_at ?? 0, restarts: a.restarts,
+    unstable_restarts: 0, cwd: a.cwd, script: (a.command ?? []).join(' '), ports: a.ports,
+    project: a.project_of || a.project, crashloop: a.status === 'errored', sandboxed: a.sandboxed,
+    kind: 'app', last_exit: a.last_exit, healthy: a.healthy,
+  }
 }
 
 interface Service {
@@ -76,6 +111,8 @@ interface Listener {
 interface Snapshot {
   at: string
   host: Host
+  apps?: RuntimeApp[]
+  runtime_error?: string
   pm2: PM2App[]
   pm2_bin?: string
   pm2_error?: string
@@ -84,7 +121,7 @@ interface Snapshot {
   errors?: string[]
 }
 
-type Kind = 'pm2' | 'launchd' | 'pid'
+type Kind = 'app' | 'pm2' | 'launchd' | 'pid'
 
 const gib = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
 const mib = (b: number) => `${(b / 2 ** 20).toFixed(0)} MB`
@@ -222,30 +259,39 @@ function MachinePane({ call }: { call: Call }) {
     }
   }, [call, load])
 
-  // pm2 apps grouped by the project they run in (or their pm2 namespace).
+  // Apps (runtime, then leftover pm2) grouped by the project they run in.
+  const rows = useMemo<PM2App[]>(() => [
+    ...(snap?.apps ?? []).map(appRow),
+    ...(snap?.pm2 ?? []).map(a => ({ ...a, kind: 'pm2' as const })),
+  ], [snap])
   const groups = useMemo(() => {
     const m = new Map<string, PM2App[]>()
-    for (const a of snap?.pm2 ?? []) {
+    for (const a of rows) {
       const k = a.project || (a.namespace !== 'default' ? a.namespace : 'không thuộc dự án')
       m.set(k, [...(m.get(k) ?? []), a])
     }
     return [...m.entries()]
-  }, [snap])
+  }, [rows])
 
   const alerts = useMemo(() => {
     if (!snap) return []
     const out: { tone: 'bad' | 'warn'; text: string }[] = []
+    for (const a of (snap.apps ?? []).map(appRow)) {
+      if (a.crashloop) out.push({ tone: 'bad', text: `${a.name}: lỗi liên tục, đã dừng thử lại (${a.last_exit ?? ''}) — bấm start khi đã sửa` })
+      else if (a.healthy === false) out.push({ tone: 'warn', text: `${a.name}: không trả lời trên cổng của nó` })
+      else if (a.status === 'unsupervised') out.push({ tone: 'bad', text: `${a.name}: runtime supervisor không chạy (bomclaw runtime install)` })
+    }
     for (const a of snap.pm2) {
       if (a.crashloop) out.push({ tone: 'bad', text: `pm2 ${a.name}: crashloop (${a.restarts.toLocaleString()} lần restart)` })
       else if (a.status !== 'online' && a.status !== 'stopped') out.push({ tone: 'warn', text: `pm2 ${a.name}: ${a.status}` })
     }
+    if (snap.pm2.length) out.push({ tone: 'warn', text: `${snap.pm2.length} app còn chạy dưới pm2 — chuyển sang runtime: bomclaw infra migrate-pm2` })
     for (const s of snap.services) {
       if (s.missing && (s.loaded || s.keep_alive)) out.push({ tone: 'bad', text: `${s.label}: ${s.missing.replace(/^program/, 'chương trình').replace(/^folder/, 'thư mục')} không còn — bấm "gỡ"` })
       else if (s.loaded && !s.pid && !s.scheduled && s.keep_alive) out.push({ tone: 'bad', text: `${s.label}: KeepAlive nhưng không chạy (exit ${s.last_exit})` })
     }
     const strays = snap.listeners.filter(l => !l.managed_by && !l.system && !l.tool)
     if (strays.length) out.push({ tone: 'warn', text: `${strays.length} server không ai quản lý: ${strays.map(l => `:${l.port}${l.project ? ` (${l.project})` : ''}`).join(', ')}` })
-    if (snap.pm2_error) out.push({ tone: 'bad', text: `pm2: ${snap.pm2_error}` })
     return out
   }, [snap])
 
@@ -259,7 +305,7 @@ function MachinePane({ call }: { call: Call }) {
   return (
     <div className="h-full overflow-y-auto p-4 space-y-4">
       <div className="flex items-baseline gap-3 flex-wrap">
-        <span className="text-xs text-gray-500">mọi thứ đang chạy trên máy này — pm2 theo dự án, launchd, cổng đang mở</span>
+        <span className="text-xs text-gray-500">mọi thứ đang chạy trên máy này — app theo dự án, launchd, cổng đang mở</span>
         <div className="ml-auto flex items-center gap-2 text-[11px] text-gray-500">
           <label className="flex items-center gap-1"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> tự làm mới 5s</label>
           <span>{new Date(snap.at).toLocaleTimeString()}</span>
@@ -288,7 +334,7 @@ function MachinePane({ call }: { call: Call }) {
         <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
           <div className="text-[10px] uppercase tracking-wider text-gray-500">Đang chạy</div>
           <div className="mt-1 text-lg text-gray-100 font-mono">
-            {snap.pm2.filter(a => a.status === 'online').length}<span className="text-xs text-gray-500"> pm2</span>{' · '}
+            {rows.filter(a => a.status === 'online').length}<span className="text-xs text-gray-500"> app</span>{' · '}
             {snap.services.filter(s => s.pid).length}<span className="text-xs text-gray-500"> launchd</span>
           </div>
           <div className="mt-1 text-[11px] text-gray-500">máy bật {h.booted_at ? since(Date.parse(h.booted_at)) : '—'}</div>
@@ -307,46 +353,50 @@ function MachinePane({ call }: { call: Call }) {
       {err && <div className="text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2 whitespace-pre-wrap">{err}</div>}
       {note && <div className="text-xs text-emerald-300 bg-emerald-500/10 ring-1 ring-emerald-500/30 rounded p-2">{note}</div>}
 
-      {/* pm2 */}
+      {/* apps: runtime supervisor, then leftover pm2 */}
       <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40">
         <header className="flex items-baseline gap-2 px-3 py-2 border-b border-gray-800">
-          <span className="text-sm text-gray-100">Dịch vụ dự án (pm2)</span>
-          <span className="text-[11px] text-gray-500 font-mono truncate">{snap.pm2_bin}</span>
-          <span className="ml-auto text-[11px] text-gray-500" title="bomclaw infra run / adopt ghi ~/.goterm-shared/pm2/managed/<dự án>.json: chạy trong sandbox — chỉ ghi được trong thư mục dự án, không đọc được ~/.ssh, ~/.aws, kho bí mật bomclaw; môi trường sạch, HOST=127.0.0.1">
+          <span className="text-sm text-gray-100">Dịch vụ dự án (runtime)</span>
+          {snap.runtime_error && <span className="text-[11px] text-red-300 truncate">{snap.runtime_error}</span>}
+          <span className="ml-auto text-[11px] text-gray-500" title="bomclaw infra run / adopt ghi ~/.goterm-shared/runtime/apps/<app>.json: chạy trong sandbox — chỉ ghi được trong thư mục dự án, không đọc được ~/.ssh, ~/.aws, kho bí mật bomclaw; môi trường đúng như khai báo, HOST=127.0.0.1">
             ⛨ = sandbox · <code>bomclaw infra run|adopt</code>
           </span>
         </header>
-        {groups.length === 0 && <p className="px-3 py-3 text-xs text-gray-600">chưa có app pm2 nào</p>}
+        {groups.length === 0 && <p className="px-3 py-3 text-xs text-gray-600">chưa có app nào</p>}
         {groups.map(([project, apps]) => (
           <div key={project} className="px-3 py-2 border-b border-gray-800/60 last:border-0">
             <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">{project}</div>
             <table className="w-full text-xs">
               <tbody>
                 {apps.map(a => {
-                  const k = `pm2:${a.name}`
+                  const kind = a.kind ?? 'pm2'
+                  const k = `${kind}:${a.name}`
                   const online = a.status === 'online'
                   return (
                     <tr key={a.name} className="border-t border-gray-800/40 first:border-0">
                       <td className="py-1 pr-2 font-mono text-gray-100" title={`${a.interpreter ?? ''} ${a.script}\n${a.cwd}`}>
                         {a.name}
+                        {kind === 'pm2' && <span className="ml-1 text-[10px] text-amber-400" title="còn chạy dưới pm2 — bomclaw infra migrate-pm2">pm2</span>}
                         {a.sandboxed
                           ? <span className="ml-1 text-emerald-400" title="sandbox: chỉ ghi trong thư mục dự án, không đọc bí mật, môi trường sạch">⛨</span>
                           : <span className="ml-1 text-gray-600" title="không sandbox — chạy lại bằng bomclaw infra run để cách ly">·</span>}
                       </td>
                       <td className="py-1 pr-2">
-                        <Badge tone={a.crashloop ? 'bad' : online ? 'ok' : a.status === 'stopped' ? 'dim' : 'warn'}>{a.crashloop ? 'crashloop' : a.status}</Badge>
+                        <Badge tone={a.crashloop ? 'bad' : online ? 'ok' : a.status === 'stopped' ? 'dim' : 'warn'}>{a.crashloop ? (kind === 'app' ? 'errored' : 'crashloop') : a.status}</Badge>
                       </td>
                       <td className="py-1 pr-2"><Ports ports={a.ports} /></td>
                       <td className="py-1 pr-2 text-gray-400 font-mono whitespace-nowrap">pid {a.pid || '—'}</td>
                       <td className="py-1 pr-2 text-gray-400 font-mono whitespace-nowrap">{a.cpu.toFixed(0)}% · {mib(a.mem)}</td>
                       <td className="py-1 pr-2 text-gray-500 whitespace-nowrap" title="thời gian chạy · số lần restart">{online ? since(a.started_at) : '—'} · ↺{a.restarts.toLocaleString()}</td>
                       <td className="py-1 text-right whitespace-nowrap space-x-1">
-                        <Btn disabled={busy === k} onClick={() => act('pm2', a.name, 'restart')}>restart</Btn>
+                        <Btn disabled={busy === k} onClick={() => act(kind, a.name, 'restart')}>restart</Btn>
                         {online
-                          ? <Btn disabled={busy === k} onClick={() => act('pm2', a.name, 'stop', `Dừng ${a.name}?`)}>stop</Btn>
-                          : <Btn disabled={busy === k} onClick={() => act('pm2', a.name, 'start')}>start</Btn>}
-                        <Btn onClick={() => setLogs({ kind: 'pm2', target: a.name })}>log</Btn>
-                        <Btn danger disabled={busy === k} onClick={() => act('pm2', a.name, 'delete', `Xoá ${a.name} khỏi pm2?\n\nFile ecosystem của dự án vẫn còn — pm2 start nó là có lại.`)}>xoá</Btn>
+                          ? <Btn disabled={busy === k} onClick={() => act(kind, a.name, 'stop', `Dừng ${a.name}?`)}>stop</Btn>
+                          : <Btn disabled={busy === k} onClick={() => act(kind, a.name, 'start')}>start</Btn>}
+                        <Btn onClick={() => setLogs({ kind, target: a.name })}>log</Btn>
+                        <Btn danger disabled={busy === k} onClick={() => act(kind, a.name, 'delete', kind === 'app'
+                          ? `Xoá ${a.name}?\n\nTiến trình dừng và khai báo của app bị xoá — muốn chạy lại phải bomclaw infra run.`
+                          : `Xoá ${a.name} khỏi pm2?\n\nFile ecosystem của dự án vẫn còn — pm2 start nó là có lại.`)}>xoá</Btn>
                       </td>
                     </tr>
                   )
@@ -435,10 +485,10 @@ function MachinePane({ call }: { call: Call }) {
                 </td>
                 <td className="py-1 px-3 text-right whitespace-nowrap space-x-1">
                   {!l.managed_by && !l.system && !l.tool && (
-                    <Btn disabled={busy === `pid:${l.pid}`} title="đưa vào pm2 (sandbox): cùng lệnh, cùng thư mục; tự chạy lại khi crash"
+                    <Btn disabled={busy === `pid:${l.pid}`} title="đưa vào runtime (sandbox): cùng lệnh, cùng thư mục; tự chạy lại khi crash"
                       onClick={() => {
                         const def = l.project || (l.cwd ?? '').split('/').filter(Boolean).pop() || ''
-                        const name = prompt(`Đưa ${l.command} (pid ${l.pid}, cổng ${l.port}) vào pm2, chạy trong sandbox.\n${l.cwd ?? ''}\n\nServer hiện tại sẽ dừng rồi chạy lại dưới pm2 với cùng lệnh.\nTên app pm2 (để trống = tự đặt):`, def.toLowerCase().replace(/[^a-z0-9._-]+/g, '-'))
+                        const name = prompt(`Đưa ${l.command} (pid ${l.pid}, cổng ${l.port}) vào runtime, chạy trong sandbox.\n${l.cwd ?? ''}\n\nServer hiện tại sẽ dừng rồi chạy lại dưới runtime với cùng lệnh.\nTên app (để trống = tự đặt):`, def.toLowerCase().replace(/[^a-z0-9._-]+/g, '-'))
                         if (name === null) return
                         act('pid', String(l.pid), 'adopt', undefined, { name: name.trim() })
                       }}>
@@ -447,7 +497,7 @@ function MachinePane({ call }: { call: Call }) {
                   )}
                   {!l.managed_by && !l.system && !l.tool && (
                     <Btn danger disabled={busy === `pid:${l.pid}`}
-                      onClick={() => act('pid', String(l.pid), 'kill', `Dừng ${l.command} (pid ${l.pid}) trên cổng ${l.port}?\n${l.cwd ?? ''}\n\nGửi SIGTERM. Nếu cần chạy lâu dài, đưa nó vào pm2 của dự án thay vì chạy tay.`)}>
+                      onClick={() => act('pid', String(l.pid), 'kill', `Dừng ${l.command} (pid ${l.pid}) trên cổng ${l.port}?\n${l.cwd ?? ''}\n\nGửi SIGTERM. Nếu cần chạy lâu dài, đưa nó vào runtime (bomclaw infra adopt) thay vì chạy tay.`)}>
                       dừng
                     </Btn>
                   )}
@@ -474,7 +524,7 @@ export default function InfraPane({ call }: { call: Call }) {
   }
   const tabs: { id: Tab; label: string; hint: string }[] = [
     { id: 'cloud', label: 'Cloud', hint: 'Cloudflare, Fly.io, AWS…' },
-    { id: 'machine', label: 'Máy này', hint: 'pm2, launchd, cổng' },
+    { id: 'machine', label: 'Máy này', hint: 'app, launchd, cổng' },
   ]
   return (
     <div className="h-full flex flex-col">
