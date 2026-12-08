@@ -99,7 +99,7 @@ func (db *DB) migratePortablePaths() error {
 		{"channels", "id", "workspace"},
 		{"channel_repos", "id", "path"},
 	} {
-		rows, err := db.conn.Query(`SELECT ` + t.key + `, ` + t.col + ` FROM ` + t.table + ` WHERE ` + t.col + ` LIKE '/%'`)
+		rows, err := db.conn.Query(`SELECT ` + t.key + `, ` + t.col + ` FROM ` + t.table + ` WHERE ` + t.col + ` != '' AND ` + t.col + ` NOT LIKE '~%' AND ` + t.col + ` NOT LIKE '@ws/%'`)
 		if err != nil {
 			return err
 		}
@@ -110,6 +110,9 @@ func (db *DB) migratePortablePaths() error {
 			if err := rows.Scan(&key, &p); err != nil {
 				rows.Close()
 				return err
+			}
+			if !filepath.IsAbs(p) {
+				continue
 			}
 			if to := StorePath(p); to != p {
 				changes = append(changes, change{key, to})
@@ -141,7 +144,7 @@ func (db *DB) MachinePaths() ([]string, error) {
 		{"channels", "id", "workspace"},
 		{"channel_repos", "id", "path"},
 	} {
-		rows, err := db.conn.Query(`SELECT ` + t.key + `, ` + t.col + ` FROM ` + t.table + ` WHERE ` + t.col + ` LIKE '/%'`)
+		rows, err := db.conn.Query(`SELECT ` + t.key + `, ` + t.col + ` FROM ` + t.table + ` WHERE ` + t.col + ` != '' AND ` + t.col + ` NOT LIKE '~%' AND ` + t.col + ` NOT LIKE '@ws/%'`)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +154,7 @@ func (db *DB) MachinePaths() ([]string, error) {
 				rows.Close()
 				return nil, err
 			}
-			if StorePath(p) != p {
+			if filepath.IsAbs(p) && StorePath(p) != p {
 				out = append(out, t.table+"."+t.col+" "+key+": "+p)
 			}
 		}

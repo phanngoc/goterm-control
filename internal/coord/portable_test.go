@@ -5,13 +5,20 @@ import (
 	"testing"
 )
 
+// setHome points the home at dir on every OS (Windows reads USERPROFILE).
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 // The database moves to another machine as it is: a project under the home,
 // a customer's project under the workspaces root and a repo checkout are
 // stored portably, and read back under the new machine's home and root.
 func TestStoredPathsMoveWithTheDatabase(t *testing.T) {
 	mac := t.TempDir()
 	macHome, macRoot := filepath.Join(mac, "Users", "ngocp"), filepath.Join(mac, "Users", "ngocp", "bomclaw-ws")
-	t.Setenv("HOME", macHome)
+	setHome(t, macHome)
 	db := testDB(t)
 	SetWorkspacesRoot(macRoot)
 	t.Cleanup(func() { SetWorkspacesRoot("") })
@@ -42,7 +49,7 @@ func TestStoredPathsMoveWithTheDatabase(t *testing.T) {
 
 	// The VPS: another home, another root, the same rows.
 	vps := t.TempDir()
-	t.Setenv("HOME", filepath.Join(vps, "home", "bomclaw"))
+	setHome(t, filepath.Join(vps, "home", "bomclaw"))
 	SetWorkspacesRoot(filepath.Join(vps, "srv", "ws"))
 	c, _ := db.GetChannel(op.ID)
 	if want := filepath.Join(vps, "home", "bomclaw", "goterm-projects", "trading"); c.Workspace != want {
@@ -61,13 +68,13 @@ func TestStoredPathsMoveWithTheDatabase(t *testing.T) {
 // Rows written as absolute paths before v33 are rewritten once.
 func TestMigratePortablePaths(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	db := testDB(t)
 	SetWorkspacesRoot(filepath.Join(home, "bomclaw-ws"))
 	t.Cleanup(func() { SetWorkspacesRoot("") })
 	c, _ := db.CreateChannel("", "old", ChannelPublic, "", "owner", nil)
 	abs := filepath.Join(home, "goterm-projects", "old")
-	other := "/srv/elsewhere/x"
+	other := filepath.Join(t.TempDir(), "elsewhere", "x")
 	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, abs, c.ID); err != nil {
 		t.Fatal(err)
 	}
