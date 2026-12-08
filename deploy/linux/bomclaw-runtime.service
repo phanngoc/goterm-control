@@ -1,0 +1,32 @@
+# The runtime supervisor: runs project servers in place of pm2.
+# Apps: /home/bomclaw/.goterm-shared/runtime/apps/<name>.json
+#       (bomclaw infra run writes them; bomclaw infra migrate-pm2 moves pm2's).
+[Unit]
+Description=bomclaw runtime supervisor
+After=network-online.target
+
+[Service]
+User=bomclaw
+Group=bomclaw
+WorkingDirectory=/home/bomclaw
+Environment=HOME=/home/bomclaw
+ExecStart=/opt/bomclaw/bomclaw runtime serve
+Restart=always
+RestartSec=2
+# process, not control-group: a restart of the supervisor (every deploy) must
+# leave the apps running. Each app is its own session; the next supervisor
+# adopts them by pid + start time from runtime/state.json.
+KillMode=process
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/bomclaw /srv/bomclaw /tmp /home/bomclaw
+# The apps share this unit's cgroup until they are moved; the cap here is
+# the machine's budget for all project servers together.
+MemoryMax=2G
+TasksMax=2048
+StandardOutput=append:/opt/bomclaw/logs/runtime.log
+StandardError=append:/opt/bomclaw/logs/runtime.err.log
+
+[Install]
+WantedBy=multi-user.target

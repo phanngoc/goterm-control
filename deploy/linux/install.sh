@@ -46,6 +46,7 @@ command -v claude >/dev/null || npm install -g @anthropic-ai/claude-code
 
 install -m 0644 "$HERE/bomclaw-gateway@.service" /etc/systemd/system/
 install -m 0644 "$HERE/bomclaw-dashboard.service" /etc/systemd/system/
+install -m 0644 "$HERE/bomclaw-runtime.service" /etc/systemd/system/
 install -m 0644 "$HERE/litestream.service" /etc/systemd/system/
 [[ -f /etc/litestream.yml ]] || install -m 0640 "$HERE/litestream.yml" /etc/litestream.yml
 # User-mode systemd for the bomclaw user, so per-turn cgroup scopes
@@ -60,4 +61,4 @@ echo "  1. copy config.yaml + .env for each agent to /opt/bomclaw/agent<N>/ (chm
 echo "  2. copy coord.db / tokens.yaml to /opt/bomclaw/data/ (gateways stopped on the Mac first)"
 echo "  3. fill /etc/litestream.yml (bucket, keys) and: systemctl enable --now litestream"
 echo "  4. sudo -u bomclaw /opt/bomclaw/bomclaw sandbox check --account <name>   # must pass"
-echo "  5. set sandbox.enabled: true, then: systemctl enable --now bomclaw-gateway@1 bomclaw-dashboard"
+echo "  5. set sandbox.enabled: true, then: systemctl enable --now bomclaw-gateway@1 bomclaw-dashboard bomclaw-runtime"

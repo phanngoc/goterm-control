@@ -120,6 +120,9 @@ func main() {
 	case "dashboard":
 		runDashboardCommand(os.Args[2:])
 		return
+	case "runtime":
+		runRuntime(os.Args[2:])
+		return
 	case "passwd":
 		runPasswdCmd(os.Args[2:])
 	case "user":
@@ -218,6 +221,8 @@ Commands:
   gateway restart    Restart the installed service
   gateway status     Show service status and health
   dashboard          Serve the web dashboard in its own process (install/uninstall/restart/status)
+  runtime            Supervise project servers in place of pm2 (serve/install/restart/status)
+  infra              What runs on this machine: apps, LaunchAgents, ports (run/adopt/migrate-pm2)
   send               Send a message to the agent via gateway
   status             Show gateway status (via WebSocket)
   models             List available models

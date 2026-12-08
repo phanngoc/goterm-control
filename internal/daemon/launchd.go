@@ -41,6 +41,22 @@ func newLaunchdDashboard() (*launchdService, error) {
 	}, nil
 }
 
+// runtimeLabel is the runtime supervisor's LaunchAgent.
+const runtimeLabel = "com.bomclaw.runtime"
+
+func newLaunchdRuntime() (*launchdService, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve home dir: %w", err)
+	}
+	return &launchdService{
+		label:     runtimeLabel,
+		plistPath: filepath.Join(home, "Library", "LaunchAgents", runtimeLabel+".plist"),
+		logDir:    filepath.Join(home, ".goterm", "logs"),
+		logName:   "runtime",
+	}, nil
+}
+
 func newLaunchdService(agentID string) (*launchdService, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -81,7 +97,7 @@ func (s *launchdService) Install(ctx context.Context, args InstallArgs) error {
 	if command == "" {
 		command = "gateway"
 	}
-	progArgs := []string{args.BinaryPath, command}
+	progArgs := append([]string{args.BinaryPath}, strings.Fields(command)...)
 	if args.ConfigPath != "" {
 		progArgs = append(progArgs, "--config", args.ConfigPath)
 	}
@@ -107,6 +123,8 @@ func (s *launchdService) Install(ctx context.Context, args InstallArgs) error {
 		Environment: args.Environment,
 		StdoutPath:  filepath.Join(s.logDir, logName+".log"),
 		StderrPath:  filepath.Join(s.logDir, logName+".err.log"),
+
+		AbandonProcessGroup: args.AbandonProcessGroup,
 	})
 
 	// 4. Backup existing plist
