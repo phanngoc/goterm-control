@@ -98,7 +98,10 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		}
 		if os.Geteuid() != 0 {
 			pre = append(pre, "--user")
-		} else if uid := m.uid(t.ws); uid > 0 {
+		} else if uid := m.uid(t.ws); uid < 0 {
+			cleanup()
+			return nil, fmt.Errorf("sandbox: no uid of its own for workspace %s", t.ws)
+		} else if uid > 0 {
 			pre = append(pre, fmt.Sprintf("--uid=%d", uid), fmt.Sprintf("--gid=%d", uid))
 		}
 		argv = append(append(pre, "--"), bw...)

@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,7 +139,21 @@ func (m *Manager) Dirs(ws string) (projects, home string, err error) {
 		// before this was 0755 in places.
 		_ = os.Chmod(d, 0o700)
 	}
-	if uid := m.uid(ws); uid > 0 {
+	uid := m.uid(ws)
+	if uid < 0 {
+		return "", "", fmt.Errorf("sandbox: no uid of its own for workspace %s", ws)
+	}
+	if uid > 0 {
+		// A tree made under another uid — the hashed one before uidmap.go —
+		// is handed over whole, once: the new uid must read its own files.
+		if owner(base) != uid {
+			_ = filepath.WalkDir(base, func(p string, _ fs.DirEntry, err error) error {
+				if err == nil {
+					_ = os.Lchown(p, uid, uid)
+				}
+				return nil
+			})
+		}
 		for _, d := range dirs {
 			_ = os.Chown(d, uid, uid)
 		}
@@ -147,15 +162,23 @@ func (m *Manager) Dirs(ws string) (projects, home string, err error) {
 }
 
 // uid is the workspace's own user on Linux, 0 when users are not switched.
+//
+// It used to be uid_base + a hash of the id mod 50000. Two workspaces whose
+// ids hashed alike shared a uid, and with it every folder the other had made
+// 0700: at a few hundred workspaces a collision is more likely than not
+// (docs/design/byo-agents.md, L3). Each workspace now gets the next free uid
+// once, recorded beside the workspaces (uidmap.go), and keeps it.
 func (m *Manager) uid(ws string) int {
 	if m.cfg.UIDBase <= 0 || os.Geteuid() != 0 {
 		return 0
 	}
-	h := 0
-	for _, c := range ws {
-		h = (h*31 + int(c)) % 50000
+	uid, err := allocUID(m.cfg.Root, ws, m.cfg.UIDBase)
+	if err != nil {
+		// No uid of its own is no isolation between workspaces: refuse
+		// rather than run it as the gateway (uid 0).
+		return -1
 	}
-	return m.cfg.UIDBase + h
+	return uid
 }
 
 // Prepare builds the sandbox for one CLI run of the turn sc. bin and argv
