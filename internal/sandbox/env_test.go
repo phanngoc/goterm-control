@@ -41,3 +41,17 @@ func TestScrubInheritedKeepsOnlyTheAllowlist(t *testing.T) {
 		}
 	}
 }
+
+// A codex account's credential, set by credentials.ApplyEnv for the turn, is
+// taken out before the sandbox like a claude one.
+func TestTakeCredentialDropsCodexIdentity(t *testing.T) {
+	_, env := TakeCredential([]string{"PATH=/usr/bin", "CODEX_ACCESS_TOKEN=eyJ.real", "CODEX_API_KEY=sk-real", "CODEX_HOME=/Users/op/.codex-acct"})
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "CODEX_") {
+			t.Errorf("kept %s", kv)
+		}
+	}
+	if len(env) != 1 {
+		t.Errorf("env %v", env)
+	}
+}

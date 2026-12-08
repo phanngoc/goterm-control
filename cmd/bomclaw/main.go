@@ -571,6 +571,20 @@ func runGateway(args []string) {
 			log.Printf("connectgw: %v — connections unavailable", err)
 		}
 	}
+	// Customer workspaces with dashboard auth off: every request is the
+	// operator's (gateway.Authorize lets a nil identity through, which is
+	// right on a single-user machine), so any customer who reaches the port
+	// reaches every workspace (docs/design/byo-agents.md, L4).
+	//
+	// Loopback alone is tolerated: that is agents 2 and 3 today, reached only
+	// through agent 1's authenticated relay, and a sandboxed turn cannot
+	// reach any loopback port but its proxy's. Anything wider is refused.
+	if cfg.Sandbox.Enabled && !cfg.Gateway.Auth.Enabled {
+		if ip := net.ParseIP(*bind); *bind != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			log.Fatalf("sandbox.enabled serves customer workspaces, gateway.auth.enabled is false and the gateway listens on %s: turn auth on, or bind to 127.0.0.1", *bind)
+		}
+		log.Printf("gateway: WARNING auth is off with customer workspaces; safe only while this port stays on loopback (%s)", *bind)
+	}
 	if cfg.Sandbox.Enabled {
 		if coordDB == nil {
 			log.Fatalf("sandbox: enabled but there is no shared database to tell customer workspaces apart")

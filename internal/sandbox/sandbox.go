@@ -320,7 +320,13 @@ func (t turn) args(base, bomclawBin string) []string {
 
 // credentialVars are how an account's secret reaches the CLI; none may enter
 // a sandbox.
-var credentialVars = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
+//
+// The codex ones are what credentials.ApplyEnv sets for a codex account. No
+// codex turn runs sandboxed yet; when one does, its token must reach the
+// proxy, never the CLI (docs/design/byo-agents.md, 5.1). Until then they are
+// dropped, so a CLI started here has no codex identity at all.
+var credentialVars = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CONFIG_DIR",
+	"CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "CODEX_HOME"}
 
 // TakeCredential removes every credential variable from env and returns the
 // secret they carried (an OAuth token wins over an API key, as in the CLI).
