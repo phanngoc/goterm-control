@@ -197,7 +197,8 @@ const workspaceUsage = `usage:
   bomclaw workspace add-agent <slug> <agent-id>
   bomclaw workspace remove-agent <slug> <agent-id>
   bomclaw workspace invite <slug> [--email e] [--role member|admin] [--uses N] [--ttl-hours H]
-  bomclaw workspace folders [--fix] [--json]   what of each customer workspace lives outside its folder`
+  bomclaw workspace folders [--fix] [--json]   what of each customer workspace lives outside its folder
+  bomclaw workspace erase-sessions <ws-id> [--config p] [--yes]   erase a workspace's conversations from this agent's store`
 
 func runWorkspace(args []string) {
 	if len(args) == 0 {
@@ -206,6 +207,10 @@ func runWorkspace(args []string) {
 	}
 	if args[0] == "folders" {
 		runWorkspaceFolders(args[1:])
+		return
+	}
+	if args[0] == "erase-sessions" {
+		runWorkspaceEraseSessions(args[1:])
 		return
 	}
 	db, fs, pos := openAccountsDB(args[1:], "workspace")

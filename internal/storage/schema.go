@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 // conversationDDL is shared by fresh installs (via ddl) and the v5→v6
 // migration, so the two can never drift apart.
@@ -51,9 +51,11 @@ var ddl = append([]string{
 		seq               INTEGER DEFAULT 0,
 		memory_flushed    INTEGER DEFAULT 0,
 		provider          TEXT DEFAULT 'claude',
-		account           TEXT DEFAULT ''
+		account           TEXT DEFAULT '',
+		workspace_id      TEXT NOT NULL DEFAULT ''
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_sessions_chat ON sessions(chat_id)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id)`,
 
 	`CREATE TABLE IF NOT EXISTS chat_state (
 		chat_id           INTEGER PRIMARY KEY,
@@ -153,9 +155,30 @@ func (db *DB) migrate() error {
 		if err := db.migrateV6ToV7(); err != nil {
 			return fmt.Errorf("migrate v6→v7: %w", err)
 		}
-		return db.setVersion(7)
+		if err := db.setVersion(7); err != nil {
+			return err
+		}
+		ver = 7
+	}
+	if ver < 8 {
+		if err := db.migrateV7ToV8(); err != nil {
+			return fmt.Errorf("migrate v7→v8: %w", err)
+		}
+		return db.setVersion(8)
 	}
 	return nil
+}
+
+// migrateV7ToV8 records which customer workspace a session's turns belong to
+// (empty = the operator's own). One agent's store holds every workspace's
+// conversations; without this, one workspace's could not be exported or
+// erased apart from the rest (docs/design/byo-agents.md, N1).
+func (db *DB) migrateV7ToV8() error {
+	if _, err := db.conn.Exec(`ALTER TABLE sessions ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	_, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_workspace ON sessions(workspace_id)`)
+	return err
 }
 
 // migrateV6ToV7 adds the account column: which credential in the pool a
