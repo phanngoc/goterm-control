@@ -26,7 +26,9 @@ apt-get install -y -q bubblewrap curl git sqlite3 ca-certificates unattended-upg
 # Litestream: continuous SQLite replication to S3-compatible storage.
 if ! command -v litestream >/dev/null; then
   LS_VER=0.3.13
-  curl -fsSL -o /tmp/litestream.deb "https://github.com/benbjohnson/litestream/releases/download/v${LS_VER}/litestream-v${LS_VER}-linux-amd64.deb"
+  # amd64 or arm64: a VPS is either, and the wrong .deb fails the install.
+  LS_ARCH=$(dpkg --print-architecture)
+  curl -fsSL -o /tmp/litestream.deb "https://github.com/benbjohnson/litestream/releases/download/v${LS_VER}/litestream-v${LS_VER}-linux-${LS_ARCH}.deb"
   apt-get install -y -q /tmp/litestream.deb && rm -f /tmp/litestream.deb
 fi
 
