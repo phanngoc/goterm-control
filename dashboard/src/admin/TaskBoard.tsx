@@ -5,6 +5,7 @@ import { useArtifactOpener } from './ArtifactView'
 import MessageMarkdown from '../components/MessageMarkdown'
 import TaskSession from './TaskSession'
 import { useStore } from '../stores/store'
+import { goHome, isDenied } from '../lib/route'
 
 type Call = (method: string, params?: any) => Promise<any>
 
@@ -344,7 +345,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
   const load = useCallback(() => {
     call('tasks.get', { id })
       .then((d: TaskDetail) => setDetail(d))
-      .catch((e: any) => setErr(String(e?.message ?? e)))
+      .catch((e: any) => { if (isDenied(e)) goHome(); else setErr(String(e?.message ?? e)) })
   }, [call, id])
 
   useEffect(() => { load() }, [load])

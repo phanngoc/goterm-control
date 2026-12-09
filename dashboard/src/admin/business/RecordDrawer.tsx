@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { personName, usePeople } from '../../lib/session'
+import { goHome, isDenied } from '../../lib/route'
 import { Chip, Editor, Value, ago, btn, btnPrimary, field, refsOf, useTitles } from './fields'
 import { categoriesOf } from './ViewRender'
 import Connections from './Connections'
@@ -26,7 +27,10 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
       const c: Context = await call('bop.records.context', { id })
       setCtx(c); setErr('')
       setRuns((await call('bop.runs.list', { record: id, limit: 10 })) ?? [])
-    } catch (e) { setErr(errText(e)); setCtx(null) }
+    } catch (e) {
+      if (isDenied(e)) { goHome(); return }
+      setErr(errText(e)); setCtx(null)
+    }
   }, [call, id])
   useEffect(() => { setEditing(false); load() }, [load])
   // A pipeline, a rule or an agent's task in flight moves the record by

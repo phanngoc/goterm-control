@@ -8,7 +8,7 @@ import Editor, { type OnMount } from '@monaco-editor/react'
 import { monaco } from './monacoSetup'
 import MessageMarkdown from '../components/MessageMarkdown'
 import { QuickOpen, SearchPanel, type Reveal } from './EditorFinders'
-import { filesPath } from '../lib/route'
+import { filesPath, goHome, isDenied } from '../lib/route'
 
 // xterm loads only when a terminal is first opened.
 const TerminalPanel = lazy(() => import('./TerminalPanel'))
@@ -187,6 +187,9 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
       const r = await call('channels.files', { channel_id: channelID, path })
       setDirs(d => ({ ...d, [path]: r?.entries ?? [] }))
     } catch (e) {
+      // The room's root refused means the room is not theirs; a missing
+      // folder further down is only a missing folder.
+      if (path === '' && isDenied(e)) { goHome(); return }
       setErr(errText(e))
     }
   }, [call, channelID])

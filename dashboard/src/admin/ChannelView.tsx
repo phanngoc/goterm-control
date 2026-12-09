@@ -8,7 +8,7 @@ import MessageMarkdown from '../components/MessageMarkdown'
 import { AttachmentChips, PostedFiles, attachmentBlock, splitAttachments, useAttachments } from '../components/attachments'
 import { ArtifactModal } from './ArtifactView'
 import { saveArtifactToWiki } from './wiki/lib'
-import { wikiHref } from '../lib/route'
+import { goHome, isDenied, wikiHref } from '../lib/route'
 import GatewayEditor from './GatewayEditor'
 import EnvPanel from './EnvPanel'
 import { BookIcon, CodeIcon, InfraBadge, SignalIcon, useEnvStatus } from './InfraBadge'
@@ -187,9 +187,12 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       setMore(page.length === PAGE)
       setErr(null)
     } catch (e: any) {
+      // A room the person is not in (a link from elsewhere, another
+      // workspace's): back to the workspace's own rooms, naming nothing.
+      if (isDenied(e)) { setMsgs([]); onChannel(''); goHome(); return }
       setErr(String(e?.message ?? e))
     }
-  }, [call])
+  }, [call, onChannel])
 
   // Scrolling up asks for what came before the oldest message on screen. The
   // scroll position is pinned across the insert, because a list that jumps
