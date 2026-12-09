@@ -3,7 +3,7 @@ import { useLayout } from '../../lib/layout'
 import MessageMarkdown from '../../components/MessageMarkdown'
 import WikiEditor from '../../editor/WikiEditor'
 import { roundTripsCleanly } from '../../editor/lossless'
-import { navigate, wikiHref } from '../../lib/route'
+import { goHome, isDenied, navigate, wikiHref } from '../../lib/route'
 import {
   type Call, type WikiPageInfo, type WikiVersion, type WikiStale, type Draft, HtmlFrame, KINDS, PAGE_EXT, ago, formatOf, hostedURL,
   headingSlug, kindOf, looksLikeHTML, readDraft, resolveRelative, size, when, who, writeDraft,
@@ -79,6 +79,7 @@ export default function PageView({ call, channelID, channelName, path, pages, on
     } catch (e: any) {
       const msg = String(e?.message ?? e)
       if (/no such wiki page/i.test(msg)) setMissing(true)
+      else if (isDenied(e)) goHome()
       else setErr(msg)
     } finally { setLoading(false) }
   }, [call, channelID, path])

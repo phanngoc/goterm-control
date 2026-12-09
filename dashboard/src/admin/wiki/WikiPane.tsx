@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Channel } from '../types'
-import { navigate, wikiHref } from '../../lib/route'
+import { goHome, isDenied, navigate, wikiHref } from '../../lib/route'
 import { type Call, type TreeNode, type WikiPageInfo, type WikiSearchHit, KINDS, Snippet, ago, archived, buildTree, formatOf, kindOf, who } from './lib'
 import AskPanel from './AskPanel'
 import PageView from './PageView'
@@ -39,6 +39,11 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   const [rooms, setRooms] = useState<Channel[]>([])
   const [filter, setFilter] = useState('')
   const [err, setErr] = useState('')
+  // Nothing of the room — its name, its pages, the page asked for — shows
+  // until the server says the person may read it; a refusal goes home.
+  // Held per room, so moving to another room hides the last one's until
+  // that one is cleared too.
+  const [allowedFor, setAllowedFor] = useState('')
   const [adding, setAdding] = useState<{ tab: AddTab; files?: File[] } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
@@ -55,8 +60,11 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   const load = useCallback(async () => {
     try {
       const r = await call('channels.wiki', { channel_id: channelID, op: 'list' })
-      setPages(r?.pages ?? []); setErr('')
-    } catch (e: any) { setErr(String(e?.message ?? e)); setPages([]) }
+      setPages(r?.pages ?? []); setErr(''); setAllowedFor(channelID)
+    } catch (e: any) {
+      if (isDenied(e)) { goHome(); return }
+      setErr(String(e?.message ?? e)); setPages([])
+    }
   }, [call, channelID])
   useEffect(() => { load() }, [load])
   useEffect(() => {
@@ -99,6 +107,10 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
       const r = await call('channels.wiki', { channel_id: channelID, op: 'code_gen' })
       setGenNote(r?.title ? `Đã giao task: ${r.title}` : 'Đã giao task sinh wiki Code')
     } catch (e: any) { setGenNote(String(e?.message ?? e)) } finally { setGenBusy(false) }
+  }
+
+  if (allowedFor !== channelID) {
+    return <div className="p-6 text-sm text-fg-subtle">{err ? 'Không mở được wiki lúc này.' : 'Đang tải…'}</div>
   }
 
   const sidebar = (

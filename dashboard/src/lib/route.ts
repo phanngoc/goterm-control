@@ -162,6 +162,22 @@ export function navigate(href: string) {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
+/** isDenied says the server refused what an address names — a room, task
+ *  or record the person is not in, or one that does not exist (the server
+ *  answers both alike, so a name cannot be probed). */
+export function isDenied(e: unknown): boolean {
+  const m = String((e as any)?.message ?? e ?? '').trim()
+  return /^forbidden\b/i.test(m) || /\bnot found\b/i.test(m)
+}
+
+/** goHome leaves an address the person may not open for the workspace's
+ *  home, showing nothing of what it named: no room name, no page, no error
+ *  that repeats it. The address is replaced, so Back does not return to it. */
+export function goHome() {
+  history.replaceState(null, '', pathFor(HOME))
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
 /** isAppHref says whether a link points inside the dashboard, so a click on
  *  it can be a navigation rather than a new tab. */
 export function isAppHref(href: string | undefined): boolean {
