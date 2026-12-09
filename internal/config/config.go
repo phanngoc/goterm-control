@@ -163,6 +163,22 @@ type TurnsConfig struct {
 	// once, together. 0 (default) = derived from the machine's memory
 	// (coord.AutoTurnSlots); negative = no machine-wide limit.
 	MachineMax int `yaml:"machine_max"`
+	// PerAgent is how many chat turns this gateway runs at once. 0 (default)
+	// = as many as the machine-wide limit allows, or 3 when there is none.
+	PerAgent int `yaml:"per_agent"`
+}
+
+// PerAgentMax resolves PerAgent against the machine's slot count (0 = no
+// machine-wide limit).
+func (t TurnsConfig) PerAgentMax(machine int) int {
+	switch {
+	case t.PerAgent > 0:
+		return t.PerAgent
+	case machine > 0:
+		return machine
+	default:
+		return 3
+	}
 }
 
 type TasksConfig struct {
@@ -446,6 +462,12 @@ type TelegramConfig struct {
 	// no bot at all those fall back to the older non-streaming path.
 	Poll      *bool           `yaml:"poll"`
 	Indicator IndicatorConfig `yaml:"indicator"`
+	// APIEndpoint is the Bot API's address as a format with the token and
+	// the method, like "http://127.0.0.1:8081/bot%s/%s". Empty is
+	// api.telegram.org. For a self-hosted telegram-bot-api server, or a
+	// stand-in one when a gateway is tested on a machine with no bot. File
+	// downloads still go to api.telegram.org.
+	APIEndpoint string `yaml:"api_endpoint"`
 }
 
 // Polling reports whether this gateway should consume Telegram updates.
@@ -738,6 +760,9 @@ const (
 func (c *Config) Validate() error {
 	if c.Telegram.Token == "" {
 		return fmt.Errorf("telegram.token is required (set TELEGRAM_TOKEN env var or config)")
+	}
+	if e := c.Telegram.APIEndpoint; e != "" && strings.Count(e, "%s") != 2 {
+		return fmt.Errorf("telegram.api_endpoint %q: want a format with two %%s, the token then the method, like http://127.0.0.1:8081/bot%%s/%%s", e)
 	}
 	// A rule that cannot match is a gate that never closes; better to refuse
 	// to start than to run with a gate the operator believes is there.

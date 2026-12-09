@@ -354,7 +354,11 @@ func New(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions *sessio
 // That is what ran from #243 until this fix. A nil pool builds one from
 // config, for callers with nobody to share with (cmd/goterm).
 func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions *session.Manager, pool *credentials.Pool) (*Bot, error) {
-	api, err := tgbotapi.NewBotAPI(cfg.Telegram.Token)
+	endpoint := tgbotapi.APIEndpoint
+	if cfg.Telegram.APIEndpoint != "" {
+		endpoint = cfg.Telegram.APIEndpoint
+	}
+	api, err := tgbotapi.NewBotAPIWithAPIEndpoint(cfg.Telegram.Token, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -420,15 +424,20 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 	messageStore := storage.NewMessageStore(db)
 
 	// Execution engine
-	engine := execution.NewEngine(execution.Hooks{}, 3)
 	// And the machine's limit, shared with every other gateway through
 	// coord.db: three gateways at 3 turns each, plus their task lanes, had
-	// no cap together.
+	// no cap together. With that limit in place it is what keeps the machine
+	// out of swap, so this gateway's own cap follows it: a fixed 3 held 16
+	// people to five rounds on an 8 GB VPS with 19 slots free.
+	machine := 0
 	if coordDB != nil {
-		if n := coord.MachineTurnSlots(cfg.Turns.MachineMax); n > 0 {
-			engine.SetGate(&coord.TurnGate{DB: coordDB, Agent: cfg.Agent.ID, Max: n})
-			log.Printf("bot: machine-wide turn slots: %d", n)
-		}
+		machine = coord.MachineTurnSlots(cfg.Turns.MachineMax)
+	}
+	local := cfg.Turns.PerAgentMax(machine)
+	engine := execution.NewEngine(execution.Hooks{}, local)
+	if machine > 0 {
+		engine.SetGate(&coord.TurnGate{DB: coordDB, Agent: cfg.Agent.ID, Max: machine})
+		log.Printf("bot: machine-wide turn slots: %d, this agent up to %d", machine, local)
 	}
 
 	// Persistent memory (openclaw pattern) — markdown files in the workspace
