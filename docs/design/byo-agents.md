@@ -1,6 +1,7 @@
 # Research: Agent theo sở thích (BYO agent) — Hermes, OpenClaw, Codex, OpenCode trong sandbox của workspace
 
-Ngày: 2026-12-08. Trạng thái: research + thiết kế; P0 (vá cô lập) đã code trên nhánh `fix/workspace-isolation-p0` — mục 8.4.
+Ngày: 2026-12-08, cập nhật 2026-12-09. Trạng thái: research + thiết kế. P0 (vá cô lập)
+đã merge vào `main` qua PR #364 và đã deploy trên máy dev (mục 8.4). P1–P5 chưa bắt đầu.
 
 Câu hỏi: làm sao để một workspace chọn agent CLI nó thích (Claude Code, Codex,
 OpenCode, Hermes Agent, OpenClaw, rồi "bất kỳ CLI nào" như Orca) mà memory và
@@ -306,7 +307,7 @@ fail-closed khi sandbox tắt, khi không tra được workspace, và với code
 | OWASP LLM 2025 | LLM02 lộ thông tin nhạy cảm | H1, C2a, M3 | |
 | OWASP LLM 2025 | LLM06 quyền quá mức | L1; thao tác file phía gateway C1/H2/H3 | |
 
-### 8.4 Đã sửa (nhánh `fix/workspace-isolation-p0`, 2026-12-08)
+### 8.4 Đã sửa (PR #364, merge 2026-12-09)
 
 Mỗi sửa có test cài đúng đường tấn công. Các test đánh dấu "đỏ trên code cũ"
 đã được chạy trên code trước khi sửa để chắc rằng chúng bắt được lỗ.
@@ -322,28 +323,47 @@ Mỗi sửa có test cài đúng đường tấn công. Các test đánh dấu "
 | M3 | `09ac53a` `/anthropic`: chỉ `POST /v1/messages`, `count_tokens`, `GET /v1/models` | đo: CLI chỉ gọi `/v1/messages`; `TestModelAPIReachesOnlyTheMessagesAPI` |
 | M2 (một phần) | `09ac53a` CONNECT chỉ cổng 443/80 | test; SNI, allowlist theo workspace, `/connect/read` chưa làm |
 | L2 | `09ac53a` NAT64, 6to4, IPv4-compatible xét theo IPv4 bên trong; Teredo chặn | test |
-| L3 | `95d00ca` uid cấp phát một lần, khoá file, không trùng; không có uid → từ chối turn | `TestAllocUIDIsUniqueAndStable` (300 workspace song song); chưa chạy trên Linux thật |
+| L3 | `95d00ca` uid cấp phát một lần, khoá file, không trùng; không có uid → từ chối turn | `TestAllocUIDIsUniqueAndStable` (300 workspace song song); PASS trên Linux (VM Ubuntu 24.04 arm64, 2026-12-09), cùng cả gói `internal/sandbox` |
 | M4 | `fd74f7c` one-shot `--tools ""` trong thư mục rỗng; wiki Ask cho khách cần one-shot không tool | đo CLI thật: `tools: []`, không `tool_use`, canary không lộ; test từ chối |
 | N1 | `14e83ed` `sessions.workspace_id` (schema v8, dính), `bomclaw workspace erase-sessions`; `b5f8b87` log stderr ghi `ws=` | test xoá; migration chạy trên bản sao store thật v7→v8, 138 session giữ nguyên |
 | L4 | `855ff7e` sandbox bật + auth tắt + bind ngoài loopback → không khởi động | agent 2, 3 (auth tắt, 127.0.0.1) vẫn chạy, có cảnh báo |
-| M5 | `855ff7e` trần slice mỗi workspace = 2× một turn (Linux) | chưa chạy trên Linux thật |
+| M5 | `855ff7e` trần slice mỗi workspace = 2× một turn (Linux) | chưa chạy trên Linux thật: cần `systemd-run --user --scope` với một turn khách thật |
 | codex | `855ff7e` `TakeCredential` bỏ `CODEX_ACCESS_TOKEN`, `CODEX_API_KEY`, `CODEX_HOME` | test |
 
 **Còn mở:** L1 (approval cho turn sandbox phải làm phía gateway); M2 còn
 SNI, allowlist theo workspace, log `/connect/read`; quota đĩa; seccomp và
-token ngoài argv (L3); session khách cũ chỉ nhận `workspace_id` ở lần chạy
+token ngoài argv (L3); M5 trên Linux; session khách cũ chỉ nhận `workspace_id` ở lần chạy
 kế tiếp; P1–P5 (đường sandbox chung, codex/opencode/Hermes/OpenClaw).
 
 ## 9. Lộ trình
 
 | Pha | Nội dung | Điều kiện xong |
 |---|---|---|
-| **P0 — Chặn** — **xong** (mục 8.4) | C1, H1, H2, H3, C2, M1 (+ M3, M4, L2, L3, L4, M5, N1) | test đỏ trên code cũ; `sandbox check` 18/18 |
+| **P0 — Chặn** — **xong**, PR #364 (mục 8.4) | C1, H1, H2, H3, C2, M1 (+ M3, M4, L2, L3, L4, M5, N1) | test đỏ trên code cũ; `sandbox check` 18/18 |
 | P1 — Đường sandbox chung | `AgentSpec` + `sandbox.PrepareAgent`; `agents/<agent>/{home,state}`; bind riêng thư mục agent; M2, M3, L2; route proxy `/codex/` | ma trận fence 6.2 cho claude |
 | P2 — Codex + OpenCode cho khách | spec của hai CLI; bỏ `RequireUnsandboxed` cho chúng; N1 (`workspace_id` trên `sessions`/`messages`, transcript và log vào cây workspace); audit log | ma trận fence cho codex, opencode; một turn thật của khách mỗi CLI |
 | P3 — Hermes | cài pin version; spec (`HERMES_HOME`, `OPENAI_BASE_URL`, `TERMINAL_ENV=local`, không gateway) ; đo lại các flag [dw] | fence + turn thật; memory của Hermes ở A không thấy từ B |
 | P4 — OpenClaw | bản ≥ 2026.12.5; `agent --local --json`; `OPENCLAW_STATE_DIR`; tắt channels, cron, elevated, ClawHub, sandbox docker | như P3 |
 | P5 — CLI bất kỳ | adapter ACP chung + spec; BYO credential theo workspace (mục 7) | thêm một CLI chỉ bằng spec |
+
+### 9.1 Nền chạy đã có sau P0 (2026-12-09)
+
+Những phần này không thuộc BYO agent, nhưng P1–P4 sẽ chạy trên chúng:
+
+- **Giới hạn lượt toàn máy** (coord v34, bảng `turn_slots`): mọi gateway và
+  task runner trên một máy dùng chung số lượt đồng thời, mặc định
+  (RAM − 3,2 GB) ÷ 250 MB, tức 19 trên máy 8 GB. Một agent bên thứ ba phải lấy
+  slot qua cùng `execution.Gate` này, nếu không nó vượt ngân sách RAM.
+- **Runtime supervisor** (`bomclaw-runtime`, thay pm2): server dự án của
+  khách chạy dưới nó, có cap bộ nhớ từng app và nhận lại app khi supervisor
+  restart.
+- **Đo trên Linux 8 GB** (VM Ubuntu 24.04, gateway thật dưới systemd, CLI
+  `claude` thật với API giả): một lượt có tool tốn 210 MB RSS, khoảng 133 MB RAM
+  máy. 30 người gửi cùng lúc được trả lời hết trong 19,2 s, không swap. Số đo
+  của Hermes (Python) và OpenClaw (Node ≥ 24) phải đo lại theo cách này ở P3/P4
+  trước khi đặt giá trị slot cho chúng.
+- PR #369 (chưa merge): cap lượt chat của từng gateway theo giới hạn toàn máy,
+  thay cho 3 cố định; thêm `telegram.api_endpoint`.
 
 ## 10. Câu hỏi mở
 
