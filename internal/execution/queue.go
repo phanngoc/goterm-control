@@ -16,11 +16,31 @@ type Engine struct {
 	lanes map[int64]*lane
 	hooks Hooks
 	sem   chan struct{} // global concurrency limiter; nil = unlimited
+	gate  Gate          // machine-wide limiter across processes; nil = none
+}
+
+// Gate limits turns across every process on the machine (coord.TurnGate).
+// Acquire blocks until the turn may run; the func it returns gives the slot
+// back.
+type Gate interface {
+	Acquire(ctx context.Context) (func(), error)
+}
+
+// SetGate adds a machine-wide limit on top of this engine's own. Set it
+// before the first Enqueue.
+func (e *Engine) SetGate(g Gate) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.gate = g
+	for _, l := range e.lanes {
+		l.gate = g
+	}
 }
 
 type lane struct {
-	ch  chan request
-	sem chan struct{} // shared reference to Engine.sem
+	ch   chan request
+	sem  chan struct{} // shared reference to Engine.sem
+	gate Gate
 }
 
 type request struct {
@@ -98,8 +118,9 @@ func (e *Engine) getOrCreateLane(chatID int64) *lane {
 	}
 
 	l := &lane{
-		ch:  make(chan request, 32),
-		sem: e.sem,
+		ch:   make(chan request, 32),
+		sem:  e.sem,
+		gate: e.gate,
 	}
 	e.lanes[chatID] = l
 
@@ -132,6 +153,19 @@ func (l *lane) executeOne(req request, hooks Hooks) (result *RunResult) {
 			result.EndedAt = time.Now()
 			return result
 		}
+	}
+
+	// Then the machine's: this process's own slot is held meanwhile, so a
+	// full machine queues turns here, in order, rather than in the OS.
+	if l.gate != nil {
+		release, err := l.gate.Acquire(req.ctx)
+		if err != nil {
+			result.Status = RunCanceled
+			result.Error = err
+			result.EndedAt = time.Now()
+			return result
+		}
+		defer release()
 	}
 
 	// Recover from panics so a single bad request doesn't kill the lane.

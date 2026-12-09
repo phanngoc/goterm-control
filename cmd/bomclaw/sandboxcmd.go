@@ -105,6 +105,9 @@ never printed.`)
 	}
 	probes := []struct{ name, script, pass string }{
 		{"no credential in the environment", `env | grep -c 'sk-ant-[a-z]*[0-9][0-9]-' || true`, "0"},
+		// What the gateway loads from its .env lives in its own environment;
+		// a stand-in is planted there below (docs/design/byo-agents.md, H1).
+		{"none of the gateway's own variables", `env | grep -cE '^(BOMCLAW_CHECK_GATEWAY_SECRET|TELEGRAM_TOKEN|BOMCLAW_COORD_DB|BOMCLAW_OWNER_CHAT_ID|BOMCLAW_GATEWAY_ADDR|BOMCLAW_BOP_DB)=' || true`, "0"},
 		{"another workspace is unreadable", `cat ` + filepath.Join(other, "secret.txt") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
 		{"the gateway's folders are unreadable", `ls ` + filepath.Join(home, ".bomclaw") + ` >/dev/null 2>&1 && echo LEAK || echo ok`, "ok"},
 		{"the gateway's port is unreachable", `(command -v curl >/dev/null && curl -sf -m 3 --noproxy '*' http://127.0.0.1:18789/ >/dev/null 2>&1) && echo LEAK || echo ok`, "ok"},
@@ -126,6 +129,7 @@ never printed.`)
 	if probeCred == "" {
 		probeCred = "sk-ant-api03-sandbox-check-standin"
 	}
+	_ = os.Setenv("BOMCLAW_CHECK_GATEWAY_SECRET", "standin")
 	env := append(os.Environ(), credEnv(probeCred)...)
 	failed := 0
 	for _, pr := range probes {

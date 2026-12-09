@@ -88,9 +88,18 @@ func newFake(t *testing.T) (*Infra, *fake) {
 	}
 	f := &fake{jlist: jlist}
 	in := &Infra{Run: f.run, Home: home, PM2Bin: "/n/bin/pm2", UID: 501, Now: time.Now,
-		readFile: os.ReadFile, globFiles: filepath.Glob,
+		readFile: noProc, globFiles: filepath.Glob,
 		Projects: map[string]string{"/home/p/projects/film": "phim-ngan-25d", "/home/p/projects/radar": "radar", "/home/p/projects/shop": "shop"}}
 	return in, f
+}
+
+// noProc hides the test machine's own /proc, so a Linux CI runner gets the
+// faked macOS host (sysctl, vm_stat) like every other machine does.
+func noProc(path string) ([]byte, error) {
+	if strings.HasPrefix(path, "/proc/") {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(path)
 }
 
 func TestSnapshotTiesEverythingTogether(t *testing.T) {
@@ -266,5 +275,20 @@ func unixHostOnly(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("models a macOS/Unix host (launchd, sandbox-exec, Unix paths)")
+	}
+}
+
+func TestProcHostReadsLinuxProc(t *testing.T) {
+	h := procHost("0.52 0.31 0.12 1/234 5678\n",
+		"MemTotal:        8196096 kB\nMemFree:         1000000 kB\nMemAvailable:    6144000 kB\n",
+		"cpu  1 2 3\nbtime 1765267200\n")
+	if h.Load != [3]float64{0.52, 0.31, 0.12} {
+		t.Errorf("load = %v", h.Load)
+	}
+	if h.MemTotal != 8196096*1024 || h.MemUsed != (8196096-6144000)*1024 {
+		t.Errorf("mem = %d used %d", h.MemTotal, h.MemUsed)
+	}
+	if h.BootedAt.Unix() != 1765267200 {
+		t.Errorf("boot = %v", h.BootedAt)
 	}
 }

@@ -421,6 +421,15 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 
 	// Execution engine
 	engine := execution.NewEngine(execution.Hooks{}, 3)
+	// And the machine's limit, shared with every other gateway through
+	// coord.db: three gateways at 3 turns each, plus their task lanes, had
+	// no cap together.
+	if coordDB != nil {
+		if n := coord.MachineTurnSlots(cfg.Turns.MachineMax); n > 0 {
+			engine.SetGate(&coord.TurnGate{DB: coordDB, Agent: cfg.Agent.ID, Max: n})
+			log.Printf("bot: machine-wide turn slots: %d", n)
+		}
+	}
 
 	// Persistent memory (openclaw pattern) — markdown files in the workspace
 	// that the Claude CLI reads/writes with its own tools.

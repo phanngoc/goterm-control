@@ -115,10 +115,11 @@ func runDeploy(ctx context.Context, deps Deps, c bop.RunnerCall) (map[string]any
 		"version": d.VersionID, "health": d.Health, "dry_run": d.DryRun}, nil
 }
 
-// runInfra restarts, stops or starts the pm2 apps running inside a project's
-// folder. with: project, verb (restart|stop|start), app (optional: one of
-// them). It cannot name a LaunchAgent or a pid: those are the machine's, an
-// operator's business. Outputs: apps.
+// runInfra restarts, stops or starts the apps running inside a project's
+// folder: the runtime supervisor's, and any pm2 still runs. with: project,
+// verb (restart|stop|start), app (optional: one of them). It cannot name a
+// LaunchAgent or a pid: those are the machine's, an operator's business.
+// Outputs: apps.
 func runInfra(ctx context.Context, deps Deps, c bop.RunnerCall) (map[string]any, error) {
 	room, err := projectRoom(deps.Coord, c.Workspace, c.With["project"])
 	if err != nil {
@@ -132,30 +133,37 @@ func runInfra(ctx context.Context, deps Deps, c bop.RunnerCall) (map[string]any,
 	}
 	in := newInfra(deps)
 	snap := in.Snapshot(ctx)
-	if snap.PM2Error != "" {
-		return nil, fmt.Errorf("infra: pm2: %s", snap.PM2Error)
-	}
 	folder := filepath.Clean(room.Workspace) + string(filepath.Separator)
+	inside := func(cwd string) bool {
+		return strings.HasPrefix(filepath.Clean(cwd)+string(filepath.Separator), folder)
+	}
 	want, _ := c.With["app"].(string)
-	var apps []string
+	type target struct{ kind, name string }
+	var targets []target
+	for _, a := range snap.Apps {
+		if inside(a.Cwd) && (want == "" || a.Name == want) {
+			targets = append(targets, target{infra.KindApp, a.Name})
+		}
+	}
 	for _, a := range snap.PM2 {
-		inside := strings.HasPrefix(filepath.Clean(a.Cwd)+string(filepath.Separator), folder)
-		if inside && (want == "" || a.Name == want) {
-			apps = append(apps, a.Name)
+		if inside(a.Cwd) && (want == "" || a.Name == want) {
+			targets = append(targets, target{infra.KindPM2, a.Name})
 		}
 	}
-	if len(apps) == 0 {
+	if len(targets) == 0 {
 		if want != "" {
-			return nil, fmt.Errorf("infra: no pm2 app %q runs in %s", want, room.Name)
+			return nil, fmt.Errorf("infra: no app %q runs in %s", want, room.Name)
 		}
-		return nil, fmt.Errorf("infra: no pm2 app runs in %s (folder %s)", room.Name, room.Workspace)
+		return nil, fmt.Errorf("infra: no app runs in %s (folder %s)", room.Name, room.Workspace)
 	}
-	for _, name := range apps {
-		r, err := in.Do(ctx, infra.Action{Kind: infra.KindPM2, Target: name, Verb: verb})
+	names := make([]string, 0, len(targets))
+	for _, t := range targets {
+		r, err := in.Do(ctx, infra.Action{Kind: t.kind, Target: t.name, Verb: verb})
 		if err != nil {
-			return nil, fmt.Errorf("infra: %s %s: %w", verb, name, err)
+			return nil, fmt.Errorf("infra: %s %s: %w", verb, t.name, err)
 		}
 		fmt.Fprintf(c.Log, "%s\n%s\n", r.Ran, r.Output)
+		names = append(names, t.name)
 	}
-	return map[string]any{"apps": strings.Join(apps, ",")}, nil
+	return map[string]any{"apps": strings.Join(names, ",")}, nil
 }

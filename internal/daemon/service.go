@@ -21,6 +21,10 @@ type InstallArgs struct {
 	// Command is the bomclaw subcommand the service runs. Empty means
 	// "gateway"; the dashboard service sets "dashboard".
 	Command string
+	// NoCommand: the binary takes no subcommand (bomclaw-runtime).
+	NoCommand bool
+	// AbandonProcessGroup: the service's children outlive it (launchd).
+	AbandonProcessGroup bool
 }
 
 // ServiceRuntime holds the live state of a managed service.
@@ -106,6 +110,17 @@ func ResolveDashboard() (Service, error) {
 		return newLaunchdDashboard()
 	default:
 		return nil, fmt.Errorf("dashboard service not supported on %s — run `bomclaw dashboard` under your own supervisor", runtime.GOOS)
+	}
+}
+
+// ResolveRuntime returns the service of the runtime supervisor (`bomclaw
+// runtime serve`): one per machine, like the dashboard.
+func ResolveRuntime() (Service, error) {
+	switch runtime.GOOS {
+	case "darwin":
+		return newLaunchdRuntime()
+	default:
+		return nil, fmt.Errorf("runtime service not installed this way on %s — use deploy/linux/bomclaw-runtime.service", runtime.GOOS)
 	}
 }
 

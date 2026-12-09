@@ -8,6 +8,7 @@
 #   scripts/deploy.sh all                  also restart the three gateways
 #   scripts/deploy.sh all --force          even if other agent turns are running
 #   scripts/deploy.sh ... --report <room>  post the outcome in that room (default $BOMCLAW_PROJECT)
+#   scripts/deploy.sh ... --ref <ref>      build that commit or branch instead of origin/main
 #
 # Why a script: the steps have rules that cost an outage when one is skipped —
 # a signature that did not land kills the gateways at exec (2026-09-06), a
@@ -31,17 +32,19 @@ shift 2>/dev/null || true
 FORCE=0
 DETACHED=0
 REPORT=${BOMCLAW_PROJECT:-}
+REF=origin/main
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --detached) DETACHED=1 ;;
     --report) REPORT=$2; shift ;;
+    --ref) REF=$2; shift ;;
     *) echo "deploy: unknown flag $1" >&2; exit 2 ;;
   esac
   shift
 done
 case "$MODE" in dashboard|all) ;; *)
-  sed -n '2,11p' "$0" >&2; exit 2 ;;
+  sed -n '2,12p' "$0" >&2; exit 2 ;;
 esac
 
 LIVE=$HOME/.bomclaw
@@ -87,6 +90,9 @@ if [ "$DETACHED" -eq 1 ]; then
   pkill -f "claude -p .*--resume" || true
   for g in $GATEWAYS; do launchctl start "$g" || true; done
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard" || true
+  # The runtime supervisor, if installed: its apps keep running through
+  # this and are adopted by the new one (internal/supervisor).
+  launchctl kickstart -k "gui/$(id -u)/com.bomclaw.runtime" 2>/dev/null || true
   ok=$(health)
   rm -f "$LIVE/.deploying"
   if [ "$ok" -eq 4 ]; then
@@ -125,18 +131,18 @@ fi
 
 if [ -d "$WT" ]; then
   git -C "$WT" fetch -q origin main
-  git -C "$WT" checkout -q --detach origin/main
+  git -C "$WT" checkout -q --detach "$REF"
 else
   # The first deploy makes the worktree, from whichever checkout this script
   # was run in. Not from one under ~/Documents: launchd's agents cannot read it.
   REPO=$(cd "$(dirname "$0")/.." && pwd)
   git -C "$REPO" fetch -q origin main
-  git -C "$REPO" worktree add -q --detach "$WT" origin/main
+  git -C "$REPO" worktree add -q --detach "$WT" "$REF"
 fi
 COMMIT=$(git -C "$WT" log --oneline -1 | cut -c1-80)
 say "building $COMMIT"
 
-(cd "$WT" && go build -o "$WT/bomclaw.out" ./cmd/bomclaw/)
+(cd "$WT" && go build -o "$WT/bomclaw.out" ./cmd/bomclaw/ && go build -o "$WT/bomclaw-runtime.out" ./cmd/bomclaw-runtime/)
 (
   cd "$WT/dashboard"
   # node_modules stays in the worktree; reinstall only when the lockfile moved.
@@ -163,6 +169,17 @@ if ! codesign -dv "$BIN.new" 2>&1 | grep -q '^Identifier=com.bomclaw.gateway$'; 
   exit 4
 fi
 
+# The runtime supervisor's small binary: signed like the main one, swapped
+# the same way. Its service is restarted in phase 2 (apps keep running).
+cp "$WT/bomclaw-runtime.out" "$LIVE/bomclaw-runtime.new"
+if $TO codesign -f -s "$SIGN_ID" --identifier com.bomclaw.runtime "$LIVE/bomclaw-runtime.new" >/dev/null 2>&1 &&
+  codesign -dv "$LIVE/bomclaw-runtime.new" 2>&1 | grep -q '^Identifier=com.bomclaw.runtime$'; then
+  mv "$LIVE/bomclaw-runtime.new" "$LIVE/bomclaw-runtime"
+else
+  rm -f "$LIVE/bomclaw-runtime.new"
+  echo "deploy: bomclaw-runtime not signed; the old one stays" >&2
+fi
+
 cp "$BIN" "$BIN.bak-$(date +%Y%m%d-%H%M%S)"
 # shellcheck disable=SC2012
 ls -t "$BIN".bak-* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null || true
@@ -182,6 +199,7 @@ cp "$WT/scripts/deploy.sh" "$LIVE/deploy.sh.new" && chmod +x "$LIVE/deploy.sh.ne
 
 if [ "$MODE" = dashboard ]; then
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard"
+  launchctl kickstart -k "gui/$(id -u)/com.bomclaw.runtime" 2>/dev/null || true
   sleep 2
   if curl -sf -o /dev/null http://127.0.0.1:18780/health; then
     say "dashboard deployed: $COMMIT (the gateways run the new binary from their next restart)"

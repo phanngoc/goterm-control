@@ -23,6 +23,11 @@ type plistArgs struct {
 	WorkingDir  string
 	StdoutPath  string
 	StderrPath  string
+	// AbandonProcessGroup: when the job exits, launchd leaves the processes
+	// it started alive. The runtime supervisor needs it: its apps must
+	// outlive a supervisor restart (they run in their own sessions anyway;
+	// this says so to launchd as well).
+	AbandonProcessGroup bool
 }
 
 // buildPlist generates a launchd plist XML string.
@@ -44,6 +49,9 @@ func buildPlist(p plistArgs) string {
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
 	b.WriteString("\t<key>KeepAlive</key>\n\t<true/>\n")
 	b.WriteString("\t<key>ThrottleInterval</key>\n\t<integer>1</integer>\n")
+	if p.AbandonProcessGroup {
+		b.WriteString("\t<key>AbandonProcessGroup</key>\n\t<true/>\n")
+	}
 
 	// ProgramArguments
 	b.WriteString("\t<key>ProgramArguments</key>\n\t<array>\n")

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/safefs"
 )
 
 // Files dropped or pasted into a dashboard message box.
@@ -176,6 +177,9 @@ func saveUpload(w http.ResponseWriter, r *http.Request, dir, prefix string) {
 
 func serveUpload(w http.ResponseWriter, r *http.Request, dir string, db *coord.DB) {
 	rel := strings.TrimPrefix(r.URL.Path, UploadsPrefix)
+	// base/sub: the file is opened as sub/<day>/<file> inside base, so a
+	// link an agent left in a workspace's uploads cannot lead out of it.
+	base, sub := dir, "."
 	// Whose file: a customer workspace's under w/<id>/, else the operator's.
 	ws := coord.DefaultWorkspaceID
 	if strings.HasPrefix(rel, uploadWorkspacePrefix) {
@@ -192,6 +196,11 @@ func serveUpload(w http.ResponseWriter, r *http.Request, dir string, db *coord.D
 			return
 		}
 		dir = l.Uploads
+		// The workspace's root is the folder its sandbox cannot replace;
+		// uploads/ below it can be swapped for a link, like any of its files.
+		if rel, err := filepath.Rel(l.Root, l.Uploads); err == nil {
+			base, sub = l.Root, rel
+		}
 	}
 	if db != nil {
 		if id := auth.IdentityFrom(r.Context()); id != nil && !id.PlatformAdmin && !uploadMember(r.Context(), db, ws, id) {
@@ -209,17 +218,20 @@ func serveUpload(w http.ResponseWriter, r *http.Request, dir string, db *coord.D
 		http.NotFound(w, r)
 		return
 	}
-	full := filepath.Join(dir, parts[0], parts[1])
-	st, err := os.Stat(full)
-	if err != nil || st.IsDir() {
+	// Opened through the workspace's root, not by path: an agent can write
+	// <ws>/uploads/<day>/x as a link to the gateway's own files, and the
+	// dashboard would serve the target to any member (byo-agents.md, H2).
+	f, st, err := safefs.Open(base, filepath.Join(sub, parts[0], parts[1]))
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	defer f.Close()
 	// A dropped .html or .svg must not run as a page on the dashboard's origin.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
-	http.ServeFile(w, r, full)
+	http.ServeContent(w, r, parts[1], st.ModTime(), f)
 }
 
 // uploadName keeps a sender's file name readable but harmless: no directory

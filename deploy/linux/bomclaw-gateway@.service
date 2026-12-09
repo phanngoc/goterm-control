@@ -10,7 +10,11 @@ Group=bomclaw
 WorkingDirectory=/opt/bomclaw/agent%i
 EnvironmentFile=/opt/bomclaw/agent%i/.env
 Environment=XDG_RUNTIME_DIR=/run/user/%U
-ExecStart=/opt/bomclaw/bomclaw gateway --config /opt/bomclaw/agent%i/config.yaml
+# Each agent its own port, 1878<N>: without --port every instance took 18789,
+# and a gateway's start kills whatever else holds its port
+# (daemon.KillStaleListeners), so agent 2 killed agent 1. Agents find each
+# other through coord, not through fixed numbers.
+ExecStart=/opt/bomclaw/bomclaw gateway --config /opt/bomclaw/agent%i/config.yaml --port 1878%i
 Restart=on-failure
 RestartSec=5
 # Stops every turn's process group with the gateway (execution.KillSpawned

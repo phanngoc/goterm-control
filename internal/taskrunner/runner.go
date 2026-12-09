@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ngocp/goterm-control/internal/billing"
+	"github.com/ngocp/goterm-control/internal/execution"
 	"github.com/ngocp/goterm-control/internal/router"
 	"log"
 	"strings"
@@ -64,6 +65,10 @@ type Config struct {
 	// keeps its own lane regardless; this only widens the task lane, so a long
 	// task no longer holds up a short one queued behind it (design P3).
 	Concurrency int
+	// Gate is the machine's turn limit (coord.TurnGate), shared with chat and
+	// with every other gateway: a task run is a CLI turn like any other.
+	// nil = only Concurrency limits this lane.
+	Gate execution.Gate
 
 	// VerifyGoals turns on the reading of a finished goal by a peer that did
 	// not do the work. Off by default: it costs one model turn per goal, the
@@ -404,8 +409,20 @@ func (r *Runner) claimAndStart(ctx context.Context) bool {
 	default:
 		return false // every slot busy; a run ending pokes us
 	}
+	// A machine slot before the claim, so a claimed task never sits waiting
+	// on one while its lease runs.
+	releaseGate := func() {}
+	if r.cfg.Gate != nil {
+		rel, err := r.cfg.Gate.Acquire(ctx)
+		if err != nil {
+			<-r.slots
+			return false
+		}
+		releaseGate = rel
+	}
 	task, err := r.claim()
 	if err != nil {
+		releaseGate()
 		<-r.slots
 		if err != coord.ErrNoTask {
 			log.Printf("taskrunner: claim: %v", err)
@@ -416,6 +433,7 @@ func (r *Runner) claimAndStart(ctx context.Context) bool {
 	r.runs.Add(1)
 	go func() {
 		defer func() {
+			releaseGate()
 			<-r.slots
 			r.runs.Done()
 			r.Poke() // a slot opened; look for the next task now

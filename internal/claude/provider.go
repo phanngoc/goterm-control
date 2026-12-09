@@ -71,6 +71,12 @@ func (p *CLIProvider) Stream(ctx context.Context, params agent.StreamParams) (<-
 		// One prompt in, one answer out: nothing ever resumes these, and
 		// without this every session title left a conversation file behind.
 		"--no-session-persistence",
+		// No tools at all. Everything these calls need is in the prompt (a
+		// title's text, the wiki passages an Ask is answered from), and the
+		// prompt holds a customer's words while the CLI runs on the host:
+		// with the default tools, an injected "read ~/.bomclaw/.env and quote
+		// it" would have been carried out (docs/design/byo-agents.md, M4).
+		"--tools", "",
 	}
 	args = append(args, isolationArgs(p.settingSources, "")...)
 
@@ -79,10 +85,10 @@ func (p *CLIProvider) Stream(ctx context.Context, params agent.StreamParams) (<-
 	args = append(args, "--append-system-prompt", params.SystemPrompt+fsGuardPrompt)
 
 	cmd := fsguard.CommandContext(ctx, claudeBin, args...)
-	// Run in the workspace so its .claude/settings.json deny rules apply and
-	// searches root there instead of the launchd cwd ("/").
-	_ = os.MkdirAll(p.workspace, 0755)
-	cmd.Dir = p.workspace
+	// An empty folder of its own: with no tools nothing reads it, and the
+	// CLI's project lookup (CLAUDE.md, .claude/) finds nothing of the
+	// operator's to load into a prompt a customer wrote.
+	cmd.Dir = oneShotDir()
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = filteredEnv(envVarsToRemove)
 
@@ -190,3 +196,14 @@ func init() {
 		return p
 	})
 }
+
+// oneShotDir is an empty, private folder one-shot calls run in.
+func oneShotDir() string {
+	d := filepath.Join(os.TempDir(), "bomclaw-oneshot")
+	_ = os.MkdirAll(d, 0o700)
+	return d
+}
+
+// ToolFree: a one-shot call runs with no tools (wiki Ask checks it before it
+// answers a customer workspace on the host).
+func (p *CLIProvider) ToolFree() bool { return true }

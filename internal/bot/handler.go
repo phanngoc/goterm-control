@@ -682,8 +682,10 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 	// or after a reset) so Claude has durable facts plus short-term context.
 	newSessionContext := h.NewSessionContext(sess)
 
+	streamer := NewStreamer(h.bot, chatID, placeholder)
+	ctx = withQueueNotice(ctx, streamer)
 	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
-		return h.runClaude(ctx, sess, chatID, modelID, text, newSessionContext, NewStreamer(h.bot, chatID, placeholder), received)
+		return h.runClaude(ctx, sess, chatID, modelID, text, newSessionContext, streamer, received)
 	})
 
 	if err != nil {
@@ -731,6 +733,7 @@ func (h *Handler) RunTurn(ctx context.Context, sess *session.Session, chatID int
 	// and what the turn carries depends on whether it is still a resumed one.
 	defer h.beginTurn(chatID)()
 	memoryContext := h.NewSessionContext(sess)
+	ctx = withQueueNotice(ctx, sink)
 	return h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
 		return h.runClaude(ctx, sess, chatID, modelID, userText, memoryContext, sink, received)
 	})
@@ -1619,4 +1622,13 @@ func (h *Handler) buildHistoryContext(sessionID string, limit int) string {
 	}
 
 	return sb.String()
+}
+
+// withQueueNotice tells the person, in the turn's own reply, that their turn
+// is waiting for the machine: every slot is busy with other people's turns
+// (coord turn slots). Without it a queued turn looks like a hung agent.
+func withQueueNotice(ctx context.Context, sink TurnSink) context.Context {
+	return coord.WithTurnWait(ctx, func(held int) {
+		sink.NoteTool(fmt.Sprintf("đang xếp hàng — máy đang chạy %d lượt khác", held))
+	})
 }

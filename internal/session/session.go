@@ -111,6 +111,9 @@ type SessionSnapshot struct {
 	Label           string
 	Seq             int
 	MemoryFlushed   bool
+	// Workspace is the customer workspace the session's turns ran for, ""
+	// for the operator's own (the sandbox scope of its latest turn).
+	Workspace string
 }
 
 func New(chatID int64) *Session {
@@ -547,6 +550,7 @@ func (s *Session) Snapshot() SessionSnapshot {
 		Label:           s.Label,
 		Seq:             s.Seq,
 		MemoryFlushed:   s.MemoryFlushed,
+		Workspace:       s.sandbox.Workspace,
 	}
 }
 

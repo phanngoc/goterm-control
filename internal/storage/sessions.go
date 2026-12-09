@@ -116,8 +116,8 @@ func (s *SQLiteSessionStore) Save(chats map[int64]*session.ChatState) error {
 	sessStmt, err := tx.Prepare(`INSERT INTO sessions
 		(id, chat_id, created_at, updated_at, claude_session_id,
 		 message_count, input_tokens, output_tokens, compact_summary, label, seq,
-		 memory_flushed, provider, account)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 memory_flushed, provider, account, workspace_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			updated_at = excluded.updated_at,
 			claude_session_id = excluded.claude_session_id,
@@ -128,7 +128,10 @@ func (s *SQLiteSessionStore) Save(chats map[int64]*session.ChatState) error {
 			output_tokens = excluded.output_tokens,
 			compact_summary = excluded.compact_summary,
 			label = excluded.label,
-			memory_flushed = excluded.memory_flushed`)
+			memory_flushed = excluded.memory_flushed,
+			-- Sticky: a session that ever ran for a customer workspace stays
+			-- that workspace's, so erasing the workspace finds it.
+			workspace_id = CASE WHEN excluded.workspace_id != '' THEN excluded.workspace_id ELSE sessions.workspace_id END`)
 	if err != nil {
 		return fmt.Errorf("prepare sessions: %w", err)
 	}
@@ -157,7 +160,7 @@ func (s *SQLiteSessionStore) Save(chats map[int64]*session.ChatState) error {
 				snap.CreatedAt.Format(time.RFC3339), snap.UpdatedAt.Format(time.RFC3339),
 				snap.ClaudeSessionID, snap.MessageCount,
 				snap.InputTokens, snap.OutputTokens, snap.CompactSummary,
-				snap.Label, snap.Seq, memFlushed, snap.Provider, snap.Account,
+				snap.Label, snap.Seq, memFlushed, snap.Provider, snap.Account, snap.Workspace,
 			)
 			if err != nil {
 				return fmt.Errorf("upsert session %s: %w", snap.ID, err)
@@ -176,6 +179,41 @@ func (s *SQLiteSessionStore) Save(chats map[int64]*session.ChatState) error {
 func (s *SQLiteSessionStore) DeleteSession(sessionID string) error {
 	_, err := s.db.conn.Exec(`DELETE FROM sessions WHERE id = ?`, sessionID)
 	return err
+}
+
+// WorkspaceSessions lists the sessions that ran for workspace ws.
+func (s *SQLiteSessionStore) WorkspaceSessions(ws string) ([]string, error) {
+	if ws == "" {
+		return nil, fmt.Errorf("storage: no workspace")
+	}
+	rows, err := s.db.conn.Query(`SELECT id FROM sessions WHERE workspace_id = ? ORDER BY id`, ws)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// PurgeWorkspace deletes every session of workspace ws, and their messages
+// with them (ON DELETE CASCADE), and returns their ids so the caller can
+// remove what is kept beside the database (transcripts).
+func (s *SQLiteSessionStore) PurgeWorkspace(ws string) ([]string, error) {
+	ids, err := s.WorkspaceSessions(ws)
+	if err != nil || len(ids) == 0 {
+		return ids, err
+	}
+	if _, err := s.db.conn.Exec(`DELETE FROM sessions WHERE workspace_id = ?`, ws); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // pickMostRecent returns the ID of the most recently updated session.

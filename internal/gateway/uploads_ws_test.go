@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,5 +81,71 @@ func TestUploadStaysInItsWorkspace(t *testing.T) {
 	h(rec, as(post2, bo))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("outsider POST: %d", rec.Code)
+	}
+}
+
+// An agent writes its workspace's uploads/ from inside its sandbox; a link it
+// leaves there must not make the dashboard serve the gateway's own files to
+// the workspace's members (docs/design/byo-agents.md, H2).
+func TestUploadDoesNotFollowLinksOut(t *testing.T) {
+	dir := t.TempDir()
+	db, err := coord.Open(filepath.Join(dir, "coord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := filepath.Join(dir, "ws")
+	coord.SetWorkspacesRoot(root)
+	defer coord.SetWorkspacesRoot("")
+	an, _ := db.CreateAccount(coord.NewAccount{Username: "an", PasswordHash: "x"})
+	acme, err := db.CreateWorkspace("Acme", "", an.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := db.WorkspaceLayout(acme.ID)
+	if err != nil || !l.Isolated() {
+		t.Fatalf("layout: %+v %v", l, err)
+	}
+	secret := filepath.Join(dir, "secret.env")
+	if err := os.WriteFile(secret, []byte("TELEGRAM_TOKEN=x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	day := filepath.Join(l.Uploads, "2026-12-08")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(day, "x.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(day, "ok.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := UploadsHandler(filepath.Join(dir, "shared-uploads"), db)
+	get := func(name string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, UploadsPrefix+"w/"+acme.ID+"/2026-12-08/"+name, nil)
+		r = r.WithContext(auth.WithIdentity(r.Context(), &auth.Identity{AccountID: an.ID, Username: an.Username}))
+		rec := httptest.NewRecorder()
+		h(rec, r)
+		return rec
+	}
+	if rec := get("ok.txt"); rec.Code != http.StatusOK || rec.Body.String() != "ok" {
+		t.Fatalf("a real upload: %d %q", rec.Code, rec.Body)
+	}
+	if rec := get("x.txt"); rec.Code == http.StatusOK {
+		t.Fatalf("a link out was served: %q", rec.Body)
+	}
+	// uploads/ itself swapped for a link to the gateway's folder.
+	if err := os.RemoveAll(l.Uploads); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "gw", "2026-12-08"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "gw", "2026-12-08", "coord.db"), []byte("all"), 0o600)
+	if err := os.Symlink(filepath.Join(dir, "gw"), l.Uploads); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get("coord.db"); rec.Code == http.StatusOK {
+		t.Fatalf("uploads/ as a link served %q", rec.Body)
 	}
 }

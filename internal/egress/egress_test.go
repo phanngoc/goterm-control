@@ -74,6 +74,46 @@ func TestModelAPISwapsTheTurnTokenForTheRealCredential(t *testing.T) {
 	}
 }
 
+// The pool's key is shared by every turn that draws it, so only the Messages
+// API is reachable: the Files and Batches APIs keep state under the key, and
+// one workspace's turn could list and download another's (byo-agents.md, M3).
+func TestModelAPIReachesOnlyTheMessagesAPI(t *testing.T) {
+	var hits []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits = append(hits, r.Method+" "+r.URL.Path)
+		fmt.Fprint(w, `{}`)
+	}))
+	defer up.Close()
+	p := newTestProxy(t, up)
+	tok := p.Register(Policy{Workspace: "w1", Credential: FromValue("sk-ant-api03-real")})
+	do := func(method, path string) int {
+		req, _ := http.NewRequest(method, "http://"+p.Addr()+APIPrefix+path, strings.NewReader("{}"))
+		req.Header.Set("X-Api-Key", tok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, ok := range [][2]string{{"POST", "/v1/messages"}, {"POST", "/v1/messages/count_tokens"}, {"GET", "/v1/models"}, {"GET", "/v1/models/claude-haiku-5-5"}} {
+		if c := do(ok[0], ok[1]); c != http.StatusOK {
+			t.Errorf("%s %s: %d", ok[0], ok[1], c)
+		}
+	}
+	for _, bad := range [][2]string{{"GET", "/v1/files"}, {"GET", "/v1/files/file_1/content"}, {"POST", "/v1/messages/batches"},
+		{"GET", "/v1/messages/batches/b1/results"}, {"GET", "/v1/organizations/me"}, {"GET", "/v1/skills"}, {"DELETE", "/v1/models"}, {"GET", "/v1/messages/../files"}} {
+		if c := do(bad[0], bad[1]); c != http.StatusForbidden && c != http.StatusNotFound && c != http.StatusMovedPermanently {
+			t.Errorf("%s %s reached upstream: %d", bad[0], bad[1], c)
+		}
+	}
+	for _, h := range hits {
+		if strings.Contains(h, "files") || strings.Contains(h, "batches") || strings.Contains(h, "organizations") || strings.Contains(h, "skills") || strings.HasPrefix(h, "DELETE") {
+			t.Errorf("upstream saw %s", h)
+		}
+	}
+}
+
 func connect(t *testing.T, addr, target, token string) (int, net.Conn) {
 	t.Helper()
 	c, err := net.Dial("tcp", addr)
@@ -129,6 +169,8 @@ func TestConnectHonoursAllowlistAndBlocksPrivateAddresses(t *testing.T) {
 		"rebind.github.com:443": http.StatusForbidden, // allowed name, private address
 		"127.0.0.1:18789":       http.StatusForbidden, // the gateway
 		"169.254.169.254:80":    http.StatusForbidden, // metadata
+		"github.com:22":         http.StatusForbidden, // allowed name, not a web port (M2)
+		"github.com:5432":       http.StatusForbidden,
 	} {
 		if code, c := connect(t, p.Addr(), target, tok); code != want {
 			t.Errorf("%s: %d, want %d", target, code, want)
@@ -181,6 +223,10 @@ func TestAllowedAndPrivate(t *testing.T) {
 		"10.1.2.3": true, "172.20.0.1": true, "192.168.1.1": true, "127.0.0.1": true,
 		"169.254.169.254": true, "::1": true, "fd00::1": true, "100.64.1.1": true,
 		"8.8.8.8": false, "140.82.112.3": false, "2606:4700::1111": false,
+		// IPv6 that carries an IPv4 address (byo-agents.md, L2).
+		"64:ff9b::a9fe:a9fe": true, "64:ff9b::808:808": false, "2002:a9fe:a9fe::1": true,
+		"2002:808:808::1": false, "::a9fe:a9fe": true, "::ffff:169.254.169.254": true,
+		"2001:0:4136:e378::1": true,
 	} {
 		if Private(net.ParseIP(ip)) != want {
 			t.Errorf("Private(%s) != %v", ip, want)

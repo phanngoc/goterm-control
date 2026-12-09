@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +90,7 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 
 	argv := bw
 	if sr, err := exec.LookPath("systemd-run"); err == nil {
+		m.capSlice(t.ws)
 		pre := []string{sr, "--scope", "--quiet", "--collect",
 			"--slice=" + sliceName(t.ws),
 			"-p", fmt.Sprintf("MemoryMax=%dM", orInt(m.cfg.MemoryMB, 1024)),
@@ -98,7 +100,10 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		}
 		if os.Geteuid() != 0 {
 			pre = append(pre, "--user")
-		} else if uid := m.uid(t.ws); uid > 0 {
+		} else if uid := m.uid(t.ws); uid < 0 {
+			cleanup()
+			return nil, fmt.Errorf("sandbox: no uid of its own for workspace %s", t.ws)
+		} else if uid > 0 {
 			pre = append(pre, fmt.Sprintf("--uid=%d", uid), fmt.Sprintf("--gid=%d", uid))
 		}
 		argv = append(append(pre, "--"), bw...)
@@ -109,6 +114,30 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		return nil, err
 	}
 	return &Prepared{Path: path, Args: argv, Dir: t.dir, Env: env, Close: cleanup}, nil
+}
+
+// capSlice puts a ceiling on a workspace's slice, over all its turns at once.
+// The per-turn caps below bound one turn; without this, one workspace running
+// many turns at once took every core and all the memory the machine had, and
+// the other workspaces' turns waited (docs/design/byo-agents.md, M5). Twice a
+// turn's share: two turns at full tilt, or several lighter ones.
+func (m *Manager) capSlice(ws string) {
+	sc, err := exec.LookPath("systemctl")
+	if err != nil {
+		return
+	}
+	args := []string{}
+	if os.Geteuid() != 0 {
+		args = append(args, "--user")
+	}
+	args = append(args, "set-property", "--runtime", sliceName(ws),
+		fmt.Sprintf("MemoryMax=%dM", 2*orInt(m.cfg.MemoryMB, 1024)),
+		"MemorySwapMax=0",
+		fmt.Sprintf("CPUQuota=%d%%", 2*orInt(m.cfg.CPUPercent, 100)),
+		"TasksMax=1024")
+	if out, err := exec.Command(sc, args...).CombinedOutput(); err != nil {
+		log.Printf("sandbox: cap slice of %s: %v %s", ws, err, strings.TrimSpace(string(out)))
+	}
 }
 
 func sliceName(ws string) string {

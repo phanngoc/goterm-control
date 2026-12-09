@@ -22,6 +22,7 @@ const (
 // a phone at night, and each is undoable by another one of them — except
 // pm2 delete, which forgets the app (its ecosystem file still brings it back).
 var verbs = map[string][]string{
+	KindApp:     {"restart", "stop", "start", "delete"},
 	KindPM2:     {"restart", "stop", "start", "delete"},
 	KindLaunchd: {"restart", "stop", "start", "remove"},
 	KindPID:     {"kill", "adopt"},
@@ -53,6 +54,11 @@ var SelfLabel = os.Getenv("XPC_SERVICE_NAME")
 func (in *Infra) Do(ctx context.Context, a Action) (Result, error) {
 	if !allowed(a.Kind, a.Verb) {
 		return Result{}, fmt.Errorf("%s cannot %q (allowed: %s)", a.Kind, a.Verb, strings.Join(verbs[a.Kind], ", "))
+	}
+	if a.Kind == KindApp {
+		// The supervisor validates the name against its own specs; no
+		// snapshot (lsof, ps) needed for that.
+		return in.appAction(a)
 	}
 	snap := in.Snapshot(ctx)
 	switch a.Kind {
@@ -209,6 +215,12 @@ func (in *Infra) Logs(ctx context.Context, kind, target string, lines int) (map[
 	snap := in.Snapshot(ctx)
 	var out, errLog string
 	switch kind {
+	case KindApp:
+		for _, a := range snap.Apps {
+			if a.Name == target {
+				out, errLog = a.OutLog, a.ErrLog
+			}
+		}
 	case KindPM2:
 		for _, a := range snap.PM2 {
 			if a.Name == target {
@@ -222,7 +234,7 @@ func (in *Infra) Logs(ctx context.Context, kind, target string, lines int) (map[
 			}
 		}
 	default:
-		return nil, fmt.Errorf("logs are for pm2 apps and LaunchAgents")
+		return nil, fmt.Errorf("logs are for apps, pm2 apps and LaunchAgents")
 	}
 	if out == "" && errLog == "" {
 		return nil, fmt.Errorf("%s %q has no log files", kind, target)

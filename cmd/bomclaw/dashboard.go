@@ -165,7 +165,7 @@ func runDashboard(args []string) {
 		if err != nil {
 			return err
 		}
-		if p, err := coordDB.WorkspacePlan(ws); err == nil && p.ID != coord.PlanInternal {
+		if !coord.Trusted(ws) {
 			return fmt.Errorf("Preview chưa mở cho workspace khách (dev server sẽ chạy ngoài sandbox) — dùng publish để xem bản chạy thật")
 		}
 		return nil

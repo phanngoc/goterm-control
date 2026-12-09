@@ -120,6 +120,9 @@ func main() {
 	case "dashboard":
 		runDashboardCommand(os.Args[2:])
 		return
+	case "runtime":
+		runRuntime(os.Args[2:])
+		return
 	case "passwd":
 		runPasswdCmd(os.Args[2:])
 	case "user":
@@ -218,6 +221,8 @@ Commands:
   gateway restart    Restart the installed service
   gateway status     Show service status and health
   dashboard          Serve the web dashboard in its own process (install/uninstall/restart/status)
+  runtime            Supervise project servers in place of pm2 (serve/install/restart/status)
+  infra              What runs on this machine: apps, LaunchAgents, ports (run/adopt/migrate-pm2)
   send               Send a message to the agent via gateway
   status             Show gateway status (via WebSocket)
   models             List available models
@@ -571,6 +576,20 @@ func runGateway(args []string) {
 			log.Printf("connectgw: %v — connections unavailable", err)
 		}
 	}
+	// Customer workspaces with dashboard auth off: every request is the
+	// operator's (gateway.Authorize lets a nil identity through, which is
+	// right on a single-user machine), so any customer who reaches the port
+	// reaches every workspace (docs/design/byo-agents.md, L4).
+	//
+	// Loopback alone is tolerated: that is agents 2 and 3 today, reached only
+	// through agent 1's authenticated relay, and a sandboxed turn cannot
+	// reach any loopback port but its proxy's. Anything wider is refused.
+	if cfg.Sandbox.Enabled && !cfg.Gateway.Auth.Enabled {
+		if ip := net.ParseIP(*bind); *bind != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			log.Fatalf("sandbox.enabled serves customer workspaces, gateway.auth.enabled is false and the gateway listens on %s: turn auth on, or bind to 127.0.0.1", *bind)
+		}
+		log.Printf("gateway: WARNING auth is off with customer workspaces; safe only while this port stays on loopback (%s)", *bind)
+	}
 	if cfg.Sandbox.Enabled {
 		if coordDB == nil {
 			log.Fatalf("sandbox: enabled but there is no shared database to tell customer workspaces apart")
@@ -604,10 +623,7 @@ func runGateway(args []string) {
 			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
 			AgentID: cfg.Agent.ID,
 			Routes:  sandboxRoutes(coordDB, gateway.NewEnvManager(coordDB, nil), connectGW, bopStore, publicOrigin(coordDB)),
-		}, func(ws string) bool {
-			p, err := coordDB.WorkspacePlan(ws)
-			return err == nil && p.ID == coord.PlanInternal
-		})
+		}, coord.Trusted)
 		if err != nil {
 			log.Fatalf("sandbox: %v", err)
 		}
@@ -627,6 +643,8 @@ func runGateway(args []string) {
 			// P3: how many tasks this agent runs side by side. Chat keeps its
 			// own lane; this only stops a long task from blocking a short one.
 			Concurrency: cfg.Tasks.Concurrency,
+			// The machine's turn limit, the same one chat turns take.
+			Gate:        taskGate(cfg, coordDB),
 			VerifyGoals: cfg.Tasks.VerifyGoals,
 			RemindAfter: time.Duration(max(cfg.Tasks.RemindAfterHours, 0)) * time.Hour,
 			// A goal's own checks are run by the system; they must not be a
@@ -2027,4 +2045,17 @@ func configureFSGuard(cfg *config.Config, announce bool) {
 	} else {
 		log.Printf("fs guard: off")
 	}
+}
+
+// taskGate is the machine-wide turn limit for the task lane, or nil when it
+// is off. A nil *coord.TurnGate must not become a non-nil interface.
+func taskGate(cfg *config.Config, db *coord.DB) execution.Gate {
+	if db == nil {
+		return nil
+	}
+	n := coord.MachineTurnSlots(cfg.Turns.MachineMax)
+	if n <= 0 {
+		return nil
+	}
+	return &coord.TurnGate{DB: db, Agent: cfg.Agent.ID, Max: n}
 }

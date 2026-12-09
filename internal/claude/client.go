@@ -549,12 +549,18 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			_ = cmd.Wait()
 		}
 	}()
-	// Drain stderr to logs.
+	// Drain stderr to logs, each line marked with whose turn it was: the
+	// gateway's log holds every workspace's, and a customer's must be
+	// findable to hand over or erase (docs/design/byo-agents.md, N1).
+	logWS := sess.SandboxWorkspace()
+	if logWS == "" {
+		logWS = "operator"
+	}
 	go func() {
 		defer close(stderrDone)
 		s := bufio.NewScanner(stderr)
 		for s.Scan() {
-			log.Printf("claude stderr: %s", s.Text())
+			log.Printf("claude stderr ws=%s: %s", logWS, s.Text())
 			if stderrText.Len() < 64*1024 {
 				stderrText.WriteString(s.Text() + "\n")
 			}

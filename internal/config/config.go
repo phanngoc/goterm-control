@@ -35,6 +35,7 @@ type Config struct {
 
 	// Tasks controls whether this agent picks up work its peers queued.
 	Tasks TasksConfig `yaml:"tasks"`
+	Turns TurnsConfig `yaml:"turns"`
 
 	// Schedules controls the scheduler loop that fires timed work from the
 	// shared database. Off until enabled, like everything that spends tokens
@@ -156,6 +157,14 @@ func (c CoordConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
 // AutoClaim defaults to OFF and should stay off unless the agent is meant to
 // act unattended: a claimed task is executed with the same machine access the
 // chat backend has, and nobody is watching when it runs.
+// TurnsConfig limits agent turns across the whole machine (coord turn slots).
+type TurnsConfig struct {
+	// MachineMax is how many turns every gateway on this machine runs at
+	// once, together. 0 (default) = derived from the machine's memory
+	// (coord.AutoTurnSlots); negative = no machine-wide limit.
+	MachineMax int `yaml:"machine_max"`
+}
+
 type TasksConfig struct {
 	AutoClaim           bool `yaml:"auto_claim"`
 	PollIntervalSeconds int  `yaml:"poll_interval_seconds"` // default 60

@@ -23,6 +23,14 @@ type fakeOneShot struct {
 	usage  *agent.Usage
 }
 
+// ToolFree: like the claude one-shot, it has no tools.
+func (f *fakeOneShot) ToolFree() bool { return true }
+
+// toolOneShot is a one-shot that keeps the CLI's tools (codex read-only).
+type toolOneShot struct{ fakeOneShot }
+
+func (toolOneShot) ToolFree() bool { return false }
+
 func (f *fakeOneShot) Stream(ctx context.Context, p agent.StreamParams) (<-chan agent.StreamEvent, error) {
 	f.prompt = p.Messages[0].Content
 	ch := make(chan agent.StreamEvent, 2)
@@ -250,5 +258,21 @@ func TestWikiAskIsChargedToTheRoomsWorkspace(t *testing.T) {
 	fake.prompt = ""
 	if _, err := AskWiki(context.Background(), deps, f.acmeGe, "rollback", "an"); !errors.Is(err, coord.ErrPlanLimit) || fake.prompt != "" {
 		t.Fatalf("out of credit: %v (model asked: %v)", err, fake.prompt != "")
+	}
+}
+
+// A customer's question is answered on the host, outside any sandbox: only a
+// one-shot with no tools may do it (docs/design/byo-agents.md, M4).
+func TestWikiAskRefusesAToolUsingOneShotForACustomer(t *testing.T) {
+	f := newWSFixture(t)
+	db := f.deps.Coord
+	if err := db.SetWorkspacePlan(f.acme.ID, coord.PlanPro, time.Time{}, "", "test"); err != nil {
+		t.Fatal(err)
+	}
+	db.WriteWiki(f.acmeGe, "docs/deploy.md", "# Deploy\n\n## Rollback\n\nhealth gate rolls back", "", "an")
+	deps := f.deps
+	deps.OneShot, deps.OneShotModel = &toolOneShot{fakeOneShot{reply: "x"}}, "m"
+	if _, err := AskWiki(context.Background(), deps, f.acmeGe, "rollback", "an"); err == nil {
+		t.Fatal("a one-shot with tools answered a customer workspace")
 	}
 }

@@ -155,8 +155,21 @@ func AskWiki(ctx context.Context, deps Deps, channelID, q, who string) (*WikiAns
 	// before the model is asked (Internal and the operator's own are never
 	// refused).
 	ws := ""
-	if c, err := deps.Coord.GetChannel(channelID); err == nil {
-		ws = c.WorkspaceID
+	c, err := deps.Coord.GetChannel(channelID)
+	if err != nil {
+		return nil, fmt.Errorf("ask: room %s: %w", channelID, err)
+	}
+	ws = c.WorkspaceID
+	if ws == "" {
+		ws = coord.DefaultWorkspaceID
+	}
+	// The answer is computed on the host, out of any sandbox, from a prompt
+	// that holds a customer's question. Only a one-shot that has no tools to
+	// act on it may run it (docs/design/byo-agents.md, M4).
+	if !coord.Trusted(ws) {
+		if tf, ok := deps.OneShot.(interface{ ToolFree() bool }); !ok || !tf.ToolFree() {
+			return nil, fmt.Errorf("ask: this agent's one-shot model can use tools on the host, so it does not answer customer workspaces")
+		}
 	}
 	if err := deps.Coord.CheckCredits(ws, askNeed); err != nil {
 		return nil, err
@@ -242,7 +255,6 @@ func askCost(model string, u *agent.Usage, sentChars, gotChars int) (usd, credit
 	}
 	return usd, usd * coord.CreditsPerUSD
 }
-
 
 var citeRe = regexp.MustCompile(`\[(\d{1,2})\]`)
 
