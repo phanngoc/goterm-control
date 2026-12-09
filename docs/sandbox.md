@@ -21,8 +21,40 @@ VPS runs about 12 turns at once and any number of idle workspaces.
 The egress proxy (`internal/egress`) serves the model API under `/anthropic`
 (API key → `x-api-key`, subscription token → `Authorization: Bearer` +
 `anthropic-beta: oauth-2025-04-20`) and an HTTP/CONNECT proxy for everything
-else: only allowlisted hosts (`egress.DefaultAllow` + `sandbox.allow_domains`),
-never a private, loopback, link-local or metadata address.
+else, following the workspace's **internet policy**.
+
+### Internet policy per workspace
+
+Each workspace's owners and admins choose what its agents reach, on
+**Workspace → Bảo mật Internet** (`/app/admin/network`, RPC
+`workspace.network|set_network|network_dismiss`, stored in coord
+`workspace_network`, schema v35). Modelled on Devin's security profiles:
+
+| Mode | Reaches |
+|------|---------|
+| `open` (default; no row = open) | any public host, minus the workspace's deny list |
+| `allowlist` | `egress.DefaultAllow` (GitHub, npm, PyPI, Go) + `sandbox.allow_domains` + the workspace's allow list, minus its deny list |
+| `off` | nothing on the internet; the model API and `/mcp`, `/connect`, `/ops` still work (served by the proxy, not reached over the internet) |
+
+Patterns: `tinhte.vn`, `*.vnexpress.net` (subdomains, not the apex), an IP or
+a CIDR; a pasted URL is cut to its host (`egress.CleanPatterns`).
+
+The floor holds in every mode and no workspace lifts it: never a private,
+loopback, link-local, CGNAT or metadata address (judged on the resolved IP,
+which is then dialed, so DNS cannot change between check and connect), and
+only ports 80 and 443.
+
+- The policy is read when a turn starts (`sandbox.Config.Network`), so a
+  change applies from the next turn. A publish build (`Manager.Command`)
+  always reaches the registries, whatever the mode (deny still applies).
+- Every refusal is recorded per workspace (`egress_blocks`: host, reason,
+  count, last agent) and listed on the page with **Cho phép** / **Bỏ qua**;
+  saving a policy drops the hosts it now lets through.
+- The 403 tells the agent where the policy is changed, and the sandbox prompt
+  (`Manager.PromptNote`) states the current mode, so the agent tells the
+  person which host was refused and that an owner/admin can open it.
+- Not done: Devin CLI's "limited" (GET/HEAD only) mode — an HTTPS CONNECT
+  hides the method unless TLS is intercepted.
 
 Inside a sandbox, nothing that opens the shared databases or deploy secrets
 runs: those hold every workspace. What a customer's agent needs from bomclaw
@@ -79,7 +111,7 @@ files.
 sandbox:
   enabled: true
   root: /srv/bomclaw/ws        # <root>/<workspace>/{projects,rooms,runs,artifacts,uploads,home,tmp}
-  allow_domains: ["*.vercel.app"]
+  allow_domains: ["*.vercel.app"]  # always reachable in a workspace's allowlist mode
   memory_mb: 1024
   cpu_percent: 100
   uid_base: 0                  # >0 and gateway as root: one uid per workspace

@@ -57,6 +57,9 @@ var memberMethods = map[string]bool{
 	"workspace.get": true, "workspace.members": true, "workspace.update": true,
 	"workspace.invite": true, "workspace.invites": true, "workspace.revoke_invite": true,
 	"workspace.set_role": true, "workspace.remove_member": true,
+	// Its internet policy (network.go): anyone reads it, the handlers let
+	// owners and admins change it.
+	"workspace.network": true, "workspace.set_network": true, "workspace.network_dismiss": true,
 	// The workspace's own plan and usage (plans.go).
 	"workspace.plan": true,
 	// Its AI credit: balance and what spent it (credits.go).

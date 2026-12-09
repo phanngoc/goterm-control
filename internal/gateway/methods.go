@@ -32,6 +32,10 @@ import (
 
 // Deps holds the dependencies needed by RPC method handlers.
 type Deps struct {
+	// EgressAllow is the operator's sandbox.allow_domains: always reachable
+	// in a workspace's allowlist mode, shown on its Bảo mật Internet page.
+	EgressAllow []string
+
 	// InviteMail emails an invite link (to, workspace, inviter, token). Nil
 	// when no SMTP is configured: the link is then copied by hand.
 	InviteMail func(to, workspace, inviter, token string) error
@@ -403,6 +407,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleWorkspaceSetRole(ctx, deps, params)
 		case "workspace.remove_member":
 			return handleWorkspaceRemoveMember(ctx, deps, params)
+		case "workspace.network":
+			return handleWorkspaceNetwork(ctx, deps, params)
+		case "workspace.set_network":
+			return handleWorkspaceSetNetwork(ctx, deps, params)
+		case "workspace.network_dismiss":
+			return handleWorkspaceNetworkDismiss(ctx, deps, params)
 		case "workspace.add_agent":
 			return handleWorkspaceAgent(ctx, deps, params, true)
 		case "workspace.remove_agent":

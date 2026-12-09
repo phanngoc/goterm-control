@@ -16,6 +16,7 @@ import AccessPane from './AccessPane'
 import InfraPane from './InfraPane'
 import ConnectionsPane from './ConnectionsPane'
 import WorkspacePane from './WorkspacePane'
+import NetworkPane from './NetworkPane'
 import BusinessPane from './business/BusinessPane'
 import WikiPane from './wiki/WikiPane'
 import { canManage, isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
@@ -32,6 +33,7 @@ const LABELS: Record<Pane, string> = {
   messages: 'Messages',
   inbox: 'Chờ bạn',
   workspace: 'Workspace',
+  network: 'Bảo mật Internet',
   business: 'Business',
   wiki: 'Wiki',
   tasks: 'Tasks',
@@ -52,7 +54,7 @@ const LABELS: Record<Pane, string> = {
 
 // The sidebar's System section, in the order work reaches for them: what is
 // being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'burn', 'access', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'network', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'burn', 'access', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
@@ -155,7 +157,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
 
   // Business is the workspace's own data: every member has it. So is the
   // board of its rooms' work, and what each agent is doing on it.
-  const tools = (operator ? TOOL_ORDER : ['inbox', 'tasks', 'workspace', 'business', 'wiki'] as Pane[]).map(key => ({
+  const tools = (operator ? TOOL_ORDER : ['inbox', 'tasks', 'workspace', 'network', 'business', 'wiki'] as Pane[]).map(key => ({
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined
       : key === 'inbox' ? data?.stats.waiting_on_person || undefined
@@ -165,6 +167,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   const toolPane = (
     <div className="h-full min-h-0">
       {pane === 'workspace' && <WorkspacePane call={call} me={me} />}
+      {pane === 'network' && <NetworkPane call={call} />}
       {pane === 'wiki' && <WikiPane call={call} channelID={wikiChannel} path={wikiPath} />}
       {pane === 'business' && <BusinessPane call={call} canManage={canManage(me)}
         openID={recordId} onOpenID={onRecordId}

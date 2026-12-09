@@ -47,7 +47,7 @@ func CanSandbox(llm any) bool {
 // that is the customer's to know, and an agent told "your workspace is
 // ~/goterm-workspace" writes that path into the work it hands on, where it
 // means a different folder for every agent that reads it.
-const CustomerSystemPrompt = `You are an AI agent working for the people of this workspace. You run inside the workspace's sandbox: you can reach the workspace's own folder and nothing else of the machine, and the network only through an allowlisted proxy.
+const CustomerSystemPrompt = `You are an AI agent working for the people of this workspace. You run inside the workspace's sandbox: you can reach the workspace's own folder and nothing else of the machine, and the network only through the system's proxy, which follows the workspace's internet policy (see Sandbox below).
 
 ## Where files go
 - The workspace's folder is $BOMCLAW_WORKSPACE_DIR. Inside it: projects/<name>/ (one per project channel), rooms/<room-id>/ (a room that is not a project, such as #general or a direct message), runs/<context-id>/ (scratch a task tree shares between its agents), artifacts/ and uploads/.

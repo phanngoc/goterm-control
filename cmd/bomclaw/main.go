@@ -623,6 +623,9 @@ func runGateway(args []string) {
 			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
 			AgentID: cfg.Agent.ID,
 			Routes:  sandboxRoutes(coordDB, gateway.NewEnvManager(coordDB, nil), connectGW, bopStore, publicOrigin(coordDB)),
+			// Each workspace's internet policy, read as a turn starts, and
+			// what it refused, for its admins (Workspace → Bảo mật Internet).
+			Network: workspaceNetwork(coordDB), OnBlocked: recordEgressBlock(coordDB),
 		}, coord.Trusted)
 		if err != nil {
 			log.Fatalf("sandbox: %v", err)
@@ -779,6 +782,7 @@ func runGateway(args []string) {
 	}
 
 	deps := gateway.Deps{
+		EgressAllow:   cfg.Sandbox.AllowDomains,
 		InviteMail:    inviteMailer(authMgr),
 		ApprovalTTL:   time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Sessions:      sessions,
