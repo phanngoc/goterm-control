@@ -151,7 +151,8 @@ func runDashboard(args []string) {
 		coord.SetWorkspacesRoot(root)
 		_ = os.Setenv(coord.WorkspacesRootEnv, root)
 		if buildSandbox, err = sandbox.New(sandbox.Config{Enabled: true, Root: root, Allow: cfg.Sandbox.AllowDomains,
-			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase}, nil); err != nil {
+			MemoryMB: cfg.Sandbox.MemoryMB, CPUPercent: cfg.Sandbox.CPUPercent, UIDBase: cfg.Sandbox.UIDBase,
+			Network: workspaceNetwork(coordDB), OnBlocked: recordEgressBlock(coordDB)}, nil); err != nil {
 			log.Fatalf("sandbox: %v", err)
 		}
 		defer buildSandbox.Close()
@@ -178,6 +179,7 @@ func runDashboard(args []string) {
 
 	askProvider, askModel := bot.CLIOneShot(cfg, models.NewResolver(cfg.Models.Default, cfg.Models.Custom))
 	deps := gateway.Deps{
+		EgressAllow:  cfg.Sandbox.AllowDomains,
 		InviteMail:   inviteMailer(authMgr),
 		ApprovalTTL:  time.Duration(cfg.Security.Approvals.TTLMinutes) * time.Minute,
 		Preview:      previews,

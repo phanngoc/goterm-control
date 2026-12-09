@@ -1,9 +1,12 @@
 package sandbox
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ngocp/goterm-control/internal/egress"
 )
 
 func TestTakeCredentialStripsEverySecret(t *testing.T) {
@@ -85,6 +88,66 @@ func TestVendorKeysStayWithTheProxy(t *testing.T) {
 		"OPENAI_API_KEY=turn-x", "OPENAI_BASE_URL=http://127.0.0.1:9/v/openai"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+}
+
+// A turn takes its workspace's mode and lists; a build keeps the registries
+// whatever the mode; no policy, or a policy that cannot be read, leaves the
+// allowlist.
+func TestPolicyFollowsTheWorkspace(t *testing.T) {
+	nets := map[string]egress.Network{
+		"w-open": {Mode: egress.ModeOpen, Deny: []string{"bad.example"}},
+		"w-list": {Mode: egress.ModeAllowlist, Allow: []string{"tinhte.vn"}},
+		"w-off":  {Mode: egress.ModeOff},
+	}
+	m := &Manager{cfg: Config{Allow: []string{"op.example"}, Network: func(ws string) (egress.Network, error) {
+		if n, ok := nets[ws]; ok {
+			return n, nil
+		}
+		return egress.Network{}, errors.New("db down")
+	}}}
+	sc := func(ws string) egress.Scope { return egress.Scope{Workspace: ws} }
+
+	if p := m.policy(sc("w-open"), egress.Credential{}, false); p.Mode != egress.ModeOpen || len(p.Deny) != 1 {
+		t.Errorf("open: %+v", p)
+	}
+	p := m.policy(sc("w-list"), egress.Credential{}, false)
+	if p.Mode != egress.ModeAllowlist || !egress.Allowed(p.Allow, "tinhte.vn") || !egress.Allowed(p.Allow, "op.example") || !egress.Allowed(p.Allow, "registry.npmjs.org") {
+		t.Errorf("allowlist: %+v", p)
+	}
+	if p := m.policy(sc("w-off"), egress.Credential{}, false); p.Mode != egress.ModeOff {
+		t.Errorf("off: %+v", p)
+	}
+	if p := m.policy(sc("w-off"), egress.Credential{}, true); p.Mode != egress.ModeAllowlist || !egress.Allowed(p.Allow, "registry.npmjs.org") {
+		t.Errorf("a build with the internet off: %+v", p)
+	}
+	if p := m.policy(sc("w-broken"), egress.Credential{}, false); p.Mode != egress.ModeAllowlist || egress.Allowed(p.Allow, "tinhte.vn") {
+		t.Errorf("unreadable policy: %+v", p)
+	}
+	if p := (&Manager{}).policy(sc("w-open"), egress.Credential{}, false); p.Mode != egress.ModeAllowlist {
+		t.Errorf("no Network hook: %+v", p)
+	}
+}
+
+// The agent is told the policy its proxy enforces, and who can change it.
+func TestPromptNoteFollowsThePolicy(t *testing.T) {
+	nets := map[string]egress.Network{
+		"w-open": {Mode: egress.ModeOpen, Deny: []string{"bad.example"}},
+		"w-list": {Mode: egress.ModeAllowlist, Allow: []string{"tinhte.vn"}},
+		"w-off":  {Mode: egress.ModeOff},
+	}
+	m := &Manager{cfg: Config{Network: func(ws string) (egress.Network, error) { return nets[ws], nil }}}
+	for ws, want := range map[string][]string{
+		"w-open": {"MỞ Internet", "bad.example"},
+		"w-list": {"chỉ cho phép", "tinhte.vn", "github.com"},
+		"w-off":  {"TẮT Internet"},
+	} {
+		note := m.PromptNote(ws)
+		for _, w := range append(want, "/app/admin/network", "cổng khác 80/443") {
+			if !strings.Contains(note, w) {
+				t.Errorf("%s: %q missing from %q", ws, w, note)
+			}
 		}
 	}
 }

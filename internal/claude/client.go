@@ -420,7 +420,8 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	if sandboxed {
 		// The operator's system_prompt is about his machine; a customer's
 		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
-		systemPrompt = chat.CustomerSystemPrompt + c.extra(chat.WorkspaceFor(sess, c.workspace)) + sandbox.PromptNote
+		systemPrompt = chat.CustomerSystemPrompt + c.extra(chat.WorkspaceFor(sess, c.workspace)) +
+			activeSandbox.Load().PromptNote(sess.SandboxWorkspace())
 	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext

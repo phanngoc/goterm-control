@@ -38,6 +38,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -89,10 +90,42 @@ type Scope struct {
 	Requester string // the account that asked; "" for schedules and agents
 }
 
+// Network modes: what a workspace's turns may reach on the internet, chosen
+// by its admins (coord.WorkspaceNetwork; docs/sandbox.md). Whatever the mode,
+// the floor holds: no private, loopback, link-local or metadata address, and
+// web ports only. The model API and bomclaw's own routes are served by this
+// proxy, not reached over the internet, so they work in every mode.
+const (
+	// ModeOpen reaches any public host, except the workspace's Deny list.
+	// The default: an agent that cannot read the web cannot do most work.
+	ModeOpen = "open"
+	// ModeAllowlist reaches only Allow (the registries in DefaultAllow, the
+	// operator's sandbox.allow_domains and the workspace's own list), minus
+	// Deny.
+	ModeAllowlist = "allowlist"
+	// ModeOff reaches nothing on the internet.
+	ModeOff = "off"
+)
+
+// Network is a workspace's internet policy, as its admins set it.
+type Network struct {
+	Mode  string   `json:"mode"`
+	Allow []string `json:"allow"`
+	Deny  []string `json:"deny"`
+}
+
+// ValidMode reports one of the Mode* values.
+func ValidMode(m string) bool { return m == ModeOpen || m == ModeAllowlist || m == ModeOff }
+
 // Policy is what one turn may reach.
 type Policy struct {
-	Workspace  string
-	Allow      []string // host patterns: "github.com", "*.npmjs.org"
+	Workspace string
+	// Mode is one of the Mode* values; "" is ModeAllowlist, what every turn
+	// had before workspaces chose (and what a publish build without a
+	// workspace policy still gets).
+	Mode       string
+	Allow      []string // host patterns: "github.com", "*.npmjs.org", "203.0.113.0/24"
+	Deny       []string // host patterns never reached, in any mode
 	Credential Credential
 	Scope      Scope
 }
@@ -128,7 +161,25 @@ type Proxy struct {
 	// Routes are gateway paths a turn may call with its token, keyed by
 	// prefix ("/mcp/", "/connect/").
 	Routes map[string]Route
+	// OnBlocked hears of every destination a turn was refused, so a
+	// workspace's admins can see what their policy stopped and allow it
+	// (coord.RecordEgressBlock). Called on the request's goroutine: keep it
+	// quick. reason is one of the Block* values.
+	OnBlocked func(sc Scope, host, reason string)
 }
+
+// Why a destination was refused.
+const (
+	BlockOff        = "off"         // the workspace has the internet off
+	BlockNotAllowed = "not_allowed" // allowlist mode, not on the list
+	BlockDenied     = "denied"      // on the workspace's deny list
+	BlockPort       = "port"        // not 80 or 443
+	BlockPrivate    = "private"     // resolves to a private address
+)
+
+// settingsHint tells the agent, and through it the person, where the policy
+// is changed: a refusal that only says "blocked" sends people to the operator.
+const settingsHint = " — a workspace owner or admin can change this under Workspace → Bảo mật Internet (/app/admin/network)"
 
 type unixListener struct {
 	ln   net.Listener
@@ -531,14 +582,25 @@ func (p *Proxy) dialAllowed(ctx context.Context, pol *Policy, hostport string) (
 	if err != nil {
 		host, port = hostport, "443"
 	}
-	if !Allowed(pol.Allow, host) {
-		return nil, fmt.Errorf("%w: %s is not on this workspace's allowlist", ErrBlocked, host)
+	block := func(reason, format string, a ...any) error {
+		if p.OnBlocked != nil {
+			p.OnBlocked(pol.Scope, strings.ToLower(strings.TrimSuffix(host, ".")), reason)
+		}
+		return fmt.Errorf("%w: "+format, append([]any{ErrBlocked}, a...)...)
 	}
-	// An allowed name is a web service; its other ports are not part of
-	// what was allowed (SSH, SMTP, a database a CDN edge also answers on)
-	// (docs/design/byo-agents.md, M2).
+	switch {
+	case pol.Mode == ModeOff:
+		return nil, block(BlockOff, "this workspace has the internet turned off (%s)%s", host, settingsHint)
+	case Allowed(pol.Deny, host):
+		return nil, block(BlockDenied, "%s is on this workspace's deny list%s", host, settingsHint)
+	case pol.Mode != ModeOpen && !Allowed(pol.Allow, host):
+		return nil, block(BlockNotAllowed, "%s is not on this workspace's allowlist%s", host, settingsHint)
+	}
+	// A web service's other ports are not part of what was allowed (SSH,
+	// SMTP, a database a CDN edge also answers on) (docs/design/byo-agents.md,
+	// M2). The operator's floor: no mode lifts it.
 	if port != "443" && port != "80" {
-		return nil, fmt.Errorf("%w: port %s of %s (only 443 and 80)", ErrBlocked, port, host)
+		return nil, block(BlockPort, "port %s of %s (only 443 and 80)", port, host)
 	}
 	var ips []net.IP
 	if ip := net.ParseIP(host); ip != nil {
@@ -548,7 +610,7 @@ func (p *Proxy) dialAllowed(ctx context.Context, pol *Policy, hostport string) (
 	}
 	for _, ip := range ips {
 		if Private(ip) {
-			return nil, fmt.Errorf("%w: %s resolves to a private address", ErrBlocked, host)
+			return nil, block(BlockPrivate, "%s resolves to a private address", host)
 		}
 	}
 	if len(ips) == 0 {
@@ -557,12 +619,19 @@ func (p *Proxy) dialAllowed(ctx context.Context, pol *Policy, hostport string) (
 	return p.dial(ctx, "tcp", net.JoinHostPort(ips[0].String(), port))
 }
 
-// Allowed matches a host against patterns: exact, or "*.example.com" for any
-// subdomain (not the apex).
+// Allowed matches a host against patterns: exact, "*.example.com" for any
+// subdomain (not the apex), or a CIDR ("203.0.113.0/24") for an IP literal.
 func Allowed(patterns []string, host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	ip := net.ParseIP(host)
 	for _, p := range patterns {
 		p = strings.ToLower(strings.TrimSpace(p))
+		if strings.Contains(p, "/") {
+			if _, n, err := net.ParseCIDR(p); err == nil && ip != nil && n.Contains(ip) {
+				return true
+			}
+			continue
+		}
 		switch {
 		case p == "":
 		case strings.HasPrefix(p, "*."):
@@ -626,4 +695,87 @@ func Private(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+var cidrLike = regexp.MustCompile(`^[0-9a-f.:]+/[0-9]+$`)
+
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// MaxPatterns caps one list an admin keeps: a list longer than this is not
+// a policy anyone reads.
+const MaxPatterns = 500
+
+var hostLabel = func() func(string) bool {
+	ok := func(r rune) bool { return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' }
+	return func(l string) bool {
+		if l == "" || len(l) > 63 || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
+			return false
+		}
+		for _, r := range l {
+			if !ok(r) {
+				return false
+			}
+		}
+		return true
+	}
+}()
+
+// CleanPatterns turns what an admin typed into host patterns: a name
+// ("tinhte.vn"), "*.name" for its subdomains, an IP or a CIDR. A pasted URL
+// is cut down to its host. Blanks and repeats go; anything else that is not
+// a pattern is an error naming it.
+func CleanPatterns(in []string) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range in {
+		p := strings.ToLower(strings.TrimSpace(raw))
+		if i := strings.Index(p, "://"); i >= 0 {
+			p = p[i+3:]
+		}
+		// "a.b.c.d/nn" or "2001:db8::/32" is a CIDR; any other "/" starts the
+		// path of a pasted URL.
+		if i := strings.IndexAny(p, "/?#"); i >= 0 && !cidrLike.MatchString(p) {
+			p = p[:i]
+		}
+		if h, _, err := net.SplitHostPort(p); err == nil {
+			p = h
+		}
+		p = strings.TrimSuffix(p, ".")
+		if p == "" {
+			continue
+		}
+		valid := false
+		switch {
+		case strings.Contains(p, "/"):
+			_, _, err := net.ParseCIDR(p)
+			valid = err == nil
+		case net.ParseIP(p) != nil:
+			valid = true
+		default:
+			name := strings.TrimPrefix(p, "*.")
+			labels := strings.Split(name, ".")
+			valid = len(name) <= 253 && len(labels) >= 2 && !allDigits(labels[len(labels)-1])
+			for _, l := range labels {
+				valid = valid && hostLabel(l)
+			}
+		}
+		if !valid {
+			return nil, fmt.Errorf("%q is not a host name, *.domain, IP or CIDR", strings.TrimSpace(raw))
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	if len(out) > MaxPatterns {
+		return nil, fmt.Errorf("at most %d entries in one list", MaxPatterns)
+	}
+	return out, nil
 }

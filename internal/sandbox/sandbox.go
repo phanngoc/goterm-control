@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,6 +53,14 @@ type Config struct {
 	Routes map[string]egress.Route
 	// AgentID names this gateway's agent in every scope it registers.
 	AgentID string
+	// Network reads a workspace's internet policy when a turn starts
+	// (coord.WorkspaceNetwork), so a change applies from the next turn. nil,
+	// or an error, leaves the turn on the allowlist above, as before
+	// workspaces chose.
+	Network func(ws string) (egress.Network, error)
+	// OnBlocked hears every destination the proxy refused a turn
+	// (coord.RecordEgressBlock), for the workspace's admins to see.
+	OnBlocked func(sc egress.Scope, host, reason string)
 }
 
 // Manager prepares sandboxed turns for one gateway.
@@ -82,6 +91,7 @@ func New(cfg Config, internal func(ws string) bool) (*Manager, error) {
 	}
 	p := egress.New()
 	p.Routes = cfg.Routes
+	p.OnBlocked = cfg.OnBlocked
 	if err := p.Listen(""); err != nil {
 		return nil, fmt.Errorf("sandbox: egress proxy: %w", err)
 	}
@@ -258,15 +268,38 @@ func (m *Manager) Command(sc egress.Scope, dir string, env []string, name string
 	if err != nil {
 		return nil, err
 	}
-	return m.start(sc, egress.Credential{}, turn{bin: name, argv: args, dir: dir, projects: projects, home: home, env: env, extra: []string{dir}})
+	return m.start(sc, egress.Credential{}, turn{bin: name, argv: args, dir: dir, projects: projects, home: home, env: env, extra: []string{dir}, build: true})
+}
+
+// policy is what a turn may reach: the workspace's mode and lists on top of
+// the registries and the operator's allow_domains. A build (a publish's
+// install) always reaches the registries whatever the mode — it fetches
+// packages, nothing else — the way Devin gives snapshot builds a profile of
+// their own; the workspace's deny list still applies to it.
+func (m *Manager) policy(sc egress.Scope, cred egress.Credential, build bool) egress.Policy {
+	pol := egress.Policy{Workspace: sc.Workspace, Mode: egress.ModeAllowlist, Credential: cred, Scope: sc,
+		Allow: append(append([]string(nil), egress.DefaultAllow...), m.cfg.Allow...)}
+	if m.cfg.Network == nil {
+		return pol
+	}
+	n, err := m.cfg.Network(sc.Workspace)
+	if err != nil {
+		log.Printf("sandbox: network policy of %s: %v; using the default allowlist", sc.Workspace, err)
+		return pol
+	}
+	pol.Allow = append(pol.Allow, n.Allow...)
+	pol.Deny = n.Deny
+	if !build && egress.ValidMode(n.Mode) {
+		pol.Mode = n.Mode
+	}
+	return pol
 }
 
 func (m *Manager) start(sc egress.Scope, cred egress.Credential, t turn) (*Prepared, error) {
 	if sc.Agent == "" {
 		sc.Agent = m.cfg.AgentID
 	}
-	allow := append(append([]string(nil), egress.DefaultAllow...), m.cfg.Allow...)
-	token := m.proxy.Register(egress.Policy{Workspace: sc.Workspace, Allow: allow, Credential: cred, Scope: sc})
+	token := m.proxy.Register(m.policy(sc, cred, t.build))
 	t.ws, t.token = sc.Workspace, token
 	// Nothing of the gateway's own environment but an allowlist (env.go):
 	// its .env holds the bot's token and the paths of the shared databases.
@@ -292,6 +325,8 @@ func (m *Manager) start(sc egress.Scope, cred egress.Credential, t turn) (*Prepa
 }
 
 type turn struct {
+	// build: a project's own command (Command), not an agent turn.
+	build          bool
 	ws, token, bin string
 	argv           []string
 	dir            string
@@ -517,11 +552,40 @@ func setEnv(env []string, key, value string) []string {
 	return append(out, key+"="+value)
 }
 
-// PromptNote tells the agent where it is, so a refused path or host reads as
-// a fence rather than a fault.
-const PromptNote = "\n\n## Sandbox\nBạn đang chạy trong sandbox của workspace này: chỉ thấy thư mục của workspace ($BOMCLAW_WORKSPACE_DIR — projects/, rooms/, runs/), " +
-	"không có mạng trực tiếp — mạng đi qua proxy chỉ cho phép một số tên miền (GitHub, npm, PyPI, Go proxy…). " +
-	"Lỗi \"Operation not permitted\" hay proxy từ chối là ranh giới cố ý, đừng tìm cách vượt qua; nói rõ cho người dùng cần mở thêm gì."
+// PromptNote tells the agent where it is and what its workspace's internet
+// policy lets it reach, so a refused path or host reads as a fence rather
+// than a fault — and the person is told who can open it, and where. Read
+// when the turn starts, like the policy the proxy enforces.
+func (m *Manager) PromptNote(ws string) string {
+	var b strings.Builder
+	b.WriteString("\n\n## Sandbox\nBạn đang chạy trong sandbox của workspace này: chỉ thấy thư mục của workspace ($BOMCLAW_WORKSPACE_DIR — projects/, rooms/, runs/), " +
+		"không có mạng trực tiếp — mọi kết nối ra ngoài đi qua proxy của hệ thống, theo chính sách Internet của workspace. ")
+	pol := m.policy(egress.Scope{Workspace: ws}, egress.Credential{}, false)
+	switch pol.Mode {
+	case egress.ModeOpen:
+		b.WriteString("Workspace đang MỞ Internet: bạn đọc được mọi trang web công khai qua HTTP/HTTPS (cổng 80/443), cứ dùng WebFetch, curl, git, npm bình thường")
+		if len(pol.Deny) > 0 {
+			b.WriteString(", trừ các tên miền bị chặn: " + strings.Join(clip(pol.Deny, 20), ", "))
+		}
+		b.WriteString(". ")
+	case egress.ModeOff:
+		b.WriteString("Workspace đã TẮT Internet: không mở được trang web nào (model và tool của bomclaw vẫn dùng được). ")
+	default:
+		b.WriteString("Workspace chỉ cho phép các tên miền: " + strings.Join(clip(pol.Allow, 30), ", ") + ". ")
+	}
+	b.WriteString("Mạng nội bộ, địa chỉ private và cổng khác 80/443 luôn bị chặn. " +
+		"Lỗi \"Operation not permitted\" hay proxy từ chối (403, \"CONNECT tunnel failed\") là ranh giới cố ý, đừng tìm cách vượt qua. " +
+		"Khi một trang bị chặn, nói rõ tên miền cho người dùng và rằng owner/admin của workspace mở được ở Workspace → Bảo mật Internet (/app/admin/network).")
+	return b.String()
+}
+
+// clip keeps the first n entries of a list, noting how many it left out.
+func clip(xs []string, n int) []string {
+	if len(xs) <= n {
+		return xs
+	}
+	return append(append([]string(nil), xs[:n]...), fmt.Sprintf("… (+%d)", len(xs)-n))
+}
 
 // installRoot is the folder to mount for a CLI installed under a home or
 // /opt: the directory two levels above a versioned binary

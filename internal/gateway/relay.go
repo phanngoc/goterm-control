@@ -136,6 +136,11 @@ var DetachedMethods = map[string]bool{
 	"workspace.remove_agent":  true,
 	"workspaces.list":         true,
 
+	// A workspace's internet policy (network.go), from the shared database.
+	"workspace.network":         true,
+	"workspace.set_network":     true,
+	"workspace.network_dismiss": true,
+
 	"channels.repos":        true,
 	"channels.repo_add":     true,
 	"channels.repo_primary": true,
