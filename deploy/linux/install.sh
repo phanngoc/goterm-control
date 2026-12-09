@@ -6,7 +6,7 @@
 #   (with bomclaw-runtime-linux-amd64 beside it: go build ./cmd/bomclaw-runtime)
 #
 # What it does, and nothing else:
-#   - installs bubblewrap, curl, git, sqlite3, litestream;
+#   - installs bubblewrap, curl, git, sqlite3, lsof, Node 22, litestream;
 #   - lets bwrap create user namespaces under Ubuntu's AppArmor restriction;
 #   - creates the 'bomclaw' system user and /opt/bomclaw, /srv/bomclaw/ws;
 #   - installs the binary, the systemd units and the litestream config;
@@ -21,7 +21,16 @@ if [[ -z "$BIN" || ! -x "$BIN" ]]; then echo "usage: $0 /path/to/bomclaw-linux-a
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 apt-get update -q
-apt-get install -y -q bubblewrap curl git sqlite3 ca-certificates unattended-upgrades nodejs npm
+apt-get install -y -q bubblewrap curl git sqlite3 ca-certificates unattended-upgrades lsof
+
+# Node 22+: the claude CLI refuses older engines, and Ubuntu 24.04's own
+# nodejs package is 18. NodeSource's repo for the 22.x line, once.
+node_major=$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')
+if [[ -z "$node_major" || "$node_major" -lt 22 ]]; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+  bash /tmp/nodesource_setup.sh && rm -f /tmp/nodesource_setup.sh
+  apt-get install -y -q nodejs
+fi
 
 # Litestream: continuous SQLite replication to S3-compatible storage.
 if ! command -v litestream >/dev/null; then

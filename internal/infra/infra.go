@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -673,6 +674,15 @@ func containsInt(l []int, v int) bool {
 // ---------------------------------------------------------------- host
 
 func (in *Infra) host(ctx context.Context) Host {
+	// Linux has no vm.loadavg / hw.memsize / vm_stat: everything is in /proc.
+	if mem, err := os.ReadFile("/proc/meminfo"); err == nil {
+		load, _ := os.ReadFile("/proc/loadavg")
+		stat, _ := os.ReadFile("/proc/stat")
+		h := procHost(string(load), string(mem), string(stat))
+		h.CPUs = runtime.NumCPU()
+		h.DiskTotal, h.DiskFree = diskUsage("/")
+		return h
+	}
 	var h Host
 	if out, err := in.Run(ctx, "sysctl", "-n", "vm.loadavg"); err == nil {
 		f := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
@@ -696,6 +706,33 @@ func (in *Infra) host(ctx context.Context) Host {
 		}
 	}
 	h.DiskTotal, h.DiskFree = diskUsage("/")
+	return h
+}
+
+// procHost reads Linux's /proc/loadavg, /proc/meminfo and /proc/stat. Used
+// is MemTotal - MemAvailable: what the kernel could hand out without
+// swapping, the same question vmFree answers on macOS.
+func procHost(loadavg, meminfo, stat string) Host {
+	var h Host
+	f := strings.Fields(loadavg)
+	for i := 0; i < 3 && i < len(f); i++ {
+		h.Load[i], _ = strconv.ParseFloat(f[i], 64)
+	}
+	kb := func(key string) int64 {
+		if m := regexp.MustCompile(`(?m)^` + key + `:\s+(\d+) kB`).FindStringSubmatch(meminfo); m != nil {
+			n, _ := strconv.ParseInt(m[1], 10, 64)
+			return n * 1024
+		}
+		return 0
+	}
+	h.MemTotal = kb("MemTotal")
+	if avail := kb("MemAvailable"); h.MemTotal > 0 && avail > 0 {
+		h.MemUsed = h.MemTotal - avail
+	}
+	if m := regexp.MustCompile(`(?m)^btime (\d+)`).FindStringSubmatch(stat); m != nil {
+		sec, _ := strconv.ParseInt(m[1], 10, 64)
+		h.BootedAt = time.Unix(sec, 0)
+	}
 	return h
 }
 
