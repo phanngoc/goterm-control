@@ -716,8 +716,8 @@ func (db *DB) AddWorkspaceMember(workspaceID, kind, id, role string) error {
 		return err
 	}
 	// The plan caps people (plans.go); someone already in is not one more.
-	// Bots are not capped here: only the operator puts a bot into a
-	// workspace, and that is their decision to make on any plan.
+	// Bots are not capped here: which bots a workspace has is the operator's
+	// decision (workspace_bots for new ones, add-agent after), on any plan.
 	if kind == MemberUser {
 		if r, err := db.WorkspaceRole(workspaceID, kind, id); err != nil {
 			return err

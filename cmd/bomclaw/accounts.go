@@ -25,6 +25,7 @@ func newAuthManager(cfg *config.Config, db *storage.DB, coordDB *coord.DB) *auth
 		Signup:              cfg.Gateway.Auth.Signup,
 		EmailSignup:         cfg.Gateway.Auth.EmailSignupOn(),
 		SelfServeWorkspaces: cfg.Gateway.Auth.SelfServeOn(),
+		WorkspaceBots:       cfg.Gateway.Auth.WorkspaceBotList(),
 		BaseURL:             cfg.Gateway.Auth.BaseURL(),
 		GoogleClientID:      cfg.Gateway.Auth.Google.ClientID,
 		GoogleClientSecret:  os.Getenv(cfg.Gateway.Auth.Google.ClientSecretEnv),

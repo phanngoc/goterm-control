@@ -91,3 +91,62 @@ func TestSelfServeWorkspaceAfterSignup(t *testing.T) {
 		t.Errorf("a second workspace on Free: %d, want 402", w.Code)
 	}
 }
+
+// A workspace someone makes for themselves starts with the configured bots,
+// so "@bomclaw" in its #general reaches an agent. A name that is not a
+// registered agent is skipped rather than failing the workspace.
+func TestSelfServeWorkspaceStartsWithItsBots(t *testing.T) {
+	m, db, mux := coordManager(t, SignupInvite)
+	m.cfg.EmailSignup, m.cfg.SelfServeWorkspaces = true, true
+	m.cfg.WorkspaceBots = []string{"bomclaw", "ghost"}
+	if _, err := db.ImportLegacyOwner("ngoc", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RegisterAgent(coord.Agent{ID: "bomclaw"}); err != nil {
+		t.Fatal(err)
+	}
+	_, cookie := call(t, mux, http.MethodPost, "/api/signup", `{"by_email":true,"email":"le@fr.vn","password":"correct horse"}`, nil)
+	w, _ := call(t, mux, http.MethodPost, "/api/workspaces", `{"name":"FR Bot","slug":"fr-bot"}`, cookie)
+	me := decodeMe(t, w)
+	if w.Code != http.StatusOK || me.Account == nil || me.Account.WorkspaceID == "" {
+		t.Fatalf("create workspace: %d %s", w.Code, w.Body.String())
+	}
+	ws := me.Account.WorkspaceID
+	if role, _ := db.WorkspaceRole(ws, coord.MemberAgent, "bomclaw"); role != coord.RoleMember {
+		t.Fatalf("bomclaw's role in the new workspace = %q, want member", role)
+	}
+	if role, _ := db.WorkspaceRole(ws, coord.MemberAgent, "ghost"); role != "" {
+		t.Errorf("an unregistered bot joined as %q", role)
+	}
+	gen, err := db.ChannelIDIn(ws, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wake, err := db.PostMessage(coord.NewChannelMessage{
+		ChannelID: gen, AuthorKind: coord.MemberUser, AuthorID: me.Account.AccountID, Body: "@bomclaw chào bạn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 1 || wake[0] != "bomclaw" {
+		t.Errorf("@bomclaw in the new workspace woke %v, want [bomclaw]", wake)
+	}
+}
+
+// Open signup and Google make the workspace through the same path.
+func TestOpenSignupWorkspaceStartsWithItsBots(t *testing.T) {
+	m, db, mux := coordManager(t, SignupOpen)
+	m.cfg.WorkspaceBots = []string{"bomclaw"}
+	call(t, mux, "POST", "/api/signup", `{"username":"ngoc","password":"secret123"}`, nil)
+	if err := db.RegisterAgent(coord.Agent{ID: "bomclaw"}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := call(t, mux, "POST", "/api/signup", `{"username":"an","password":"secret123","workspace_name":"Acme Corp"}`, nil)
+	me := decodeMe(t, w)
+	if me.Workspace == nil {
+		t.Fatalf("signup: %d %s", w.Code, w.Body.String())
+	}
+	if role, _ := db.WorkspaceRole(me.Workspace.ID, coord.MemberAgent, "bomclaw"); role != coord.RoleMember {
+		t.Errorf("bomclaw's role = %q, want member", role)
+	}
+}

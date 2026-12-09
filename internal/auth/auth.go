@@ -55,6 +55,11 @@ type Config struct {
 	// SelfServeWorkspaces: a signed-in person may create a workspace of
 	// their own, within their plan.
 	SelfServeWorkspaces bool
+	// WorkspaceBots are the agents a workspace someone makes for themselves
+	// (signup, "new workspace", Google) starts with. Without one there is
+	// nobody to @: the server drops an @name that is not a member of the
+	// room's workspace.
+	WorkspaceBots []string
 	// BaseURL is where emailed links point ("https://bot.example.org").
 	// Configured, never derived from a request.
 	BaseURL string

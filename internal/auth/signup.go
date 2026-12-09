@@ -223,7 +223,7 @@ func (m *Manager) HandleSignup(w http.ResponseWriter, r *http.Request) {
 	case pending:
 		// No workspace yet: the screen says the account waits for approval.
 	default:
-		ws, err := m.coord.CreateWorkspace(req.WorkspaceName, req.WorkspaceSlug, acct.ID)
+		ws, err := m.newWorkspace(req.WorkspaceName, req.WorkspaceSlug, acct.ID)
 		if err != nil {
 			log.Printf("auth: create workspace for %s: %v", acct.Username, err)
 			jsonError(w, signupStatus(err), "account created, but the workspace could not be: "+signupMessage(err))
@@ -372,6 +372,27 @@ func (m *Manager) HandleSwitchWorkspace(w http.ResponseWriter, r *http.Request) 
 	m.writeMe(w, m.IdentityFromRequest(r))
 }
 
+// newWorkspace makes a workspace for someone who asked for one of their own,
+// and puts the configured bots in it. A bot that is not a registered agent is
+// skipped, and a bot that cannot be added does not undo the workspace: the
+// operator can still add one by hand (bomclaw workspace add-agent).
+func (m *Manager) newWorkspace(name, slug, ownerID string) (*coord.WorkspaceInfo, error) {
+	ws, err := m.coord.CreateWorkspace(name, slug, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	for _, bot := range m.cfg.WorkspaceBots {
+		if ok, err := m.coord.IsAgent(bot); err != nil || !ok {
+			log.Printf("auth: workspace %s: %q is not a registered agent; not added", ws.Slug, bot)
+			continue
+		}
+		if err := m.coord.AddWorkspaceMember(ws.ID, coord.MemberAgent, bot, coord.RoleMember); err != nil {
+			log.Printf("auth: workspace %s: add bot %s: %v", ws.Slug, bot, err)
+		}
+	}
+	return ws, nil
+}
+
 // HandleCreateWorkspace answers POST /api/workspaces {name, slug}. Anyone may
 // when signup is open; otherwise only the operator, since a workspace is what
 // a company is handed.
@@ -399,7 +420,7 @@ func (m *Manager) HandleCreateWorkspace(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	ws, err := m.coord.CreateWorkspace(req.Name, req.Slug, id.AccountID)
+	ws, err := m.newWorkspace(req.Name, req.Slug, id.AccountID)
 	if err != nil {
 		jsonError(w, signupStatus(err), signupMessage(err))
 		return
