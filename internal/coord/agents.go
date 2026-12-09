@@ -58,7 +58,8 @@ func (db *DB) RegisterAgent(a Agent) error {
 		return fmt.Errorf("register agent %s: %w", a.ID, err)
 	}
 	// And in the workspace #general belongs to. Other workspaces get a bot
-	// only when a platform admin puts it there (see workspaces.go).
+	// when they are made (auth: workspace_bots) or when a platform admin puts
+	// one there (see workspaces.go).
 	if _, err := db.conn.Exec(`INSERT INTO workspace_members (workspace_id, member_kind, member_id, role, joined_at)
 		VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		DefaultWorkspaceID, MemberAgent, a.ID, RoleMember, ts(now)); err != nil {

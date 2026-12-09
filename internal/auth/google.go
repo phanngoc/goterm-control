@@ -291,9 +291,9 @@ func (m *Manager) accountForGoogle(u *googleUser, invite string) (*coord.Account
 		}
 		return a, ws.ID, nil
 	default:
-		ws, err := db.CreateWorkspace(companyName(u), "", a.ID)
+		ws, err := m.newWorkspace(companyName(u), "", a.ID)
 		if errors.Is(err, coord.ErrSlugTaken) {
-			ws, err = db.CreateWorkspace(companyName(u)+" "+username, "", a.ID)
+			ws, err = m.newWorkspace(companyName(u)+" "+username, "", a.ID)
 		}
 		if err != nil {
 			return nil, "", err

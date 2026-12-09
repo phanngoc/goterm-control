@@ -349,10 +349,15 @@ type AuthConfig struct {
 	EmailSignup *bool `yaml:"email_signup"`
 	// SelfServeWorkspaces lets a signed-in person start a workspace of their
 	// own — the step after signing up — within what their plan allows
-	// (coord/plans.go). Such a workspace has no bots: only the operator puts
+	// (coord/plans.go). It starts with the bots in WorkspaceBots; the operator
+	// adds or removes others (bomclaw workspace add-agent / remove-agent).
 	// one in. Default on; false keeps workspace creation the operator's, and
 	// an email signup then waits for approval instead.
 	SelfServeWorkspaces *bool `yaml:"self_serve_workspaces"`
+	// WorkspaceBots are the agents a workspace someone creates for
+	// themselves starts with. Unset means ["bomclaw"], the first agent;
+	// [] gives such workspaces no bot at all, as before 2026-12-09.
+	WorkspaceBots *[]string `yaml:"workspace_bots"`
 	// PublicURL is the address links in emails point at, e.g.
 	// "https://bot.bomclaw.org". Default: https://<public_host>. Never taken
 	// from a request's Host header — that would let anyone aim a reset email
@@ -796,6 +801,14 @@ func (c *SecurityConfig) IsAllowed(userID int64) bool {
 // EmailSignupOn reports whether signing up with an email is offered.
 func (a AuthConfig) EmailSignupOn() bool {
 	return (a.EmailSignup == nil || *a.EmailSignup) && a.Signup != "closed"
+}
+
+// WorkspaceBotList is the bots a self-made workspace starts with.
+func (a AuthConfig) WorkspaceBotList() []string {
+	if a.WorkspaceBots == nil {
+		return []string{"bomclaw"}
+	}
+	return *a.WorkspaceBots
 }
 
 // SelfServeOn reports whether people may create their own workspaces.
