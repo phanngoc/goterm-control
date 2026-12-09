@@ -12,7 +12,10 @@ Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/bomclaw /srv/bomclaw /tmp
+# coord.db, sessions and the vault key live under the bomclaw user's home
+# (~/.goterm-shared/data), as for the gateway: without it the dashboard
+# could not write the database it logs people in with.
+ReadWritePaths=/opt/bomclaw /srv/bomclaw /tmp /home/bomclaw
 StandardOutput=append:/opt/bomclaw/logs/dashboard.log
 StandardError=append:/opt/bomclaw/logs/dashboard.err.log
 
