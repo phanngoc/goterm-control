@@ -673,11 +673,19 @@ func containsInt(l []int, v int) bool {
 
 // ---------------------------------------------------------------- host
 
+// read is os.ReadFile unless a test put its own reader in place.
+func (in *Infra) read(path string) ([]byte, error) {
+	if in.readFile != nil {
+		return in.readFile(path)
+	}
+	return os.ReadFile(path)
+}
+
 func (in *Infra) host(ctx context.Context) Host {
 	// Linux has no vm.loadavg / hw.memsize / vm_stat: everything is in /proc.
-	if mem, err := os.ReadFile("/proc/meminfo"); err == nil {
-		load, _ := os.ReadFile("/proc/loadavg")
-		stat, _ := os.ReadFile("/proc/stat")
+	if mem, err := in.read("/proc/meminfo"); err == nil {
+		load, _ := in.read("/proc/loadavg")
+		stat, _ := in.read("/proc/stat")
 		h := procHost(string(load), string(mem), string(stat))
 		h.CPUs = runtime.NumCPU()
 		h.DiskTotal, h.DiskFree = diskUsage("/")

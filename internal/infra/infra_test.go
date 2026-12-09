@@ -88,9 +88,18 @@ func newFake(t *testing.T) (*Infra, *fake) {
 	}
 	f := &fake{jlist: jlist}
 	in := &Infra{Run: f.run, Home: home, PM2Bin: "/n/bin/pm2", UID: 501, Now: time.Now,
-		readFile: os.ReadFile, globFiles: filepath.Glob,
+		readFile: noProc, globFiles: filepath.Glob,
 		Projects: map[string]string{"/home/p/projects/film": "phim-ngan-25d", "/home/p/projects/radar": "radar", "/home/p/projects/shop": "shop"}}
 	return in, f
+}
+
+// noProc hides the test machine's own /proc, so a Linux CI runner gets the
+// faked macOS host (sysctl, vm_stat) like every other machine does.
+func noProc(path string) ([]byte, error) {
+	if strings.HasPrefix(path, "/proc/") {
+		return nil, os.ErrNotExist
+	}
+	return os.ReadFile(path)
 }
 
 func TestSnapshotTiesEverythingTogether(t *testing.T) {

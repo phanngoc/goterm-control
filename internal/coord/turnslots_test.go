@@ -113,8 +113,13 @@ func TestAutoTurnSlots(t *testing.T) {
 			t.Errorf("%d GB: %d slots, want %d", gb, got, want)
 		}
 	}
-	if MachineTurnSlots(-1) != 0 || MachineTurnSlots(7) != 7 || MachineTurnSlots(0) < 2 {
+	if MachineTurnSlots(-1) != 0 || MachineTurnSlots(7) != 7 {
 		t.Error("MachineTurnSlots does not resolve the config")
+	}
+	// Auto sizes from the machine's memory; where it cannot be read
+	// (memtotal_other.go: Windows and the rest) there is no machine limit.
+	if auto := MachineTurnSlots(0); (memTotal() > 0 && auto < 2) || (memTotal() == 0 && auto != 0) {
+		t.Errorf("auto: %d slots with %d bytes of memory", auto, memTotal())
 	}
 }
 
