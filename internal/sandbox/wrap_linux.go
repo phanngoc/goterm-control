@@ -100,6 +100,12 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		}
 		if os.Geteuid() != 0 {
 			pre = append(pre, "--user")
+			// systemd-run reaches the user manager over its bus, found
+			// through XDG_RUNTIME_DIR — which the turn's environment no
+			// longer inherits (env.go). Give it back to systemd-run only:
+			// bwrap unsets both before the CLI starts.
+			env = userBusEnv(env)
+			bw = append([]string{bw[0], "--unsetenv", "XDG_RUNTIME_DIR", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS"}, bw[1:]...)
 		} else if uid := m.uid(t.ws); uid < 0 {
 			cleanup()
 			return nil, fmt.Errorf("sandbox: no uid of its own for workspace %s", t.ws)
@@ -155,4 +161,25 @@ func orInt(v, d int) int {
 		return v
 	}
 	return d
+}
+
+// userBusEnv adds what `systemd-run --user` needs to reach this user's
+// systemd: the gateway's own XDG_RUNTIME_DIR and bus address, or the
+// standard /run/user/<uid> when the gateway was started without them.
+func userBusEnv(env []string) []string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+	}
+	env = setEnv(env, "XDG_RUNTIME_DIR", dir)
+	bus := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
+	if bus == "" {
+		if _, err := os.Stat(filepath.Join(dir, "bus")); err == nil {
+			bus = "unix:path=" + filepath.Join(dir, "bus")
+		}
+	}
+	if bus != "" {
+		env = setEnv(env, "DBUS_SESSION_BUS_ADDRESS", bus)
+	}
+	return env
 }
