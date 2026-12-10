@@ -95,6 +95,11 @@ type MentionWatcher struct {
 	// being built. Only the sweep writes it and only one sweep runs at a time.
 	channelOf string
 
+	// persona is set when the watcher answers for a workspace's own agent
+	// (hosted.go) rather than for this gateway's: every turn speaks as it,
+	// on model when that is set.
+	hosted atomic.Pointer[hostedSpec]
+
 	// Steering (roomsteer.go): the turn in flight, the lines that went into
 	// one, and the lock that keeps a line from being both steered and swept.
 	current atomic.Pointer[runningTurn]
@@ -109,6 +114,34 @@ func NewMentionWatcher(deps Deps) *MentionWatcher {
 		return nil
 	}
 	return &MentionWatcher{deps: deps, poke: make(chan struct{}, 1)}
+}
+
+// NewHostedMentionWatcher answers the mentions of a workspace's own agent p,
+// through this gateway's turn engine. deps are the gateway's; the agent's id
+// replaces its own everywhere the watcher reads or writes as itself.
+func NewHostedMentionWatcher(deps Deps, p session.Persona, model string) *MentionWatcher {
+	deps.AgentID = p.AgentID
+	deps.ProviderName = "claude"
+	w := NewMentionWatcher(deps)
+	if w == nil {
+		return nil
+	}
+	w.SetPersona(p, model)
+	return w
+}
+
+// hostedSpec is who a hosted agent's watcher answers as, swapped whole when
+// its admins change it so a turn never reads half of an edit.
+type hostedSpec struct {
+	persona session.Persona
+	model   string
+}
+
+// SetPersona changes the agent the watcher speaks as from its next turn.
+func (w *MentionWatcher) SetPersona(p session.Persona, model string) {
+	if w != nil {
+		w.hosted.Store(&hostedSpec{persona: p, model: model})
+	}
 }
 
 // Poke asks for a sweep now. Non-blocking and coalescing: two mentions
@@ -245,11 +278,20 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	}
 	sess := session.New(channelChatID)
 	sess.ID = "ch_" + key
+	hosted := w.hosted.Load()
+	if hosted != nil {
+		// One gateway carries many agents: each keeps its own conversation
+		// of a thread, and speaks as itself in it.
+		sess.ID += "_" + hosted.persona.AgentID
+	}
 	// The manager owns the database row, and messages has a foreign key to it.
 	// Without this the turn ran, the reply arrived, and both the question and
 	// the answer were dropped on the floor with a log line nobody was reading.
 	if w.deps.Sessions != nil {
 		sess = w.deps.Sessions.Adopt(sess)
+	}
+	if hosted != nil {
+		sess.SetPersona(hosted.persona) // after Adopt: that may hand back the live session
 	}
 	// Answering a project's room means working in that project's folder. A
 	// room with no project works in its own folder when its workspace has a
@@ -383,6 +425,9 @@ func (w *MentionWatcher) saveThread(key string, sess *session.Session) {
 }
 
 func (w *MentionWatcher) model() string {
+	if h := w.hosted.Load(); h != nil && h.model != "" {
+		return h.model
+	}
 	if w.deps.Resolver == nil {
 		return ""
 	}
@@ -483,7 +528,7 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
 	b.WriteString(w.schedulesFor(m.ChannelID))
-	b.WriteString(w.roster())
+	b.WriteString(w.roster(m.ChannelID))
 
 	b.WriteString("## How to answer\n\n")
 	b.WriteString("Reply in plain prose. What you write is posted into that thread as your " +
@@ -685,21 +730,46 @@ func (w *MentionWatcher) schedulesFor(channelID string) string {
 //
 // Generated, it cannot drift: the same table `bomclaw agents` reads, which
 // every gateway writes to at startup with its own provider and model.
-func (w *MentionWatcher) roster() string {
+func (w *MentionWatcher) roster(channelID string) string {
 	agents, err := w.deps.Coord.ListAgents()
-	if err != nil || len(agents) <= 1 {
+	if err != nil {
 		return ""
 	}
+	// A customer workspace's room knows its own agents and no others: the
+	// machine's gateways and other workspaces' agents are not its business.
+	ws, _ := w.deps.Coord.ChannelWorkspace(channelID)
+	customer := ws != "" && ws != coord.DefaultWorkspaceID
 	var peers []skills.Peer
 	for _, a := range agents {
 		if a.ID == w.deps.AgentID {
 			continue
+		}
+		if customer {
+			if role, err := w.deps.Coord.WorkspaceRole(ws, coord.MemberAgent, a.ID); err != nil || role == "" {
+				continue
+			}
 		}
 		peers = append(peers, skills.Peer{
 			ID: a.ID, Provider: a.Provider, Model: a.Model,
 			Workspace: a.Workspace, Online: a.Online,
 			Busy: truncateLine(w.deps.Coord.WorkingOn(a.ID), 60),
 		})
+	}
+	if customer {
+		hosted, _ := w.deps.Coord.HostedAgents(ws, false)
+		for _, a := range hosted {
+			if a.ID == w.deps.AgentID || a.Paused != "" {
+				continue
+			}
+			peers = append(peers, skills.Peer{
+				ID: a.ID, Provider: a.Core, Model: a.Model,
+				Online: time.Since(a.LastSeen) < coord.StaleAfter,
+				Busy:   truncateLine(w.deps.Coord.WorkingOn(a.ID), 60),
+			})
+		}
+	}
+	if len(peers) == 0 {
+		return ""
 	}
 	list := skills.Roster(peers)
 	if list == "" {

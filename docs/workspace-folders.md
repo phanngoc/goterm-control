@@ -14,6 +14,8 @@ operator.
     uploads/<yyyy-mm-dd>/             files dropped into a message
     home/                             HOME of the CLI a turn runs
     tmp/                              TMPDIR and CLAUDE_CODE_TMPDIR of a turn
+    agents/<agent-id>/                a workspace agent's own: home, state, transcripts, logs
+                                      (docs/hosted-agents.md; one agent never sees another's)
 ```
 
 A **channel is a project**: it has a folder under `projects/`. A **room** that

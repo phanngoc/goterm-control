@@ -88,6 +88,9 @@ type Scope struct {
 	Agent     string
 	Task      string
 	Requester string // the account that asked; "" for schedules and agents
+	// Hosted: Agent is a workspace's own agent, whose turns live in their
+	// own folder of the tree (agents/<Agent>/) and see no other agent's.
+	Hosted bool
 }
 
 // Network modes: what a workspace's turns may reach on the internet, chosen

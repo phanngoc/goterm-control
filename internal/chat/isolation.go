@@ -61,3 +61,22 @@ Do not create tasks to continue your own work: record progress with ` + "`bomcla
 
 ## How to work
 Treat every request as a real engineering task. Say what you are about to do, run it, show what matters from the output, and when something fails, find out why before changing course. Answer in the language the person writes in.`
+
+// PersonaPrompt is what a workspace's own agent is told about itself: its
+// name, how the room names it, and the instructions its admins wrote. "" for
+// a turn that is not one.
+//
+// The instructions come after everything the system says, under their own
+// heading, so they can shape how it works but read as the workspace's words
+// and not the system's.
+func PersonaPrompt(p session.Persona) string {
+	if p.AgentID == "" {
+		return ""
+	}
+	s := fmt.Sprintf("\n\n## Who you are\nYou are %s, an agent of this workspace. In its rooms you are @%s (id %s); a line naming you that way is addressed to you.\n",
+		p.Name, p.Handle, p.AgentID)
+	if p.Prompt != "" {
+		s += "\n## Your instructions (from this workspace's admins)\n" + p.Prompt + "\n"
+	}
+	return s
+}

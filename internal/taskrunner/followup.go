@@ -6,8 +6,10 @@ import (
 	"log"
 	"strings"
 
+	"github.com/ngocp/goterm-control/internal/billing"
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/router"
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/tools"
 	"github.com/ngocp/goterm-control/internal/trace"
@@ -161,6 +163,9 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 
 	sess := session.New(taskChatID)
 	sess.ID = coord.TaskSessionID(task.ID)
+	if p := r.persona.Load(); p != nil {
+		sess.SetPersona(*p)
+	}
 	workspace, _, err := r.db.EnsureTaskWorkspace(task)
 	if err != nil {
 		log.Printf("taskrunner: follow-up %s: %v — running in this agent's own workspace", f.ID, err)
@@ -181,8 +186,25 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	}
 	prompt := followUpPrompt(task, f, resumed)
 
+	// Which model, whether the workspace can pay, and — what this lane was
+	// missing — the sandbox: a follow-up on a customer's task ran on the host
+	// with no sandbox scope at all, because only Apply sets it.
+	bt, berr := r.cfg.Billing.Plan(runCtx, billing.Input{
+		Kind: router.KindTask, ChannelID: task.ChannelID, Session: sess.ID,
+		Text: f.Body, Model: r.modelNow(), TaskID: task.ID, Requester: taskRequester(f.Author),
+	})
+	if berr != nil {
+		log.Printf("taskrunner: follow-up %s: %v", f.ID, berr)
+		if err := withRetry("finish follow-up "+f.ID, func() error { return r.db.FinishFollowUp(f.ID, coord.FollowUpFailed) }); err != nil {
+			log.Printf("taskrunner: %v", err)
+		}
+		return
+	}
+	bt.Apply(sess)
+	model := bt.Model
+
 	span := r.rec.StartTrace("task follow-up", coord.RunTypeTask, trace.Meta{
-		SessionID: sess.ID, Model: r.cfg.Model, Provider: r.llm.Name(), ChannelID: task.ChannelID,
+		SessionID: sess.ID, Model: model, Provider: r.llm.Name(), ChannelID: task.ChannelID,
 	})
 	span.SetInputs(prompt)
 	if tid := span.TraceID(); tid != "" {
@@ -208,7 +230,7 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	var reply strings.Builder
 	call := span.Child(r.llm.Name(), coord.RunTypeLLM)
 	callTrace := trace.NewTurn(call)
-	sendErr := r.llm.SendMessage(runCtx, sess, r.cfg.Model, prompt, "", chat.StreamCallbacks{
+	sendErr := r.llm.SendMessage(runCtx, sess, model, prompt, "", chat.StreamCallbacks{
 		OnTrace: callTrace.Handle,
 		OnText: func(chunk string) {
 			reply.WriteString(chunk)

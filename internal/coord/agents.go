@@ -93,7 +93,7 @@ func (db *DB) SetAgentTelegramBot(agentID, username string) error {
 // ListAgents returns every known agent with liveness derived from the heartbeat.
 func (db *DB) ListAgents() ([]Agent, error) {
 	rows, err := db.conn.Query(`SELECT id, display_name, provider, model, ws_addr,
-		workspace, telegram_bot, started_at, last_seen_at FROM agents ORDER BY id`)
+		workspace, telegram_bot, started_at, last_seen_at FROM agents WHERE kind != 'hosted' ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list agents: %w", err)
 	}

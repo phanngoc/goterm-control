@@ -901,6 +901,8 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	// runs hangs off this root, so the admin page can replay the turn as a
 	// waterfall. Recording is nil-safe and never fails the turn.
 	turnSpan := h.trace.StartTrace("turn", coord.RunTypeChain, trace.Meta{
+		// A workspace's own agent's turn is that agent's, whoever carries it.
+		AgentID:   sess.Persona().AgentID,
 		SessionID: sess.ID,
 		ChatID:    chatID,
 		Model:     modelID,
@@ -931,8 +933,9 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 
 	// Persist the user message immediately (transcript + SQLite) so it
 	// survives a crash mid-run instead of waiting for the reply to finish.
-	if h.transcript != nil {
-		err := h.transcript.Append(sess.ID, transcript.Event{
+	tw := h.transcriptFor(sess)
+	if tw != nil {
+		err := tw.Append(sess.ID, transcript.Event{
 			Type: transcript.EventUserMessage, Timestamp: time.Now(),
 			SessionID: sess.ID, ChatID: chatID, Content: userText,
 		})
@@ -987,7 +990,7 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 
 	// Snapshot the in-progress reply every 10s so a dashboard reload mid-run
 	// shows how far the bot has gotten (and a crash keeps the last prefix).
-	stopPartial := h.startPartialSaver(sess.ID, chatID, func() string {
+	stopPartial := h.startPartialSaver(tw, sess.ID, chatID, func() string {
 		textMu.Lock()
 		defer textMu.Unlock()
 		return assistantText.String()
@@ -1254,8 +1257,8 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	}
 
 	// Flush transcript to disk (JSONL audit trail)
-	if h.transcript != nil {
-		if err := h.transcript.AppendAll(sess.ID, events); err != nil {
+	if tw != nil {
+		if err := tw.AppendAll(sess.ID, events); err != nil {
 			log.Printf("handler: transcript write error: %v", err)
 		}
 	}
@@ -1293,12 +1296,22 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 // the transcript so reloads mid-run show current progress.
 const partialSaveInterval = 10 * time.Second
 
+// transcriptFor is where sess's transcript goes: a workspace's own agent keeps
+// its turns in its own folder of the workspace's tree, deleted with it; every
+// other turn in this gateway's data dir.
+func (h *Handler) transcriptFor(sess *session.Session) *transcript.Writer {
+	if dir := sess.Persona().Transcripts; dir != "" {
+		return transcript.NewWriter(dir)
+	}
+	return h.transcript
+}
+
 // startPartialSaver periodically appends an assistant_partial snapshot of
 // the streaming reply to the transcript. snapshot must be safe to call from
 // another goroutine. The returned stop function is idempotent and must be
 // called before the final assistant_text is written.
-func (h *Handler) startPartialSaver(sessionID string, chatID int64, snapshot func() string) func() {
-	if h.transcript == nil {
+func (h *Handler) startPartialSaver(tw *transcript.Writer, sessionID string, chatID int64, snapshot func() string) func() {
+	if tw == nil {
 		return func() {}
 	}
 	done := make(chan struct{})
@@ -1316,7 +1329,7 @@ func (h *Handler) startPartialSaver(sessionID string, chatID int64, snapshot fun
 					continue
 				}
 				lastLen = len(snap)
-				err := h.transcript.Append(sessionID, transcript.Event{
+				err := tw.Append(sessionID, transcript.Event{
 					Type: transcript.EventAssistantPartial, Timestamp: time.Now(),
 					SessionID: sessionID, ChatID: chatID, Content: snap,
 				})

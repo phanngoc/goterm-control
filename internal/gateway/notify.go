@@ -115,6 +115,15 @@ func NotifyAgents(cdb *coord.DB, only, skip, why string) {
 	if cdb == nil {
 		return
 	}
+	// A workspace's own agent has no doorbell: the gateway carrying it has
+	// (hosted.go), and its own pass picks the agent's work up.
+	if only != "" && cdb.IsHostedAgent(only) {
+		carrier := cdb.HostedRunner()
+		if carrier == "" {
+			return // no runner right now; whichever takes the lease sweeps
+		}
+		only, skip = carrier, ""
+	}
 	agents, err := cdb.ListAgents()
 	if err != nil {
 		return

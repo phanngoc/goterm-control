@@ -233,6 +233,10 @@ agent × fence, chạy thật CLI của mỗi agent trong workspace A:
 
 ## 7. BYO subscription / key của workspace
 
+> **Đã thay thế (2026-12-10).** Owner quyết định workspace không giữ key: mọi
+> turn đi qua pool của chủ máy và trừ credit (mô hình kinh doanh). Phần dưới chỉ
+> còn là lịch sử. Agent riêng của workspace: `docs/hosted-agents.md`.
+
 - Dùng cột có sẵn: `credentials.scope='workspace'`, `workspace_id=<ws>`.
   `Pool.Pick` cho turn khách: credential của workspace trước, rồi (nếu gói cho
   phép) pool của nền tảng. Credential không bao giờ vào sandbox — proxy giữ.

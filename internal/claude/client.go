@@ -422,6 +422,8 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
 		systemPrompt = chat.CustomerSystemPrompt + c.extra(chat.WorkspaceFor(sess, c.workspace)) +
 			activeSandbox.Load().PromptNote(sess.SandboxWorkspace())
+		// A workspace's own agent: who it is, and what its admins asked of it.
+		systemPrompt += chat.PersonaPrompt(sess.Persona())
 	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext
@@ -1036,8 +1038,14 @@ func intoSandbox(sess *session.Session, cmd *exec.Cmd, args []string) (func(), e
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}
 	ss := sess.SandboxScope()
-	prep, err := activeSandbox.Load().Prepare(egress.Scope{Workspace: ss.Workspace, Channel: ss.Channel,
-		Requester: ss.Requester, Task: ss.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")}, bin, args, cmd.Dir, cmd.Env)
+	sc := egress.Scope{Workspace: ss.Workspace, Channel: ss.Channel,
+		Requester: ss.Requester, Task: ss.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")}
+	if p := sess.Persona(); p.AgentID != "" {
+		// The gateway only carries this turn: the tools it reaches act as the
+		// workspace's agent, and its home is that agent's own folder.
+		sc.Agent, sc.Hosted = p.AgentID, true
+	}
+	prep, err := activeSandbox.Load().Prepare(sc, bin, args, cmd.Dir, cmd.Env)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: %w", err)
 	}

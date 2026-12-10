@@ -248,9 +248,9 @@ func (db *DB) WorkspaceUsage(workspaceID string) (*WorkspaceUsageInfo, error) {
 	u := &WorkspaceUsageInfo{Plan: PlanByID(sub.Plan), Sub: sub}
 	if err := db.conn.QueryRow(`SELECT
 			(SELECT count(*) FROM workspace_members WHERE workspace_id = ? AND member_kind = ?),
-			(SELECT count(*) FROM workspace_members WHERE workspace_id = ? AND member_kind = ?),
+			(SELECT count(*) FROM agents WHERE kind = 'hosted' AND workspace_id = ? AND deleted_at = '' AND is_default = 0),
 			(SELECT count(*) FROM channels WHERE workspace_id = ? AND kind = ? AND archived_at = '')`,
-		workspaceID, MemberUser, workspaceID, MemberAgent, workspaceID, ChannelPublic).Scan(&u.Members, &u.Bots, &u.Rooms); err != nil {
+		workspaceID, MemberUser, workspaceID, workspaceID, ChannelPublic).Scan(&u.Members, &u.Bots, &u.Rooms); err != nil {
 		return nil, err
 	}
 	now := time.Now()

@@ -24,6 +24,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
@@ -103,6 +104,11 @@ type Config struct {
 	// AGENTS.md for what the project is. Putting one agent's durable memory
 	// inside a folder its peers also work in confuses the two.
 	Memory *memory.Manager
+
+	// Persona, when set, makes this a workspace's own agent's runner
+	// (gateway/hosted.go): every run speaks as it, in its own folder, with
+	// its instructions. AgentID is then the agent's id.
+	Persona *session.Persona
 }
 
 // Event announces a task run starting or finishing, so the gateway can push
@@ -143,6 +149,28 @@ type Runner struct {
 	// renewEvery is how often the lease is pushed out, as a field so a test can
 	// watch a lease being lost without waiting two minutes for it.
 	renewEvery time.Duration
+
+	// persona and model are a hosted agent's, changeable while it runs
+	// (SetPersona); nil = the gateway's own agent and cfg.Model.
+	persona atomic.Pointer[session.Persona]
+	model   atomic.Pointer[string]
+}
+
+// SetPersona makes the runner's next runs those of hosted agent p on model
+// ("" = the default). Safe while runs are in flight: each reads it once.
+func (r *Runner) SetPersona(p session.Persona, model string) {
+	if r == nil {
+		return
+	}
+	r.persona.Store(&p)
+	r.model.Store(&model)
+}
+
+func (r *Runner) modelNow() string {
+	if m := r.model.Load(); m != nil && *m != "" {
+		return *m
+	}
+	return r.cfg.Model
 }
 
 // New builds a Runner. A nil db or llm returns nil, which is a working no-op —
@@ -157,7 +185,7 @@ func New(db *coord.DB, llm chat.Client, rec *trace.Recorder, cfg Config) *Runner
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 1
 	}
-	return &Runner{
+	r := &Runner{
 		db: db, llm: llm, rec: rec, cfg: cfg,
 		poke:  make(chan struct{}, 1),
 		done:  make(chan struct{}),
@@ -165,6 +193,10 @@ func New(db *coord.DB, llm chat.Client, rec *trace.Recorder, cfg Config) *Runner
 
 		renewEvery: renewEvery,
 	}
+	if cfg.Persona != nil {
+		r.SetPersona(*cfg.Persona, cfg.Model)
+	}
+	return r
 }
 
 // SetWakeListener registers the listener told when a parent task, blocked on
@@ -391,6 +423,10 @@ func (r *Runner) stuck(t coord.Task) {
 // customer workspace's turn in its sandbox (codex, opencode) leaves a
 // customer's open work to a peer that can.
 func (r *Runner) claim() (*coord.Task, error) {
+	if r.persona.Load() != nil {
+		// A workspace's own agent works for its workspace only.
+		return r.db.ClaimTaskHosted(r.cfg.AgentID)
+	}
 	if chat.CanSandbox(r.llm) {
 		return r.db.ClaimTask(r.cfg.AgentID)
 	}
@@ -540,6 +576,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	// under this id, so resuming it is what makes run 2 remember run 1.
 	sess := session.New(taskChatID)
 	sess.ID = coord.TaskSessionID(task.ID)
+	if p := r.persona.Load(); p != nil {
+		sess.SetPersona(*p)
+	}
 	// Where this run happens. Work filed under a project runs in that project's
 	// folder, the same as a turn in its room. Everything else runs in the task
 	// tree's own shared folder — because a delegated task is rarely one agent:
@@ -583,7 +622,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	// unblocking it carries on.
 	bt, berr := r.cfg.Billing.Plan(runCtx, billing.Input{
 		Kind: router.KindTask, ChannelID: task.ChannelID, Session: sess.ID,
-		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts, Model: r.cfg.Model,
+		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts, Model: r.modelNow(),
 		TaskID: task.ID, Requester: taskRequester(task.CreatedBy),
 	})
 	if berr != nil {
