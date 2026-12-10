@@ -240,7 +240,7 @@ func (db *DB) ArchiveChannel(channelID string) error {
 // a report nobody was ever going to read.
 func (db *DB) IsAgent(id string) (bool, error) {
 	var n int
-	if err := db.conn.QueryRow(`SELECT count(*) FROM agents WHERE id = ?`, id).Scan(&n); err != nil {
+	if err := db.conn.QueryRow(`SELECT count(*) FROM agents WHERE id = ? AND deleted_at = ''`, id).Scan(&n); err != nil {
 		return false, fmt.Errorf("look up agent %s: %w", id, err)
 	}
 	return n > 0, nil
@@ -670,6 +670,20 @@ func (db *DB) resolveMentions(channelID, body string) ([]Member, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The room's workspace's own agents, by id and by @handle: "@claude" in
+	// a room of acme is claude-acme, and no other workspace's.
+	handles, err := db.workspaceHandles(channelID)
+	if err != nil {
+		return nil, err
+	}
+	for h, id := range handles {
+		known[id] = MemberAgent
+		if _, isPerson := people[h]; !isPerson {
+			if _, isAgent := known[h]; !isAgent {
+				known[h] = "hosted:" + id
+			}
+		}
+	}
 	seen := map[string]bool{}
 	var out []Member
 	for _, h := range hits {
@@ -685,6 +699,15 @@ func (db *DB) resolveMentions(channelID, body string) ([]Member, error) {
 			continue
 		}
 		kind, ok := known[name]
+		if !ok {
+			// An @handle is matched however it is typed: "@Claude" too.
+			if k, hit := known[strings.ToLower(name)]; hit && strings.HasPrefix(k, "hosted:") {
+				kind, ok = k, true
+			}
+		}
+		if strings.HasPrefix(kind, "hosted:") {
+			name, kind = strings.TrimPrefix(kind, "hosted:"), MemberAgent
+		}
 		if !ok || seen[name] {
 			continue
 		}

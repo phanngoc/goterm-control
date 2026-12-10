@@ -370,9 +370,12 @@ type AuthConfig struct {
 	// one in. Default on; false keeps workspace creation the operator's, and
 	// an email signup then waits for approval instead.
 	SelfServeWorkspaces *bool `yaml:"self_serve_workspaces"`
-	// WorkspaceBots are the agents a workspace someone creates for
-	// themselves starts with. Unset means ["bomclaw"], the first agent;
-	// [] gives such workspaces no bot at all, as before 2026-12-09.
+	// WorkspaceBots are the machine's agents (gateways) a workspace someone
+	// creates for themselves is also given. Unset means none: since coord
+	// v36 every new workspace is made with an agent of its own (hosted,
+	// coord/hostedagents.go), and the machine's agents stay in the
+	// operator's workspace (owner decision 2026-12-10). Name some here only
+	// to go back to the 2026-12-09 behaviour.
 	WorkspaceBots *[]string `yaml:"workspace_bots"`
 	// PublicURL is the address links in emails point at, e.g.
 	// "https://bot.bomclaw.org". Default: https://<public_host>. Never taken
@@ -831,7 +834,7 @@ func (a AuthConfig) EmailSignupOn() bool {
 // WorkspaceBotList is the bots a self-made workspace starts with.
 func (a AuthConfig) WorkspaceBotList() []string {
 	if a.WorkspaceBots == nil {
-		return []string{"bomclaw"}
+		return nil
 	}
 	return *a.WorkspaceBots
 }

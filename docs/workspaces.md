@@ -38,6 +38,7 @@ Mọi thứ trên đều làm được trong dashboard: menu tên workspace (gó
 | **Vai trò workspace** | `owner` · `admin` · `member` | Owner (admin không động vào owner) |
 | **Operator** (`platform_admin`) | Người vận hành máy: terminal, secrets, infra, settings, plugins, chat trực tiếp với agent | Operator khác (`bomclaw user admin <u> on`) |
 | **Bot** | Một agent (`bomclaw`, `bomclaw2`…) là thành viên `agent` của workspace | **Chỉ operator** |
+| **Agent riêng** (v36) | Agent của chính workspace: lõi, model, hướng dẫn, bộ nhớ riêng; trang **Agents** | Owner/admin của workspace — xem [hosted-agents](hosted-agents.md) |
 
 Hai loại quyền tách bạch có chủ đích. Làm owner một workspace không cho bạn shell trên máy. Bot chạy lệnh trên máy này, nên một workspace chỉ có bot khi operator đưa vào — người lạ đăng ký được một workspace trống, không chạm được tới agent nào.
 

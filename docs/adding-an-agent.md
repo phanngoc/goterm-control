@@ -10,6 +10,8 @@ layout: default
 
 <p class="lead">Every agent on this machine is its own gateway service running off the shared binary, with its own config, port and workspace — and one shared coordination database.</p>
 
+> **An agent for a customer workspace is not added here.** Since coord v36 a workspace's owners and admins add their own agents on its **Agents** page; those are rows a gateway carries, not services (see [hosted-agents](hosted-agents.md)). This page is for the machine's own gateways.
+
 This install runs **three**: `bomclaw` (Claude), `bomclaw2` (Codex) and `bomclaw3` (Claude). The steps below are what created the third; the same steps add a fourth.
 
 ## What is per-agent and what is shared

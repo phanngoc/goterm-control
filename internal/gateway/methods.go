@@ -419,6 +419,19 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleWorkspaceAgent(ctx, deps, params, false)
 		case "workspaces.list":
 			return handleWorkspacesList(deps)
+		// --- a workspace's own agents: see hostedagents.go ---
+		case "workspace.agents":
+			return handleWorkspaceAgents(ctx, deps, params)
+		case "workspace.agent_save":
+			return handleWorkspaceAgentSave(ctx, deps, params)
+		case "workspace.agent_delete":
+			return handleWorkspaceAgentLifecycle(ctx, deps, params, "delete")
+		case "workspace.agent_restore":
+			return handleWorkspaceAgentLifecycle(ctx, deps, params, "restore")
+		case "workspace.agent_purge":
+			return handleWorkspaceAgentLifecycle(ctx, deps, params, "purge")
+		case "workspace.cores":
+			return handleWorkspaceCores(deps)
 
 		case "channels.gateways":
 			return handleChannelGateways(deps, params)

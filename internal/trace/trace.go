@@ -168,6 +168,9 @@ type Meta struct {
 	// ChannelID is the room the trace belongs to, when it does; every run of
 	// the trace carries it (and the room's workspace) for filtering.
 	ChannelID string
+	// AgentID, when set, is whose trace it is instead of the recorder's own:
+	// a workspace's agent whose turn this gateway runs.
+	AgentID string
 }
 
 // Tags builds the JSON array runs.tags stores.
@@ -280,9 +283,13 @@ func (r *Recorder) insert(s *Span, name, runType string, o SpanOpts) {
 	if o.Model != "" {
 		model = o.Model
 	}
+	agent := r.agentID
+	if s.meta.AgentID != "" {
+		agent = s.meta.AgentID
+	}
 	run := &coord.Run{
 		ID: s.id, TraceID: s.traceID, ParentRunID: s.parentID,
-		DottedOrder: s.dottedOrder, AgentID: r.agentID,
+		DottedOrder: s.dottedOrder, AgentID: agent,
 		SessionID: s.meta.SessionID, ChatID: s.meta.ChatID,
 		Name: name, RunType: runType, StartedAt: s.startedAt,
 		Model: model, Provider: s.meta.Provider, Tags: s.meta.Tags,

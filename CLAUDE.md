@@ -118,3 +118,14 @@ in customer workspaces an agent's PROD publish waits for a person
 (`workspaces.agent_prod_approval`). Docs: `docs/credential-pools.md`,
 `docs/project-variables.md`. Never print or log a credential's value; the
 store's fingerprint (`#a1b2c3d4e5`) is what to compare.
+
+## Workspace agents (coord v36)
+
+A customer workspace's agents are rows (`agents.kind = 'hosted'`), not
+gateways: its admins add/edit/delete them on the Agents page, and the gateway
+holding the `hosted_runner` lease carries all of them, each turn speaking as
+its agent (`session.Persona`) inside `<root>/<ws>/agents/<id>/`. `ListAgents`
+never returns them; `IsHostedAgent` + `HostedRunner()` route their pokes. Only
+Claude Code is a ready core; one is ready only when it runs sandboxed, through
+the proxy on the owner's pool, with tokens in the trace. Workspaces hold no
+keys. Design: `docs/hosted-agents.md`.

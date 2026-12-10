@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 35
+const schemaVersion = 36
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -869,6 +869,11 @@ func (db *DB) migrate() error {
 	// network.go.
 	if _, err := db.conn.Exec(networkSchema); err != nil {
 		return fmt.Errorf("workspace network: %w", err)
+	}
+	// v36: a workspace's own agents — rows a runner carries, not processes;
+	// see hostedagents.go.
+	if err := db.migrateHostedAgents(); err != nil {
+		return fmt.Errorf("hosted agents: %w", err)
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

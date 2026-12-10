@@ -117,6 +117,47 @@ type Layout struct {
 	Uploads   string
 	Home      string
 	Tmp       string
+	// Agents holds one folder per hosted agent (AgentDirs): its home,
+	// state, transcripts and logs. "" in the legacy layout.
+	Agents string
+}
+
+// AgentFolders are one hosted agent's folders in its workspace's tree.
+type AgentFolders struct {
+	Root        string // agents/<id>
+	Home        string // $HOME of its CLI: ~/.claude with the CLI's own memory
+	State       string // a core's state dir (CODEX_HOME, HERMES_HOME, …)
+	Transcripts string // <session>.jsonl of its turns
+	Logs        string
+}
+
+// AgentDirNames are the folders under agents/<id>, in the order made.
+var AgentDirNames = []string{"home", "state", "transcripts", "logs"}
+
+var agentIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
+
+// AgentDirs is where hosted agent id keeps everything of its own in this
+// layout: memory and data follow the workspace (owner, 2026-12-10).
+func (l Layout) AgentDirs(id string) (AgentFolders, error) {
+	if !l.Isolated() || l.Agents == "" {
+		return AgentFolders{}, fmt.Errorf("coord: workspace %s has no tree for agents", l.Workspace)
+	}
+	if !agentIDRE.MatchString(id) {
+		return AgentFolders{}, fmt.Errorf("coord: agent id %q cannot name a folder", id)
+	}
+	root := filepath.Join(l.Agents, id)
+	return AgentFolders{Root: root, Home: filepath.Join(root, "home"), State: filepath.Join(root, "state"),
+		Transcripts: filepath.Join(root, "transcripts"), Logs: filepath.Join(root, "logs")}, nil
+}
+
+// Ensure makes an agent's folders, private.
+func (f AgentFolders) Ensure() error {
+	for _, d := range []string{f.Root, f.Home, f.State, f.Transcripts, f.Logs} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("agent folder %s: %w", d, err)
+		}
+	}
+	return nil
 }
 
 // Isolated reports a workspace that has its own tree.
@@ -138,7 +179,7 @@ func (l Layout) Ensure() error {
 	if !l.Isolated() {
 		return nil
 	}
-	for _, d := range []string{l.Root, l.Projects, l.Rooms, l.Runs, l.Artifacts, l.Uploads, l.Home, l.Tmp} {
+	for _, d := range []string{l.Root, l.Projects, l.Rooms, l.Runs, l.Artifacts, l.Uploads, l.Home, l.Tmp, l.Agents} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("workspace folder %s: %w", d, err)
 		}
@@ -173,6 +214,7 @@ func (db *DB) WorkspaceLayout(ws string) (Layout, error) {
 		Uploads:   filepath.Join(base, "uploads"),
 		Home:      filepath.Join(base, "home"),
 		Tmp:       filepath.Join(base, "tmp"),
+		Agents:    filepath.Join(base, "agents"),
 	}, nil
 }
 

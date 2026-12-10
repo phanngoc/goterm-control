@@ -128,7 +128,7 @@ var wsIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // treeDirs are the folders of a workspace's tree, as coord.Layout names them
 // (coord/layout.go; TestTreeMatchesLayout keeps the two lists equal).
-var treeDirs = []string{"projects", "rooms", "runs", "artifacts", "uploads", "home", "tmp"}
+var treeDirs = []string{"projects", "rooms", "runs", "artifacts", "uploads", "home", "tmp", "agents"}
 
 // Dirs are a workspace's folders on the host: its projects and its home. The
 // whole tree is made, private to the workspace.
@@ -214,7 +214,49 @@ func (m *Manager) Prepare(sc egress.Scope, bin string, argv []string, workdir st
 	if err != nil {
 		return nil, err
 	}
-	return m.start(sc, cred, turn{bin: bin, argv: argv, dir: dir, projects: projects, home: home, env: env, rewriteMCP: true})
+	t := turn{bin: bin, argv: argv, dir: dir, projects: projects, home: home, env: env, rewriteMCP: true}
+	if sc.Hosted {
+		// A workspace's own agent: its own home, and no other agent's
+		// folder in sight (owner, 2026-12-10: an agent's memory is its own).
+		agentRoot, agentHome, err := m.agentDirs(sc.Workspace, sc.Agent)
+		if err != nil {
+			return nil, err
+		}
+		t.home, t.agentRoot = agentHome, agentRoot
+	}
+	return m.start(sc, cred, t)
+}
+
+// agentDirNames are the folders of agents/<id>, as coord.AgentDirNames names
+// them (TestAgentDirsMatchLayout keeps the two equal).
+var agentDirNames = []string{"home", "state", "transcripts", "logs"}
+
+// agentIDRE is what a hosted agent's id must be to name its folder (the same
+// rule as coord.Layout.AgentDirs).
+var agentIDRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
+
+// agentDirs makes hosted agent id's folders under agents/ and returns its
+// root and home.
+func (m *Manager) agentDirs(ws, id string) (root, home string, err error) {
+	if !agentIDRE.MatchString(id) {
+		return "", "", fmt.Errorf("sandbox: agent id %q cannot name a folder", id)
+	}
+	root = filepath.Join(m.cfg.Root, ws, "agents", id)
+	dirs := []string{root}
+	for _, d := range agentDirNames {
+		dirs = append(dirs, filepath.Join(root, d))
+	}
+	uid := m.uid(ws)
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return "", "", err
+		}
+		_ = os.Chmod(d, 0o700)
+		if uid > 0 {
+			_ = os.Chown(d, uid, uid)
+		}
+	}
+	return root, filepath.Join(root, "home"), nil
 }
 
 // inTree is the folder a turn starts in: workdir when it lies inside the
@@ -332,6 +374,9 @@ type turn struct {
 	dir            string
 	projects, home string
 	env            []string
+	// agentRoot is a hosted agent's own folder (agents/<id>): the only one
+	// under agents/ the turn may see. "" for every other turn.
+	agentRoot string
 	// rewriteMCP: an agent turn, whose bomclaw MCP servers are moved onto
 	// the gateway. extra: more folders the command may use (a checkout).
 	rewriteMCP bool
@@ -343,6 +388,9 @@ type turn struct {
 
 // base is the workspace's whole tree: <root>/<workspace>.
 func (t turn) base() string { return filepath.Dir(t.projects) }
+
+// agents is the folder of every hosted agent of the workspace.
+func (t turn) agents() string { return filepath.Join(t.base(), "agents") }
 
 // args is the command's arguments with the gateway reachable at base
 // ("http://127.0.0.1:8080").

@@ -77,6 +77,14 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		// artifacts, uploads — so a path one agent names is the same path for
 		// the next (coord/layout.go). Its home is mounted again as $HOME.
 		"--bind", t.base(), t.base(),
+	)
+	// The agents' folders are each agent's own: an empty one over all of
+	// them, then this agent's alone (or none, for any other turn).
+	bw = append(bw, "--tmpfs", t.agents())
+	if t.agentRoot != "" {
+		bw = append(bw, "--bind", t.agentRoot, t.agentRoot)
+	}
+	bw = append(bw,
 		"--bind", t.home, "/home/agent",
 		"--bind", sockDir, "/run/turn",
 	)

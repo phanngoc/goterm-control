@@ -52,6 +52,8 @@ func (m *Manager) wrap(t turn) (*Prepared, error) {
 		readFiles: []string{self},
 		hostTmp:   os.TempDir(),
 		extra:     t.extra,
+		agents:    t.agents(),
+		agentRoot: t.agentRoot,
 	}
 	profile := prof.render()
 	env := vendorEnv(proxyEnv(t.env, addr, t.token), addr, t.token, t.vendors)
@@ -184,6 +186,9 @@ type darwinPolicy struct {
 	readFiles              []string // single files to read, e.g. bomclaw itself
 	hostTmp                string   // the gateway's own TMPDIR
 	extra                  []string
+	// agents is every hosted agent's folder of the workspace, shut; agentRoot
+	// is this turn's agent's own, open again ("" for other turns).
+	agents, agentRoot string
 }
 
 func (p darwinPolicy) render() string {
@@ -220,6 +225,13 @@ func (p darwinPolicy) render() string {
 	// 4. Every workspace's tree is off limits but this one's.
 	rule("(deny file-read* file-write* (subpath " + quote(real(p.root)) + "))")
 	rule("(allow file-read* file-write* (subpath " + quote(real(p.base)) + "))")
+	// 4b. Inside it, each agent's folder is its own.
+	if p.agents != "" {
+		rule("(deny file-read* file-write* (subpath " + quote(real(p.agents)) + "))")
+		if p.agentRoot != "" {
+			rule("(allow file-read* file-write* (subpath " + quote(real(p.agentRoot)) + "))")
+		}
+	}
 	for _, d := range p.extra {
 		rule("(allow file-read* file-write* (subpath " + quote(real(d)) + "))")
 	}

@@ -12,7 +12,9 @@ func TestWorkspaceBotList(t *testing.T) {
 		yaml string
 		want []string
 	}{
-		{"enabled: true\n", []string{"bomclaw"}},
+		// Unset: none. A new workspace has its own agent (coord v36); the
+		// machine's stay in the operator's workspace.
+		{"enabled: true\n", nil},
 		{"workspace_bots: [bomclaw2, bomclaw3]\n", []string{"bomclaw2", "bomclaw3"}},
 		{"workspace_bots: []\n", []string{}},
 	} {

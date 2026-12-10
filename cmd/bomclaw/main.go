@@ -843,6 +843,7 @@ func runGateway(args []string) {
 	// above, so the watcher is built after it. Nil when this gateway has no
 	// shared database or no engine — Start and Poke are no-ops then.
 	var mentions *gateway.MentionWatcher
+	var hosted *gateway.HostedRunner // the workspaces' own agents; nil when not carried here
 	if cfg.Coord.AnswersMentions() {
 		mentions = gateway.NewMentionWatcher(deps)
 	} else {
@@ -943,6 +944,25 @@ func runGateway(args []string) {
 		return out
 	}
 	mentions.Start(ctx)
+	// The workspaces' own agents (coord/hostedagents.go). Their turns are
+	// customer turns, which run sandboxed or not at all, and every ready core
+	// is Claude Code — so only a Claude gateway with the sandbox on carries
+	// them; whichever holds the lease does.
+	if cfg.Sandbox.Enabled && cfg.Provider == "claude" && cfg.Coord.AnswersMentions() {
+		hosted = gateway.NewHostedRunner(deps, func(p session.Persona, model string) gateway.TaskLane {
+			lane := taskrunner.New(coordDB, bot.NewChatClientWithPool(cfg, nil, credPool), gwTrace, taskrunner.Config{
+				AgentID: p.AgentID, Model: model, Billing: planner, Persona: &p,
+				Interval: time.Duration(max(cfg.Tasks.PollIntervalSeconds, 5)) * time.Second,
+				Timeout:  time.Duration(cfg.Tasks.TimeoutMinutes) * time.Minute,
+				Gate:     taskGate(cfg, coordDB),
+			})
+			if lane == nil {
+				return nil
+			}
+			return lane
+		})
+		hosted.Start(ctx)
+	}
 	if planner != nil {
 		go billing.SettleLoop(ctx, coordDB, time.Minute)
 	}
@@ -1023,6 +1043,7 @@ func runGateway(args []string) {
 		srv.Handle("/api/tasks/poke", authMgr.RequireAuthExceptLocal(gateway.PokeHandler(func() {
 			runner.Poke()
 			mentions.Poke()
+			hosted.Poke()
 			forwards.Poke()
 			// The approval gate rings this bell too, from inside the agent's
 			// CLI, when it files a request somebody has to be told about.

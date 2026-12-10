@@ -298,6 +298,16 @@ func (db *DB) ClaimTaskOwn(agentID string) (*Task, error) {
 		agentID, DefaultWorkspaceID)
 }
 
+// ClaimTaskHosted is ClaimTask for a workspace's own agent: what was named
+// for it, and its own workspace's open work — never the operator's queue,
+// which openToAgent would otherwise hand any agent.
+func (db *DB) ClaimTaskHosted(agentID string) (*Task, error) {
+	return db.claimTaskWhere(agentID, nil, ` AND (assigned_to = ? OR EXISTS (
+				SELECT 1 FROM channels c JOIN agents a ON a.workspace_id = c.workspace_id
+				WHERE c.id = tasks.channel_id AND a.id = ? AND a.kind = 'hosted' AND a.deleted_at = ''))`,
+		agentID, agentID)
+}
+
 // ClaimTaskIn is ClaimTask limited to the tasks of the given rooms: a
 // customer workspace's turn takes work from its own workspace's queue, never
 // from the machine-wide one. No rooms means nothing to claim.

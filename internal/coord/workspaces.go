@@ -556,6 +556,11 @@ func (db *DB) CreateWorkspace(name, wsSlug, ownerID string) (*WorkspaceInfo, err
 		VALUES (?, ?, ?, ?)`, genID, MemberUser, ownerID, now); err != nil {
 		return nil, err
 	}
+	// Its own agent, made with it: a workspace with nobody to answer in its
+	// rooms is a chat app (owner decision 2026-12-10; hostedagents.go).
+	if _, err := db.createHosted(tx, id, DefaultHostedAgent(), ownerID, true); err != nil {
+		return nil, fmt.Errorf("default agent: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

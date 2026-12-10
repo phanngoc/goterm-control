@@ -68,7 +68,10 @@ type Session struct {
 	meter  func(model string, input, output, cacheRead, cacheWrite, context int)
 	// sandbox is who this session's turns are when they run in a customer
 	// workspace's sandbox; zero = not sandboxed (the operator's own).
-	sandbox  SandboxScope
+	sandbox SandboxScope
+	// persona is the workspace agent this session's turns speak as, when
+	// it is one (gateway/hosted.go); zero = the gateway's own agent.
+	persona  Persona
 	cancelFn func() `json:"-"`
 
 	// lastContextTokens is the context size of the most recent CLI call
@@ -233,6 +236,36 @@ func (s *Session) SandboxScope() SandboxScope {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sandbox
+}
+
+// Persona is a workspace's own agent (coord.HostedAgent) a turn speaks as.
+// The gateway running the turn is only its carrier: the trace, the sandbox's
+// home and the instructions are the agent's.
+type Persona struct {
+	AgentID string
+	Handle  string
+	Name    string
+	// Prompt is the instructions the workspace's admins wrote for it.
+	Prompt string
+	// Transcripts is where its turns' transcripts go (agents/<id>/transcripts).
+	Transcripts string
+}
+
+// SetPersona makes this session's turns the hosted agent p's.
+func (s *Session) SetPersona(p Persona) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persona = p
+}
+
+// Persona is the hosted agent this session speaks as; AgentID "" = none.
+func (s *Session) Persona() Persona {
+	if s == nil {
+		return Persona{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.persona
 }
 
 // SandboxWorkspace is the workspace whose sandbox the turn runs in, or "".
