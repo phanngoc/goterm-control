@@ -107,8 +107,14 @@ func runConnectors(args []string) {
 	case "create", "connect", "add":
 		need(1, "create <connector> [KEY=VALUE …] [--stdin] [--name n] [--project ch_x]")
 		cn, ok := connectors.ByID(pos[0])
-		if !ok || !connectgw.Callable(cn.ID) {
+		// The workspace's own Google OAuth client is a connection too (as on
+		// the Connections page), though nothing calls it through the gateway.
+		ownClient := ok && cn.ID == connectgw.GoogleOAuthConnector
+		if !ok || (!connectgw.Callable(cn.ID) && !ownClient) {
 			sfail("connector %q cannot be connected (bomclaw connections catalog)", pos[0])
+		}
+		if ownClient && *project != "" {
+			sfail("google-oauth is the client people sign in to Google with: no project binds or calls it")
 		}
 		vals := values(pos[1:])
 		for _, f := range cn.Envs() {
@@ -120,9 +126,14 @@ func runConnectors(args []string) {
 		if connectgw.Personal(cn.ID) {
 			kind = coord.ConnPersonal
 		}
+		share := coord.ShareWorkspace
+		if ownClient {
+			// Only the gateway reads it, to sign people in (connections.go does the same).
+			share = coord.SharePrivate
+		}
 		g := gw()
 		c, err := db.CreateConnection(coord.Connection{WorkspaceID: *ws, Connector: cn.ID, Kind: kind, Owner: ownerFor(*ws, kind),
-			Share: coord.ShareWorkspace, Name: strings.ToLower(*name), CreatedBy: "cli"})
+			Share: share, Name: strings.ToLower(*name), CreatedBy: "cli"})
 		if err != nil {
 			sfail("%v", err)
 		}
