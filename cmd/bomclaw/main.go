@@ -35,10 +35,12 @@ import (
 	"github.com/ngocp/goterm-control/internal/bot"
 	"github.com/ngocp/goterm-control/internal/browserbridge"
 	"github.com/ngocp/goterm-control/internal/channel"
+	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/config"
 	agentctx "github.com/ngocp/goterm-control/internal/context"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/daemon"
+	"github.com/ngocp/goterm-control/internal/egress"
 	"github.com/ngocp/goterm-control/internal/execution"
 	"github.com/ngocp/goterm-control/internal/fsguard"
 	"github.com/ngocp/goterm-control/internal/gateway"
@@ -165,7 +167,7 @@ func main() {
 		runCredentials(os.Args[2:])
 	case "vault":
 		runVault(os.Args[2:])
-	case "connectors", "connector":
+	case "connectors", "connector", "connections", "connection":
 		runConnectors(os.Args[2:])
 	case "skills", "skill":
 		runSkills(os.Args[2:])
@@ -632,6 +634,10 @@ func runGateway(args []string) {
 		}
 		defer sb.Close()
 		claude.UseSandbox(sb)
+		chat.HostTokenFunc = func(hs session.SandboxScope) ([]string, func()) {
+			return sb.HostToken(egress.Scope{Workspace: hs.Workspace, Channel: hs.Channel, Requester: hs.Requester,
+				Task: hs.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")})
+		}
 		log.Printf("sandbox: customer workspaces' turns run isolated under %s", cfg.Sandbox.Root)
 	}
 

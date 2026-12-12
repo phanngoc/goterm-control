@@ -129,3 +129,13 @@ never returns them; `IsHostedAgent` + `HostedRunner()` route their pokes. Only
 Claude Code is a ready core; one is ready only when it runs sandboxed, through
 the proxy on the owner's pool, with tokens in the trace. Workspaces hold no
 keys. Design: `docs/hosted-agents.md`.
+
+## Connections (coord v37)
+
+Every workspace, `w_default` included, keeps its service accounts as named
+connections (`stripe-live`) in coord.db + the vault; projects bind one per
+connector and env (all/preview/prod); turns, previews and apps call the
+connector gateway and never hold a key. `secrets.yaml` no longer feeds a
+project's connectors (it still holds the machine's own: Cloudflare, the
+Google OAuth client). A PROD publish fails while a used connector has no
+prod connection. Design: `docs/connections.md`.

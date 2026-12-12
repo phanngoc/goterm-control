@@ -39,3 +39,25 @@ func IsolationFrom(ctx context.Context) *Isolation {
 	iso, _ := ctx.Value(isolationKey{}).(*Isolation)
 	return iso
 }
+
+// Connections is what an operator (w_default) project's publish gets from
+// its bound connections (coord v37, docs/connections.md): public fields
+// for the build, then the app key and gateway address — and, for a
+// connection an admin set to delivery=env, its raw values — as secrets of
+// the running app. A customer's publish carries the same in Isolation.
+type Connections struct {
+	Vars []connectors.Var
+}
+
+type connectionsKey struct{}
+
+// WithConnections adds a publish's connection values.
+func WithConnections(ctx context.Context, c *Connections) context.Context {
+	return context.WithValue(ctx, connectionsKey{}, c)
+}
+
+// ConnectionsFrom is the publish's connection values, nil when none.
+func ConnectionsFrom(ctx context.Context) *Connections {
+	c, _ := ctx.Value(connectionsKey{}).(*Connections)
+	return c
+}

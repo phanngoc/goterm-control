@@ -69,6 +69,7 @@ type Session struct {
 	// sandbox is who this session's turns are when they run in a customer
 	// workspace's sandbox; zero = not sandboxed (the operator's own).
 	sandbox SandboxScope
+	host    SandboxScope
 	// persona is the workspace agent this session's turns speak as, when
 	// it is one (gateway/hosted.go); zero = the gateway's own agent.
 	persona  Persona
@@ -229,6 +230,21 @@ func (s *Session) SetSandboxScope(sc SandboxScope) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sandbox = sc
+}
+
+// SetHostScope is who an unsandboxed turn (the operator's own, w_default)
+// is, for its connector gateway token (sandbox.Manager.HostToken).
+func (s *Session) SetHostScope(sc SandboxScope) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.host = sc
+}
+
+// HostScope is an unsandboxed turn's scope; Workspace "" = none.
+func (s *Session) HostScope() SandboxScope {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.host
 }
 
 // SandboxScope is who the turn is in its sandbox; Workspace "" = not sandboxed.

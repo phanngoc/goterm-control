@@ -34,14 +34,14 @@ func TestAppKeysRotateAndExpire(t *testing.T) {
 	db := testDB(t)
 	an := mustAccount(t, db, "an", "")
 	acme, _ := db.CreateWorkspace("Acme", "", an.ID)
-	k1, err := db.IssueAppKey(acme.ID, "ch_x")
+	k1, err := db.IssueAppKey(acme.ID, "ch_x", "prod")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s, err := db.AppKeyScope(k1); err != nil || s.Workspace != acme.ID || s.Channel != "ch_x" || s.Via != "app" {
 		t.Fatalf("scope %+v %v", s, err)
 	}
-	k2, _ := db.IssueAppKey(acme.ID, "ch_x")
+	k2, _ := db.IssueAppKey(acme.ID, "ch_x", "prod")
 	// The old key keeps working for its hour of grace.
 	if _, err := db.AppKeyScope(k1); err != nil {
 		t.Fatalf("old key inside its grace: %v", err)

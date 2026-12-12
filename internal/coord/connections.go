@@ -29,10 +29,11 @@ import (
 //   - personal: one person's account (Gmail, Calendar): only that person's
 //     turns may use it, whatever it is shared with.
 //
-// The operator's own workspace keeps using secrets.yaml as before; these
-// tables are for customer workspaces.
+// Every workspace has them, the operator's own (w_default) included
+// (v37, docs/connections.md): a connection has a name the agents use, and
+// a project binds one connection per connector and environment.
 //
-// v28.
+// v28; names, bindings, events and requests v37.
 
 // Connection kinds and sharing.
 const (
@@ -116,6 +117,9 @@ func (db *DB) migrateConnections() error {
 			return fmt.Errorf("connections index: %w", err)
 		}
 	}
+	if err := db.migrateConnectionsV37(); err != nil {
+		return fmt.Errorf("connections v37: %w", err)
+	}
 	return nil
 }
 
@@ -134,7 +138,19 @@ type Connection struct {
 	VerifiedAt  time.Time `json:"verified_at,omitempty"`
 	CreatedBy   string    `json:"created_by,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+	// v37
+	Name      string    `json:"name"`       // what agents and the bindings call it: stripe-live
+	IsDefault bool      `json:"is_default"` // the one a project gets for its connector when it binds none
+	Delivery  string    `json:"delivery"`   // proxy (the gateway puts the key on) | env (raw value into PROD, admin only)
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	RotatedAt time.Time `json:"rotated_at,omitempty"`
 }
+
+// Deliveries.
+const (
+	DeliveryProxy = "proxy"
+	DeliveryEnv   = "env"
+)
 
 func newConnID() string {
 	b := make([]byte, 8)
@@ -162,12 +178,31 @@ func (db *DB) CreateConnection(c Connection) (*Connection, error) {
 	if _, err := db.WorkspaceByID(c.WorkspaceID); err != nil {
 		return nil, ErrNotFound
 	}
+	if c.Delivery == "" {
+		c.Delivery = DeliveryProxy
+	}
+	if c.Delivery != DeliveryProxy && c.Delivery != DeliveryEnv {
+		return nil, fmt.Errorf("coord: delivery %q", c.Delivery)
+	}
 	c.ID, c.Status, c.CreatedAt = newConnID(), "active", time.Now()
+	c.UpdatedAt = c.CreatedAt
+	if c.Name == "" {
+		c.Name = db.SuggestConnectionName(c.WorkspaceID, c.Connector, c.AccountHint)
+	} else if err := db.checkConnName(c.WorkspaceID, "", c.Name); err != nil {
+		return nil, err
+	}
+	// The first connection of a connector is its default.
+	var others int
+	_ = db.conn.QueryRow(`SELECT count(*) FROM connector_connections WHERE workspace_id = ? AND connector = ? AND kind != 'personal'`,
+		c.WorkspaceID, c.Connector).Scan(&others)
+	c.IsDefault = others == 0 && c.Kind != ConnPersonal
 	sw, _ := json.Marshal(nonNil(c.ShareWith))
 	if _, err := db.conn.Exec(`INSERT INTO connector_connections
-		(id, workspace_id, connector, kind, owner_account, share, share_with, label, account_hint, status, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-		c.ID, c.WorkspaceID, c.Connector, c.Kind, c.Owner, c.Share, string(sw), c.Label, c.AccountHint, c.CreatedBy, ts(c.CreatedAt)); err != nil {
+		(id, workspace_id, connector, kind, owner_account, share, share_with, label, account_hint, status, created_by, created_at,
+		 name, is_default, delivery, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.WorkspaceID, c.Connector, c.Kind, c.Owner, c.Share, string(sw), c.Label, c.AccountHint, c.CreatedBy, ts(c.CreatedAt),
+		c.Name, boolInt(c.IsDefault), c.Delivery, ts(c.UpdatedAt)); err != nil {
 		return nil, err
 	}
 	return &c, nil
@@ -182,17 +217,20 @@ func nonNil(s []string) []string {
 
 func scanConnection(sc interface{ Scan(...any) error }) (*Connection, error) {
 	var c Connection
-	var sw, verified, created string
+	var sw, verified, created, updated, rotated string
+	var def int
 	if err := sc.Scan(&c.ID, &c.WorkspaceID, &c.Connector, &c.Kind, &c.Owner, &c.Share, &sw, &c.Label,
-		&c.AccountHint, &c.Status, &verified, &c.CreatedBy, &created); err != nil {
+		&c.AccountHint, &c.Status, &verified, &c.CreatedBy, &created, &c.Name, &def, &c.Delivery, &updated, &rotated); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(sw), &c.ShareWith)
 	c.VerifiedAt, c.CreatedAt = parseTS(verified), parseTS(created)
+	c.UpdatedAt, c.RotatedAt, c.IsDefault = parseTS(updated), parseTS(rotated), def != 0
 	return &c, nil
 }
 
-const connCols = `id, workspace_id, connector, kind, owner_account, share, share_with, label, account_hint, status, verified_at, created_by, created_at`
+const connCols = `id, workspace_id, connector, kind, owner_account, share, share_with, label, account_hint, status, verified_at, created_by, created_at,
+	name, is_default, delivery, updated_at, rotated_at`
 
 // GetConnection reads one connection.
 func (db *DB) GetConnection(id string) (*Connection, error) {
@@ -255,6 +293,9 @@ func (db *DB) SetConnectionStatus(id, status string) error {
 
 // DeleteConnection removes a connection row (the caller removes its secret).
 func (db *DB) DeleteConnection(id string) error {
+	if _, err := db.conn.Exec(`DELETE FROM connection_bindings WHERE connection_id = ?`, id); err != nil {
+		return err
+	}
 	_, err := db.conn.Exec(`DELETE FROM connector_connections WHERE id = ?`, id)
 	return err
 }
@@ -268,6 +309,9 @@ type Scope struct {
 	Task      string `json:"task,omitempty"`
 	Requester string `json:"requester,omitempty"` // account id of the person who asked; "" for schedules and agents
 	Via       string `json:"via"`                 // turn | app
+	// Env is the environment a connector path resolves in (v37): preview for
+	// a turn and a preview server, prod for a published app.
+	Env string `json:"env,omitempty"`
 }
 
 // ErrNoConnection is a call with no connection the scope may use.
@@ -292,13 +336,15 @@ func (db *DB) UsableConnection(s Scope, connector string) (*Connection, error) {
 		return nil, err
 	}
 	rank := func(c Connection) int {
-		switch c.Kind {
-		case ConnPersonal:
+		switch {
+		case c.Kind == ConnPersonal:
 			return 0
-		case ConnWorkspace:
+		case c.Kind == ConnWorkspace && c.IsDefault:
 			return 1
+		case c.Kind == ConnWorkspace:
+			return 2
 		}
-		return 2
+		return 3
 	}
 	var best *Connection
 	for i := range all {
@@ -315,6 +361,9 @@ func (db *DB) UsableConnection(s Scope, connector string) (*Connection, error) {
 	}
 	return best, nil
 }
+
+// ConnAllowed reports whether scope s may use connection c (connAllowed).
+func ConnAllowed(c Connection, s Scope) bool { return connAllowed(c, s) }
 
 func connAllowed(c Connection, s Scope) bool {
 	if c.WorkspaceID != s.Workspace {
@@ -382,7 +431,11 @@ func hashKey(k string) string {
 
 // IssueAppKey makes a new key for a project's published app. Earlier keys
 // stay valid for an hour, so a deploy in flight does not break.
-func (db *DB) IssueAppKey(workspaceID, channelID string) (string, error) {
+//
+// env is the environment the key stands for (preview | prod): a connector
+// path resolves through the project's binding for that environment.
+func (db *DB) IssueAppKey(workspaceID, channelID, env string) (string, error) {
+	env = normEnv(env)
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	key := AppKeyPrefix + hex.EncodeToString(b)
@@ -392,11 +445,12 @@ func (db *DB) IssueAppKey(workspaceID, channelID string) (string, error) {
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE app_keys SET revoked_at = ? WHERE channel_id = ? AND revoked_at = ''`, ts(now.Add(time.Hour)), channelID); err != nil {
+	if _, err := tx.Exec(`UPDATE app_keys SET revoked_at = ? WHERE channel_id = ? AND revoked_at = '' AND (env = ? OR (env = '' AND ? = 'prod'))`,
+		ts(now.Add(time.Hour)), channelID, env, env); err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`INSERT INTO app_keys (key_hash, workspace_id, channel_id, created_at) VALUES (?, ?, ?, ?)`,
-		hashKey(key), workspaceID, channelID, ts(now)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO app_keys (key_hash, workspace_id, channel_id, created_at, env) VALUES (?, ?, ?, ?, ?)`,
+		hashKey(key), workspaceID, channelID, ts(now), env); err != nil {
 		return "", err
 	}
 	return key, tx.Commit()
@@ -407,8 +461,8 @@ func (db *DB) AppKeyScope(key string) (*Scope, error) {
 	if !strings.HasPrefix(key, AppKeyPrefix) {
 		return nil, ErrNotFound
 	}
-	var ws, ch, revoked string
-	err := db.conn.QueryRow(`SELECT workspace_id, channel_id, revoked_at FROM app_keys WHERE key_hash = ?`, hashKey(key)).Scan(&ws, &ch, &revoked)
+	var ws, ch, revoked, env string
+	err := db.conn.QueryRow(`SELECT workspace_id, channel_id, revoked_at, env FROM app_keys WHERE key_hash = ?`, hashKey(key)).Scan(&ws, &ch, &revoked, &env)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -418,7 +472,7 @@ func (db *DB) AppKeyScope(key string) (*Scope, error) {
 	if revoked != "" && time.Now().After(parseTS(revoked)) {
 		return nil, ErrNotFound
 	}
-	return &Scope{Workspace: ws, Channel: ch, Via: "app"}, nil
+	return &Scope{Workspace: ws, Channel: ch, Via: "app", Env: normEnv(env)}, nil
 }
 
 // --- email sending domains ---

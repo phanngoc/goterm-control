@@ -506,6 +506,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			return serr
 		}
 		defer done()
+	} else {
+		// The operator's own turn: a token for the connector gateway on
+		// this machine's proxy, the same rules as a customer's.
+		env, done := chat.HostTokenEnv(sess)
+		cmd.Env = append(cmd.Env, env...)
+		defer done()
 	}
 
 	stdout, err := cmd.StdoutPipe()

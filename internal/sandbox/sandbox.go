@@ -648,3 +648,25 @@ func installRoot(bin string) string {
 	}
 	return dir
 }
+
+// HostToken gives a turn that runs on the host — the operator's own, in
+// w_default — a token for the gateway's routes on this machine's proxy
+// (/connect/, /mcp/), the way a sandboxed turn has one: the same connection
+// rules, decided by the gateway from the token. No model credential and no
+// internet through it. The returned func ends it.
+func (m *Manager) HostToken(sc egress.Scope) (env []string, done func()) {
+	if m == nil {
+		return nil, func() {}
+	}
+	if sc.Agent == "" {
+		sc.Agent = m.cfg.AgentID
+	}
+	token := m.proxy.Register(egress.Policy{Workspace: sc.Workspace, Mode: egress.ModeAllowlist, Scope: sc})
+	addr := m.proxy.Addr()
+	return []string{
+			"BOMCLAW_TURN_TOKEN=" + token,
+			"BOMCLAW_CONNECT_URL=http://" + addr + "/connect",
+		}, func() {
+			m.proxy.Unregister(token)
+		}
+}

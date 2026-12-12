@@ -150,7 +150,7 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 			vars = iso.Vars(r.ProjectDir)
 		}
 	} else {
-		vars = projectConnectors(r, step)
+		vars = projectConnectors(ctx, r, step)
 	}
 	if r.Build != "" {
 		step("build: %s", r.Build)
@@ -282,7 +282,23 @@ func (d *Cloudflare) Deploy(ctx context.Context, r Resolved, opt Options, log io
 // projectConnectors are the values a project's enabled connectors give it
 // (internal/connectors), logged by name. A connector that is enabled but not
 // connected is said, not fatal: the site still publishes.
-func projectConnectors(r Resolved, step func(string, ...any)) []connectors.Var {
+func projectConnectors(ctx context.Context, r Resolved, step func(string, ...any)) []connectors.Var {
+	// A project's connectors come from its bound connections (coord v37):
+	// the gateway resolved them before the publish began.
+	if conns := ConnectionsFrom(ctx); conns != nil {
+		vars := append([]connectors.Var(nil), conns.Vars...)
+		if len(vars) > 0 {
+			names := make([]string, 0, len(vars))
+			for _, v := range vars {
+				names = append(names, v.Name)
+			}
+			step("connections: %s", strings.Join(names, " "))
+		}
+		if len(r.Vars) > 0 || len(r.BuildVars) > 0 {
+			step("variables: %d for the running app, %d for the build", len(r.Vars), len(r.BuildVars))
+		}
+		return append(vars, r.Vars...)
+	}
 	vars, missing, err := connectors.ProjectEnv(r.ProjectDir, Lookup)
 	if err != nil {
 		step("connectors: %v", err)
