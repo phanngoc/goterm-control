@@ -72,7 +72,7 @@ export function AgentAvatar({ id, person = false, size = 'md' }: { id: string; p
   const l = agentLook(id, person)
   // lg is the chat's message avatar: a person is a circle, an agent a rounded
   // square, so who is a bot reads from the shape before the name is read.
-  const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : size === 'lg' ? `w-9 h-9 text-sm ${person || PEOPLE.has(id) ? 'rounded-full' : 'rounded-lg'}` : 'w-6 h-6 text-[11px]'
+  const dim = size === 'sm' ? 'w-4 h-4 text-[9px]' : size === 'lg' ? `w-9 h-9 text-sm ${person || PEOPLE.has(id) ? 'rounded-full' : 'rounded-lg'}` : 'w-6 h-6 text-[12px]'
   const name = person ? personName(id, people, meID) : id
   const full = person && people[id] ? people[id].display_name || people[id].username || id : name
   return (
@@ -93,7 +93,7 @@ export function AgentName({ id, person = false, size = 'md' }: { id: string; per
     <span className="inline-flex items-center gap-1.5 min-w-0">
       <AgentAvatar id={id} person={person} size={size} />
       <span style={{ '--av-h': l.h, '--av-c': l.c } as CSSProperties}
-        className={`av-name truncate font-semibold ${size === 'sm' ? 'text-[11px]' : 'text-[13px]'}`}>
+        className={`av-name truncate font-semibold ${size === 'sm' ? 'text-[12px]' : 'text-[13px]'}`}>
         {person ? personName(id, people, meID) : id}
       </span>
     </span>

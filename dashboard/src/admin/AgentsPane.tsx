@@ -95,7 +95,7 @@ export default function AgentsPane({ call }: { call: Call }) {
             </p>
           </div>
           {view.can_manage && (
-            <button type="button" className="shrink-0 px-3 py-1.5 rounded-md text-sm bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+            <button type="button" className="shrink-0 px-3 py-1.5 rounded-md text-sm bg-brand hover:bg-brand-hover text-white disabled:opacity-50"
               disabled={full || !!draft}
               title={full ? `Gói ${view.plan} cho tối đa ${view.max} agent thêm` : undefined}
               onClick={() => setDraft({ id: '', name: '', core: 'claude-code', model: '', system_prompt: '' })}>
@@ -112,7 +112,7 @@ export default function AgentsPane({ call }: { call: Call }) {
         {err && <div role="alert" className="rounded-md bg-red-500/10 ring-1 ring-red-500/30 px-3 py-2 text-sm text-red-300">{err}</div>}
 
         {draft && (
-          <section aria-label="Sửa agent" className="rounded-lg ring-1 ring-sky-500/40 bg-sky-500/5 p-4 space-y-3">
+          <section aria-label="Sửa agent" className="rounded-lg ring-1 ring-indigo-500/40 bg-indigo-500/5 p-4 space-y-3">
             <h2 className="text-sm font-semibold text-gray-200">{draft.id ? 'Sửa agent' : 'Agent mới'}</h2>
             <label className="block space-y-1">
               <span className="text-xs text-gray-400">Tên</span>
@@ -124,12 +124,12 @@ export default function AgentsPane({ call }: { call: Call }) {
               <div className="grid sm:grid-cols-2 gap-2">
                 {view.cores.map(c => (
                   <label key={c.id} title={c.reason}
-                    className={`flex gap-2 rounded-md p-2 ring-1 ${draft.core === c.id ? 'ring-sky-500/60 bg-sky-500/10' : 'ring-gray-800'} ${c.ready ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                    className={`flex gap-2 rounded-md p-2 ring-1 ${draft.core === c.id ? 'ring-indigo-500/60 bg-indigo-500/10' : 'ring-gray-800'} ${c.ready ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                     <input type="radio" name="core" value={c.id} checked={draft.core === c.id} disabled={!c.ready}
-                      onChange={() => setDraft({ ...draft, core: c.id, model: '' })} className="mt-0.5 accent-sky-500" />
+                      onChange={() => setDraft({ ...draft, core: c.id, model: '' })} className="mt-0.5 accent-indigo-500" />
                     <span className="min-w-0">
                       <span className="block text-sm text-gray-100">{c.name} <span className="text-xs text-gray-500">· {c.vendor}</span></span>
-                      {!c.ready && <span className="block text-[11px] text-amber-300/80">Chưa sẵn sàng: {c.reason}</span>}
+                      {!c.ready && <span className="block text-[12px] text-amber-300/80">Chưa sẵn sàng: {c.reason}</span>}
                     </span>
                   </label>
                 ))}
@@ -149,7 +149,7 @@ export default function AgentsPane({ call }: { call: Call }) {
             </label>
             <div className="flex gap-2">
               <button type="button" disabled={busy || !draft.name.trim()}
-                className="px-3 py-1.5 rounded-md text-sm bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+                className="px-3 py-1.5 rounded-md text-sm bg-brand hover:bg-brand-hover text-white disabled:opacity-50"
                 onClick={() => act('workspace.agent_save', draft, () => setDraft(null))}>
                 {busy ? 'Đang lưu…' : 'Lưu'}
               </button>
@@ -170,10 +170,10 @@ export default function AgentsPane({ call }: { call: Call }) {
                       <span className={`h-2 w-2 rounded-full ${online(a) ? 'bg-emerald-400' : 'bg-gray-600'}`}
                         aria-label={online(a) ? 'đang chạy' : 'chưa chạy'} />
                       <span className="text-sm font-medium text-gray-100">{a.name}</span>
-                      <code className="text-xs text-sky-300">@{a.handle}</code>
-                      {a.is_default && <span className="text-[10px] uppercase tracking-wide rounded bg-gray-800 px-1.5 py-0.5 text-gray-400">mặc định</span>}
-                      {a.paused === 'over_plan' && <span className="text-[10px] rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">tạm dừng · vượt gói</span>}
-                      {core && !core.ready && <span className="text-[10px] rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">lõi chưa sẵn sàng</span>}
+                      <code className="text-xs text-indigo-300">@{a.handle}</code>
+                      {a.is_default && <span className="text-[11px] uppercase tracking-wide rounded bg-gray-800 px-1.5 py-0.5 text-gray-400">mặc định</span>}
+                      {a.paused === 'over_plan' && <span className="text-[11px] rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">tạm dừng · vượt gói</span>}
+                      {core && !core.ready && <span className="text-[11px] rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">lõi chưa sẵn sàng</span>}
                     </div>
                     <div className="mt-1 text-xs text-gray-500">
                       {core?.name || a.core} · {model} · id <code>{a.id}</code>

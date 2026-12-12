@@ -52,14 +52,14 @@ export function ArtifactModal({ a, content, truncated, onClose, onSaveToWiki }: 
       >
         <header className="flex items-center gap-3 px-5 py-3 border-b border-gray-800">
           <span className="min-w-0 truncate text-sm text-gray-200 font-medium">{a.title}</span>
-          <span className="shrink-0 text-[11px] text-gray-600 font-mono">{html ? 'html' : a.kind} · {a.bytes} bytes</span>
+          <span className="shrink-0 text-[12px] text-gray-600 font-mono">{html ? 'html' : a.kind} · {a.bytes} bytes</span>
           <span className="ml-auto" />
           {html && (
             <>
-              <button onClick={() => setSource(v => !v)} className="shrink-0 text-xs text-gray-400 hover:text-sky-300">
+              <button onClick={() => setSource(v => !v)} className="shrink-0 text-xs text-gray-400 hover:text-indigo-300">
                 {source ? 'Xem trang' : 'Mã nguồn'}
               </button>
-              <button onClick={openTab} className="shrink-0 text-xs text-gray-400 hover:text-sky-300">Mở tab ↗</button>
+              <button onClick={openTab} className="shrink-0 text-xs text-gray-400 hover:text-indigo-300">Mở tab ↗</button>
             </>
           )}
           {onSaveToWiki && (saved ? (

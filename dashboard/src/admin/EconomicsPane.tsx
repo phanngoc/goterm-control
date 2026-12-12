@@ -134,7 +134,7 @@ export default function EconomicsPane({ call, agents }: { call: Call; agents: st
         <h3 className="mb-2 text-xs uppercase tracking-wider text-gray-500">Theo agent</h3>
         <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
           <table className="min-w-full text-sm tabular-nums">
-            <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+            <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
               <tr>
                 {['Agent', 'Lượt', 'Token', 'Cache hit', 'Chi phí', 'Cho task', 'Xong', 'Hỏng', 'Bị trả', 'Kẹt', 'Huỷ', 'Đang mở', 'Hoàn thành', '$ / task xong', '$ phí hoài', 'Lượt hỏng bàn giao', 'Điểm', 'Qua', 'Đã chấm hộ'].map(h => (
                   <th key={h} className="px-3 py-2 text-right first:text-left whitespace-nowrap">{h}</th>
@@ -151,7 +151,7 @@ export default function EconomicsPane({ call, agents }: { call: Call; agents: st
                 return (
                   <tr key={a.agent_id} className="text-gray-200">
                     <td className="px-3 py-2 text-left font-mono whitespace-nowrap">
-                      {a.agent_id}{data?.judge === a.agent_id && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 text-[10px] text-amber-300">giám khảo</span>}
+                      {a.agent_id}{data?.judge === a.agent_id && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 text-[11px] text-amber-300">giám khảo</span>}
                     </td>
                     <td className="px-3 py-2 text-right">{a.turns}</td>
                     <td className="px-3 py-2 text-right">{tokens(total(a))}</td>
@@ -184,7 +184,7 @@ export default function EconomicsPane({ call, agents }: { call: Call; agents: st
           <h3 className="mb-2 text-xs uppercase tracking-wider text-gray-500">Theo dự án</h3>
           <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
             <table className="min-w-full text-sm tabular-nums">
-              <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+              <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
                 <tr>{['Dự án', 'Task', 'Xong', 'Chi phí', '$ / task xong', 'Điểm'].map(h => (
                   <th key={h} className="px-3 py-2 text-right first:text-left">{h}</th>
                 ))}</tr>
@@ -219,7 +219,7 @@ export default function EconomicsPane({ call, agents }: { call: Call; agents: st
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="rounded-lg bg-gray-900 ring-1 ring-gray-800 px-4 py-3">
-      <div className="text-[11px] uppercase tracking-wider text-gray-500">{label}</div>
+      <div className="text-[12px] uppercase tracking-wider text-gray-500">{label}</div>
       <div className="mt-1 text-2xl font-semibold tabular-nums text-gray-100">{value}</div>
       {hint && <div className="mt-0.5 text-xs text-gray-500">{hint}</div>}
     </div>

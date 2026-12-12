@@ -57,7 +57,7 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }} aria-label="Record">
       <div className="flex items-start gap-3 px-5 py-4 border-b border-gray-800">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] uppercase tracking-wide text-gray-500">{obj?.singular ?? '…'}</div>
+          <div className="text-[12px] uppercase tracking-wide text-gray-500">{obj?.singular ?? '…'}</div>
           <h2 className="text-lg font-semibold text-gray-100 truncate">{ctx?.record.title ?? id}</h2>
           {ctx && <div className="text-xs text-gray-500">Tạo bởi {actorName(ctx.record.created_by)} · {ago(ctx.record.created_at)}</div>}
         </div>
@@ -97,13 +97,13 @@ export default function RecordDrawer({ call, schema, id, onOpen, onClose, onChan
               {ctx.related?.map(g => (
                 <div key={g.attribute} className="text-sm">
                   <span className="text-gray-500">{obj.attributes.find(a => a.slug === g.attribute)?.name ?? g.attribute}: </span>
-                  {g.records.map((r, i) => <span key={r.id}>{i > 0 && ', '}<button type="button" className="text-blue-300 hover:underline" onClick={() => onOpen(r.id)}>{r.title}</button></span>)}
+                  {g.records.map((r, i) => <span key={r.id}>{i > 0 && ', '}<button type="button" className="text-indigo-300 hover:underline" onClick={() => onOpen(r.id)}>{r.title}</button></span>)}
                 </div>
               ))}
               {ctx.backlinks?.map(b => (
                 <div key={b.record + b.attribute} className="text-sm">
                   <span className="text-gray-500">{b.object}.{b.attribute} ← </span>
-                  <button type="button" className="text-blue-300 hover:underline" onClick={() => onOpen(b.record)}>{b.title}</button>
+                  <button type="button" className="text-indigo-300 hover:underline" onClick={() => onOpen(b.record)}>{b.title}</button>
                 </div>
               ))}
             </section>
@@ -250,7 +250,7 @@ function Notes({ call, ctx, onAct }: { call: Call; ctx: Context; onAct: (fn: () 
         <article key={n.id} className="rounded-lg ring-1 ring-gray-800 p-3">
           <div className="flex items-baseline justify-between gap-2">
             <div className="text-sm font-medium text-gray-100">{n.title}</div>
-            <div className="text-[11px] text-gray-500">v{n.version} · {actorName(n.updated_by)} · {ago(n.updated_at)}</div>
+            <div className="text-[12px] text-gray-500">v{n.version} · {actorName(n.updated_by)} · {ago(n.updated_at)}</div>
           </div>
           <div className="prose prose-invert prose-sm max-w-none mt-1"><ReactMarkdown remarkPlugins={[remarkGfm]}>{n.body}</ReactMarkdown></div>
         </article>
@@ -296,10 +296,10 @@ function Runs({ call, runs }: { call: Call; runs: Run[] }) {
                 <details key={j.job} className="text-sm">
                   <summary className="cursor-pointer flex items-center gap-2">
                     <Chip text={j.status} color={runTone[j.status]} /><span>{j.job}</span><span className="text-xs text-gray-500">{j.uses}</span>
-                    {j.outputs?.url && <a href={j.outputs.url} target="_blank" rel="noreferrer" className="text-xs text-blue-300 hover:underline">{String(j.outputs.url)}</a>}
+                    {j.outputs?.url && <a href={j.outputs.url} target="_blank" rel="noreferrer" className="text-xs text-indigo-300 hover:underline">{String(j.outputs.url)}</a>}
                   </summary>
                   {j.error && <div className="mt-1 text-xs text-red-300">{j.error}</div>}
-                  {j.log && <pre className="mt-1 max-h-60 overflow-auto rounded bg-black/40 p-2 text-[11px] leading-relaxed text-gray-300 whitespace-pre-wrap">{j.log}</pre>}
+                  {j.log && <pre className="mt-1 max-h-60 overflow-auto rounded bg-black/40 p-2 text-[12px] leading-relaxed text-gray-300 whitespace-pre-wrap">{j.log}</pre>}
                 </details>
               ))}
             </div>
@@ -348,7 +348,7 @@ function Automation({ runs }: { runs: RuleRun[] }) {
                 <span className="text-xs text-gray-500 truncate">{r.trigger} · {ago(r.created_at)}</span>
               </summary>
               {r.error && <div className="mt-1 text-xs text-red-300">{r.error}</div>}
-              {r.log && <pre className="mt-1 rounded bg-black/40 p-2 text-[11px] text-gray-300 whitespace-pre-wrap">{r.log}</pre>}
+              {r.log && <pre className="mt-1 rounded bg-black/40 p-2 text-[12px] text-gray-300 whitespace-pre-wrap">{r.log}</pre>}
             </details>
           </li>
         ))}

@@ -56,7 +56,7 @@ const List = forwardRef<MenuHandle, ListProps>(function List({ items, command, l
       {items.map((it, n) => (
         <div key={it.key}>
           {it.group && it.group !== items[n - 1]?.group && (
-            <div className="px-2.5 pb-0.5 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">{it.group}</div>
+            <div className="px-2.5 pb-0.5 pt-1.5 text-[12px] font-semibold uppercase tracking-wide text-fg-subtle">{it.group}</div>
           )}
         <button
           id={`sg-${n}`} role="option" aria-selected={n === i} type="button"

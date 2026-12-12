@@ -173,7 +173,7 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
           {label}
         </button>
       ))}
-      <span className="ml-1 text-[11px] text-fg-subtle">
+      <span className="ml-1 text-[12px] text-fg-subtle">
         {kind ? `→ thư mục ${KINDS[kind].folder}/` : 'ở gốc wiki'}
       </span>
     </div>
@@ -203,7 +203,7 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
           className="min-w-0 flex-1 rounded bg-surface-sunken px-2 py-1 font-mono text-xs text-fg ring-1 ring-line outline-none focus:ring-line-strong" />
       </label>
       {willUpdate && (
-        <p className="pl-[5.4rem] text-[11px] text-warn">
+        <p className="pl-[5.4rem] text-[12px] text-warn">
           Đã có trang này (v{existing(target)!.version ?? 1}). Lưu sẽ thành phiên bản v{(existing(target)!.version ?? 1) + 1} — bản cũ vẫn xem lại được trong Lịch sử. Đổi đường dẫn nếu muốn trang riêng.
         </p>
       )}
@@ -238,9 +238,9 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
               <span className="w-20 shrink-0 text-xs text-fg-subtle">Định dạng</span>
               {(['md', 'html'] as const).map(f => (
                 <button key={f} onClick={() => setFmt(f)} aria-pressed={fmt === f}
-                  className={`rounded px-2 py-0.5 font-mono text-xs ring-1 ${fmt === f ? 'bg-sky-500/20 text-sky-300 ring-sky-500/40' : 'text-fg-subtle ring-line hover:text-fg'}`}>.{f}</button>
+                  className={`rounded px-2 py-0.5 font-mono text-xs ring-1 ${fmt === f ? 'bg-indigo-500/20 text-indigo-300 ring-indigo-500/40' : 'text-fg-subtle ring-line hover:text-fg'}`}>.{f}</button>
               ))}
-              <span className="text-[11px] text-fg-subtle">{fmt === 'md' ? 'soạn trực quan như Confluence' : 'trang HTML tự do'}</span>
+              <span className="text-[12px] text-fg-subtle">{fmt === 'md' ? 'soạn trực quan như Confluence' : 'trang HTML tự do'}</span>
             </div>
             {folderPicker}
             {pathRow}
@@ -250,7 +250,7 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-xs text-fg-subtle">
                 Dán plan (markdown) hoặc doc HTML — ví dụ mã của một Claude artifact
-                {paste.trim() && <span className={`rounded px-1.5 font-mono text-[10px] uppercase ${pastedHTML ? 'bg-orange-500/15 text-orange-300' : 'bg-sky-500/15 text-sky-300'}`}>{pastedHTML ? 'html' : 'md'}</span>}
+                {paste.trim() && <span className={`rounded px-1.5 font-mono text-[11px] uppercase ${pastedHTML ? 'bg-orange-500/15 text-orange-300' : 'bg-indigo-500/15 text-indigo-300'}`}>{pastedHTML ? 'html' : 'md'}</span>}
                 {paste && <span className="ml-auto">{size(new Blob([paste]).size)}</span>}
               </div>
               <textarea value={paste} onChange={e => { setPaste(e.target.value); setPathEdit(null) }} autoFocus spellCheck={false}
@@ -265,9 +265,9 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
 
           {tab === 'file' && (<>
             <button onClick={() => fileInput.current?.click()}
-              className="grid w-full place-items-center rounded-lg border-2 border-dashed border-line-strong px-4 py-8 text-sm text-fg-muted hover:border-sky-500/60 hover:text-sky-300">
+              className="grid w-full place-items-center rounded-lg border-2 border-dashed border-line-strong px-4 py-8 text-sm text-fg-muted hover:border-indigo-500/60 hover:text-indigo-300">
               Thả file .md / .html vào đây, hoặc bấm để chọn
-              <span className="mt-1 text-[11px] text-fg-subtle">nhiều file một lúc được — mỗi file một trang</span>
+              <span className="mt-1 text-[12px] text-fg-subtle">nhiều file một lúc được — mỗi file một trang</span>
             </button>
             <input ref={fileInput} type="file" multiple hidden accept=".md,.markdown,.html,.htm,.txt,.json,.csv,.svg"
               onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = '' }} />
@@ -279,8 +279,8 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
                     <span className="shrink-0 text-fg-subtle">→</span>
                     <input value={filePaths[i]} spellCheck={false}
                       onChange={e => setFiles(fs => fs.map((x, j) => j === i ? { ...x, path: e.target.value } : x))}
-                      className="min-w-0 flex-1 rounded bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-fg ring-1 ring-line outline-none" />
-                    {existing(filePaths[i]) && <span className="shrink-0 text-[10px] text-warn" title="Trang đã có: lưu thành phiên bản mới">v{(existing(filePaths[i])!.version ?? 1) + 1}</span>}
+                      className="min-w-0 flex-1 rounded bg-surface-sunken px-1.5 py-0.5 font-mono text-[12px] text-fg ring-1 ring-line outline-none" />
+                    {existing(filePaths[i]) && <span className="shrink-0 text-[11px] text-warn" title="Trang đã có: lưu thành phiên bản mới">v{(existing(filePaths[i])!.version ?? 1) + 1}</span>}
                     <button onClick={() => setFiles(fs => fs.filter((_, j) => j !== i))} className="shrink-0 text-fg-subtle hover:text-red-300" aria-label="Bỏ file">✕</button>
                   </li>
                 ))}
@@ -301,11 +301,11 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
                   <li key={a.id}>
                     <button onClick={() => pickArtifact(a)}
                       className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${artSel?.id === a.id ? 'bg-accent-soft' : 'hover:bg-surface-raised'}`}>
-                      <span className={`shrink-0 rounded px-1 font-mono text-[9px] uppercase ${extOf(a) === 'html' ? 'bg-orange-500/15 text-orange-300' : 'bg-sky-500/15 text-sky-300'}`}>
+                      <span className={`shrink-0 rounded px-1 font-mono text-[9px] uppercase ${extOf(a) === 'html' ? 'bg-orange-500/15 text-orange-300' : 'bg-indigo-500/15 text-indigo-300'}`}>
                         {extOf(a)}
                       </span>
                       <span className="min-w-0 flex-1 truncate text-fg">{a.title}</span>
-                      <span className="shrink-0 text-[10px] text-fg-subtle">{size(a.bytes)} · {a.created_by} · {ago(a.created_at)}</span>
+                      <span className="shrink-0 text-[11px] text-fg-subtle">{size(a.bytes)} · {a.created_by} · {ago(a.created_at)}</span>
                     </button>
                   </li>
                 ))}
@@ -323,7 +323,7 @@ export default function AddPageDialog({ call, channelID, pages, initialTab = 'ne
         </div>
 
         <footer className="flex items-center gap-2 border-t border-line px-4 py-3">
-          <span className="text-[11px] text-fg-subtle">Agent: <code className="font-mono">bomclaw wiki put --channel {channelID} --kind plan --file plan.md</code></span>
+          <span className="text-[12px] text-fg-subtle">Agent: <code className="font-mono">bomclaw wiki put --channel {channelID} --kind plan --file plan.md</code></span>
           <button onClick={onClose} className="ml-auto rounded px-3 py-1 text-xs text-fg-muted hover:text-fg">Huỷ</button>
           <button onClick={save} disabled={busy || (tab === 'new' && !title.trim()) || (tab === 'paste' && !paste.trim()) || (tab === 'file' && !files.length) || (tab === 'artifact' && !artSel)}
             className="rounded bg-accent px-3 py-1 text-xs font-medium text-white disabled:opacity-40">

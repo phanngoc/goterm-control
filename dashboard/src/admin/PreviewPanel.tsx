@@ -202,11 +202,11 @@ export default function PreviewPanel({ call, channelID, onClose }: {
   return (
     <div className="h-full flex flex-col bg-[#1e1e1e] border-l border-black/60 min-w-0">
       <div className="flex items-center gap-2 h-9 px-2 bg-[#181818] shrink-0 text-[12px]">
-        <span className="text-[11px] uppercase tracking-wide text-gray-500">Preview</span>
+        <span className="text-[12px] uppercase tracking-wide text-gray-500">Preview</span>
         <span className={`w-2 h-2 rounded-full shrink-0 ${dot}`} />
         <span className="text-gray-400 whitespace-nowrap">{label}</span>
         {st?.url && (
-          <div className="flex-1 min-w-0 flex items-center rounded bg-[#2d2d2d] px-2 h-6 font-mono text-[11px]">
+          <div className="flex-1 min-w-0 flex items-center rounded bg-[#2d2d2d] px-2 h-6 font-mono text-[12px]">
             <span className="text-gray-500 truncate shrink max-w-[45%]">{st.url}</span>
             <input
               value={sub} onChange={e => setSub(e.target.value)}
@@ -222,7 +222,7 @@ export default function PreviewPanel({ call, channelID, onClose }: {
                 <button onClick={start} disabled={busy} title="Khởi động lại dev server" className="text-gray-400 hover:text-white disabled:opacity-40">chạy lại</button>
                 <button onClick={stop} disabled={busy} title="Dừng dev server" className="text-gray-400 hover:text-red-300 disabled:opacity-40">dừng</button>
               </>
-            : <button onClick={start} disabled={busy} className="text-sky-300 hover:underline disabled:opacity-40">chạy</button>)}
+            : <button onClick={start} disabled={busy} className="text-indigo-300 hover:underline disabled:opacity-40">chạy</button>)}
           {st?.url && <button onClick={reloadInPlace} title="Tải lại trang (giữ trang đang xem)" className="text-gray-400 hover:text-white">⟳</button>}
           {st?.url && (
             <button onClick={() => setAuto(a => !a)} aria-pressed={auto}
@@ -230,14 +230,14 @@ export default function PreviewPanel({ call, channelID, onClose }: {
               className={auto ? 'text-emerald-300' : 'text-gray-500 hover:text-white'}>auto</button>
           )}
           {st?.url && (
-            <button onClick={() => setMobile(m => !m)} title="Xem cỡ điện thoại / máy tính" className={mobile ? 'text-sky-300' : 'text-gray-400 hover:text-white'}>
+            <button onClick={() => setMobile(m => !m)} title="Xem cỡ điện thoại / máy tính" className={mobile ? 'text-indigo-300' : 'text-gray-400 hover:text-white'}>
               {mobile ? '📱' : '🖥'}
             </button>
           )}
           {st?.kind === 'server' && (
-            <button onClick={() => setShowLogs(v => !v)} className={showLogs ? 'text-sky-300' : 'text-gray-400 hover:text-white'}>logs</button>
+            <button onClick={() => setShowLogs(v => !v)} className={showLogs ? 'text-indigo-300' : 'text-gray-400 hover:text-white'}>logs</button>
           )}
-          {src && <a href={src} target="_blank" rel="noopener noreferrer" title="Mở ở tab riêng" className="text-gray-400 hover:text-sky-300">↗</a>}
+          {src && <a href={src} target="_blank" rel="noopener noreferrer" title="Mở ở tab riêng" className="text-gray-400 hover:text-indigo-300">↗</a>}
           <button onClick={onClose} title="Đóng preview" className="text-gray-400 hover:text-white">×</button>
         </span>
       </div>
@@ -252,7 +252,7 @@ export default function PreviewPanel({ call, channelID, onClose }: {
         ) : src && (st?.kind === 'static' || st?.state === 'running') ? (
           <div className={`relative flex-1 min-h-0 flex justify-center ${mobile ? 'bg-[#111] py-3' : ''}`}>
             {note && (
-              <div role="status" className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full text-[11px] bg-emerald-500/90 text-white shadow-lg">↻ {note}</div>
+              <div role="status" className="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full text-[12px] bg-emerald-500/90 text-white shadow-lg">↻ {note}</div>
             )}
             <iframe
               ref={frame} onLoad={onFrameLoad}
@@ -266,7 +266,7 @@ export default function PreviewPanel({ call, channelID, onClose }: {
           </div>
         )}
         {showLogs && st?.kind === 'server' && (
-          <pre ref={logRef} className="h-40 shrink-0 overflow-auto border-t border-black/60 bg-[#141414] px-3 py-2 text-[11px] leading-snug text-gray-300 whitespace-pre-wrap">
+          <pre ref={logRef} className="h-40 shrink-0 overflow-auto border-t border-black/60 bg-[#141414] px-3 py-2 text-[12px] leading-snug text-gray-300 whitespace-pre-wrap">
             {logs || '(chưa có output)'}
           </pre>
         )}
@@ -323,7 +323,7 @@ function NotDeclared({ call, channelID }: { call: Call; channelID: string }) {
       ) : agents.length > 0 ? (
         <div className="flex items-center gap-2">
           <button onClick={ask} disabled={sending}
-            className="rounded bg-sky-700 px-3 py-1.5 text-white hover:bg-sky-600 disabled:opacity-50">
+            className="rounded bg-brand px-3 py-1.5 text-white hover:bg-brand-hover disabled:opacity-50">
             {sending ? 'Đang gửi…' : 'Nhờ agent thiết lập preview'}
           </button>
           {agents.length > 1 && (
@@ -336,8 +336,8 @@ function NotDeclared({ call, channelID }: { call: Call; channelID: string }) {
       ) : null}
       {err && <p className="text-red-300 text-[12px]">{err}</p>}
       <p>
-        Hoặc tự thêm <code className="text-sky-300">bomclaw.json</code> ở thư mục gốc dự án. Agent kiểm tra bằng
-        {' '}<code className="text-sky-300">bomclaw preview check {channelID}</code>.
+        Hoặc tự thêm <code className="text-indigo-300">bomclaw.json</code> ở thư mục gốc dự án. Agent kiểm tra bằng
+        {' '}<code className="text-indigo-300">bomclaw preview check {channelID}</code>.
       </p>
       <pre className="rounded bg-[#141414] p-3 text-[12px] text-gray-300 overflow-x-auto">{`{
   "preview": {
@@ -345,7 +345,7 @@ function NotDeclared({ call, channelID }: { call: Call; channelID: string }) {
     "setup": "npm install"
   }
 }`}</pre>
-      <p>Chỉ là HTML/JS tĩnh? <code className="text-sky-300">{`{"preview": {"static": "board"}}`}</code></p>
+      <p>Chỉ là HTML/JS tĩnh? <code className="text-indigo-300">{`{"preview": {"static": "board"}}`}</code></p>
       <p className="text-[12px] text-gray-500">
         Dashboard đặt <code>$PORT</code>, <code>$HOST</code>, <code>$BASE_PATH</code> (= /preview/{channelID}/) khi chạy lệnh.
       </p>

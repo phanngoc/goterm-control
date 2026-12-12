@@ -212,12 +212,12 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
       onDrop={onDrop}
     >
       {dropping && (
-        <div className="pointer-events-none absolute inset-1 z-20 grid place-items-center rounded-xl border-2 border-dashed border-sky-400/70 bg-sky-500/10 text-sm text-sky-200">
+        <div className="pointer-events-none absolute inset-1 z-20 grid place-items-center rounded-xl border-2 border-dashed border-indigo-400/70 bg-indigo-500/10 text-sm text-indigo-200">
           Thả vào đây — file dự án thành @đường-dẫn, file từ máy được đính kèm
         </div>
       )}
       <div className="flex items-center gap-2 h-9 px-2 bg-[#181818] shrink-0 text-[12px]">
-        <span className="text-[11px] uppercase tracking-wide text-gray-500">Agent</span>
+        <span className="text-[12px] uppercase tracking-wide text-gray-500">Agent</span>
         <select
           value={session}
           onChange={e => setSession(e.target.value)}
@@ -237,7 +237,7 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
           className={showThinking ? 'text-violet-300' : 'text-gray-500 hover:text-white'}>✻</button>
         <a
           href={`/app/admin/messages/${encodeURIComponent(channelID)}`} target="_blank" rel="noopener noreferrer"
-          title="Mở phòng chat của dự án" className="text-gray-400 hover:text-sky-300"
+          title="Mở phòng chat của dự án" className="text-gray-400 hover:text-indigo-300"
         >↗</a>
         <button onClick={onClose} title="Đóng" className="text-gray-400 hover:text-white">×</button>
       </div>
@@ -257,10 +257,10 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
           <div key={t.key} className="space-y-2">
             {t.user && (
               <div className="pl-6">
-                <div className="flex items-baseline justify-end gap-2 text-[11px] text-gray-500 mb-0.5">
-                  <span>{clock(t.user.created_at)}</span><span className="text-sky-300">bạn</span>
+                <div className="flex items-baseline justify-end gap-2 text-[12px] text-gray-500 mb-0.5">
+                  <span>{clock(t.user.created_at)}</span><span className="text-indigo-300">bạn</span>
                 </div>
-                <div className="rounded-lg rounded-br-sm px-3 py-2 text-[13px] bg-sky-950/50 ring-1 ring-sky-500/20">
+                <div className="rounded-lg rounded-br-sm px-3 py-2 text-[13px] bg-indigo-950/50 ring-1 ring-indigo-500/20">
                   <MineBody body={t.user.body} />
                 </div>
               </div>
@@ -276,7 +276,7 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
               if (card) return <ProgressCard key={m.id} p={card} author={m.author_id} fallbackSince={m.created_at} />
               return (
                 <div key={m.id} className="pr-2">
-                  <div className="flex items-baseline gap-2 text-[11px] text-gray-500 mb-0.5">
+                  <div className="flex items-baseline gap-2 text-[12px] text-gray-500 mb-0.5">
                     <span className="text-emerald-300">{m.author_id}</span>
                     <span>{clock(m.created_at)}</span>
                   </div>
@@ -305,7 +305,7 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
           tools={<>
             <select
               value={agent} onChange={e => setAgent(e.target.value)}
-              className="h-6 max-w-[8rem] shrink-0 rounded-full bg-[#2d2d2d] px-2 text-[11px] text-gray-200 outline-none"
+              className="h-6 max-w-[8rem] shrink-0 rounded-full bg-[#2d2d2d] px-2 text-[12px] text-gray-200 outline-none"
               title="Agent nhận tin"
             >
               {agents.length === 0 && <option value="">(phòng chưa có agent)</option>}
@@ -315,7 +315,7 @@ export default function AgentPanel({ call, channelID, getContext, onClose }: {
               type="button"
               onClick={() => { setAttach(v => !v); refreshCtx() }}
               title="Gửi kèm file, dòng và đoạn đang chọn"
-              className={`min-w-0 truncate text-[11px] ${attach ? 'text-sky-300' : 'text-gray-500 hover:text-gray-300'}`}
+              className={`min-w-0 truncate text-[12px] ${attach ? 'text-indigo-300' : 'text-gray-500 hover:text-gray-300'}`}
             >
               📎 {attach ? (ctx ? `${ctx.path}:${ctx.line}${ctx.selection ? ` · ${ctx.selection.split('\n').length} dòng` : ''}` : 'không có file mở') : 'không kèm'}
             </button>

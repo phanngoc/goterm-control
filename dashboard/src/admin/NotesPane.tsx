@@ -7,7 +7,7 @@ type Call = (method: string, params?: any) => Promise<any>
 const KINDS = ['fact', 'decision', 'result', 'gotcha'] as const
 
 const KIND_STYLE: Record<string, string> = {
-  fact:     'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  fact:     'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   decision: 'bg-violet-500/15 text-violet-300 ring-violet-500/30',
   result:   'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
   gotcha:   'bg-amber-500/15 text-amber-300 ring-amber-500/30',
@@ -147,16 +147,16 @@ export default function NotesPane({ call }: { call: Call }) {
             }`}
           >
             <div className="flex items-start gap-2">
-              <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${kindStyle(n.kind)}`}>
+              <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${kindStyle(n.kind)}`}>
                 {n.kind}
               </span>
               {n.scope !== 'shared' && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500 shrink-0">
+                <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500 shrink-0">
                   private
                 </span>
               )}
               {n.superseded_by && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500 shrink-0">
+                <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500 shrink-0">
                   replaced
                 </span>
               )}
@@ -165,7 +165,7 @@ export default function NotesPane({ call }: { call: Call }) {
                 <button
                   onClick={() => { setSupersedes(n); setTitle(n.title); setBody(n.body ?? ''); setNewKind(n.kind) }}
                   title="Record a correction that replaces this note"
-                  className="ml-auto shrink-0 text-[11px] text-gray-600 hover:text-gray-300"
+                  className="ml-auto shrink-0 text-[12px] text-gray-600 hover:text-gray-300"
                 >
                   correct
                 </button>
@@ -174,7 +174,7 @@ export default function NotesPane({ call }: { call: Call }) {
             {n.body && (
               <p className="mt-1.5 text-xs text-gray-400 whitespace-pre-wrap break-words">{n.body}</p>
             )}
-            <div className="mt-1.5 flex items-center gap-2 text-[11px] text-gray-600">
+            <div className="mt-1.5 flex items-center gap-2 text-[12px] text-gray-600">
               <span className="font-mono">{n.author}</span>
               <span>{ago(n.created_at)}</span>
               {n.tags && <span className="font-mono">{n.tags}</span>}

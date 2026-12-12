@@ -22,7 +22,7 @@ type Call = (method: string, params?: any) => Promise<any>
 // separate, explicit choice because it replaces the live tables.
 
 const btn = 'h-8 px-3 text-xs rounded-lg ring-1 cursor-pointer transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed ' +
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400'
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400'
 
 export default function EnvPanel({ call, channelID, channelName, onClose }: {
   call: Call; channelID: string; channelName: string; onClose: () => void
@@ -105,9 +105,9 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
       >
         <div className="flex items-center gap-3 px-5 h-12 border-b border-gray-800 shrink-0">
           <span id="env-title" className="text-sm font-semibold text-gray-100">Môi trường · #{channelName}</span>
-          {st?.project_dir && <span className="text-[11px] font-mono text-gray-600 truncate min-w-0">{st.project_dir}</span>}
+          {st?.project_dir && <span className="text-[12px] font-mono text-gray-600 truncate min-w-0">{st.project_dir}</span>}
           <button onClick={onClose} aria-label="Đóng"
-            className="ml-auto h-8 w-8 grid place-items-center rounded-lg text-gray-500 cursor-pointer transition-colors duration-200 hover:text-gray-200 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+            className="ml-auto h-8 w-8 grid place-items-center rounded-lg text-gray-500 cursor-pointer transition-colors duration-200 hover:text-gray-200 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
             <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="m5 5 10 10M15 5 5 15" strokeLinecap="round" /></svg>
           </button>
         </div>
@@ -120,7 +120,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
             <div className={`absolute inset-0 ${tone.soft} pointer-events-none`} aria-hidden />
             <div className="relative p-4 grid gap-4 md:grid-cols-[1fr_auto] md:items-start">
               <div className="space-y-2 min-w-0">
-                <div className="text-[10px] uppercase tracking-wider text-gray-500">Trạng thái dự án</div>
+                <div className="text-[11px] uppercase tracking-wider text-gray-500">Trạng thái dự án</div>
                 <div className={`flex items-start gap-2 text-sm font-medium ${tone.text}`}>
                   <span className="mt-1.5"><Dot tone={proj.tone} /></span>
                   <span>{proj.label}</span>
@@ -130,7 +130,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                   {g && <span>DEV <Ver text={devVersion(st)} title={g.subject} />{g.branch && <span className="text-gray-500"> · {g.branch}</span>}</span>}
                   {p?.deployed_at && <span>publish {ago(p.deployed_at)}</span>}
                   {p?.url && prod.tone === 'live' && (
-                    <a href={p.url} target="_blank" rel="noreferrer" className="font-mono text-sky-300 hover:underline">{host(p.url)} ↗</a>
+                    <a href={p.url} target="_blank" rel="noreferrer" className="font-mono text-indigo-300 hover:underline">{host(p.url)} ↗</a>
                   )}
                 </div>
               </div>
@@ -191,7 +191,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                   <div>Dự án chưa khai báo PROD. Nhờ agent chạy (sửa domain cho đúng):</div>
                 )}
                 <div className="flex items-stretch gap-2">
-                  <code className="flex-1 min-w-0 font-mono text-[11px] text-gray-200 bg-gray-900 rounded-lg px-3 py-2 overflow-x-auto whitespace-nowrap">{initCmd}</code>
+                  <code className="flex-1 min-w-0 font-mono text-[12px] text-gray-200 bg-gray-900 rounded-lg px-3 py-2 overflow-x-auto whitespace-nowrap">{initCmd}</code>
                   <button onClick={copyInit} className={`${btn} ring-gray-700 text-gray-300 hover:bg-gray-800 shrink-0`}>
                     {copied ? 'đã chép' : 'Chép'}
                   </button>
@@ -203,21 +203,21 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* DEV */}
             <section className="rounded-xl ring-1 ring-gray-800 bg-gray-900/40 p-4 space-y-2.5">
-              <EnvHead tag="DEV" tagCls="bg-sky-500/15 text-sky-300" title="máy này (local)" tone={dev.tone} state={dev.label} />
+              <EnvHead tag="DEV" tagCls="bg-indigo-500/15 text-indigo-300" title="máy này (local)" tone={dev.tone} state={dev.label} />
               <Row label="Phiên bản">
                 {g ? (
                   <>
                     <Ver text={g.short} title={g.commit} />
                     {g.branch && <span className="text-gray-400"> · {g.branch}</span>}
                     {g.at && <span className="text-gray-500"> · {ago(g.at)}</span>}
-                    {g.subject && <div className="text-[11px] text-gray-500 truncate" title={g.subject}>{g.subject}</div>}
-                    {g.dirty > 0 && <div className="text-[11px] text-amber-300">{g.dirty} file sửa chưa commit</div>}
+                    {g.subject && <div className="text-[12px] text-gray-500 truncate" title={g.subject}>{g.subject}</div>}
+                    {g.dirty > 0 && <div className="text-[12px] text-amber-300">{g.dirty} file sửa chưa commit</div>}
                   </>
                 ) : <span className="text-gray-500">không phải git repo</span>}
               </Row>
               <Row label="Preview">
                 {st?.dev.preview?.declared
-                  ? <a className="text-sky-300 hover:underline cursor-pointer" href={`/app/files/${encodeURIComponent(channelID)}?preview=1`} target="_blank" rel="noreferrer">
+                  ? <a className="text-indigo-300 hover:underline cursor-pointer" href={`/app/files/${encodeURIComponent(channelID)}?preview=1`} target="_blank" rel="noreferrer">
                       mở Preview ▸
                     </a>
                   : <span className="text-gray-500">chưa khai báo (<code className="font-mono">bomclaw preview init</code>)</span>}
@@ -227,7 +227,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                   {b.built
                     ? <span>{b.files} file · <span className="text-gray-500">{b.built_at ? ago(b.built_at) : ''}</span></span>
                     : <span className="text-amber-300">trống — chưa build</span>}
-                  <div className="text-[11px] font-mono text-gray-600 truncate">{b.static_dir}</div>
+                  <div className="text-[12px] font-mono text-gray-600 truncate">{b.static_dir}</div>
                 </Row>
               )}
               {b?.database && <Row label="Database"><DB d={b.database} /></Row>}
@@ -251,12 +251,12 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                             ? <span className="text-amber-300"> · chậm {st!.dev_ahead} commit so với DEV</span>
                             : st!.dev_ahead === 0 ? <span className="text-emerald-300"> · trùng DEV</span> : null)
                         : <span className="text-gray-500"> · không ghi commit (deploy ngoài bomclaw)</span>}
-                      {p.version?.message && <div className="text-[11px] text-gray-500 truncate" title={p.version.message}>{p.version.message}</div>}
-                      {p.version?.id && p.version.commit && <div className="text-[11px] font-mono text-gray-600 truncate">{shortVer(p.version.id)} · {p.version.by}</div>}
+                      {p.version?.message && <div className="text-[12px] text-gray-500 truncate" title={p.version.message}>{p.version.message}</div>}
+                      {p.version?.id && p.version.commit && <div className="text-[12px] font-mono text-gray-600 truncate">{shortVer(p.version.id)} · {p.version.by}</div>}
                     </Row>
                   )}
                   {p.deployed_at && <Row label="Publish">{ago(p.deployed_at)}{p.discovered_from ? <span className="text-gray-500"> · ngoài dashboard</span> : null}</Row>}
-                  {p.url && <Row label="URL"><a className="text-sky-300 hover:underline break-all font-mono" href={p.url} target="_blank" rel="noreferrer">{host(p.url)}</a></Row>}
+                  {p.url && <Row label="URL"><a className="text-indigo-300 hover:underline break-all font-mono" href={p.url} target="_blank" rel="noreferrer">{host(p.url)}</a></Row>}
                   {p.workers_dev && p.workers_dev !== p.url && (
                     <Row label={({ fly: 'fly.dev', vercel: 'vercel.app', aws: 'AWS' } as Record<string, string>)[p.provider ?? ''] ?? 'workers.dev'}>
                       <a className="text-gray-400 hover:underline break-all font-mono" href={p.workers_dev} target="_blank" rel="noreferrer">{host(p.workers_dev)}</a>
@@ -270,7 +270,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                 </>
               ) : null}
               <a href="/app/admin/infra"
-                className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80 text-[11px] text-gray-500 hover:text-sky-300">
+                className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80 text-[12px] text-gray-500 hover:text-indigo-300">
                 <CloudIcon className="h-3.5 w-3.5" />
                 Tài khoản, gói, metric của {provider} → Infra ▸
               </a>
@@ -293,7 +293,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
           )}
 
           {logs && running && (
-            <pre ref={logBox} className="max-h-72 overflow-auto rounded-xl bg-black/60 ring-1 ring-gray-800 p-3 text-[11px] leading-relaxed font-mono text-gray-300 whitespace-pre-wrap">
+            <pre ref={logBox} className="max-h-72 overflow-auto rounded-xl bg-black/60 ring-1 ring-gray-800 p-3 text-[12px] leading-relaxed font-mono text-gray-300 whitespace-pre-wrap">
               {logs}
             </pre>
           )}
@@ -304,15 +304,15 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
 }
 
 function Ver({ text, title }: { text: string; title?: string }) {
-  return <span title={title} className="font-mono text-[11px] px-1.5 py-px rounded bg-gray-800/80 ring-1 ring-gray-700 text-gray-200">{text}</span>
+  return <span title={title} className="font-mono text-[12px] px-1.5 py-px rounded bg-gray-800/80 ring-1 ring-gray-700 text-gray-200">{text}</span>
 }
 
 function EnvHead({ tag, tagCls, title, tone, state }: { tag: string; tagCls: string; title: string; tone: Parameters<typeof Dot>[0]['tone']; state: string }) {
   return (
     <div className="flex items-center gap-2">
-      <span className={`text-[10px] font-semibold tracking-wider px-1.5 py-0.5 rounded ${tagCls}`}>{tag}</span>
+      <span className={`text-[11px] font-semibold tracking-wider px-1.5 py-0.5 rounded ${tagCls}`}>{tag}</span>
       <span className="text-xs text-gray-300">{title}</span>
-      <span className={`ml-auto inline-flex items-center gap-1.5 text-[11px] ${toneClass[tone].text}`}>
+      <span className={`ml-auto inline-flex items-center gap-1.5 text-[12px] ${toneClass[tone].text}`}>
         <Dot tone={tone} size="h-1.5 w-1.5" />{state}
       </span>
     </div>
@@ -333,9 +333,9 @@ function DB({ d }: { d: DBStatus }) {
   if (!d.exists) return <span className="text-gray-500">{d.engine === 'd1' ? `D1 ${d.name} — chưa tạo` : 'không có file'}</span>
   return (
     <span>
-      <span className="uppercase text-[10px] text-gray-500 mr-1">{d.engine}</span>
+      <span className="uppercase text-[11px] text-gray-500 mr-1">{d.engine}</span>
       {d.tables} bảng · {(d.bytes / 1024).toFixed(0)} KB
-      <div className="text-[11px] font-mono text-gray-600 truncate">{d.name}</div>
+      <div className="text-[12px] font-mono text-gray-600 truncate">{d.name}</div>
     </span>
   )
 }

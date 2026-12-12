@@ -121,12 +121,12 @@ function AgentCard({ agent, call, onChanged }: { agent: AgentSettings; call: Cal
     <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3 space-y-3">
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="text-sm text-gray-200 font-medium">{agent.agent_name || agent.agent_id}</span>
-        <span className="text-xs font-mono px-1.5 rounded bg-sky-500/10 text-sky-300 ring-1 ring-sky-500/30">
+        <span className="text-xs font-mono px-1.5 rounded bg-indigo-500/10 text-indigo-300 ring-1 ring-indigo-500/30">
           {agent.provider}
         </span>
         <span className="text-xs text-gray-500 font-mono">{agent.model}</span>
         {agent.busy && <span className="text-xs text-amber-300">đang chạy việc</span>}
-        <span className="ml-auto text-[11px] text-gray-600 font-mono truncate">{agent.config_path}</span>
+        <span className="ml-auto text-[12px] text-gray-600 font-mono truncate">{agent.config_path}</span>
       </div>
 
       {err && <div className="text-xs text-red-300">{err}</div>}

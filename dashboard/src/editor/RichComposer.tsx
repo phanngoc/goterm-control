@@ -245,7 +245,7 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
 
       <div className="flex items-center gap-2 px-2 pb-2 pt-0.5">
         <div className="flex min-w-0 shrink items-center gap-2 text-xs">{tools}</div>
-        <span className="hidden min-w-0 flex-1 truncate text-right text-[11px] text-fg-subtle select-none sm:block">
+        <span className="hidden min-w-0 flex-1 truncate text-right text-[12px] text-fg-subtle select-none sm:block">
           {st?.inBlock ? 'Ctrl/⌘+Enter để gửi' : 'Enter gửi · Shift+Enter xuống dòng'}
         </span>
         <span className="flex-1 sm:hidden" />

@@ -58,7 +58,7 @@ export default function AskPanel({ call, channelID, onClose }: { call: Call; cha
       {err && <p className="mt-2 text-red-300">{err}</p>}
       {res && (
         <div className="mt-3 max-h-[50vh] overflow-y-auto rounded-lg bg-surface p-3 ring-1 ring-line chat-scroll">
-          <div className="mb-1 flex gap-2 text-[11px] text-fg-subtle">
+          <div className="mb-1 flex gap-2 text-[12px] text-fg-subtle">
             <span className="min-w-0 truncate">“{res.q}”</span>
             {res.credits > 0 && <span className="ml-auto shrink-0 tabular-nums">−{res.credits.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} credit</span>}
           </div>
@@ -68,9 +68,9 @@ export default function AskPanel({ call, channelID, onClose }: { call: Call; cha
               {res.sources.map(s => {
                 const href = sourceHref(channelID, s)
                 return (
-                  <li key={s.n} className="flex gap-1.5 text-[11px]">
+                  <li key={s.n} className="flex gap-1.5 text-[12px]">
                     <span className="shrink-0 font-mono text-fg-subtle">[{s.n}]</span>
-                    <a href={href} onClick={e => { e.preventDefault(); navigate(href) }} className="min-w-0 truncate text-sky-300 hover:underline">
+                    <a href={href} onClick={e => { e.preventDefault(); navigate(href) }} className="min-w-0 truncate text-indigo-300 hover:underline">
                       {s.title}{s.heading ? ` › ${s.heading}` : ''}
                     </a>
                     <span className="ml-auto shrink-0 font-mono text-fg-subtle">{s.path}</span>

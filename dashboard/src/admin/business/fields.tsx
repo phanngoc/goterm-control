@@ -3,7 +3,7 @@ import { personName, usePeople } from '../../lib/session'
 import type { Attribute, Call, Option } from './types'
 
 export const btn = 'px-2.5 py-1 rounded-md text-xs ring-1 ring-gray-700 hover:bg-gray-800 disabled:opacity-50'
-export const btnPrimary = 'px-2.5 py-1 rounded-md text-xs bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-50'
+export const btnPrimary = 'px-2.5 py-1 rounded-md text-xs bg-brand text-white hover:bg-brand-hover disabled:opacity-50'
 export const field = 'w-full px-2 py-1 bg-gray-800 rounded-md border border-gray-700 focus:border-gray-500 focus:outline-none text-sm'
 
 // Option colors are names admins write in metadata; anything else is grey.
@@ -11,19 +11,19 @@ const tones: Record<string, string> = {
   green: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
   red: 'bg-red-500/15 text-red-300 ring-red-500/30',
   orange: 'bg-orange-500/15 text-orange-300 ring-orange-500/30',
-  blue: 'bg-blue-500/15 text-blue-300 ring-blue-500/30',
+  blue: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   yellow: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
   purple: 'bg-violet-500/15 text-violet-300 ring-violet-500/30',
 }
 const categoryTone: Record<string, string> = {
   todo: 'bg-gray-500/15 text-gray-300 ring-gray-500/30',
-  in_progress: 'bg-blue-500/15 text-blue-300 ring-blue-500/30',
+  in_progress: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   done: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
 }
 
 export function Chip({ text, color, category }: { text: string; color?: string; category?: string }) {
   const tone = (color && tones[color]) || (category && categoryTone[category]) || 'bg-gray-500/15 text-gray-300 ring-gray-500/30'
-  return <span className={`inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[11px] ring-1 ${tone}`}>{text}</span>
+  return <span className={`inline-block max-w-full truncate px-1.5 py-0.5 rounded text-[12px] ring-1 ${tone}`}>{text}</span>
 }
 
 function optionOf(at: Attribute, v: string): Option | undefined {
@@ -54,7 +54,7 @@ export function Value({ at, v, titles, onOpen, categories }: {
     case 'record':
       return <span className="inline-flex flex-wrap gap-1">{list.map(id => (
         <button key={id} type="button" onClick={e => { e.stopPropagation(); onOpen?.(id) }}
-          className="text-blue-300 hover:underline truncate max-w-[16rem] text-left">{titles?.[id] ?? id.slice(0, 10) + '…'}</button>
+          className="text-indigo-300 hover:underline truncate max-w-[16rem] text-left">{titles?.[id] ?? id.slice(0, 10) + '…'}</button>
       ))}</span>
     case 'user':
       return <span>{list.map(id => personName(id, people, meID)).join(', ')}</span>
@@ -67,7 +67,7 @@ export function Value({ at, v, titles, onOpen, categories }: {
     case 'rating':
       return <span className="text-amber-300">{'★'.repeat(Number(v))}<span className="text-gray-700">{'★'.repeat((at.config.max ?? 5) - Number(v))}</span></span>
     case 'url':
-      return <a href={String(v)} target="_blank" rel="noreferrer" className="text-blue-300 hover:underline truncate">{String(v).replace(/^https?:\/\//, '')}</a>
+      return <a href={String(v)} target="_blank" rel="noreferrer" className="text-indigo-300 hover:underline truncate">{String(v).replace(/^https?:\/\//, '')}</a>
     case 'email':
       return <span>{list.join(', ')}</span>
     case 'datetime':
@@ -101,7 +101,7 @@ export function Editor({ at, value, onChange, call, autoFocus }: {
           {at.config.options?.map(o => {
             const on = cur.includes(o.value)
             return <button key={o.value} type="button" onClick={() => onChange(on ? cur.filter(x => x !== o.value) : [...cur, o.value])}
-              className={`px-2 py-0.5 rounded text-xs ring-1 ${on ? 'bg-blue-600/30 ring-blue-500 text-blue-200' : 'ring-gray-700 text-gray-400'}`}>{o.label || o.value}</button>
+              className={`px-2 py-0.5 rounded text-xs ring-1 ${on ? 'bg-indigo-600/30 ring-indigo-500 text-indigo-200' : 'ring-gray-700 text-gray-400'}`}>{o.label || o.value}</button>
           })}
         </div>
       )

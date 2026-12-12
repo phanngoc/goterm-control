@@ -12,7 +12,7 @@ type Tab = 'io' | 'meta' | 'raw'
 function Chip({ label, children, title }: { label: string; children: ReactNode; title?: string }) {
   return (
     <span title={title} className="inline-flex items-baseline gap-1.5 px-2 py-1 rounded bg-gray-900 ring-1 ring-gray-800 text-xs">
-      <span className="text-[10px] uppercase tracking-wide text-gray-500">{label}</span>
+      <span className="text-[11px] uppercase tracking-wide text-gray-500">{label}</span>
       <span className="font-mono text-gray-200">{children}</span>
     </span>
   )
@@ -28,11 +28,11 @@ function CostChip({ run, total }: { run: RunNode; total: number }) {
   return (
     <span className="relative group inline-block">
       <button type="button" className={`inline-flex items-baseline gap-1.5 px-2 py-1 rounded bg-gray-900 ring-1 ring-gray-800 text-xs ${FOCUS}`} aria-describedby={`cost-${run.id}`}>
-        <span className="text-[10px] uppercase tracking-wide text-gray-500">cost ⓘ</span>
+        <span className="text-[11px] uppercase tracking-wide text-gray-500">cost ⓘ</span>
         <span className="font-mono text-gray-200">{usd(total)}</span>
       </button>
       <span id={`cost-${run.id}`} role="tooltip"
-        className="hidden group-hover:block group-focus-within:block absolute z-20 left-0 top-full mt-1 w-56 rounded bg-gray-950 ring-1 ring-gray-700 p-2 text-[11px] shadow-xl">
+        className="hidden group-hover:block group-focus-within:block absolute z-20 left-0 top-full mt-1 w-56 rounded bg-gray-950 ring-1 ring-gray-700 p-2 text-[12px] shadow-xl">
         {c ? rows.map(([k, v]) => (
           <span key={k} className="flex justify-between text-gray-400"><span>{k}</span><span className="font-mono text-gray-200">{usd(v ?? 0)}</span></span>
         )) : <span className="text-gray-500">Không có breakdown</span>}
@@ -52,7 +52,7 @@ const SEG: { key: keyof TraceInsights['breakdown']; label: string; cls: string }
 ]
 
 const SEV: Record<Finding['severity'], string> = {
-  info: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  info: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   warn: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
   high: 'bg-red-500/15 text-red-300 ring-red-500/30',
 }
@@ -68,7 +68,7 @@ function Insights({ ins, onSelectRun }: { ins: TraceInsights; onSelectRun: (id: 
             aria-label={SEG.map(s => `${s.label} ${dur(b[s.key])}`).join(', ')}>
             {SEG.map(s => b[s.key] > 0 && <div key={s.key} className={s.cls} style={{ width: `${(b[s.key] / total) * 100}%` }} title={`${s.label} ${dur(b[s.key])}`} />)}
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-gray-400">
             {SEG.map(s => (
               <span key={s.key} className="inline-flex items-center gap-1">
                 <span className={`h-2 w-2 rounded-sm ${s.cls}`} />{s.label} <span className="font-mono text-gray-300">{dur(b[s.key])}</span>
@@ -85,11 +85,11 @@ function Insights({ ins, onSelectRun }: { ins: TraceInsights; onSelectRun: (id: 
               <button type="button" disabled={!f.run_ids?.length} onClick={() => f.run_ids?.[0] && onSelectRun(f.run_ids[0])}
                 className={`w-full text-left rounded ring-1 ring-gray-800 bg-gray-900/60 hover:bg-gray-900 px-2 py-1.5 ${FOCUS}`}>
                 <span className="flex items-center gap-2">
-                  <span className={`text-[10px] px-1 rounded ring-1 ${SEV[f.severity] ?? SEV.info}`}>{f.severity}</span>
+                  <span className={`text-[11px] px-1 rounded ring-1 ${SEV[f.severity] ?? SEV.info}`}>{f.severity}</span>
                   <span className="text-xs text-gray-200">{f.title}</span>
-                  {f.run_ids?.length > 1 && <span className="text-[10px] text-gray-600 ml-auto">{f.run_ids.length} node</span>}
+                  {f.run_ids?.length > 1 && <span className="text-[11px] text-gray-600 ml-auto">{f.run_ids.length} node</span>}
                 </span>
-                {f.detail && <span className="block text-[11px] text-gray-500 mt-0.5">{f.detail}</span>}
+                {f.detail && <span className="block text-[12px] text-gray-500 mt-0.5">{f.detail}</span>}
               </button>
             </li>
           ))}
@@ -133,11 +133,11 @@ export default function DetailPanel({ run, root, isRoot, insights, io, onSelectR
       <div className="p-4 space-y-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${ts.chip}`}>{run.run_type}</span>
+            <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${ts.chip}`}>{run.run_type}</span>
             <h2 className="text-sm font-medium text-gray-100 break-all">{run.name}</h2>
-            {level !== 'DEFAULT' && <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${LEVEL_CHIP[level]}`}>{level}</span>}
-            <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${run.status === 'error' ? LEVEL_CHIP.ERROR : run.status === 'pending' ? LEVEL_CHIP.WARNING : 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'}`}>{run.status}</span>
-            <span className="ml-auto flex items-center gap-1 text-[11px] text-gray-600 font-mono">{run.id.slice(0, 8)}<CopyButton text={run.id} /></span>
+            {level !== 'DEFAULT' && <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${LEVEL_CHIP[level]}`}>{level}</span>}
+            <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${run.status === 'error' ? LEVEL_CHIP.ERROR : run.status === 'pending' ? LEVEL_CHIP.WARNING : 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'}`}>{run.status}</span>
+            <span className="ml-auto flex items-center gap-1 text-[12px] text-gray-600 font-mono">{run.id.slice(0, 8)}<CopyButton text={run.id} /></span>
           </div>
         </div>
 
@@ -169,7 +169,7 @@ export default function DetailPanel({ run, root, isRoot, insights, io, onSelectR
         <div role="tablist" className="flex gap-1 border-b border-gray-800">
           {([['io', 'IO'], ['meta', 'Metadata'], ['raw', 'Raw']] as const).map(([k, l]) => (
             <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
-              className={`px-3 py-1.5 text-xs -mb-px border-b-2 ${FOCUS} ${tab === k ? 'border-sky-400 text-sky-200' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>{l}</button>
+              className={`px-3 py-1.5 text-xs -mb-px border-b-2 ${FOCUS} ${tab === k ? 'border-indigo-400 text-indigo-200' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>{l}</button>
           ))}
         </div>
 
@@ -182,7 +182,7 @@ export default function DetailPanel({ run, root, isRoot, insights, io, onSelectR
                 {run.tags!.map(t => (
                   <button key={t} type="button" title="Tìm mọi trace mang tag này"
                     onClick={() => onTagSearch(t.includes(':') ? t.slice(t.indexOf(':') + 1) : t)}
-                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded ring-1 ring-gray-800 text-gray-500 hover:text-sky-300 hover:ring-sky-500/40 ${FOCUS}`}>{t}</button>
+                    className={`px-1.5 py-0.5 text-[11px] font-mono rounded ring-1 ring-gray-800 text-gray-500 hover:text-indigo-300 hover:ring-indigo-500/40 ${FOCUS}`}>{t}</button>
                 ))}
               </div>
             )}

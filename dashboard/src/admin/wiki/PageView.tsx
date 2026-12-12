@@ -290,7 +290,7 @@ export default function PageView({ call, channelID, channelName, path, pages, on
       <div>
         <p className="text-sm text-fg">Không có trang <code className="font-mono">{path}</code> trong wiki của {channelName}.</p>
         <p className="mt-1 text-xs text-fg-subtle">Có thể nó đã được đổi tên hoặc xoá.</p>
-        <button onClick={() => navigate(wikiHref(channelID))} className="mt-3 text-xs text-sky-300 hover:underline">← Về wiki của phòng</button>
+        <button onClick={() => navigate(wikiHref(channelID))} className="mt-3 text-xs text-indigo-300 hover:underline">← Về wiki của phòng</button>
       </div>
     </div>
   )
@@ -317,13 +317,13 @@ export default function PageView({ call, channelID, channelName, path, pages, on
         <h1 className="min-w-0 flex-1 text-2xl font-semibold leading-tight text-fg sm:text-[28px]">{viewing?.v.title || title}</h1>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
-        {kind && <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${KINDS[kind].tone}`}>{KINDS[kind].icon} {KINDS[kind].label}</span>}
-        {page?.generated && <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-300"
+        {kind && <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${KINDS[kind].tone}`}>{KINDS[kind].icon} {KINDS[kind].label}</span>}
+        {page?.generated && <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-medium text-violet-300"
           title="Trang này do agent sinh từ code. Lần làm mới sau sẽ ghi đè những gì sửa tay (lịch sử vẫn giữ).">⚙ tự sinh</span>}
-        <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${isHTML ? 'bg-orange-500/15 text-orange-300' : fmt === 'md' ? 'bg-sky-500/15 text-sky-300' : 'bg-gray-700/50 text-fg-muted'}`}>{isHTML ? 'html' : fmt}</span>
+        <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] uppercase ${isHTML ? 'bg-orange-500/15 text-orange-300' : fmt === 'md' ? 'bg-indigo-500/15 text-indigo-300' : 'bg-gray-700/50 text-fg-muted'}`}>{isHTML ? 'html' : fmt}</span>
         {page?.created_by !== undefined && <span>Tạo bởi <b className="font-medium text-fg-muted">{who(page.created_by)}</b>{page.created_at ? ` · ${when(page.created_at)}` : ''}</span>}
         <span>· Sửa lần cuối {ago(viewing?.v.updated_at ?? mtime)} bởi <b className="font-medium text-fg-muted">{who(viewing?.v.updated_by ?? page?.updated_by)}</b></span>
-        <button onClick={openHistory} className="hover:text-sky-300" title="Xem các phiên bản">· v{viewing?.v.version ?? page?.version ?? 1}</button>
+        <button onClick={openHistory} className="hover:text-indigo-300" title="Xem các phiên bản">· v{viewing?.v.version ?? page?.version ?? 1}</button>
         <span>· {size(viewing?.v.bytes ?? page?.bytes ?? new Blob([saved]).size)}</span>
       </div>
     </div>
@@ -365,9 +365,9 @@ export default function PageView({ call, channelID, channelName, path, pages, on
           </button>
         </>) : (<>
           <button onClick={() => startEdit()} className="shrink-0 rounded bg-accent px-3 py-0.5 font-medium text-white">✎ Sửa</button>
-          <button onClick={copyLink} className="shrink-0 rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-sky-300" title="Sao chép link trang để gửi">🔗 Link</button>
+          <button onClick={copyLink} className="shrink-0 rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-indigo-300" title="Sao chép link trang để gửi">🔗 Link</button>
           <button onClick={openHistory} aria-pressed={!!history}
-            className={`shrink-0 rounded px-2 py-0.5 ring-1 ${history ? 'text-sky-300 ring-sky-500/40' : 'text-fg-muted ring-line hover:text-fg'}`}>🕘 Lịch sử</button>
+            className={`shrink-0 rounded px-2 py-0.5 ring-1 ${history ? 'text-indigo-300 ring-indigo-500/40' : 'text-fg-muted ring-line hover:text-fg'}`}>🕘 Lịch sử</button>
           <div className="relative shrink-0">
             <button onClick={() => setMenu(v => !v)} aria-label="Thêm" className="rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-fg">⋯</button>
             {menu && (
@@ -383,13 +383,13 @@ export default function PageView({ call, channelID, channelName, path, pages, on
         </>)}
       </div>
 
-      {err && <div className="border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-[11px] text-red-300">{err}</div>}
+      {err && <div className="border-b border-red-900/50 bg-red-950/40 px-3 py-1 text-[12px] text-red-300">{err}</div>}
       {richNote && <div className="border-b border-warn/40 bg-surface-raised px-3 py-1.5 text-xs text-warn">{richNote}</div>}
       {stale && !editing && !viewing && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-amber-900/50 bg-amber-950/30 px-3 py-1.5 text-xs text-amber-200">
           <span>⚠ Có thể lỗi thời: {stale.changed?.length ?? 0} file đổi sau khi trang được viết
             {stale.commits ? ` (${stale.commits} commit)` : ''}
-            {stale.changed?.length ? <> — <span className="font-mono text-[11px]">{stale.changed.slice(0, 4).join(', ')}{stale.changed.length > 4 ? ` +${stale.changed.length - 4}` : ''}</span></> : null}
+            {stale.changed?.length ? <> — <span className="font-mono text-[12px]">{stale.changed.slice(0, 4).join(', ')}{stale.changed.length > 4 ? ` +${stale.changed.length - 4}` : ''}</span></> : null}
           </span>
           {page?.generated === 'code' && (
             <button onClick={refreshGenerated} disabled={refreshing} className="rounded bg-amber-600 px-2 py-0.5 text-white disabled:opacity-50">
@@ -404,11 +404,11 @@ export default function PageView({ call, channelID, channelName, path, pages, on
         </div>
       )}
       {draft && !editing && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-sky-900/50 bg-sky-950/30 px-3 py-1.5 text-xs text-sky-200">
+        <div className="flex flex-wrap items-center gap-2 border-b border-indigo-900/50 bg-indigo-950/30 px-3 py-1.5 text-xs text-indigo-200">
           Bạn có bản nháp chưa lưu của trang này ({ago(draft.at)}).
           {draft.base !== mtime && <span className="text-warn">Trang đã được sửa sau đó — xem kỹ trước khi lưu.</span>}
-          <button onClick={() => { setBody(draft.body); startEdit(draft.body); setDraft(null) }} className="rounded bg-sky-600 px-2 py-0.5 text-white">Sửa tiếp</button>
-          <button onClick={() => { writeDraft(channelID, path, null); setDraft(null) }} className="text-sky-300 hover:underline">Bỏ nháp</button>
+          <button onClick={() => { setBody(draft.body); startEdit(draft.body); setDraft(null) }} className="rounded bg-brand px-2 py-0.5 text-white">Sửa tiếp</button>
+          <button onClick={() => { writeDraft(channelID, path, null); setDraft(null) }} className="text-indigo-300 hover:underline">Bỏ nháp</button>
         </div>
       )}
       {viewing && (
@@ -461,7 +461,7 @@ export default function PageView({ call, channelID, channelName, path, pages, on
                       {back.map(b => (
                         <li key={b.path}>
                           <a href={wikiHref(channelID, b.path)} onClick={e => { e.preventDefault(); navigate(wikiHref(channelID, b.path)) }}
-                            title={b.path} className="block rounded-full bg-surface-raised px-2.5 py-0.5 text-xs text-fg-muted ring-1 ring-line hover:text-sky-300">↩ {b.title || b.path}</a>
+                            title={b.path} className="block rounded-full bg-surface-raised px-2.5 py-0.5 text-xs text-fg-muted ring-1 ring-line hover:text-indigo-300">↩ {b.title || b.path}</a>
                         </li>
                       ))}
                     </ul>
@@ -470,12 +470,12 @@ export default function PageView({ call, channelID, channelName, path, pages, on
                 </div>
                 {toc.length >= 3 && (
                   <aside className="sticky top-8 mt-8 hidden max-h-[80vh] w-56 shrink-0 self-start overflow-y-auto xl:block" aria-label="Trên trang này">
-                    <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Trên trang này</div>
+                    <div className="mb-2 text-[12px] font-medium uppercase tracking-wider text-fg-subtle">Trên trang này</div>
                     <ul className="space-y-1 border-l border-line">
                       {toc.map((h, i) => (
                         <li key={i}>
                           <button onClick={() => h.el.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                            className="block w-full truncate py-0.5 text-left text-xs text-fg-subtle hover:text-sky-300"
+                            className="block w-full truncate py-0.5 text-left text-xs text-fg-subtle hover:text-indigo-300"
                             style={{ paddingLeft: `${(h.level - 1) * 10 + 10}px` }} title={h.text}>{h.text}</button>
                         </li>
                       ))}
@@ -503,17 +503,17 @@ export default function PageView({ call, channelID, channelName, path, pages, on
                       className={`block w-full rounded px-2 py-1.5 text-left ${on ? 'bg-accent-soft' : 'hover:bg-surface-raised'}`}>
                       <div className="flex items-center gap-1.5 text-xs">
                         <span className="font-mono text-fg">v{v.version}</span>
-                        {v.current && <span className="rounded bg-emerald-500/15 px-1 text-[10px] text-emerald-300">hiện tại</span>}
-                        <span className="ml-auto text-[10px] text-fg-subtle">{size(v.bytes)}</span>
+                        {v.current && <span className="rounded bg-emerald-500/15 px-1 text-[11px] text-emerald-300">hiện tại</span>}
+                        <span className="ml-auto text-[11px] text-fg-subtle">{size(v.bytes)}</span>
                       </div>
-                      <div className="mt-0.5 truncate text-[11px] text-fg-subtle">{when(v.updated_at)} · {who(v.updated_by)}</div>
-                      {v.title !== title && <div className="truncate text-[11px] text-fg-muted">“{v.title}”</div>}
+                      <div className="mt-0.5 truncate text-[12px] text-fg-subtle">{when(v.updated_at)} · {who(v.updated_by)}</div>
+                      {v.title !== title && <div className="truncate text-[12px] text-fg-muted">“{v.title}”</div>}
                     </button>
                   </li>
                 )
               })}
             </ol>
-            <p className="border-t border-line px-3 py-2 text-[10px] leading-4 text-fg-subtle">Mỗi lần lưu làm thay đổi nội dung là một phiên bản; giữ 50 bản gần nhất.</p>
+            <p className="border-t border-line px-3 py-2 text-[11px] leading-4 text-fg-subtle">Mỗi lần lưu làm thay đổi nội dung là một phiên bản; giữ 50 bản gần nhất.</p>
           </aside>
         )}
       </div>
@@ -541,7 +541,7 @@ function DiffView({ lines, from, to }: { lines: ReturnType<typeof diffLines>; fr
       {add + del === 0 ? <p className="text-sm text-fg-subtle">Nội dung giống hệt.</p> : (
         <div className="overflow-x-auto rounded-lg font-mono text-[12px] leading-5 ring-1 ring-line">
           {hunks(lines).map((h, i) => 'skipped' in h ? (
-            <div key={i} className="bg-surface-raised px-3 py-0.5 text-[11px] text-fg-subtle">⋯ {h.skipped} dòng không đổi</div>
+            <div key={i} className="bg-surface-raised px-3 py-0.5 text-[12px] text-fg-subtle">⋯ {h.skipped} dòng không đổi</div>
           ) : h.lines.map((l, j) => (
             <div key={`${i}-${j}`} className={`whitespace-pre-wrap px-3 ${l.op === '+' ? 'bg-emerald-500/10 text-emerald-200' : l.op === '-' ? 'bg-red-500/10 text-red-200 line-through decoration-red-400/40' : 'text-fg-muted'}`}>
               <span className="mr-2 select-none text-fg-subtle">{l.op}</span>{l.text || ' '}

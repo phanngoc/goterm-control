@@ -196,7 +196,7 @@ export default function BusinessPane({ call, canManage, openID, onOpenID, onOpen
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mb-4">
-      <div className="px-4 pb-1 text-[11px] uppercase tracking-wide text-gray-500">{title}</div>
+      <div className="px-4 pb-1 text-[12px] uppercase tracking-wide text-gray-500">{title}</div>
       <ul>{children}</ul>
     </div>
   )
@@ -208,7 +208,7 @@ function Item({ label, hint, on, onClick }: { label: string; hint?: string; on: 
       <button type="button" onClick={onClick} aria-current={on ? 'page' : undefined}
         className={`w-full flex items-center gap-2 px-4 py-1.5 text-left ${on ? 'bg-gray-800 text-gray-100' : 'text-gray-400 hover:bg-gray-800/50 hover:text-gray-200'}`}>
         <span className="truncate flex-1">{label}</span>
-        {hint && <span className="text-[10px] text-gray-500">{hint}</span>}
+        {hint && <span className="text-[11px] text-gray-500">{hint}</span>}
       </button>
     </li>
   )
@@ -234,7 +234,7 @@ function Search({ call, onOpen }: { call: Call; onOpen: (id: string) => void }) 
             <li key={h.kind + h.id}>
               <button type="button" disabled={h.kind !== 'record'} onClick={() => { onOpen(h.id); setQ('') }}
                 className="w-full text-left px-3 py-2 hover:bg-gray-800 disabled:cursor-default">
-                <div className="text-sm text-gray-100 truncate">{h.title || h.id} <span className="text-[11px] text-gray-500">{h.object || 'ghi chú'}</span></div>
+                <div className="text-sm text-gray-100 truncate">{h.title || h.id} <span className="text-[12px] text-gray-500">{h.object || 'ghi chú'}</span></div>
                 {h.snippet && <div className="text-xs text-gray-500 truncate">{h.snippet}</div>}
               </button>
             </li>
@@ -277,7 +277,7 @@ function Apps({ call, canManage, onInstalled, empty }: { call: Call; canManage: 
               <div key={a.slug} className="rounded-lg ring-1 ring-gray-800 p-4 space-y-2 flex flex-col">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-medium text-gray-100">{a.name}</span>
-                  {inst && <span className="text-[11px] text-emerald-300">đã cài v{inst.version}</span>}
+                  {inst && <span className="text-[12px] text-emerald-300">đã cài v{inst.version}</span>}
                 </div>
                 <p className="text-xs text-gray-400 flex-1">{a.description}</p>
                 {canManage && <button type="button" className={inst ? btn : btnPrimary} disabled={!!busy} onClick={() => install(a.slug)}>

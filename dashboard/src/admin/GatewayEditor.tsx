@@ -23,7 +23,7 @@ const MODE_LABEL: Record<ForwardMode, string> = {
 }
 
 const KIND_BADGE: Record<GatewayKind, { text: string; cls: string }> = {
-  telegram: { text: 'TG', cls: 'bg-sky-500/15 text-sky-300 ring-sky-500/30' },
+  telegram: { text: 'TG', cls: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30' },
   webhook: { text: 'WH', cls: 'bg-violet-500/15 text-violet-300 ring-violet-500/30' },
 }
 
@@ -87,7 +87,7 @@ export default function GatewayEditor({ call, channelID, channelName, agents, bo
       >
         <header className="flex items-baseline gap-3 px-5 py-3 border-b border-gray-800">
           <span className="text-sm text-gray-200 font-medium">Gateways</span>
-          <span className="text-[11px] text-gray-500 font-mono truncate">#{channelName}</span>
+          <span className="text-[12px] text-gray-500 font-mono truncate">#{channelName}</span>
           <button onClick={onClose} className="ml-auto text-xs text-gray-500 hover:text-gray-300">close</button>
         </header>
 
@@ -123,7 +123,7 @@ export default function GatewayEditor({ call, channelID, channelName, agents, bo
 
         <footer className="flex items-center gap-3 px-5 py-3 border-t border-gray-800">
           {err && <span className="text-xs text-red-300 truncate">{err}</span>}
-          <span className="ml-auto text-[11px] text-gray-600">
+          <span className="ml-auto text-[12px] text-gray-600">
             Chỉ những gì nói từ bây giờ mới đi — lịch sử của phòng ở lại đây.
           </span>
         </footer>
@@ -143,14 +143,14 @@ function Row({ g, bots, busy, onMode, onRemove }: {
   const bot = bots?.[g.agent_id]
   return (
     <div className="flex items-center gap-3 px-3 py-2 rounded bg-gray-900/50 ring-1 ring-gray-800">
-      <span className={`shrink-0 px-1.5 py-0.5 text-[10px] font-mono rounded ring-1 ${badge.cls}`}>
+      <span className={`shrink-0 px-1.5 py-0.5 text-[11px] font-mono rounded ring-1 ${badge.cls}`}>
         {badge.text}
       </span>
       <div className="min-w-0 flex-1">
         <div className="text-sm text-gray-200 truncate" title={g.target}>
           {g.label || g.target}
         </div>
-        <div className="text-[11px] text-gray-600 truncate">
+        <div className="text-[12px] text-gray-600 truncate">
           via {g.agent_id}{bot ? ` · @${bot}` : ''} · từ {ago(g.since)}
           {g.has_secret && ' · có secret'}
           {g.kind === 'webhook' && ' · một chiều'}
@@ -198,7 +198,7 @@ function AddForm({ list, agents, bots, busy, onAdd }: {
 
   return (
     <div className="pt-3 border-t border-gray-800 space-y-2">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">Thêm đích đến</div>
+      <div className="text-[12px] uppercase tracking-wide text-gray-500">Thêm đích đến</div>
       <div className="flex flex-wrap items-center gap-2">
         <select value={kind} onChange={e => { setKind(e.target.value as GatewayKind); setTarget('') }} className={field}>
           {list.kinds.map(k => <option key={k} value={k}>{k}</option>)}
@@ -231,14 +231,14 @@ function AddForm({ list, agents, bots, busy, onAdd }: {
             value={secret} onChange={e => setSecret(e.target.value)}
             type="password" placeholder="bearer token (tuỳ chọn)" className={`${field} w-56`}
           />
-          <span className="text-[11px] text-gray-600">
+          <span className="text-[12px] text-gray-600">
             Một chiều: không ai trả lời ngược vào phòng từ đây được.
           </span>
         </div>
       )}
       <div className="flex items-center gap-3">
         {kind === 'telegram' && carriers.length === 0 && (
-          <span className="text-[11px] text-amber-300">
+          <span className="text-[12px] text-amber-300">
             Chưa agent nào đăng nhập bot Telegram, nên chưa ai mang được đích Telegram.
           </span>
         )}

@@ -21,7 +21,7 @@ export function CopyButton({ text, label = 'copy' }: { text: string; label?: str
           () => {},
         )
       }}
-      className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-800 ${FOCUS}`}
+      className={`text-[12px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-800 ${FOCUS}`}
       title="Copy"
     >
       {done ? 'copied' : label}
@@ -32,7 +32,7 @@ export function CopyButton({ text, label = 'copy' }: { text: string; label?: str
 function Label({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="flex items-center gap-2 mb-1">
-      <span className="text-[11px] uppercase tracking-wider text-gray-600">{children}</span>
+      <span className="text-[12px] uppercase tracking-wider text-gray-600">{children}</span>
       {right}
     </div>
   )
@@ -49,7 +49,7 @@ function Folded({ text, className = '' }: { text: string; className?: string }) 
   return (
     <span className={`whitespace-pre-wrap break-words ${className}`}>
       {text.slice(0, FOLD)}
-      <button type="button" onClick={() => setOpen(true)} className={`ml-1 text-sky-400 hover:underline ${FOCUS}`}>
+      <button type="button" onClick={() => setOpen(true)} className={`ml-1 text-indigo-400 hover:underline ${FOCUS}`}>
         … +{text.length - FOLD} ký tự
       </button>
     </span>
@@ -65,7 +65,7 @@ function Collapsible({ text, max = PROMPT_LINES }: { text: string; max?: number 
     <div>
       <pre className={`${PRE} text-gray-300 ${open ? 'max-h-[70vh]' : ''}`}>{cut ? lines.slice(0, max).join('\n') : text}</pre>
       {lines.length > max && (
-        <button type="button" onClick={() => setOpen(o => !o)} className={`mt-1 text-[11px] text-sky-400 hover:underline ${FOCUS}`}>
+        <button type="button" onClick={() => setOpen(o => !o)} className={`mt-1 text-[12px] text-indigo-400 hover:underline ${FOCUS}`}>
           {open ? 'Thu gọn' : `Xem hết (+${lines.length - max} dòng)`}
         </button>
       )}
@@ -79,7 +79,7 @@ export function JsonView({ value, open = 2 }: { value: unknown; open?: number })
 
 function JsonNode({ k, v, depth, open }: { k?: string; v: unknown; depth: number; open: number }) {
   const [shown, setShown] = useState(depth < open)
-  const key = k !== undefined && <span className="text-sky-300/80">{k}<span className="text-gray-600">: </span></span>
+  const key = k !== undefined && <span className="text-indigo-300/80">{k}<span className="text-gray-600">: </span></span>
   if (v === null || typeof v !== 'object') {
     const cls = typeof v === 'string' ? 'text-emerald-200/90' : typeof v === 'number' ? 'text-amber-200' : 'text-violet-300'
     return (
@@ -110,7 +110,7 @@ export function Diff({ oldText, newText, path }: { oldText: string; newText: str
   const lines = lineDiff(oldText, newText)
   return (
     <div className="rounded ring-1 ring-gray-800 bg-gray-950 overflow-hidden">
-      {path && <div className="px-2 py-1 text-[11px] font-mono text-gray-500 border-b border-gray-800">{path}</div>}
+      {path && <div className="px-2 py-1 text-[12px] font-mono text-gray-500 border-b border-gray-800">{path}</div>}
       <pre className="text-xs font-mono overflow-x-auto max-h-96 overflow-y-auto">
         {lines.map((l, i) => (
           <div key={i} className={l.kind === '-' ? 'bg-red-500/15 text-red-200' : l.kind === '+' ? 'bg-emerald-500/15 text-emerald-200' : 'text-gray-500'}>
@@ -138,7 +138,7 @@ function ObjectPayload({ obj, name }: { obj: Record<string, unknown>; name?: str
       {d.primary && (
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-[11px] font-mono text-gray-500">{d.primary.key}</span>
+            <span className="text-[12px] font-mono text-gray-500">{d.primary.key}</span>
             <CopyButton text={d.primary.text} />
           </div>
           {isEdit
@@ -154,7 +154,7 @@ function ObjectPayload({ obj, name }: { obj: Record<string, unknown>; name?: str
       {rest.length > 0 && (
         <dl className="space-y-0.5">
           {rest.map(([k, v]) => (
-            <div key={k} className="flex gap-2 text-[11px]">
+            <div key={k} className="flex gap-2 text-[12px]">
               <dt className="font-mono text-gray-600 shrink-0">{k}</dt>
               <dd className="text-gray-400 break-words min-w-0">
                 {typeof v === 'string' ? <Folded text={v} /> : <Folded text={JSON.stringify(v)} />}
@@ -208,12 +208,12 @@ function ChatOutput({ body }: { body: string }) {
           const t = b.thinking ?? ''
           return (
             <details key={i} className="rounded bg-gray-900/60 ring-1 ring-gray-800 px-2 py-1">
-              <summary className={`cursor-pointer text-[11px] text-gray-500 ${FOCUS}`}>thinking ({(b.len ?? t.length).toLocaleString()} ký tự, đã gập{b.len && b.len > t.length ? ', hiện bản xem trước' : ''})</summary>
+              <summary className={`cursor-pointer text-[12px] text-gray-500 ${FOCUS}`}>thinking ({(b.len ?? t.length).toLocaleString()} ký tự, đã gập{b.len && b.len > t.length ? ', hiện bản xem trước' : ''})</summary>
               <pre className="mt-1 text-xs text-gray-400 whitespace-pre-wrap break-words font-sans max-h-80 overflow-y-auto">{t}</pre>
             </details>
           )
         }
-        if (b.type === 'stop') return <div key={i} className="text-[11px] text-gray-600">stop_reason: <span className="font-mono">{b.text}</span></div>
+        if (b.type === 'stop') return <div key={i} className="text-[12px] text-gray-600">stop_reason: <span className="font-mono">{b.text}</span></div>
         if (b.type === 'text') return <div key={i} className="rounded-lg bg-gray-900 ring-1 ring-gray-800 p-3"><Markdown text={b.text ?? ''} /></div>
         if (b.type === 'tool_use') {
           const inp = b.input && typeof b.input === 'object' ? decodeObject(b.input as Record<string, unknown>, b.name) : null
@@ -244,12 +244,12 @@ export function Payload({ label, body, run, side }: { label: string; body: strin
   if (!body) return null
   const save = (
     <button type="button" onClick={() => download(`${run.id}-${side === 'in' ? 'input' : 'output'}.txt`, body)}
-      className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-gray-200 ${FOCUS}`}>Tải về</button>
+      className={`text-[12px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-gray-200 ${FOCUS}`}>Tải về</button>
   )
   if (body.length > HUGE) {
     return (
       <section>
-        <Label right={<>{save}<span className="text-[11px] text-gray-600">{(body.length / 1024).toFixed(0)} KB, hiện 20 KB đầu</span></>}>{label}</Label>
+        <Label right={<>{save}<span className="text-[12px] text-gray-600">{(body.length / 1024).toFixed(0)} KB, hiện 20 KB đầu</span></>}>{label}</Label>
         <pre className={`${PRE} text-gray-300 max-h-80`}>{body.slice(0, HEAD)}{'\n… +'}{(body.length - HEAD).toLocaleString()} ký tự</pre>
       </section>
     )
@@ -305,7 +305,7 @@ export function RunIOView({ run, io, error, onRetry }: { run: RunNode; io?: RunI
   }
   return (
     <div className="space-y-4">
-      {io.truncated && <div className="text-[11px] text-amber-300">Payload đã bị cắt khi lưu ({io.input_len.toLocaleString()} / {io.output_len.toLocaleString()} ký tự gốc).</div>}
+      {io.truncated && <div className="text-[12px] text-amber-300">Payload đã bị cắt khi lưu ({io.input_len.toLocaleString()} / {io.output_len.toLocaleString()} ký tự gốc).</div>}
       <Payload label="Input" body={io.inputs} run={run} side="in" />
       <Payload label="Output" body={io.outputs} run={run} side="out" />
     </div>

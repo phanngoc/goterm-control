@@ -116,7 +116,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label}
-        className="flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-[11px] font-semibold cursor-pointer text-[#ffffff]
+        className="flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-[12px] font-semibold cursor-pointer text-[#ffffff]
           bg-accent ring-1 ring-accent
           transition-[filter,transform] duration-150 hover:brightness-110 active:scale-[0.98]
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
@@ -134,7 +134,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
           <div className="p-4 space-y-3">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-gray-50">Publish</span>
-              <span className={`ml-auto inline-flex items-center gap-1.5 text-[11px] ${toneClass[prod.tone].text}`}>
+              <span className={`ml-auto inline-flex items-center gap-1.5 text-[12px] ${toneClass[prod.tone].text}`}>
                 <Dot tone={prod.tone} size="h-1.5 w-1.5" />{prod.tone === 'live' ? 'đang live' : prod.label}
               </span>
             </div>
@@ -144,24 +144,24 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
               <div className="flex items-center gap-2 text-xs">
                 <CloudIcon className="h-4 w-4 text-gray-400" />
                 <span className="text-gray-300">{p?.title || p?.provider || 'Cloudflare'}</span>
-                {pv && <span className="ml-auto font-mono text-[11px] px-1.5 rounded ring-1 ring-gray-700 text-gray-300" title="phiên bản đang chạy trên PROD">{pv.text}</span>}
+                {pv && <span className="ml-auto font-mono text-[12px] px-1.5 rounded ring-1 ring-gray-700 text-gray-300" title="phiên bản đang chạy trên PROD">{pv.text}</span>}
               </div>
               {p?.url ? (
                 <div className="flex items-center gap-2">
                   <a href={p.url} target="_blank" rel="noopener noreferrer"
-                    className="flex-1 min-w-0 truncate font-mono text-[13px] text-sky-300 hover:underline">{host(p.url)}</a>
+                    className="flex-1 min-w-0 truncate font-mono text-[13px] text-indigo-300 hover:underline">{host(p.url)}</a>
                   <button onClick={() => navigator.clipboard?.writeText(p.url!)} aria-label="Chép địa chỉ"
-                    className="h-7 px-2 rounded-lg text-[11px] text-gray-400 ring-1 ring-gray-700 cursor-pointer hover:text-gray-100 hover:bg-gray-800">chép</button>
+                    className="h-7 px-2 rounded-lg text-[12px] text-gray-400 ring-1 ring-gray-700 cursor-pointer hover:text-gray-100 hover:bg-gray-800">chép</button>
                   <a href={p.url} target="_blank" rel="noopener noreferrer" aria-label="Mở site"
-                    className="h-7 px-2 grid place-items-center rounded-lg text-[11px] text-gray-400 ring-1 ring-gray-700 hover:text-gray-100 hover:bg-gray-800">mở ↗</a>
+                    className="h-7 px-2 grid place-items-center rounded-lg text-[12px] text-gray-400 ring-1 ring-gray-700 hover:text-gray-100 hover:bg-gray-800">mở ↗</a>
                 </div>
               ) : (
                 <div className="text-xs text-gray-500">{p?.connected ? 'Chưa có địa chỉ public — chưa publish lần nào.' : '—'}</div>
               )}
-              {p?.deployed_at && <div className="text-[11px] text-gray-500">Publish gần nhất {ago(p.deployed_at)}{p.discovered_from ? ' · deploy ngoài dashboard' : ''}</div>}
-              {behind && <div className="text-[11px] text-amber-300">DEV mới hơn PROD {st?.dev_ahead} commit — chưa publish</div>}
+              {p?.deployed_at && <div className="text-[12px] text-gray-500">Publish gần nhất {ago(p.deployed_at)}{p.discovered_from ? ' · deploy ngoài dashboard' : ''}</div>}
+              {behind && <div className="text-[12px] text-amber-300">DEV mới hơn PROD {st?.dev_ahead} commit — chưa publish</div>}
               {p?.want_domain && !(p.domains ?? []).includes(p.want_domain) && (
-                <div className="text-[11px] text-amber-300">{p.want_domain} sẽ được gắn ở lần publish tới</div>
+                <div className="text-[12px] text-amber-300">{p.want_domain} sẽ được gắn ở lần publish tới</div>
               )}
             </div>
 
@@ -192,7 +192,7 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
                   className="w-full h-9 rounded-xl text-sm font-semibold text-white cursor-pointer bg-gradient-to-b from-violet-500 to-violet-600 ring-1 ring-violet-400/50 transition-[filter] hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed">
                   {running ? 'Đang publish…' : live ? 'Cập nhật bản mới' : 'Publish lần đầu'}
                 </button>
-                <div className="flex items-center gap-3 text-[11px] text-gray-400">
+                <div className="flex items-center gap-3 text-[12px] text-gray-400">
                   <button onClick={() => publish(true)} disabled={running || busy}
                     className="cursor-pointer hover:text-gray-100 disabled:opacity-50" title="Build và kiểm tra, không publish">dry run</button>
                   {st.spec?.database && (
@@ -214,10 +214,10 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
               </pre>
             )}
           </div>
-          <div className="flex items-center gap-3 px-4 h-10 border-t border-gray-800 text-[11px] text-gray-500">
+          <div className="flex items-center gap-3 px-4 h-10 border-t border-gray-800 text-[12px] text-gray-500">
             <span>Agent cũng publish được bằng tool <span className="font-mono text-gray-400">publish</span></span>
             {onDetails && (
-              <button onClick={() => { setOpen(false); onDetails() }} className="ml-auto text-sky-300 cursor-pointer hover:underline">Môi trường ▸</button>
+              <button onClick={() => { setOpen(false); onDetails() }} className="ml-auto text-indigo-300 cursor-pointer hover:underline">Môi trường ▸</button>
             )}
           </div>
         </div>

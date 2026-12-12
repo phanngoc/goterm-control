@@ -35,7 +35,7 @@ export default function TraceLog({ tree, selectedId, matches, bounds, io, now, o
         <span className="text-gray-500">Thứ tự</span>
         {(['time', 'tree'] as const).map(k => (
           <button key={k} type="button" onClick={() => setChrono(k === 'time')} aria-pressed={chrono === (k === 'time')}
-            className={`px-2 py-0.5 rounded ring-1 ${FOCUS} ${chrono === (k === 'time') ? 'ring-sky-500/50 bg-sky-500/10 text-sky-200' : 'ring-gray-700 text-gray-400'}`}>
+            className={`px-2 py-0.5 rounded ring-1 ${FOCUS} ${chrono === (k === 'time') ? 'ring-indigo-500/50 bg-indigo-500/10 text-indigo-200' : 'ring-gray-700 text-gray-400'}`}>
             {k === 'time' ? 'Thời gian' : 'Cây'}
           </button>
         ))}
@@ -50,12 +50,12 @@ export default function TraceLog({ tree, selectedId, matches, bounds, io, now, o
           const matched = !!matches?.has(r.id)
           const dim = !!matches && matches.size > 0 && !matched
           return (
-            <div key={r.id} className={`border-b border-gray-800/50 ${r.id === selectedId ? 'bg-sky-500/10' : ''} ${matched ? 'bg-yellow-500/10' : ''} ${dim ? 'opacity-40' : ''}`}>
+            <div key={r.id} className={`border-b border-gray-800/50 ${r.id === selectedId ? 'bg-indigo-500/10' : ''} ${matched ? 'bg-yellow-500/10' : ''} ${dim ? 'opacity-40' : ''}`}>
               <div className="flex items-center gap-2 px-2 py-1 text-xs">
                 <button type="button" aria-expanded={isOpen} aria-label="Xem IO" onClick={() => toggle(r.id)}
                   className={`w-4 text-gray-500 hover:text-gray-200 ${FOCUS}`}>{isOpen ? '▾' : '▸'}</button>
                 <span className="font-mono text-gray-500 w-16 shrink-0 text-right">+{dur(Math.max(0, runStart(r) - bounds.t0))}</span>
-                <span className={`text-[10px] px-1 rounded ring-1 shrink-0 ${ts.chip}`}>{r.run_type}</span>
+                <span className={`text-[11px] px-1 rounded ring-1 shrink-0 ${ts.chip}`}>{r.run_type}</span>
                 <button type="button" onClick={() => onSelect(r.id)} className={`text-left truncate min-w-0 flex-1 text-gray-200 hover:underline ${FOCUS}`}
                   style={chrono ? undefined : { paddingLeft: n.depth * 10 }}>
                   {r.name}{sum && <span className="text-gray-500 font-mono ml-2">{sum}</span>}

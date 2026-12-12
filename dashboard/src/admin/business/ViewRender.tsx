@@ -68,7 +68,7 @@ function Table({ call, obj, list, workflows, result, onOpen }: Props) {
     <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
       <table className="w-full text-sm">
         <thead>
-          <tr className="text-left text-[11px] uppercase tracking-wide text-gray-500 bg-gray-900/60">
+          <tr className="text-left text-[12px] uppercase tracking-wide text-gray-500 bg-gray-900/60">
             <th className="px-3 py-2 font-medium">{obj.singular}</th>
             {cols.map((c, i) => attrs[i] && attrs[i].slug !== obj.title_attr &&
               <th key={c} className="px-3 py-2 font-medium whitespace-nowrap">{attrs[i]?.name ?? c}</th>)}
@@ -137,7 +137,7 @@ function Board({ call, obj, list, workflows, result, onOpen, onChanged }: Props)
               onDragOver={e => { e.preventDefault(); setOver(c.key) }}
               onDragLeave={() => setOver('')}
               onDrop={e => { e.preventDefault(); setOver(''); if (drag) move(drag, c.key); setDrag(null) }}
-              className={`w-64 shrink-0 rounded-lg bg-gray-900/60 ring-1 ${over === c.key ? 'ring-blue-500' : 'ring-gray-800'} flex flex-col max-h-[70vh]`}>
+              className={`w-64 shrink-0 rounded-lg bg-gray-900/60 ring-1 ${over === c.key ? 'ring-indigo-500' : 'ring-gray-800'} flex flex-col max-h-[70vh]`}>
               <div className="flex items-center justify-between px-3 py-2">
                 <Chip text={c.label} color={c.color} category={cats?.[c.key]} />
                 <span className="text-xs text-gray-500 tabular-nums">{rows.length}</span>
@@ -200,7 +200,7 @@ function Timeline({ obj, list, result, onOpen }: Props) {
   return (
     <div className="rounded-lg ring-1 ring-gray-800 p-3 overflow-x-auto">
       <div className="min-w-[560px]">
-        <div className="relative h-5 ml-48 text-[11px] text-gray-500">
+        <div className="relative h-5 ml-48 text-[12px] text-gray-500">
           {ticks.map(t => <span key={t.at} className="absolute" style={{ left: `${t.at}%` }}>{t.label}</span>)}
         </div>
         <div className="space-y-1">
@@ -209,7 +209,7 @@ function Timeline({ obj, list, result, onOpen }: Props) {
               <button type="button" onClick={() => onOpen(r.record.id)} className="w-46 shrink-0 truncate text-left text-sm text-gray-200 hover:underline">{r.record.title}</button>
               <div className="relative flex-1 h-6 rounded bg-gray-900">
                 <div title={`${startAt?.name}: ${new Date(s).toLocaleDateString()}`}
-                  className="absolute top-1 bottom-1 rounded bg-blue-500/60"
+                  className="absolute top-1 bottom-1 rounded bg-indigo-500/60"
                   style={{ left: `${(s - min) / width * 100}%`, width: `${Math.max((e - s) / width * 100, 0.8)}%` }} />
               </div>
             </div>
@@ -253,7 +253,7 @@ function Dashboard({ call, obj, list, workflows, result }: Props) {
         {groups.map(g => (
           <div key={String(g.key)} className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 px-3 py-2">
             <div className="truncate text-sm">{at && ['select', 'status'].includes(at.type) && g.key ? <Chip text={label(g.key)} category={cats?.[g.key]} /> : label(g.key)}</div>
-            <div className="h-2.5 rounded bg-gray-800 overflow-hidden"><div className="h-full rounded bg-blue-500/70" style={{ width: `${g.count / maxCount * 100}%` }} /></div>
+            <div className="h-2.5 rounded bg-gray-800 overflow-hidden"><div className="h-full rounded bg-indigo-500/70" style={{ width: `${g.count / maxCount * 100}%` }} /></div>
             <div className="text-xs text-gray-400 tabular-nums text-right">
               {g.count}
               {metrics.map(m => <span key={m.op + m.attr} className="ml-3 text-gray-300">{(g.values?.[`${m.op}:${m.attr}`] ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>)}
@@ -268,7 +268,7 @@ function Dashboard({ call, obj, list, workflows, result }: Props) {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg ring-1 ring-gray-800 px-4 py-3 min-w-36">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">{label}</div>
+      <div className="text-[12px] uppercase tracking-wide text-gray-500">{label}</div>
       <div className="text-xl font-semibold tabular-nums text-gray-100">{value}</div>
     </div>
   )

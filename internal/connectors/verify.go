@@ -41,7 +41,7 @@ func Verify(ctx context.Context, id string, get func(string) string) (string, er
 		}
 	}
 	if c.verify == nil {
-		return "values stored (this connector has no online check)", nil
+		return "đã lưu (dịch vụ này không có cách kiểm tra trực tuyến)", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -184,9 +184,9 @@ func verifyMaps(ctx context.Context, get func(string) string) (string, error) {
 	}
 	switch {
 	case v.Status == "OK" || v.Status == "ZERO_RESULTS":
-		return "key works (Geocoding API answered)", nil
+		return "khoá dùng được (Geocoding API đã trả lời)", nil
 	case strings.Contains(strings.ToLower(v.ErrorMessage), "referer"):
-		return "key exists and is restricted to websites (HTTP referrer) — right for the browser; a server call needs another key", nil
+		return "khoá chỉ dùng được trên website (giới hạn HTTP referrer) — hợp cho trình duyệt; gọi từ server cần khoá khác", nil
 	case strings.Contains(v.ErrorMessage, "not activated") || strings.Contains(v.ErrorMessage, "not authorized"):
 		return "key is valid; Geocoding API is not enabled for it (Maps JavaScript API may still be) — " + v.ErrorMessage, nil
 	}
@@ -292,7 +292,7 @@ func verifyWoo(ctx context.Context, get func(string) string) (string, error) {
 		user: get("WOOCOMMERCE_CONSUMER_KEY"), pass: get("WOOCOMMERCE_CONSUMER_SECRET")}, &v); err != nil {
 		return "", err
 	}
-	return "keys work · REST API answered", nil
+	return "khoá dùng được · REST API đã trả lời", nil
 }
 
 func verifyResend(ctx context.Context, get func(string) string) (string, error) {
@@ -307,7 +307,7 @@ func verifyResend(ctx context.Context, get func(string) string) (string, error) 
 		return "", err
 	}
 	if code == 401 && strings.Contains(string(b), "restricted_api_key") {
-		return "key works (sending access only)", nil
+		return "khoá dùng được (chỉ có quyền gửi)", nil
 	}
 	if code != 200 {
 		return "", refused(code, b)
@@ -318,7 +318,7 @@ func verifyResend(ctx context.Context, get func(string) string) (string, error) 
 		ds = append(ds, d.Name+" ("+d.Status+")")
 	}
 	if len(ds) == 0 {
-		return "key works · no domain verified yet — mail can only come from onboarding@resend.dev to your own address", nil
+		return "khoá dùng được · chưa xác minh tên miền — chỉ gửi được từ onboarding@resend.dev tới chính email của bạn", nil
 	}
 	return "key works · domains: " + strings.Join(ds, ", "), nil
 }
@@ -501,7 +501,7 @@ func verifyElevenLabs(ctx context.Context, get func(string) string) (string, err
 		return "", err
 	}
 	if code == 401 && strings.Contains(string(b), "missing_permissions") {
-		return "key works (restricted: cannot read the account)", nil
+		return "khoá dùng được (bị giới hạn: không đọc được tài khoản)", nil
 	}
 	if code != 200 {
 		return "", refused(code, b)
@@ -538,7 +538,7 @@ func verifyGoogleClient(_ context.Context, get func(string) string) (string, err
 	if !strings.HasSuffix(id, ".apps.googleusercontent.com") {
 		return "", fmt.Errorf("%q is not an OAuth client id (…apps.googleusercontent.com)", id)
 	}
-	return "client stored — it is checked for real when a Google connector signs in", nil
+	return "đã lưu · được kiểm tra thật ở lần đăng nhập Google đầu tiên", nil
 }
 
 // verifyGoogle trades the refresh token for an access token and asks Google

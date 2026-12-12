@@ -68,7 +68,7 @@ export default function Connections({ call, ctx, links, onAct, onOpenRoom, onOpe
         <div className="flex flex-wrap gap-1.5">
           {roomLinks.map(l => (
             <span key={l.ref} className="inline-flex items-center gap-1 rounded-full bg-gray-800/80 ring-1 ring-gray-700 pl-2.5 pr-1 py-0.5 text-sm">
-              <button type="button" className="text-blue-300 hover:underline" disabled={l.missing} onClick={() => onOpenRoom?.(l.ref)}>
+              <button type="button" className="text-indigo-300 hover:underline" disabled={l.missing} onClick={() => onOpenRoom?.(l.ref)}>
                 #{l.name ?? l.title?.replace(/^#/, '') ?? l.ref}
               </button>
               <button type="button" aria-label={`Bỏ gắn ${l.name ?? l.ref}`} className="px-1 text-gray-500 hover:text-gray-200" onClick={() => unlink(l)}>×</button>

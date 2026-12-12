@@ -100,20 +100,20 @@ export default function TokenUsage({ call, provider, lastUsed }: {
         <div role="tablist" className="flex rounded-full ring-1 ring-gray-800 p-0.5">
           {RANGES.map(r => (
             <button key={r.days} role="tab" aria-selected={days === r.days} onClick={() => setDays(r.days)}
-              className={`px-2 h-6 rounded-full text-[11px] cursor-pointer transition-colors ${days === r.days ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-200'}`}>
+              className={`px-2 h-6 rounded-full text-[12px] cursor-pointer transition-colors ${days === r.days ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-200'}`}>
               {r.label}
             </button>
           ))}
         </div>
         {/* Legend: always, so identity is never color alone. */}
-        <div className="flex items-center gap-3 text-[11px] text-gray-400">
+        <div className="flex items-center gap-3 text-[12px] text-gray-400">
           {(u?.agents ?? []).map(a => (
             <span key={a} className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-sm" style={{ background: color(a) }} aria-hidden />{a}
             </span>
           ))}
         </div>
-        <button onClick={() => setTable(t => !t)} className="ml-auto text-[11px] text-gray-500 hover:text-gray-200 cursor-pointer">
+        <button onClick={() => setTable(t => !t)} className="ml-auto text-[12px] text-gray-500 hover:text-gray-200 cursor-pointer">
           {table ? 'biểu đồ' : 'bảng'}
         </button>
       </div>
@@ -121,7 +121,7 @@ export default function TokenUsage({ call, provider, lastUsed }: {
       {u && rows.length === 0 && <div className="mt-2 text-xs text-gray-500">Chưa có token nào.</div>}
 
       {u && table ? (
-        <table className="mt-2 w-full text-[11px]">
+        <table className="mt-2 w-full text-[12px]">
           <thead>
             <tr className="text-gray-500 text-left">
               <th className="font-normal py-1">token</th>
@@ -180,7 +180,7 @@ export default function TokenUsage({ call, provider, lastUsed }: {
                 })}
               </svg>
               {ri === rows.length - 1 && (
-                <div className="col-start-2 flex justify-between text-[10px] text-gray-600 tabular-nums -mt-1">
+                <div className="col-start-2 flex justify-between text-[11px] text-gray-600 tabular-nums -mt-1">
                   <span>{label(u.buckets[0])}</span>
                   <span>{label(u.buckets[Math.floor(n / 2)])}</span>
                   <span>{label(u.buckets[n - 1])}</span>
@@ -194,7 +194,7 @@ export default function TokenUsage({ call, provider, lastUsed }: {
             const parts = u.agents.map(a => ({ a, v: t.by_agent[a]?.[hover.i] ?? 0 })).filter(p => p.v > 0)
             const sum = parts.reduce((x, p) => x + p.v, 0)
             return (
-              <div className="fixed z-50 pointer-events-none rounded-lg bg-gray-950 ring-1 ring-gray-700 shadow-xl px-2.5 py-1.5 text-[11px] text-gray-300"
+              <div className="fixed z-50 pointer-events-none rounded-lg bg-gray-950 ring-1 ring-gray-700 shadow-xl px-2.5 py-1.5 text-[12px] text-gray-300"
                 style={{ left: hover.x + 12, top: hover.y + 12 }}>
                 <div className="text-gray-100 font-medium">{t.name} · {label(u.buckets[hover.i], true)}</div>
                 {sum === 0 ? <div className="text-gray-500">không dùng</div> : parts.map(p => (

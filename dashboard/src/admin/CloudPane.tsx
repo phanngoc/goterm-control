@@ -43,7 +43,7 @@ const ms = (us: number) => us >= 1000 ? `${(us / 1000).toFixed(1)} ms` : `${Math
 function Btn({ onClick, children, disabled }: { onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <button onClick={onClick} disabled={disabled}
-      className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40 disabled:opacity-40">
+      className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40 disabled:opacity-40">
       {children}
     </button>
   )
@@ -82,7 +82,7 @@ export default function CloudPane({ call }: { call: Call }) {
     <div className="space-y-4">
       <div className="flex items-baseline gap-3 flex-wrap">
         <span className="text-xs text-gray-500">hạ tầng PROD của mọi dự án — tài khoản, gói, metric 24 giờ qua, dự án đang chạy trên đó</span>
-        <div className="ml-auto flex items-center gap-2 text-[11px] text-gray-500">
+        <div className="ml-auto flex items-center gap-2 text-[12px] text-gray-500">
           <span>{new Date(st.at).toLocaleTimeString()}</span>
           <Btn onClick={() => load(true)} disabled={busy}>{busy ? 'đang hỏi…' : 'làm mới'}</Btn>
         </div>
@@ -99,9 +99,9 @@ export default function CloudPane({ call }: { call: Call }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm text-gray-300">{p.title}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500">chưa hỗ trợ</span>
+                  <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500">chưa hỗ trợ</span>
                 </div>
-                <div className="text-[11px] text-gray-500 mt-0.5">{p.hint}</div>
+                <div className="text-[12px] text-gray-500 mt-0.5">{p.hint}</div>
               </div>
             </div>
           ))}
@@ -138,11 +138,11 @@ function ProviderCard({ p }: { p: CloudProvider }) {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-base font-semibold text-gray-100">{p.title}</span>
-            <span className={`inline-flex items-center gap-1.5 h-5 px-2 rounded-full text-[11px] ${c.text} ring-1 ${c.ring}`}>
+            <span className={`inline-flex items-center gap-1.5 h-5 px-2 rounded-full text-[12px] ${c.text} ring-1 ${c.ring}`}>
               <Dot tone={t.tone} size="h-1.5 w-1.5" />{t.label}
             </span>
           </div>
-          <div className="text-[11px] text-gray-500 mt-0.5">
+          <div className="text-[12px] text-gray-500 mt-0.5">
             {p.connected ? <>tài khoản <span className="text-gray-300">{a?.name || '—'}</span> · {live}/{p.projects.length} dự án live</> : p.hint}
           </div>
         </div>
@@ -164,7 +164,7 @@ function ProviderCard({ p }: { p: CloudProvider }) {
                   <span className="text-gray-500">Workers</span>
                   {a?.plan ? <PlanChip name={a.plan} /> : (
                     <span className="text-gray-500" title={a?.plan_hint}>
-                      chưa đọc được{a?.plan_hint && <a href="/app/admin/connections" className="ml-1 text-sky-300 hover:underline">cấp quyền Billing ▸</a>}
+                      chưa đọc được{a?.plan_hint && <a href="/app/admin/connections" className="ml-1 text-indigo-300 hover:underline">cấp quyền Billing ▸</a>}
                     </span>
                   )}
                 </>
@@ -199,9 +199,9 @@ function ProviderCard({ p }: { p: CloudProvider }) {
 function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: Tone }) {
   return (
     <div className="rounded-lg ring-1 ring-gray-800 bg-gray-950/40 p-3">
-      <div className="text-[10px] uppercase tracking-wider text-gray-500">{label}</div>
+      <div className="text-[11px] uppercase tracking-wider text-gray-500">{label}</div>
       <div className="mt-1 text-lg text-gray-100 font-mono">{value}</div>
-      {sub && <div className={`mt-0.5 text-[11px] ${tone ? toneClass[tone].text : 'text-gray-500'}`}>{sub}</div>}
+      {sub && <div className={`mt-0.5 text-[12px] ${tone ? toneClass[tone].text : 'text-gray-500'}`}>{sub}</div>}
     </div>
   )
 }
@@ -231,9 +231,9 @@ function MetricsBlock({ m, byWorker, provider }: { m: Metrics; byWorker: Map<str
     <div className="space-y-3">
       {m.error && <div className="text-xs text-amber-300 rounded-lg bg-amber-500/10 ring-1 ring-amber-500/30 px-2.5 py-1.5">⚠ {m.error}</div>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{tiles}</div>
-      {m.note && <div className="text-[11px] text-gray-500">ⓘ {m.note}</div>}
+      {m.note && <div className="text-[12px] text-gray-500">ⓘ {m.note}</div>}
       {!!m.cost?.by_service?.length && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-400">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-gray-400">
           <span className="text-gray-500">Chi phí theo dịch vụ:</span>
           {m.cost.by_service.slice(0, 8).map(c => (
             <span key={c.name}>{c.name} <span className="font-mono text-gray-200">{money(c.amount, m.cost!.currency)}</span></span>
@@ -246,7 +246,7 @@ function MetricsBlock({ m, byWorker, provider }: { m: Metrics; byWorker: Map<str
       {!!m.workers?.length && (
         <div className="rounded-lg ring-1 ring-gray-800 overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="text-[10px] uppercase tracking-wider text-gray-500">
+            <thead className="text-[11px] uppercase tracking-wider text-gray-500">
               <tr className="border-b border-gray-800">
                 <th className="text-left font-normal px-3 py-1.5">{unit}</th>
                 <th className="text-right font-normal px-2 py-1.5">{deploysOnly ? 'Deploy' : 'Requests'}</th>
@@ -261,10 +261,10 @@ function MetricsBlock({ m, byWorker, provider }: { m: Metrics; byWorker: Map<str
                 return (
                   <tr key={(w.kind ?? '') + w.name} className="border-t border-gray-800/50">
                     <td className="px-3 py-1.5 font-mono text-gray-200">
-                      {w.kind && w.kind !== 'deployments' && <span className="mr-1.5 font-sans text-[10px] px-1 rounded ring-1 ring-gray-700 text-gray-400">{w.kind}</span>}
+                      {w.kind && w.kind !== 'deployments' && <span className="mr-1.5 font-sans text-[11px] px-1 rounded ring-1 ring-gray-700 text-gray-400">{w.kind}</span>}
                       {w.name}
-                      {w.project && w.project !== w.name && !proj && <span className="ml-2 font-sans text-[11px] text-gray-500">{w.project}</span>}
-                      {proj && <a href={`/app/admin/messages/${proj.channel_id}`} className="ml-2 font-sans text-[11px] text-sky-300 hover:underline">#{proj.name}</a>}
+                      {w.project && w.project !== w.name && !proj && <span className="ml-2 font-sans text-[12px] text-gray-500">{w.project}</span>}
+                      {proj && <a href={`/app/admin/messages/${proj.channel_id}`} className="ml-2 font-sans text-[12px] text-indigo-300 hover:underline">#{proj.name}</a>}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-gray-300">{num(w.requests)}</td>
                     <td className={`px-2 py-1.5 text-right font-mono ${w.errors ? 'text-red-300' : 'text-gray-500'}`}>{num(w.errors)}</td>
@@ -281,7 +281,7 @@ function MetricsBlock({ m, byWorker, provider }: { m: Metrics; byWorker: Map<str
       {!!m.databases?.length && (
         <div className="rounded-lg ring-1 ring-gray-800 overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="text-[10px] uppercase tracking-wider text-gray-500">
+            <thead className="text-[11px] uppercase tracking-wider text-gray-500">
               <tr className="border-b border-gray-800">
                 <th className="text-left font-normal px-3 py-1.5">D1 database</th>
                 <th className="text-right font-normal px-2 py-1.5">Dung lượng</th>
@@ -317,7 +317,7 @@ function HourlyBars({ points }: { points: MetricPoint[] }) {
   const h = hover != null ? points[hover] : null
   return (
     <div className="rounded-lg ring-1 ring-gray-800 bg-gray-950/40 p-3">
-      <div className="flex items-baseline gap-2 text-[11px]">
+      <div className="flex items-baseline gap-2 text-[12px]">
         <span className="text-gray-300">Requests theo giờ</span>
         <span className="text-gray-500">đỉnh {num(max)}/giờ</span>
         <span className="ml-auto text-gray-400 font-mono min-h-[1em]">
@@ -336,13 +336,13 @@ function HourlyBars({ points }: { points: MetricPoint[] }) {
             <g key={p.at} onMouseEnter={() => setHover(i)}>
               <rect x={i * W} y="0" width={W} height="40" fill="transparent" />
               {bh > 0 && <rect x={x} y={40 - bh} width={w} height={bh} rx="0.6"
-                className={hover === i ? 'fill-sky-300' : 'fill-sky-500/70'} />}
+                className={hover === i ? 'fill-indigo-300' : 'fill-indigo-500/70'} />}
               {eh > 0 && <rect x={x} y={40 - bh} width={w} height={Math.min(eh, bh)} className="fill-red-400" />}
             </g>
           )
         })}
       </svg>
-      <div className="flex justify-between text-[10px] text-gray-600 font-mono mt-1">
+      <div className="flex justify-between text-[11px] text-gray-600 font-mono mt-1">
         <span>{new Date(points[0].at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
         <span>bây giờ</span>
       </div>
@@ -355,7 +355,7 @@ function Projects({ projects }: { projects: CloudProject[] }) {
   return (
     <div className="rounded-lg ring-1 ring-gray-800 overflow-x-auto">
       <table className="w-full text-xs">
-        <thead className="text-[10px] uppercase tracking-wider text-gray-500">
+        <thead className="text-[11px] uppercase tracking-wider text-gray-500">
           <tr className="border-b border-gray-800">
             <th className="text-left font-normal px-3 py-1.5">Dự án</th>
             <th className="text-left font-normal px-2 py-1.5">PROD</th>
@@ -373,19 +373,19 @@ function Projects({ projects }: { projects: CloudProject[] }) {
             return (
               <tr key={x.channel_id} className="border-t border-gray-800/50">
                 <td className="px-3 py-1.5">
-                  <a href={`/app/admin/messages/${x.channel_id}`} className="text-gray-200 hover:text-sky-300">#{x.name}</a>
-                  {!x.declared && <span className="ml-1.5 text-[10px] text-gray-500" title={p.discovered_from}>ngoài dashboard</span>}
+                  <a href={`/app/admin/messages/${x.channel_id}`} className="text-gray-200 hover:text-indigo-300">#{x.name}</a>
+                  {!x.declared && <span className="ml-1.5 text-[11px] text-gray-500" title={p.discovered_from}>ngoài dashboard</span>}
                 </td>
                 <td className="px-2 py-1.5">
                   <span className={`inline-flex items-center gap-1.5 ${toneClass[tone].text}`} title={p.error}><Dot tone={tone} size="h-1.5 w-1.5" />{label}</span>
                 </td>
                 <td className="px-2 py-1.5 font-mono text-gray-300 whitespace-nowrap">
                   {ver ? shortVer(ver) : <span className="text-gray-600">—</span>}
-                  {x.dev_ahead > 0 && <span className="ml-1.5 font-sans text-[11px] text-amber-300">DEV +{x.dev_ahead}</span>}
+                  {x.dev_ahead > 0 && <span className="ml-1.5 font-sans text-[12px] text-amber-300">DEV +{x.dev_ahead}</span>}
                 </td>
                 <td className="px-2 py-1.5 text-gray-400 whitespace-nowrap">{p.deployed_at ? ago(p.deployed_at) : '—'}</td>
                 <td className="px-3 py-1.5 font-mono">
-                  {p.url ? <a href={p.url} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">{host(p.url)}</a> : <span className="text-gray-600">—</span>}
+                  {p.url ? <a href={p.url} target="_blank" rel="noreferrer" className="text-indigo-300 hover:underline">{host(p.url)}</a> : <span className="text-gray-600">—</span>}
                 </td>
               </tr>
             )

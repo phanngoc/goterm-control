@@ -64,7 +64,7 @@ export default function TraceTree({ rows, selectedId, matches, totals, settings,
       tabIndex={0}
       aria-label="Cây trace"
       onKeyDown={onKey}
-      className={`h-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/60`}
+      className={`h-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500/60`}
     >
       <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
         {virt.getVirtualItems().map(v => {
@@ -91,7 +91,7 @@ export default function TraceTree({ rows, selectedId, matches, totals, settings,
               onClick={() => onSelect(r.id)}
               onMouseEnter={() => io.request([r.id])}
               className={`absolute left-0 right-0 cursor-pointer border-b border-gray-800/40 ${
-                sel ? 'bg-sky-500/15' : matched ? 'bg-yellow-500/10' : 'hover:bg-gray-900'
+                sel ? 'bg-indigo-500/15' : matched ? 'bg-yellow-500/10' : 'hover:bg-gray-900'
               } ${dimmed ? 'opacity-40' : ''}`}
               style={{ top: 0, height: v.size, transform: `translateY(${v.start}px)` }}
             >
@@ -106,7 +106,7 @@ export default function TraceTree({ rows, selectedId, matches, totals, settings,
                     tabIndex={-1}
                     aria-label={row.expanded ? 'Thu gọn' : 'Mở rộng'}
                     onClick={e => { e.stopPropagation(); onToggle(r.id) }}
-                    className={`w-4 h-5 shrink-0 text-gray-500 hover:text-gray-200 text-[10px] ${FOCUS}`}
+                    className={`w-4 h-5 shrink-0 text-gray-500 hover:text-gray-200 text-[11px] ${FOCUS}`}
                   >{row.expanded ? '▾' : '▸'}</button>
                 ) : <span className="w-4 shrink-0" />}
                 <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${ts.dot} ${r.status === 'pending' ? 'animate-pulse' : ''}`} title={r.run_type} />
@@ -119,11 +119,11 @@ export default function TraceTree({ rows, selectedId, matches, totals, settings,
                       <span className={`text-[9px] px-1 rounded ring-1 shrink-0 ${LEVEL_CHIP[row.node.level]}`}>{row.node.level}</span>
                     )}
                     {r.run_type === 'generation' && (r.ttft_ms ?? 0) > 0 && (
-                      <span className="text-[10px] px-1 rounded ring-1 ring-cyan-500/30 text-cyan-300 shrink-0">ttft {dur(r.ttft_ms!)}</span>
+                      <span className="text-[11px] px-1 rounded ring-1 ring-cyan-500/30 text-cyan-300 shrink-0">ttft {dur(r.ttft_ms!)}</span>
                     )}
                     {r.status !== 'success' && <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${STATUS_DOT[r.status] ?? ''}`} />}
                   </div>
-                  <div className={`flex items-center gap-2 text-[11px] font-mono truncate ${emph ? 'text-gray-200' : 'text-gray-500'}`}>
+                  <div className={`flex items-center gap-2 text-[12px] font-mono truncate ${emph ? 'text-gray-200' : 'text-gray-500'}`}>
                     {settings.duration && <span className="shrink-0">{dur(d)}</span>}
                     {settings.cost && cost > 0 && <span className="shrink-0" title={cost !== r.cost_usd ? 'this span and everything under it' : undefined}>{usd(cost)}</span>}
                     {settings.tokens && !(settings.cost && cost > 0) && tok > 0 && <span className="shrink-0">{tokens(tok)} tok</span>}

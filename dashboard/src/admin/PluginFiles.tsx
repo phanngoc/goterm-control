@@ -96,9 +96,9 @@ export default function PluginFiles({ call, agent, name, onClose }: {
         className="w-full max-w-6xl h-[90vh] flex flex-col rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl overflow-hidden">
         <header className="flex items-center gap-3 px-4 py-2.5 border-b border-gray-800">
           <span className="text-sm text-gray-200 font-medium">{name}</span>
-          <span className="text-[11px] text-gray-600 font-mono">{agent}</span>
-          <span className="hidden md:inline text-[10px] text-gray-700 font-mono truncate">{dir}</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500">chỉ đọc</span>
+          <span className="text-[12px] text-gray-600 font-mono">{agent}</span>
+          <span className="hidden md:inline text-[11px] text-gray-700 font-mono truncate">{dir}</span>
+          <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-500">chỉ đọc</span>
           <button onClick={onClose} className="ml-auto text-xs text-gray-500 hover:text-gray-300">đóng</button>
         </header>
 
@@ -112,7 +112,7 @@ export default function PluginFiles({ call, agent, name, onClose }: {
               <div className="px-3 text-xs text-gray-600">thư mục trống</div>
             ) : (
               <>
-                <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-gray-600">
+                <div className="px-3 pb-1 text-[11px] uppercase tracking-wider text-gray-600">
                   {fileCount} file{truncated && ' · danh sách đã bị cắt'}
                 </div>
                 {visible.map(e => {
@@ -125,7 +125,7 @@ export default function PluginFiles({ call, agent, name, onClose }: {
                       title={e.link ? `symlink → ${e.link} (không mở, vì có thể trỏ ra ngoài plugin)` : e.path}
                       style={{ paddingLeft: 12 + depth * 14 }}
                       className={`w-full flex items-center gap-1.5 pr-3 py-0.5 text-left text-xs font-mono ${
-                        active ? 'bg-sky-500/15 text-sky-200' : 'text-gray-300 hover:bg-gray-800/60'
+                        active ? 'bg-indigo-500/15 text-indigo-200' : 'text-gray-300 hover:bg-gray-800/60'
                       } ${e.link ? 'opacity-60 cursor-default' : ''}`}
                     >
                       <span className="w-3 text-gray-600">{e.dir ? (collapsed.has(e.path) ? '▸' : '▾') : ''}</span>
@@ -133,7 +133,7 @@ export default function PluginFiles({ call, agent, name, onClose }: {
                       {e.mode === 'x' && <span className="text-[9px] text-emerald-400" title="Lệnh chạy được">x</span>}
                       {e.link && <span className="text-[9px] text-amber-300">→</span>}
                       {!e.dir && e.bytes !== undefined && (
-                        <span className="ml-auto text-[10px] text-gray-600">{fmtBytes(e.bytes)}</span>
+                        <span className="ml-auto text-[11px] text-gray-600">{fmtBytes(e.bytes)}</span>
                       )}
                     </button>
                   )
@@ -147,14 +147,14 @@ export default function PluginFiles({ call, agent, name, onClose }: {
               <div className="flex items-center gap-2 px-4 py-1.5 border-b border-gray-800">
                 <span className="text-xs text-gray-400 font-mono truncate">{open}</span>
                 {isMarkdown && file && !file.binary && (
-                  <button onClick={() => setRendered(r => !r)} className="ml-auto text-[11px] text-sky-300 hover:underline">
+                  <button onClick={() => setRendered(r => !r)} className="ml-auto text-[12px] text-indigo-300 hover:underline">
                     {rendered ? 'xem mã nguồn' : 'xem bản hiển thị'}
                   </button>
                 )}
               </div>
             )}
             {file?.truncated && (
-              <div className="px-4 py-1 text-[11px] text-amber-300 bg-amber-500/10">
+              <div className="px-4 py-1 text-[12px] text-amber-300 bg-amber-500/10">
                 File lớn — chỉ hiện 512 KB đầu.
               </div>
             )}
@@ -174,7 +174,7 @@ export default function PluginFiles({ call, agent, name, onClose }: {
                     return (
                       <>
                         {front && (
-                          <pre className="mb-4 px-3 py-2 text-[11px] text-gray-400 bg-gray-900 rounded ring-1 ring-gray-800 whitespace-pre-wrap font-mono">{front}</pre>
+                          <pre className="mb-4 px-3 py-2 text-[12px] text-gray-400 bg-gray-900 rounded ring-1 ring-gray-800 whitespace-pre-wrap font-mono">{front}</pre>
                         )}
                         <MessageMarkdown wide>{body}</MessageMarkdown>
                       </>

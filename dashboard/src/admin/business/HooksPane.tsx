@@ -46,7 +46,7 @@ export default function HooksPane({ call, schema }: { call: Call; schema: Schema
         <div className="rounded-lg ring-1 ring-amber-500/40 bg-amber-500/5 p-3 space-y-2 text-sm" data-testid="hook-secret">
           <div className="text-amber-200">Secret chỉ hiện một lần, hãy chép lại ngay:</div>
           <code className="block break-all text-xs text-gray-100">{fresh.secret}</code>
-          <pre className="rounded bg-black/40 p-2 text-[11px] text-gray-300 whitespace-pre-wrap break-all">{`curl -X POST ${url(fresh)} \\
+          <pre className="rounded bg-black/40 p-2 text-[12px] text-gray-300 whitespace-pre-wrap break-all">{`curl -X POST ${url(fresh)} \\
   -H 'X-Bop-Secret: ${fresh.secret}' -H 'Content-Type: application/json' \\
   -d '${JSON.stringify(Object.fromEntries((schema.objects.find(o => o.slug === fresh.object)?.attributes ?? []).filter(a => !a.config.workflow).slice(0, 3).map(a => [a.slug, '…'])))}'`}</pre>
           <button type="button" className={btn} onClick={() => setFresh(null)}>Đã chép</button>

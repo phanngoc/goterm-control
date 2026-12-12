@@ -5,6 +5,35 @@
    generates nothing for them and every message renders as unstyled HTML. */
 @plugin "@tailwindcss/typography";
 
+/* One type family and one corner scale for the whole dashboard (design:
+   ~/Documents/artifacts/ui-ux-plan-ket-noi.html). Be Vietnam Pro is drawn for
+   Vietnamese — its stacked diacritics need the 1.5 line height below. */
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius: 0.375rem;      /* rounded      6px */
+  --radius-xs: 0.25rem;    /* rounded-xs   4px */
+  --radius-sm: 0.375rem;   /* rounded-sm   6px */
+  --radius-md: 0.5rem;     /* rounded-md   8px — buttons, inputs */
+  --radius-lg: 0.625rem;   /* rounded-lg  10px */
+  --radius-xl: 0.875rem;   /* rounded-xl  14px — cards, popovers */
+  --radius-2xl: 1.125rem;  /* rounded-2xl 18px — panels, dialogs */
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+body { line-height: 1.5; }
+/* Native controls inherit the family instead of the OS's. */
+button, input, select, textarea { font-family: inherit; }
+/* A keyboard focus ring in the brand color wherever a control has none. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--c-brand) 70%, transparent);
+  outline-offset: 1px;
+}
+
 /* Light theme: the palette turned upside down (generated), plus the few
    places that do not go through a palette variable. Toggled by the `light`
    class on <html> — see src/lib/theme.ts. The flipped palette itself is
@@ -17,7 +46,7 @@ html.light .prose-invert {
   --tw-prose-body: var(--color-gray-300);
   --tw-prose-headings: var(--color-gray-50);
   --tw-prose-lead: var(--color-gray-400);
-  --tw-prose-links: var(--color-sky-300);
+  --tw-prose-links: var(--color-indigo-300);
   --tw-prose-bold: var(--color-gray-50);
   --tw-prose-counters: var(--color-gray-400);
   --tw-prose-bullets: var(--color-gray-600);
@@ -39,7 +68,7 @@ html.light .prose-invert {
 html.light .hover\:text-white:hover { color: var(--color-gray-50); }
 /* "Selected" in a dark list is white text on a slightly lighter gray; that is
    dark text on a light gray here. Text on a colored button stays white. */
-html.light .text-white:not([class*="bg-sky"]):not([class*="bg-red"]):not([class*="bg-emerald"]):not([class*="bg-violet"]):not([class*="bg-amber"]):not([class*="bg-orange"]):not([class*="bg-blue"]):not([class*="bg-green"]) {
+html.light .text-white:not([class*="bg-indigo"]):not([class*="bg-red"]):not([class*="bg-emerald"]):not([class*="bg-violet"]):not([class*="bg-amber"]):not([class*="bg-orange"]):not([class*="bg-brand"]):not([class*="bg-green"]) {
   color: var(--color-gray-50);
 }
 html.light .hover\:bg-white:hover { background-color: var(--color-gray-200); }

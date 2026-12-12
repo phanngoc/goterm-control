@@ -95,9 +95,9 @@ export function QuickOpen({ call, channelID, recent, onOpen, onClose }: {
         <input
           autoFocus value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKey}
           placeholder="Tìm file theo tên…"
-          className="m-2 px-2 py-1.5 text-sm bg-[#3c3c3c] text-gray-100 rounded outline-none ring-1 ring-sky-700 placeholder:text-gray-500"
+          className="m-2 px-2 py-1.5 text-sm bg-[#3c3c3c] text-gray-100 rounded outline-none ring-1 ring-indigo-700 placeholder:text-gray-500"
         />
-        {note && <div className="px-3 pb-1 text-[11px] text-amber-300">{note}</div>}
+        {note && <div className="px-3 pb-1 text-[12px] text-amber-300">{note}</div>}
         <div ref={listRef} className="overflow-y-auto pb-1">
           {paths === null ? (
             <div className="px-3 py-2 text-xs text-gray-500">Đang liệt kê file…</div>
@@ -108,11 +108,11 @@ export function QuickOpen({ call, channelID, recent, onOpen, onClose }: {
               key={p} data-i={i}
               onMouseEnter={() => setSel(i)}
               onClick={() => onOpen(p)}
-              className={`flex items-baseline gap-2 px-3 py-1 cursor-pointer text-[13px] ${i === sel ? 'bg-sky-900/60 text-white' : 'text-gray-300'}`}
+              className={`flex items-baseline gap-2 px-3 py-1 cursor-pointer text-[13px] ${i === sel ? 'bg-indigo-900/60 text-white' : 'text-gray-300'}`}
             >
               <span className="shrink-0">{baseOf(p)}</span>
-              <span className="truncate text-[11px] text-gray-500">{dirOf(p)}</span>
-              {!q.trim() && recent.includes(p) && <span className="ml-auto text-[10px] text-gray-500">đang mở</span>}
+              <span className="truncate text-[12px] text-gray-500">{dirOf(p)}</span>
+              {!q.trim() && recent.includes(p) && <span className="ml-auto text-[11px] text-gray-500">đang mở</span>}
             </div>
           ))}
         </div>
@@ -198,14 +198,14 @@ export function SearchPanel({ call, channelID, focusKey, onOpen }: {
   const toggle = (on: boolean, set: (v: boolean) => void, label: string, title: string) => (
     <button
       onClick={() => set(!on)} title={title}
-      className={`px-1 rounded text-[11px] font-mono ${on ? 'bg-sky-800 text-white' : 'text-gray-400 hover:text-white'}`}
+      className={`px-1 rounded text-[12px] font-mono ${on ? 'bg-indigo-800 text-white' : 'text-gray-400 hover:text-white'}`}
     >{label}</button>
   )
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="px-3 pb-2 shrink-0">
-        <div className="flex items-center gap-1 rounded bg-[#3c3c3c] ring-1 ring-transparent focus-within:ring-sky-700 pr-1">
+        <div className="flex items-center gap-1 rounded bg-[#3c3c3c] ring-1 ring-transparent focus-within:ring-indigo-700 pr-1">
           <input
             ref={inputRef} value={q}
             onChange={e => setQ(e.target.value)}
@@ -217,7 +217,7 @@ export function SearchPanel({ call, channelID, focusKey, onOpen }: {
           {toggle(wholeWord, setWord, 'ab', 'Nguyên từ')}
           {toggle(regex, setRegex, '.*', 'Biểu thức chính quy')}
         </div>
-        <div className="mt-1 text-[11px] text-gray-500 min-h-[1rem]">
+        <div className="mt-1 text-[12px] text-gray-500 min-h-[1rem]">
           {busy ? 'đang tìm…' : err ? <span className="text-red-300">{err}</span> : info}
         </div>
       </div>
@@ -229,10 +229,10 @@ export function SearchPanel({ call, channelID, focusKey, onOpen }: {
               title={g.path}
               className="flex items-center gap-1 px-2 py-[3px] text-[13px] cursor-pointer text-gray-200 hover:bg-gray-800/50"
             >
-              <span className="w-3 text-[10px] text-gray-500">{collapsed.has(g.path) ? '▸' : '▾'}</span>
+              <span className="w-3 text-[11px] text-gray-500">{collapsed.has(g.path) ? '▸' : '▾'}</span>
               <span className="shrink-0">{baseOf(g.path)}</span>
-              <span className="truncate text-[11px] text-gray-500">{dirOf(g.path)}</span>
-              <span className="ml-auto shrink-0 px-1.5 rounded-full bg-gray-700 text-[10px] text-gray-200">{g.items.length}</span>
+              <span className="truncate text-[12px] text-gray-500">{dirOf(g.path)}</span>
+              <span className="ml-auto shrink-0 px-1.5 rounded-full bg-gray-700 text-[11px] text-gray-200">{g.items.length}</span>
             </div>
             {!collapsed.has(g.path) && g.items.map((m, i) => {
               // The panel is narrow: a few characters of lead-in, so the match

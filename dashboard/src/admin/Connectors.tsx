@@ -37,14 +37,14 @@ export default function ConnectorsButton({ call, channelID, projectName, compact
         onClick={() => { setOpen(true); void reload() }}
         title={connectors.length ? `Connectors: ${connectors.join(', ')}` : 'Connectors — Stripe, email, Google, AI…'}
         aria-label="Connectors"
-        className="relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] cursor-pointer
+        className="relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] cursor-pointer
           text-fg-muted ring-1 ring-line-strong bg-surface hover:bg-surface-hover hover:text-fg transition-colors duration-150
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
       >
         <PlugIcon className="h-3.5 w-3.5" />
         <span className={compact ? 'hidden @6xl:inline' : 'hidden md:inline'}>Connectors</span>
         {connectors.length > 0 && (
-          <span className={`min-w-4 h-4 px-1 hidden @md:grid place-items-center rounded-full text-[10px] font-semibold
+          <span className={`min-w-4 h-4 px-1 hidden @md:grid place-items-center rounded-full text-[11px] font-semibold
             ${broken ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>{connectors.length}</span>
         )}
       </button>
@@ -101,7 +101,7 @@ function ProjectConnectorsDialog({ call, channelID, projectName, data, err, relo
           <PlugIcon className="h-5 w-5 text-gray-400 mt-0.5" />
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold text-gray-100">Connectors · {projectName ?? channelID}</h2>
-            <p className="text-[11px] text-gray-500">Dự án gắn kết nối của workspace theo môi trường. Code gọi qua gateway: <code>/{'<connector>'}/</code> là kết nối gắn cho môi trường đang chạy. Khóa không bao giờ vào code.</p>
+            <p className="text-[12px] text-gray-500">Dự án gắn kết nối của workspace theo môi trường. Code gọi qua gateway: <code>/{'<connector>'}/</code> là kết nối gắn cho môi trường đang chạy. Khóa không bao giờ vào code.</p>
           </div>
           <button onClick={onClose} aria-label="Đóng" className="text-gray-500 hover:text-gray-200">✕</button>
         </div>
@@ -123,7 +123,7 @@ function ProjectConnectorsDialog({ call, channelID, projectName, data, err, relo
               className="h-8 px-3 rounded-lg text-xs font-medium text-white bg-gradient-to-b from-violet-500 to-violet-600 disabled:opacity-40">Nhờ agent</button>
           </div>
         </div>
-        <a href="/app/admin/workspace#connections" className="inline-block text-[11px] text-sky-300">Quản lý kết nối của workspace (tạo, đổi khóa, chia sẻ) →</a>
+        <a href="/app/admin/workspace#connections" className="inline-block text-[12px] text-indigo-300">Quản lý kết nối của workspace (tạo, đổi khóa, chia sẻ) →</a>
       </div>
     </div>
   )

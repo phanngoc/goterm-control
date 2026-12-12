@@ -39,4 +39,4 @@ export const STATUS_DOT: Record<string, string> = {
 
 export function runLevel(r: RunNode): Level { return effLevel(r) }
 
-export const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70'
+export const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/70'

@@ -116,7 +116,7 @@ export default function ImportDialog({ call, obj, onDone, onClose }: {
       {report && (
         <div className="rounded-md ring-1 ring-gray-800 px-3 py-2 space-y-1" data-testid="import-report">
           <div className="text-gray-200">{report.dry ? 'Kiểm tra (chưa ghi): ' : 'Đã nhập: '}
-            <b className="text-emerald-300">{report.created}</b> tạo mới · <b className="text-blue-300">{report.updated}</b> cập nhật · {report.skipped} dòng trống
+            <b className="text-emerald-300">{report.created}</b> tạo mới · <b className="text-indigo-300">{report.updated}</b> cập nhật · {report.skipped} dòng trống
             {!!report.errors?.length && <> · <b className="text-red-300">{report.errors.length}</b> lỗi</>}</div>
           {!!report.ignored?.length && <div className="text-xs text-gray-500">Bỏ qua cột: {report.ignored.join(', ')}</div>}
           {report.errors?.slice(0, 8).map(e => <div key={e.row} className="text-xs text-red-300">Dòng {e.row}: {e.error}</div>)}

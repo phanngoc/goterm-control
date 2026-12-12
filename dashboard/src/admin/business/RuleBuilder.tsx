@@ -203,7 +203,7 @@ export default function RuleBuilder({ schema, initial, isNew, onSave, onCancel }
         </fieldset>
 
         <fieldset className="space-y-1.5">
-          <legend className="text-xs font-semibold text-sky-300">NẾU <span className="font-normal text-gray-500">(không bắt buộc)</span></legend>
+          <legend className="text-xs font-semibold text-indigo-300">NẾU <span className="font-normal text-gray-500">(không bắt buộc)</span></legend>
           {f.conds.length > 1 && <select aria-label="Kết hợp" className={field + ' w-auto py-0.5 text-xs'} value={f.join} onChange={e => set({ join: e.target.value as Form['join'] })}>
             <option value="and">thoả TẤT CẢ</option><option value="or">thoả MỘT trong</option></select>}
           {f.conds.map((c, i) => {

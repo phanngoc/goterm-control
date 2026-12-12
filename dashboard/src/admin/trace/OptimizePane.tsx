@@ -7,17 +7,17 @@ import type { Percentiles, TracesStats } from './types'
 type Call = (method: string, params?: any) => Promise<any>
 
 const WINDOWS = [{ k: '24h', ms: 86_400_000 }, { k: '7d', ms: 7 * 86_400_000 }, { k: '30d', ms: 30 * 86_400_000 }]
-const PALETTE = ['bg-sky-500', 'bg-violet-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500', 'bg-cyan-500', 'bg-fuchsia-500', 'bg-lime-500']
+const PALETTE = ['bg-brand', 'bg-violet-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500', 'bg-cyan-500', 'bg-fuchsia-500', 'bg-lime-500']
 
 function Kpi({ label, p }: { label: string; p?: Percentiles }) {
   return (
     <div className="rounded-lg bg-gray-900 ring-1 ring-gray-800 p-3">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">{label}</div>
+      <div className="text-[12px] uppercase tracking-wide text-gray-500">{label}</div>
       <div className="mt-1 flex items-baseline gap-4">
-        <div><span className="text-lg font-mono text-gray-100">{p && p.n ? dur(p.p50) : '—'}</span><span className="ml-1 text-[10px] text-gray-500">p50</span></div>
-        <div><span className="text-lg font-mono text-gray-300">{p && p.n ? dur(p.p95) : '—'}</span><span className="ml-1 text-[10px] text-gray-500">p95</span></div>
+        <div><span className="text-lg font-mono text-gray-100">{p && p.n ? dur(p.p50) : '—'}</span><span className="ml-1 text-[11px] text-gray-500">p50</span></div>
+        <div><span className="text-lg font-mono text-gray-300">{p && p.n ? dur(p.p95) : '—'}</span><span className="ml-1 text-[11px] text-gray-500">p95</span></div>
       </div>
-      <div className="text-[10px] text-gray-600 mt-0.5">n = {p?.n ?? 0}</div>
+      <div className="text-[11px] text-gray-600 mt-0.5">n = {p?.n ?? 0}</div>
     </div>
   )
 }
@@ -67,7 +67,7 @@ export default function OptimizePane({ call, agents, onOpenTrace }: { call: Call
           <div role="group" aria-label="Khoảng thời gian" className="flex rounded ring-1 ring-gray-700 overflow-hidden">
             {WINDOWS.map(w => (
               <button key={w.k} type="button" aria-pressed={win.k === w.k} onClick={() => setWin(w)}
-                className={`px-3 py-1 text-xs ${FOCUS} ${win.k === w.k ? 'bg-sky-500/20 text-sky-200' : 'text-gray-400 hover:bg-gray-800'}`}>{w.k}</button>
+                className={`px-3 py-1 text-xs ${FOCUS} ${win.k === w.k ? 'bg-indigo-500/20 text-indigo-200' : 'text-gray-400 hover:bg-gray-800'}`}>{w.k}</button>
             ))}
           </div>
           <select value={agent} onChange={e => setAgent(e.target.value)} className={sel} aria-label="Agent">
@@ -146,8 +146,8 @@ export default function OptimizePane({ call, agents, onOpenTrace }: { call: Call
                         )
                       })}
                     </div>
-                    <div className="flex justify-between text-[10px] text-gray-600 mt-1 font-mono"><span>{chart.list[0][0]}</span><span>max {usd(chart.max)}</span><span>{chart.list[chart.list.length - 1][0]}</span></div>
-                    <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-400">
+                    <div className="flex justify-between text-[11px] text-gray-600 mt-1 font-mono"><span>{chart.list[0][0]}</span><span>max {usd(chart.max)}</span><span>{chart.list[chart.list.length - 1][0]}</span></div>
+                    <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-gray-400">
                       {chart.order.map((m, i) => <li key={m} className="inline-flex items-center gap-1"><span className={`h-2 w-2 rounded-sm ${PALETTE[i % PALETTE.length]}`} />{m || '(không rõ)'}</li>)}
                     </ul>
                   </>
@@ -164,10 +164,10 @@ export default function OptimizePane({ call, agents, onOpenTrace }: { call: Call
                       <button type="button" onClick={() => onOpenTrace(f.trace_id)}
                         className={`w-full text-left flex items-center gap-3 px-2 py-1.5 border-b border-gray-800/50 hover:bg-gray-900 ${FOCUS}`}>
                         <span className="text-sm text-gray-200 truncate flex-1">{f.name}</span>
-                        <span className="text-[11px] text-gray-500">{f.agent_id}</span>
-                        <span className="text-[11px] text-amber-300 truncate max-w-[40ch]">{f.top}</span>
-                        <span className="text-[11px] font-mono text-gray-500">{f.findings} phát hiện</span>
-                        <span className="text-[11px] text-gray-600 w-16 text-right">{ago(f.started_at)}</span>
+                        <span className="text-[12px] text-gray-500">{f.agent_id}</span>
+                        <span className="text-[12px] text-amber-300 truncate max-w-[40ch]">{f.top}</span>
+                        <span className="text-[12px] font-mono text-gray-500">{f.findings} phát hiện</span>
+                        <span className="text-[12px] text-gray-600 w-16 text-right">{ago(f.started_at)}</span>
                       </button>
                     </li>
                   ))}

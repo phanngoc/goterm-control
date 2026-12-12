@@ -20,9 +20,9 @@
   --c-fg: #e8eaee;               /* body text */
   --c-fg-muted: #a7afbd;         /* names, secondary text */
   --c-fg-subtle: #8791a1;        /* timestamps, hints */
-  --c-accent: #3468dc;           /* filled buttons (white text on it) */
-  --c-accent-fg: #82b4ff;        /* links, active icons on a surface */
-  --c-accent-soft: #1b2438;      /* selected row, focus wash */
+  --c-accent: #4f46e5;           /* filled buttons (white text on it) — the brand indigo */
+  --c-accent-fg: #a5b4fc;        /* links, active icons on a surface */
+  --c-accent-soft: #1e1f3d;      /* selected row, focus wash */
   --c-mention: #3a2f14;          /* @mention chip background */
   --c-mention-fg: #ffd68a;
   --c-mention-me: #2a2412;       /* wash behind a message that names you */
@@ -36,7 +36,7 @@
   --c-hl-string: #9fdc9f;
   --c-hl-number: #ffb870;
   --c-hl-comment: #8d97a8;
-  --c-hl-title: #82b4ff;
+  --c-hl-title: #a5b4fc;
   --c-hl-attr: #7fd8e6;
 }
 
@@ -50,9 +50,9 @@ html.light {
   --c-fg: #1c1f26;
   --c-fg-muted: #4b5463;
   --c-fg-subtle: #626c7c;
-  --c-accent: #1264a3;
-  --c-accent-fg: #0b57a4;
-  --c-accent-soft: #eaf1f8;
+  --c-accent: #4f46e5;
+  --c-accent-fg: #4338ca;
+  --c-accent-soft: #eef0ff;
   --c-mention: #fdecb9;
   --c-mention-fg: #5c3d00;
   --c-mention-me: #fff7de;
@@ -65,7 +65,7 @@ html.light {
   --c-hl-string: #1f7a3a;
   --c-hl-number: #a84e00;
   --c-hl-comment: #5f6b7c;
-  --c-hl-title: #0b57a4;
+  --c-hl-title: #4338ca;
   --c-hl-attr: #0b6f80;
 }
 
@@ -108,7 +108,14 @@ html.light {
   font-family: Menlo, Monaco, 'SF Mono', Consolas, 'Courier New', monospace;
 }
 
+/* The brand: one indigo, the same in both themes (Tailwind's palette flips
+   in the light theme, so a filled button must not take its color from it).
+   Every primary button is bg-brand + hover:bg-brand-hover, white text. */
+:root { --c-brand: #4f46e5; --c-brand-hover: #4338ca; }
+
 @theme inline {
+  --color-brand: var(--c-brand);
+  --color-brand-hover: var(--c-brand-hover);
   --color-surface: var(--c-surface);
   --color-surface-raised: var(--c-surface-raised);
   --color-surface-sunken: var(--c-surface-sunken);

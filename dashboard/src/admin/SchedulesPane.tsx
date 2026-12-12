@@ -23,7 +23,7 @@ function statusStyle(s?: string) {
 
 const PAYLOAD_STYLE: Record<string, string> = {
   agent:     'bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/30',
-  command:   'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  command:   'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   heartbeat: 'bg-rose-500/15 text-rose-300 ring-rose-500/30',
 }
 
@@ -126,7 +126,7 @@ function RunHistory({ call, scheduleID }: { call: Call; scheduleID: string }) {
   return (
     <div>
       <div className="flex items-center gap-2 mb-2 flex-wrap">
-        <span className="text-[11px] uppercase tracking-wider text-gray-600">Lịch sử chạy</span>
+        <span className="text-[12px] uppercase tracking-wider text-gray-600">Lịch sử chạy</span>
         <div className="flex gap-1 flex-wrap">
           {RUN_FILTERS.map(f => {
             const n = f.value ? (counts[f.value] ?? 0) : all
@@ -134,7 +134,7 @@ function RunHistory({ call, scheduleID }: { call: Call; scheduleID: string }) {
             const on = status === f.value
             return (
               <button key={f.value || 'all'} onClick={() => { setStatus(f.value); setOffset(0) }}
-                className={`text-[11px] px-2 py-0.5 rounded ring-1 ${on ? 'bg-gray-700 text-white ring-gray-600' : `${f.value ? statusStyle(f.value) : 'text-gray-400 ring-gray-800'} hover:brightness-125`}`}>
+                className={`text-[12px] px-2 py-0.5 rounded ring-1 ${on ? 'bg-gray-700 text-white ring-gray-600' : `${f.value ? statusStyle(f.value) : 'text-gray-400 ring-gray-800'} hover:brightness-125`}`}>
                 {f.label} <span className="tabular-nums opacity-80">{n}</span>
               </button>
             )
@@ -151,7 +151,7 @@ function RunHistory({ call, scheduleID }: { call: Call; scheduleID: string }) {
       {page && page.runs.length > 0 && (
         <table className="w-full text-xs">
           <thead>
-            <tr className="text-[10px] uppercase tracking-wider text-gray-600 text-left">
+            <tr className="text-[11px] uppercase tracking-wider text-gray-600 text-left">
               <th className="pb-1 pr-2 font-medium">bắt đầu</th>
               <th className="pb-1 pr-2 font-medium">status</th>
               <th className="pb-1 pr-2 font-medium">thời lượng</th>
@@ -175,18 +175,18 @@ function RunHistory({ call, scheduleID }: { call: Call; scheduleID: string }) {
                         ? <span className="font-mono text-gray-400 truncate" title={r.task_id}>task {r.task_id.slice(0, 12)}…</span>
                         : <span className={r.exit_code ? 'text-red-300' : 'text-gray-500'}>exit {r.exit_code}</span>}
                       {r.output && (
-                        <button onClick={() => setOpen(o => ({ ...o, [r.id]: !expanded }))} className="ml-auto text-sky-300 hover:text-sky-200 shrink-0">
+                        <button onClick={() => setOpen(o => ({ ...o, [r.id]: !expanded }))} className="ml-auto text-indigo-300 hover:text-indigo-200 shrink-0">
                           {expanded ? 'ẩn output' : 'xem output'}
                         </button>
                       )}
                     </div>
                     {r.output && !expanded && (
-                      <div className="mt-0.5 font-mono text-[11px] text-gray-500 truncate max-w-[22rem]" title={truncate(r.output, 300)}>
+                      <div className="mt-0.5 font-mono text-[12px] text-gray-500 truncate max-w-[22rem]" title={truncate(r.output, 300)}>
                         {r.output.split('\n').find(l => l.trim()) ?? ''}
                       </div>
                     )}
                     {r.output && expanded && (
-                      <pre className="mt-1 text-[11px] text-gray-300 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-80 overflow-y-auto">
+                      <pre className="mt-1 text-[12px] text-gray-300 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-80 overflow-y-auto">
                         {r.output}
                       </pre>
                     )}
@@ -200,7 +200,7 @@ function RunHistory({ call, scheduleID }: { call: Call; scheduleID: string }) {
 
       {page && (
         <div className="mt-2 flex items-center">
-          <span className="text-[11px] text-gray-600">giữ {`schedules.run_retention_days`} ngày (mặc định 30)</span>
+          <span className="text-[12px] text-gray-600">giữ {`schedules.run_retention_days`} ngày (mặc định 30)</span>
           <div className="ml-auto"><Pager offset={offset} limit={RUN_PAGE} total={page.total} onOffset={setOffset} /></div>
         </div>
       )}
@@ -262,12 +262,12 @@ function ScheduleDrawer({ call, id, onClose, onChanged }: {
             <>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${PAYLOAD_STYLE[s.payload_kind] ?? ''}`}>{s.payload_kind}</span>
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${s.enabled ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30' : 'bg-gray-500/15 text-gray-400 ring-gray-500/30'}`}>
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${PAYLOAD_STYLE[s.payload_kind] ?? ''}`}>{s.payload_kind}</span>
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${s.enabled ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30' : 'bg-gray-500/15 text-gray-400 ring-gray-500/30'}`}>
                     {s.enabled ? 'enabled' : 'disabled'}
                   </span>
-                  {s.system && <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 bg-gray-500/15 text-gray-300 ring-gray-500/30" title="Owned by the gateway; change it in config.yaml">system</span>}
-                  {s.skip_missed && <span className="text-[10px] text-gray-500" title="After downtime it re-arms instead of running the missed firing">skip missed</span>}
+                  {s.system && <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 bg-gray-500/15 text-gray-300 ring-gray-500/30" title="Owned by the gateway; change it in config.yaml">system</span>}
+                  {s.skip_missed && <span className="text-[11px] text-gray-500" title="After downtime it re-arms instead of running the missed firing">skip missed</span>}
                 </div>
                 <h3 className="mt-2 text-base text-gray-100">{s.name}</h3>
                 <div className="mt-1 text-sm text-gray-300 font-mono">{view!.when}</div>
@@ -308,7 +308,7 @@ function ScheduleDrawer({ call, id, onClose, onChanged }: {
           <div className="px-4 py-3 border-t border-gray-800 flex gap-2 flex-wrap">
             {s.enabled && !done && (
               <button onClick={() => act('schedules.run', { id: s.id })} disabled={busy}
-                className="px-3 py-1.5 text-sm rounded ring-1 ring-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm rounded ring-1 ring-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
                 title="Fire on the next tick (within a second here), then resume the cadence">
                 Run now
               </button>
@@ -326,7 +326,7 @@ function ScheduleDrawer({ call, id, onClose, onChanged }: {
                 Remove
               </button>
             )}
-            {s.system && <span className="ml-auto self-center text-[11px] text-gray-600">heartbeat rows follow config.yaml</span>}
+            {s.system && <span className="ml-auto self-center text-[12px] text-gray-600">heartbeat rows follow config.yaml</span>}
           </div>
         )}
       </div>
@@ -422,7 +422,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
         </div>
         <div className="flex-1">
           <input value={spec} onChange={e => setSpec(e.target.value)} placeholder={SPEC_HINT[kind].placeholder} className={`w-full font-mono ${field}`} />
-          <div className="mt-1 text-[11px] text-gray-500">{SPEC_HINT[kind].help}</div>
+          <div className="mt-1 text-[12px] text-gray-500">{SPEC_HINT[kind].help}</div>
         </div>
         <input value={tz} onChange={e => setTz(e.target.value)} placeholder="tz (machine's)" title="IANA zone, e.g. Asia/Ho_Chi_Minh. Empty = the gateway machine's zone." className={`w-44 ${field}`} />
       </div>
@@ -458,7 +458,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
               <input value={cwd} onChange={e => setCwd(e.target.value)} placeholder="cwd (optional)" className={`flex-1 font-mono ${field}`} />
               <input value={timeout} onChange={e => setTimeoutS(e.target.value.replace(/\D/g, ''))} placeholder="timeout s" className={`w-28 ${field}`} />
             </div>
-            <div className="text-[11px] text-gray-500">Runs inside the gateway with no model; output is kept (8 KB). Exit ≠ 0 counts as a failure.</div>
+            <div className="text-[12px] text-gray-500">Runs inside the gateway with no model; output is kept (8 KB). Exit ≠ 0 counts as a failure.</div>
           </div>
         )}
       </div>
@@ -609,7 +609,7 @@ export default function SchedulesPane({ call, agents }: { call: Call; agents: st
         ) : (
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-[11px] uppercase tracking-wider text-gray-500 text-left">
+              <tr className="text-[12px] uppercase tracking-wider text-gray-500 text-left">
                 <th className="pb-2 pr-3 font-medium">name</th>
                 <th className="pb-2 pr-3 font-medium">when</th>
                 <th className="pb-2 pr-3 font-medium">next</th>
@@ -626,11 +626,11 @@ export default function SchedulesPane({ call, agents }: { call: Call; agents: st
                   <tr key={s.id} onClick={() => setOpenID(s.id)}
                     className={`border-t border-gray-800/70 hover:bg-gray-900/60 cursor-pointer ${s.enabled ? '' : 'opacity-60'} ${openID === s.id ? 'bg-gray-900/60' : ''}`}
                     title="Xem chi tiết và lịch sử chạy">
-                    <td className="py-2 pr-3">
+                    <td className="py-2 pr-3 whitespace-nowrap">
                       <span className="text-gray-100">{s.name}</span>
                       <div className="mt-0.5 flex gap-1">
-                        <span className={`text-[10px] px-1.5 rounded ring-1 ${PAYLOAD_STYLE[s.payload_kind] ?? ''}`}>{s.payload_kind}</span>
-                        {s.system && <span className="text-[10px] px-1.5 rounded ring-1 bg-gray-500/15 text-gray-300 ring-gray-500/30">system</span>}
+                        <span className={`text-[11px] px-1.5 rounded ring-1 ${PAYLOAD_STYLE[s.payload_kind] ?? ''}`}>{s.payload_kind}</span>
+                        {s.system && <span className="text-[11px] px-1.5 rounded ring-1 bg-gray-500/15 text-gray-300 ring-gray-500/30">system</span>}
                       </div>
                     </td>
                     <td className="py-2 pr-3 font-mono text-xs text-gray-300 whitespace-nowrap">{s.when}</td>
@@ -644,11 +644,11 @@ export default function SchedulesPane({ call, agents }: { call: Call; agents: st
                         </span>
                       ) : <span className="text-gray-600">—</span>}
                     </td>
-                    <td className="py-2 pr-3 text-xs text-gray-300 max-w-[22rem] truncate" title={payloadText(s)}>{payloadText(s)}</td>
+                    <td className="py-2 pr-3 text-xs text-gray-300 max-w-[18rem] truncate" title={payloadText(s)}>{payloadText(s)}</td>
                     <td className="py-2 pr-3 font-mono text-xs text-gray-400">{s.owner_agent || 'any'}</td>
                     <td className="py-2 text-xs whitespace-nowrap text-right" onClick={e => e.stopPropagation()}>
                       {s.enabled && !done && (
-                        <button onClick={() => quick('schedules.run', { id: s.id })} className="text-sky-300 hover:text-sky-200 mr-3" title="Fire on the next tick">run</button>
+                        <button onClick={() => quick('schedules.run', { id: s.id })} className="text-indigo-300 hover:text-indigo-200 mr-3" title="Fire on the next tick">run</button>
                       )}
                       {!done && (
                         <button onClick={() => quick('schedules.toggle', { id: s.id, enabled: !s.enabled })} className="text-gray-400 hover:text-gray-200">
