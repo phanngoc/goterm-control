@@ -3,8 +3,10 @@ package claude
 import (
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -40,6 +42,25 @@ type liveTurn struct {
 	// what an attempt that died never answered can be handed to the next.
 	steered []steeredLine
 	opened  bool
+
+	// The CLI also opens turns of its own, in the same process: when a
+	// background task the model started (an Agent with run_in_background, a
+	// background Bash) finishes, it tells the model in a turn nobody typed,
+	// whose result line names no message — measured against CLI 2.1.327
+	// (notifications.go). namesAnswers says this CLI names the messages a
+	// result answers, so a result naming none answers none of ours.
+	namesAnswers bool
+	// agents is how many background agents are running, as the CLI's last
+	// background_tasks_changed line listed them. While one runs, the turn
+	// stays open even after our messages are answered: stdin closing makes
+	// the CLI exit and the agent dies with it, work lost.
+	agents int
+	// owed counts the task notifications the CLI has not yet answered in a
+	// turn of its own. A result naming none clears it.
+	owed int
+	// lingering is since when our messages are all answered but the turn is
+	// held open for agents or a notification (zero when it is not).
+	lingering time.Time
 }
 
 type steeredLine struct{ id, text string }
@@ -100,9 +121,19 @@ func (t *liveTurn) unanswered() []string {
 func (t *liveTurn) settle(answered []string) (over bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(answered) == 0 {
-		// A CLI that does not say. It answered what it had.
-		t.pending = map[string]bool{}
+	if len(answered) > 0 {
+		t.namesAnswers = true
+	} else {
+		// The CLI answered something of its own: a background task reporting
+		// back, or what a resumed session still had queued. Ending the turn
+		// on it closed stdin while our prompt was still being worked on, and
+		// the run was killed exitGrace later with nothing said — twice, then
+		// "empty-exhausted" (t_0ff70794, 05/12).
+		t.owed = 0
+		if !t.namesAnswers {
+			// A CLI that does not say. It answered what it had.
+			t.pending = map[string]bool{}
+		}
 	}
 	for _, id := range answered {
 		delete(t.pending, id)
@@ -110,7 +141,107 @@ func (t *liveTurn) settle(answered []string) (over bool) {
 	if len(t.pending) > 0 {
 		return false
 	}
+	if t.agents > 0 || t.owed > 0 {
+		// Ours are answered, but an agent is still out, or its report has
+		// not had its turn yet: that turn's result will settle this.
+		if t.lingering.IsZero() {
+			t.lingering = time.Now()
+		}
+		return false
+	}
 	t.end()
+	return true
+}
+
+// noteInit reads the CLI's version off its init line. One recent enough to
+// name what its results answer is known to before its first result — which,
+// on a resumed session, can be a turn of its own.
+func (t *liveTurn) noteInit(version string) {
+	if !versionAtLeast(version, namesAnswersSince) {
+		return
+	}
+	t.mu.Lock()
+	t.namesAnswers = true
+	t.mu.Unlock()
+}
+
+// noteAgents takes the CLI's list of running background tasks: how many of
+// them are agents.
+func (t *liveTurn) noteAgents(n int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.agents = n
+	if n == 0 && len(t.pending) == 0 && !t.closed && t.lingering.IsZero() {
+		// Ours were answered while the agent ran; it is done now. Its report
+		// opens a turn whose result settles this, and the idle check covers a
+		// CLI that has nothing more to say.
+		t.lingering = time.Now()
+	}
+}
+
+// noteNotification counts a background task's report, which the CLI answers
+// in a turn of its own unless it folds it into the turn running.
+func (t *liveTurn) noteNotification() {
+	t.mu.Lock()
+	t.owed++
+	t.mu.Unlock()
+}
+
+// What a turn held open for its agents may cost at most. An agent still out
+// after agentWait is left behind (it dies with the process, as before); a held
+// turn whose CLI says nothing for idleWait had its notification folded into
+// the turn already, so nothing more is coming.
+var (
+	agentWait = 30 * time.Minute
+	idleWait  = 10 * time.Second
+)
+
+// overstayed says whether a turn held open should be let go now, given when
+// the CLI last wrote a line.
+func (t *liveTurn) overstayed(now, lastLine time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.lingering.IsZero() || len(t.pending) > 0 {
+		return false
+	}
+	if t.agents > 0 {
+		return now.Sub(t.lingering) >= agentWait
+	}
+	quiet := lastLine
+	if t.lingering.After(quiet) {
+		quiet = t.lingering
+	}
+	return now.Sub(quiet) >= idleWait
+}
+
+// ended says whether stdin was closed — by an answer, a let-go or an abort.
+func (t *liveTurn) ended() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.closed
+}
+
+// namesAnswersSince is the first CLI known to put user_message_uuids on its
+// result lines; older ones keep the old reading of a result that names none.
+var namesAnswersSince = [3]int{2, 1, 327}
+
+func versionAtLeast(v string, min [3]int) bool {
+	parts := strings.SplitN(strings.TrimSpace(v), ".", 3)
+	if len(parts) != 3 {
+		return false
+	}
+	for i, p := range parts {
+		if j := strings.IndexFunc(p, func(r rune) bool { return r < '0' || r > '9' }); j >= 0 {
+			p = p[:j]
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		if n != min[i] {
+			return n > min[i]
+		}
+	}
 	return true
 }
 
