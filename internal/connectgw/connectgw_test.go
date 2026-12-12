@@ -315,3 +315,34 @@ func TestForwardRateLimit(t *testing.T) {
 		t.Fatal("the limit is per connection")
 	}
 }
+
+func TestWorkspaceOwnGoogleClient(t *testing.T) {
+	f := setup(t)
+	ops := map[string]string{"GOOGLE_CLIENT_ID": "bomclaw.apps", "GOOGLE_CLIENT_SECRET": "bc-secret"}
+	f.g.Operator = func(k string) string { return ops[k] }
+	if id, _, conn := f.g.GoogleClient(f.acme); id != "bomclaw.apps" || conn != "" {
+		t.Fatalf("default client: %q %q", id, conn)
+	}
+	own := f.connect(t, f.acme, GoogleOAuthConnector, coord.ConnWorkspace, f.an, coord.SharePrivate,
+		map[string]string{"GOOGLE_CLIENT_ID": "acme.apps", "GOOGLE_CLIENT_SECRET": "acme-secret"})
+	id, secret, conn := f.g.GoogleClient(f.acme)
+	if id != "acme.apps" || secret != "acme-secret" || conn != own.ID {
+		t.Fatalf("own client: %q %q %q", id, secret, conn)
+	}
+	// Another workspace still signs in with BomClaw's.
+	if id, _, _ := f.g.GoogleClient(f.other); id != "bomclaw.apps" {
+		t.Fatalf("other workspace: %q", id)
+	}
+	// A Google connection refreshes with the client that issued it.
+	if id, _ := f.g.clientOf(map[string]string{OAuthClientKey: own.ID}); id != "acme.apps" {
+		t.Fatalf("issued by own client: %q", id)
+	}
+	if id, _ := f.g.clientOf(map[string]string{}); id != "bomclaw.apps" {
+		t.Fatalf("issued by BomClaw's: %q", id)
+	}
+	// A disabled own client falls back to BomClaw's for new sign-ins.
+	_ = f.db.SetConnectionStatus(own.ID, "suspended")
+	if _, _, conn := f.g.GoogleClient(f.acme); conn != "" {
+		t.Fatal("a disabled client was used")
+	}
+}

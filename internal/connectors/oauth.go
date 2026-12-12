@@ -99,6 +99,7 @@ type Pending struct {
 	Redirect  string // the redirect_uri sent, which the exchange must repeat
 	By        string
 	Workspace string // whose connection the sign-in makes
+	Client    string // the workspace's google-oauth connection whose client signs in; "" = BomClaw's
 	at        time.Time
 }
 

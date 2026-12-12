@@ -12,6 +12,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/connectgw"
 	"github.com/ngocp/goterm-control/internal/connectors"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/secrets"
 )
 
 // A customer workspace's connections on the wire (coord/connections.go,
@@ -72,7 +73,10 @@ func handleConnectionsList(ctx context.Context, deps Deps, params json.RawMessag
 	}
 	var choices []ConnectorChoice
 	for _, cn := range connectors.All() {
-		if cn.Hidden || !connectgw.Callable(cn.ID) {
+		// The workspace's own Google OAuth client is a connection too, for
+		// its admins, though nothing calls it through the gateway.
+		ownClient := cn.ID == connectgw.GoogleOAuthConnector && (id == nil || id.CanManageWorkspace())
+		if !ownClient && (cn.Hidden || !connectgw.Callable(cn.ID)) {
 			continue
 		}
 		ch := ConnectorChoice{ID: cn.ID, Title: cn.Title, Short: cn.Short, Category: cn.Category, Personal: connectgw.Personal(cn.ID), Auth: cn.Auth}
@@ -106,6 +110,16 @@ func handleConnectionsList(ctx context.Context, deps Deps, params json.RawMessag
 	out["projects"] = projects
 	out["bindings"], _ = deps.Coord.WorkspaceBindings(ws)
 	out["requests"], _ = deps.Coord.ConnectionRequests(ws, "open")
+	// Google sign-in: whose client, and the redirect URI a workspace's own
+	// client must list.
+	if deps.Connect != nil {
+		cid, _, conn := deps.Connect.GoogleClient(ws)
+		origin := connectors.Origin(secrets.PathBeside(deps.Coord.Path()))
+		if origin == "" {
+			origin = "https://bot.bomclaw.org"
+		}
+		out["google_oauth"] = map[string]any{"ready": cid != "", "own": conn != "", "redirect_uri": strings.TrimRight(origin, "/") + connectors.CallbackPath}
+	}
 	if deps.Connect != nil {
 		domains, _ := deps.Coord.EmailDomains(ws)
 		plan, _ := deps.Coord.WorkspacePlan(ws)
@@ -143,7 +157,7 @@ func handleConnectionCreate(ctx context.Context, deps Deps, params json.RawMessa
 		return nil, err
 	}
 	cn, ok := connectors.ByID(p.Connector)
-	if !ok || !connectgw.Callable(cn.ID) {
+	if !ok || (!connectgw.Callable(cn.ID) && cn.ID != connectgw.GoogleOAuthConnector) {
 		return nil, fmt.Errorf("connector %q cannot be connected here", p.Connector)
 	}
 	kind := coord.ConnWorkspace
@@ -167,6 +181,10 @@ func handleConnectionCreate(ctx context.Context, deps Deps, params json.RawMessa
 		owner = id.AccountID
 	}
 	share := p.Share
+	if cn.ID == connectgw.GoogleOAuthConnector {
+		// Only the gateway reads it, to sign people in; no project uses it.
+		share = coord.SharePrivate
+	}
 	if share == "" {
 		share = coord.SharePrivate
 		if kind == coord.ConnWorkspace {

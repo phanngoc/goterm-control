@@ -272,6 +272,13 @@ export default function ConnectionsBox({ call }: { call: Call }) {
         {choice && (
           <div className="rounded-md ring-1 ring-gray-800 p-3 space-y-2">
             <p className="text-[11px] text-gray-400">{choice.short}</p>
+            {choice.id === 'google-oauth' && data.google_oauth && (
+              <p className="text-[11px] text-gray-400">Tuỳ chọn: workspace dùng OAuth client riêng thay cho của BomClaw. Trên Google Cloud, thêm Authorized redirect URI <code className="text-gray-200 break-all">{data.google_oauth.redirect_uri}</code>. Các tài khoản Google đã kết nối trước đó vẫn dùng client cũ.</p>
+            )}
+            {choice.auth === 'oauth' && data.google_oauth && (
+              <p className="text-[11px] text-gray-500">{!data.google_oauth.ready ? 'Chưa có OAuth client — admin thêm "Google OAuth client" ở danh sách trên.'
+                : data.google_oauth.own ? 'Đăng nhập bằng OAuth client của workspace.' : 'Đăng nhập bằng OAuth client của BomClaw.'}</p>
+            )}
             {choice.auth === 'oauth'
               ? <a href={`/api/connectors/oauth/start?id=${encodeURIComponent(choice.id)}`} target="_blank" rel="noopener"
                   onClick={e => { e.preventDefault(); window.open(`/api/connectors/oauth/start?id=${encodeURIComponent(choice.id)}`, 'bomclaw-oauth', 'width=520,height=680') }}

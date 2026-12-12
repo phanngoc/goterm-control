@@ -72,8 +72,12 @@ unbind, disable, enable, delete, reveal_env, request — actor and actor kind
 
 ## Google sign-in
 
-`/api/connectors/oauth/start?id=<connector>&project=<ch>` with BomClaw's
-Google client (the hidden `google-oauth` entry in the machine's secrets)
-makes a connection in the signer's workspace — personal for Gmail, Drive and
-Calendar, the workspace's for Sheets (admins only). A workspace's own OAuth
-client is not supported yet.
+`/api/connectors/oauth/start?id=<connector>&project=<ch>` makes a connection
+in the signer's workspace — personal for Gmail, Drive and Calendar, the
+workspace's for Sheets (admins only). The client is the workspace's own when
+an admin added a "Google OAuth client" connection (`google-oauth`, private,
+never callable), else BomClaw's (the hidden `google-oauth` entry in the
+machine's secrets). The connection remembers which client issued its refresh
+token (`_OAUTH_CLIENT` in its vault values) and always refreshes with that
+one. The Connections page shows the redirect URI a workspace's own client
+must list.

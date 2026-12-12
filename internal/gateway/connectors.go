@@ -41,12 +41,7 @@ func requestOrigin(r *http.Request) string {
 // login: the connection belongs to whoever signed in, in their workspace.
 func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 	return am.RequireAuthExceptLocal(func(w http.ResponseWriter, r *http.Request) {
-		store, err := secretsStore(deps)
-		if err != nil {
-			oauthPage(w, http.StatusInternalServerError, "", err.Error())
-			return
-		}
-		if deps.Connect == nil {
+		if deps.Coord == nil || deps.Connect == nil {
 			oauthPage(w, http.StatusServiceUnavailable, "", errNoConnect().Error())
 			return
 		}
@@ -58,12 +53,6 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 				oauthPage(w, http.StatusBadRequest, "", "no Google connector "+r.URL.Query().Get("id"))
 				return
 			}
-			clientID := store.Lookup("GOOGLE_CLIENT_ID")
-			if clientID == "" || store.Lookup("GOOGLE_CLIENT_SECRET") == "" {
-				oauthPage(w, http.StatusPreconditionFailed, c.ID,
-					"Google OAuth client của BomClaw chưa được thiết lập (operator: Connections → google-oauth).")
-				return
-			}
 			ws, by := coord.DefaultWorkspaceID, coord.OwnerUserID
 			if id != nil {
 				ws, by = id.WorkspaceID, id.AccountID
@@ -72,9 +61,16 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 					return
 				}
 			}
+			// The workspace's own OAuth client when it has one, else BomClaw's.
+			clientID, secret, clientConn := deps.Connect.GoogleClient(ws)
+			if clientID == "" || secret == "" {
+				oauthPage(w, http.StatusPreconditionFailed, c.ID,
+					"Chưa có Google OAuth client: admin thêm \"Google OAuth client\" trên trang Kết nối, hoặc operator thiết lập client của BomClaw.")
+				return
+			}
 			redirect := requestOrigin(r) + connectors.CallbackPath
 			st := connectors.NewState(connectors.Pending{Connector: c.ID, Project: r.URL.Query().Get("project"), Redirect: redirect,
-				By: by, Workspace: ws})
+				By: by, Workspace: ws, Client: clientConn})
 			http.Redirect(w, r, connectors.AuthURL(c, clientID, redirect, st), http.StatusFound)
 		case connectors.CallbackPath:
 			q := r.URL.Query()
@@ -92,8 +88,8 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 				return
 			}
 			c, _ := connectors.ByID(pend.Connector)
-			refresh, err := connectors.Exchange(r.Context(), store.Lookup("GOOGLE_CLIENT_ID"), store.Lookup("GOOGLE_CLIENT_SECRET"),
-				q.Get("code"), pend.Redirect)
+			cid, csecret := deps.Connect.ClientByConn(pend.Client)
+			refresh, err := connectors.Exchange(r.Context(), cid, csecret, q.Get("code"), pend.Redirect)
 			if err != nil {
 				oauthPage(w, http.StatusBadGateway, c.ID, err.Error())
 				return
@@ -108,7 +104,11 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 				oauthPage(w, http.StatusInternalServerError, c.ID, err.Error())
 				return
 			}
-			if err := deps.Connect.Vault.Put(conn.ID, map[string]string{c.TokenField(): refresh}); err != nil {
+			vals := map[string]string{c.TokenField(): refresh}
+			if pend.Client != "" {
+				vals[connectgw.OAuthClientKey] = pend.Client
+			}
+			if err := deps.Connect.Vault.Put(conn.ID, vals); err != nil {
 				_ = deps.Coord.DeleteConnection(conn.ID)
 				oauthPage(w, http.StatusInternalServerError, c.ID, err.Error())
 				return

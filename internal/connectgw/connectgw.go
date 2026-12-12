@@ -267,6 +267,49 @@ func (g *Gateway) log(connID string, s coord.Scope, connector, method, host, pat
 	}
 }
 
+// OAuthClientKey, in a Google connection's vault values, is the id of the
+// workspace's own google-oauth connection whose client issued its refresh
+// token; absent means BomClaw's client. A refresh token only refreshes
+// with the client that issued it.
+const OAuthClientKey = "_OAUTH_CLIENT"
+
+// GoogleOAuthConnector is the connector holding an OAuth client.
+const GoogleOAuthConnector = "google-oauth"
+
+// GoogleClient is the OAuth client a workspace signs in with: its own
+// active google-oauth connection when it has one, else BomClaw's (connID
+// ""). id is "" when neither is set up.
+func (g *Gateway) GoogleClient(workspaceID string) (id, secret, connID string) {
+	if conns, err := g.DB.WorkspaceConnections(workspaceID); err == nil {
+		for _, c := range conns {
+			if c.Connector != GoogleOAuthConnector || c.Status != "active" {
+				continue
+			}
+			if vals, err := g.Vault.Get(c.ID); err == nil && vals["GOOGLE_CLIENT_ID"] != "" && vals["GOOGLE_CLIENT_SECRET"] != "" {
+				return vals["GOOGLE_CLIENT_ID"], vals["GOOGLE_CLIENT_SECRET"], c.ID
+			}
+		}
+	}
+	return g.Operator("GOOGLE_CLIENT_ID"), g.Operator("GOOGLE_CLIENT_SECRET"), ""
+}
+
+// ClientByConn is the OAuth client of a google-oauth connection, or
+// BomClaw's for "".
+func (g *Gateway) ClientByConn(connID string) (id, secret string) {
+	if connID == "" {
+		return g.Operator("GOOGLE_CLIENT_ID"), g.Operator("GOOGLE_CLIENT_SECRET")
+	}
+	vals, err := g.Vault.Get(connID)
+	if err != nil {
+		return "", ""
+	}
+	return vals["GOOGLE_CLIENT_ID"], vals["GOOGLE_CLIENT_SECRET"]
+}
+
+func (g *Gateway) clientOf(vals map[string]string) (id, secret string) {
+	return g.ClientByConn(vals[OAuthClientKey])
+}
+
 // googleToken is a fresh access token for a Google connection, refreshed
 // with BomClaw's OAuth client and cached until shortly before it expires.
 func (g *Gateway) googleToken(ctx context.Context, connID string, vals map[string]string, field string) (string, error) {
@@ -276,7 +319,8 @@ func (g *Gateway) googleToken(ctx context.Context, connID string, vals map[strin
 		return t.value, nil
 	}
 	g.tokMu.Unlock()
-	tok, err := connectors.GoogleAccessToken(ctx, g.Operator("GOOGLE_CLIENT_ID"), g.Operator("GOOGLE_CLIENT_SECRET"), vals[field])
+	id, secret := g.clientOf(vals)
+	tok, err := connectors.GoogleAccessToken(ctx, id, secret, vals[field])
 	if err != nil {
 		return "", err
 	}
@@ -405,9 +449,14 @@ func (g *Gateway) Verify(ctx context.Context, c *coord.Connection) (string, erro
 		if v, ok := vals[env]; ok {
 			return v
 		}
-		// A Google connection uses BomClaw's OAuth client.
+		// A Google connection uses the OAuth client that signed it in: its
+		// workspace's own, or BomClaw's.
 		if env == "GOOGLE_CLIENT_ID" || env == "GOOGLE_CLIENT_SECRET" {
-			return g.Operator(env)
+			id, secret := g.clientOf(vals)
+			if env == "GOOGLE_CLIENT_ID" {
+				return id
+			}
+			return secret
 		}
 		return ""
 	}
