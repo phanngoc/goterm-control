@@ -145,6 +145,11 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	// See claude/client.go: per-run variables, appended last so a session's
 	// own value wins over the gateway's.
 	cmd.Env = append(cmd.Env, sess.GetEnv()...)
+	// The operator's own turn: a token for the connector gateway on this
+	// gateway's proxy (docs/connections.md), as a claude turn has.
+	hostEnv, hostDone := chat.HostTokenEnv(sess)
+	cmd.Env = append(cmd.Env, hostEnv...)
+	defer hostDone()
 	// The session's directory wins when it has one: a turn answering a
 	// project works in that project's folder, which is where the other
 	// agents and the person will look for what it produced.

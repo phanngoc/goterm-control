@@ -80,3 +80,23 @@ func PersonaPrompt(p session.Persona) string {
 	}
 	return s
 }
+
+// HostTokenFunc gives an unsandboxed turn (the operator's own) a token for
+// the connector gateway on this gateway's proxy (sandbox.Manager.HostToken):
+// the variables to add and a func that ends it. Set once at start-up; nil
+// when the gateway has no sandbox proxy.
+var HostTokenFunc func(sc session.SandboxScope) (env []string, done func())
+
+// HostTokenEnv is HostTokenFunc for sess's host scope: nothing when the
+// session has none (a customer's turn, which gets its token in the sandbox)
+// or the gateway has no proxy. Call done after the CLI exits.
+func HostTokenEnv(sess *session.Session) (env []string, done func()) {
+	if sess == nil || HostTokenFunc == nil || sess.SandboxWorkspace() != "" {
+		return nil, func() {}
+	}
+	hs := sess.HostScope()
+	if hs.Workspace == "" {
+		return nil, func() {}
+	}
+	return HostTokenFunc(hs)
+}
