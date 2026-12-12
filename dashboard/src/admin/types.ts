@@ -288,6 +288,24 @@ export interface ScheduleView {
   when: string
 }
 
+// schedules.query: one filtered page of the list.
+export type ScheduleState = '' | 'enabled' | 'disabled' | 'failing'
+export interface SchedulePage {
+  schedules: Schedule[]
+  total: number
+  limit: number
+  offset: number
+}
+
+// schedules.runs: one page of a schedule's history, with counts per status.
+export interface ScheduleRunPage {
+  runs: ScheduleRun[]
+  total: number
+  counts: Partial<Record<ScheduleRunStatus, number>>
+  limit: number
+  offset: number
+}
+
 // --- channels ---------------------------------------------------------------
 // A channel is a place: many agents and the human in one room, with threads
 // for the deep dives. Only a mention wakes an agent, so `unread` and

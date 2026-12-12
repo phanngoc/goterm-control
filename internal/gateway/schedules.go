@@ -191,3 +191,69 @@ func handleScheduleRun(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	}
 	return json.Marshal(map[string]bool{"fired": true})
 }
+
+type schedulesQueryParams struct {
+	ChannelID   string `json:"channel_id,omitempty"` // "-" = machine-wide clocks
+	Search      string `json:"search,omitempty"`
+	State       string `json:"state,omitempty"` // enabled | disabled | failing
+	PayloadKind string `json:"payload_kind,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	Offset      int    `json:"offset,omitempty"`
+}
+
+// handleSchedulesQuery is the paged, filtered list. schedules.list stays for
+// anything that wants every row at once.
+func handleSchedulesQuery(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p schedulesQueryParams
+	if err := decodeParams(params, &p); err != nil {
+		return nil, err
+	}
+	page, err := deps.Coord.QuerySchedules(coord.ScheduleQuery{
+		ChannelID: p.ChannelID, Search: p.Search, State: p.State, PayloadKind: p.PayloadKind,
+		Limit: p.Limit, Offset: p.Offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		coord.Schedule
+		When string `json:"when"`
+	}
+	rows := make([]row, 0, len(page.Schedules))
+	for i := range page.Schedules {
+		rows = append(rows, row{Schedule: page.Schedules[i], When: scheduler.Describe(&page.Schedules[i])})
+	}
+	return json.Marshal(map[string]any{
+		"schedules": rows, "total": page.Total, "limit": page.Limit, "offset": page.Offset,
+	})
+}
+
+type scheduleRunsParams struct {
+	ID     string `json:"id"` // id or name
+	Status string `json:"status,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+	Offset int    `json:"offset,omitempty"`
+}
+
+// handleScheduleRuns pages one schedule's run history.
+func handleScheduleRuns(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p scheduleRunsParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	s, err := deps.Coord.FindSchedule(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	page, err := deps.Coord.ScheduleRunsPage(s.ID, p.Status, p.Limit, p.Offset)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(page)
+}

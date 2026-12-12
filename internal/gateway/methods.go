@@ -482,8 +482,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleNoteAdd(deps, params)
 		case "schedules.list":
 			return handleSchedulesList(deps, params)
+		case "schedules.query":
+			return handleSchedulesQuery(deps, params)
 		case "schedules.get":
 			return handleScheduleGet(deps, params)
+		case "schedules.runs":
+			return handleScheduleRuns(deps, params)
 		case "schedules.create":
 			return handleScheduleCreate(deps, params)
 		case "schedules.toggle":

@@ -319,6 +319,9 @@ func (s *Scheduler) fireCommand(ctx context.Context, sc *coord.Schedule, now tim
 //
 // Which shell, how a process group is made, and how the tree is killed are all
 // platform-specific — see command_unix.go and command_windows.go.
+// commandWaitDelay bounds how long a killed command may keep its output pipe.
+const commandWaitDelay = 5 * time.Second
+
 func runCommand(ctx context.Context, sc *coord.Schedule, p *coord.CommandPayload, timeout time.Duration) (string, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -327,6 +330,11 @@ func runCommand(ctx context.Context, sc *coord.Schedule, p *coord.CommandPayload
 		cmd.Dir = expandHome(p.Cwd)
 	}
 	cmd.Env = append(os.Environ(), "BOMCLAW_SCHEDULE="+sc.Name, "BOMCLAW_SCHEDULE_ID="+sc.ID)
+	// The group kill misses a child that moved to a group of its own, and that
+	// child still holds the output pipe: without this the run lasts as long as
+	// the child does ("timed out after 1m0s" after three hours). After the
+	// kill, give the pipe this long to drain, then close it and return.
+	cmd.WaitDelay = commandWaitDelay
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {

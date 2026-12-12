@@ -178,7 +178,9 @@ var DetachedMethods = map[string]bool{
 	"notes.add":  true,
 
 	"schedules.list":   true,
+	"schedules.query":  true,
 	"schedules.get":    true,
+	"schedules.runs":   true,
 	"schedules.create": true,
 	"schedules.toggle": true,
 	"schedules.delete": true,
