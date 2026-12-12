@@ -165,7 +165,7 @@ func main() {
 		runCredentials(os.Args[2:])
 	case "vault":
 		runVault(os.Args[2:])
-	case "connectors", "connector":
+	case "connectors", "connector", "connections", "connection":
 		runConnectors(os.Args[2:])
 	case "skills", "skill":
 		runSkills(os.Args[2:])

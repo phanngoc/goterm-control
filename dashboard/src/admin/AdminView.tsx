@@ -21,7 +21,7 @@ import AgentsPane from './AgentsPane'
 import BusinessPane from './business/BusinessPane'
 import WikiPane from './wiki/WikiPane'
 import { canManage, isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
-import { ConnectorsModal, useConnectors } from './Connectors'
+import ConnectionsBox from './ConnectionsBox'
 import StatusBar from '../components/StatusBar'
 import { type AdminPane as Pane } from '../lib/route'
 import type { ReactNode } from 'react'
@@ -230,9 +230,8 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   )
 }
 
-// Connectors for the machine: connect a service once; each project enables
-// the ones it uses from its own Connectors button.
+// Connectors: the operator workspace's connections, the same page every
+// workspace has (ConnectionsBox); each project binds the ones it uses.
 function ConnectorsPage({ call }: { call: Call }) {
-  const { data, err, reload } = useConnectors(call)
-  return <ConnectorsModal call={call} data={data} err={err} reload={reload} inline />
+  return <div className="h-full overflow-y-auto"><div className="max-w-3xl mx-auto p-6"><ConnectionsBox call={call} /></div></div>
 }

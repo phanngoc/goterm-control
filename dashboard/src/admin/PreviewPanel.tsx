@@ -175,7 +175,7 @@ export default function PreviewPanel({ call, channelID, onClose }: {
     envRestartFor.current = st.started_at ?? ''
     try { pendingHref.current = frame.current?.contentWindow?.location.href ?? null } catch { pendingHref.current = null }
     loadedAt.current = Date.now()
-    flash('Connectors đổi — đang chạy lại với khóa mới…')
+    flash('Kết nối đổi — đang chạy lại…')
     void start()
   }, [st, auto]) // eslint-disable-line react-hooks/exhaustive-deps
   // Back from a restart: return to the page you were on, not the start page.

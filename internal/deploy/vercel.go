@@ -533,7 +533,7 @@ func (v *Vercel) Deploy(ctx context.Context, r Resolved, opt Options, log io.Wri
 	}
 	step := func(format string, a ...any) { fmt.Fprintf(log, "▸ "+format+"\n", a...) }
 	res := &Result{DryRun: opt.DryRun}
-	vars := projectConnectors(r, step)
+	vars := projectConnectors(ctx, r, step)
 
 	var (
 		files []vercelFile

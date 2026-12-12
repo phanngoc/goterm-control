@@ -355,6 +355,16 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleConnectionVerify(ctx, deps, params)
 		case "connections.delete":
 			return handleConnectionDelete(ctx, deps, params)
+		case "connections.rotate":
+			return handleConnectionRotate(ctx, deps, params)
+		case "connections.update":
+			return handleConnectionUpdate(ctx, deps, params)
+		case "connections.bind":
+			return handleConnectionBind(ctx, deps, params)
+		case "connections.requests":
+			return handleConnectionRequests(ctx, deps, params)
+		case "connections.events":
+			return handleConnectionEvents(ctx, deps, params)
 		case "email.domain_add":
 			return handleEmailDomain(ctx, deps, params, "add")
 		case "email.domain_check":
@@ -506,8 +516,6 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleCloud(ctx, deps, params)
 		case "secrets.list", "secrets.set", "secrets.unset", "secrets.verify":
 			return handleSecrets(ctx, deps, method, params)
-		case "connectors.list", "connectors.set", "connectors.unset", "connectors.verify", "connectors.enable":
-			return handleConnectors(ctx, deps, method, params)
 		case "tasks.poke":
 			if deps.PokeTasks != nil {
 				deps.PokeTasks()

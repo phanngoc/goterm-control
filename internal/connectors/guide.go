@@ -14,12 +14,12 @@ func hash(s string) string {
 
 // Rules is what every use of a connector in code has to respect. It leads
 // connector_guide's answer.
-const Rules = `How a project gets its connectors:
-- The values are environment variables, by the names below. Never write a key into a file of the project, a commit, or a chat answer.
-- Preview: the dev server is started with them (restart Preview after a connector changes). Public values also as VITE_<NAME> and NEXT_PUBLIC_<NAME> for the frontend.
-- Publish: Cloudflare — secrets of the Worker (env.NAME in the "main" script); public values also at build time. Fly.io — app secrets (process.env.NAME). AWS ECS — the service's environment (process.env.NAME); an AWS static site gets public values at build time only. Vercel — project environment variables (process.env.NAME), at build and at runtime.
-- A static site has no server: only PUBLIC values can be used there. Anything secret needs a server route — add a Worker script (deploy "main", e.g. worker.js answering /api/*) or a Node server — and the browser calls that route.
-- To run code locally with the values (a test, a script): bomclaw connectors exec <project> -- <command>. It never prints them.`
+const Rules = `How a project uses a connection (docs/connections.md):
+- Keys never reach the project: not in a file, a commit, an env variable or a chat answer. Calls go through BomClaw's connector gateway, which puts the key on.
+- From a turn: $BOMCLAW_CONNECT_URL with Authorization: Bearer $BOMCLAW_TURN_TOKEN. From the app's server code (Worker "main" script, API route, Node server): env.BOMCLAW_GATEWAY_URL with Authorization: Bearer env.BOMCLAW_APP_KEY — never from the browser.
+- /<connector>/ reaches the connection bound to the project for the environment it runs in (Preview → preview, publish → prod); /c/<name>/ reaches that connection by name.
+- Only public values (a publishable key) are given to the app as variables, also as VITE_<NAME> and NEXT_PUBLIC_<NAME> for the frontend.
+- A static site has no server: anything that needs a secret needs a server route that calls the gateway.`
 
 // Guide is how to use c in a project's code, for the agent.
 func Guide(c *Connector) string {

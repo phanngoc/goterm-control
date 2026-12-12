@@ -52,6 +52,8 @@ type Gateway struct {
 	SenderDomain string
 
 	client *http.Client
+	rateMu sync.Mutex
+	rate   map[string]*window
 	tokMu  sync.Mutex
 	tokens map[string]cachedToken // connection id → Google access token
 }
@@ -96,18 +98,55 @@ func safeDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return d.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
 }
 
-// Serve handles one call for scope. path is "<connector>/<rest…>".
+// Serve handles one call for scope. path is "<ref>/<rest…>" where ref is a
+// connector (stripe: the project's binding for the scope's env, else the
+// workspace's default) or a connection's name (stripe-test), optionally
+// written "c/<name>/<rest…>".
 func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, s coord.Scope, path string) {
-	connector, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	if connector == "" {
+	ref, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if ref == "c" {
+		ref, rest, _ = strings.Cut(rest, "/")
+	}
+	if ref == "" {
 		g.list(w, s)
 		return
 	}
-	if m, ok := managed[connector]; ok {
+	if m, ok := managed[ref]; ok {
 		m(g, w, r, s, rest)
 		return
 	}
-	g.forward(w, r, s, connector, rest)
+	g.forward(w, r, s, ref, rest)
+}
+
+// Rate limits for forwarded calls: per workspace and connection, a window
+// of a minute. A provider's own limits still apply behind it.
+const forwardPerMinute = 300
+
+type window struct {
+	start time.Time
+	n     int
+}
+
+func (g *Gateway) allow(key string) bool {
+	g.rateMu.Lock()
+	defer g.rateMu.Unlock()
+	if g.rate == nil {
+		g.rate = map[string]*window{}
+	}
+	now := time.Now()
+	w := g.rate[key]
+	if w == nil || now.Sub(w.start) >= time.Minute {
+		if len(g.rate) > 10000 {
+			g.rate = map[string]*window{}
+		}
+		g.rate[key] = &window{start: now, n: 1}
+		return true
+	}
+	if w.n >= forwardPerMinute {
+		return false
+	}
+	w.n++
+	return true
 }
 
 func jsonError(w http.ResponseWriter, code int, msg string) {
@@ -120,23 +159,22 @@ func jsonError(w http.ResponseWriter, code int, msg string) {
 func (g *Gateway) list(w http.ResponseWriter, s coord.Scope) {
 	type item struct {
 		Connector string `json:"connector"`
+		Name      string `json:"name,omitempty"`
 		Kind      string `json:"kind"`
 		Account   string `json:"account,omitempty"`
+		Resolves  bool   `json:"resolves,omitempty"` // what /<connector>/ reaches for this scope
 	}
 	out := []item{}
 	for id := range managed {
-		out = append(out, item{Connector: id, Kind: coord.ConnManaged, Account: "BomClaw (trừ credit)"})
+		out = append(out, item{Connector: id, Kind: coord.ConnManaged, Account: "BomClaw (trừ credit)", Resolves: true})
 	}
 	if conns, err := g.DB.WorkspaceConnections(s.Workspace); err == nil {
-		seen := map[string]bool{}
 		for _, c := range conns {
-			if seen[c.Connector] {
+			if c.Kind == coord.ConnManaged || c.Status != "active" || !coord.ConnAllowed(c, s) {
 				continue
 			}
-			if u, err := g.DB.UsableConnection(s, c.Connector); err == nil && u.ID == c.ID {
-				seen[c.Connector] = true
-				out = append(out, item{Connector: c.Connector, Kind: c.Kind, Account: c.AccountHint})
-			}
+			u, err := g.DB.ResolveConnection(s, c.Connector)
+			out = append(out, item{Connector: c.Connector, Name: c.Name, Kind: c.Kind, Account: c.AccountHint, Resolves: err == nil && u.ID == c.ID})
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -145,15 +183,27 @@ func (g *Gateway) list(w http.ResponseWriter, s coord.Scope) {
 
 // forward sends a call to a workspace or personal connection's provider with
 // its key put on.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, s coord.Scope, connector, rest string) {
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, s coord.Scope, ref, rest string) {
+	conn, err := g.DB.ResolveConnection(s, ref)
+	if err != nil {
+		if _, known := apis[ref]; !known {
+			if _, cat := connectors.ByID(ref); !cat {
+				jsonError(w, http.StatusNotFound, fmt.Sprintf("không có connector hay kết nối tên %q trong workspace này (GET / liệt kê)", ref))
+				return
+			}
+		}
+		jsonError(w, http.StatusForbidden, fmt.Sprintf("%s chưa được kết nối cho dự án này (hoặc không chia sẻ cho bạn) — dùng connection_request, hoặc admin mở trang Kết nối", ref))
+		return
+	}
+	connector := conn.Connector
 	spec, ok := apis[connector]
 	if !ok {
 		jsonError(w, http.StatusNotFound, fmt.Sprintf("connector %q cannot be called through the gateway", connector))
 		return
 	}
-	conn, err := g.DB.UsableConnection(s, connector)
-	if err != nil {
-		jsonError(w, http.StatusForbidden, fmt.Sprintf("%s chưa được kết nối cho workspace này (hoặc không chia sẻ cho bạn) — admin mở trang Kết nối để thêm", connector))
+	if !g.allow(s.Workspace + "/" + conn.ID) {
+		w.Header().Set("Retry-After", "60")
+		jsonError(w, http.StatusTooManyRequests, fmt.Sprintf("quá %d lượt/phút cho kết nối %s — thử lại sau", forwardPerMinute, conn.Name))
 		return
 	}
 	vals, err := g.Vault.Get(conn.ID)
@@ -367,4 +417,12 @@ func (g *Gateway) Verify(ctx context.Context, c *coord.Connection) (string, erro
 	}
 	_ = g.DB.MarkConnectionVerified(c.ID, hint)
 	return hint, nil
+}
+
+// Forget drops what the gateway cached for a connection (its Google access
+// token), after its secret was replaced.
+func (g *Gateway) Forget(connID string) {
+	g.tokMu.Lock()
+	delete(g.tokens, connID)
+	g.tokMu.Unlock()
 }

@@ -63,7 +63,21 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 	defer stop()
 	srv := &mcpserver.Server{Name: "bomclaw", Version: "1", Tools: publishTools(db, gateway.NewEnvManager(db, nil), nil)}
 	if len(args) > 0 && args[0] == "connectors" {
-		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectorTools(db)}
+		// The operator's turn: w_default's connections, the same tools as a
+		// customer's (connectiontools.go).
+		sc := coord.Scope{Workspace: coord.DefaultWorkspaceID, Agent: strings.TrimSpace(os.Getenv("BOMCLAW_AGENT_ID")), Via: "turn", Env: coord.EnvPreview}
+		if c, err := mcpProject(db, nil); err == nil && c != nil {
+			sc.Channel = c.ID
+			if c.WorkspaceID != "" {
+				sc.Workspace = c.WorkspaceID
+			}
+		}
+		gw, err := localConnectGateway(db)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mcp connectors: %v — connection_test unavailable\n", err)
+			gw = nil
+		}
+		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectionTools(db, gw, sc, publicOrigin(db))}
 	}
 	if len(args) > 0 && args[0] == "wiki" {
 		srv = &mcpserver.Server{Name: "bomclaw-wiki", Version: "1", Instructions: wikiInstructions, Tools: wikiTools(db, nil)}

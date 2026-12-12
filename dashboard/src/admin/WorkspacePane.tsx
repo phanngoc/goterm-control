@@ -66,7 +66,7 @@ export default function WorkspacePane({ call, me }: { call: Call; me: Me }) {
 
         <PlanBox call={call} />
 
-        {ws.id !== 'w_default' && <ConnectionsBox call={call} />}
+        <ConnectionsBox call={call} />
 
         {ws.can_manage && <InviteBox call={call} onCreated={load} />}
 

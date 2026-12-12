@@ -176,8 +176,16 @@ func (t *Turn) Apply(sess *session.Session) {
 	if t.db != nil && !coord.Trusted(t.Workspace) {
 		sess.SetSandboxScope(session.SandboxScope{Workspace: t.Workspace, Channel: t.in.ChannelID,
 			Requester: t.in.Requester, Task: t.in.TaskID})
+		sess.SetHostScope(session.SandboxScope{})
 	} else {
 		sess.SetSandboxScope(session.SandboxScope{})
+		// The operator's turn runs on the host; its connector calls still
+		// go through the gateway, as this room's (docs/connections.md).
+		ws := t.Workspace
+		if ws == "" {
+			ws = coord.DefaultWorkspaceID
+		}
+		sess.SetHostScope(session.SandboxScope{Workspace: ws, Channel: t.in.ChannelID, Requester: t.in.Requester, Task: t.in.TaskID})
 	}
 	if t.Decision.Tier != "" {
 		sess.AddTraceTags(t.Decision.Tags()...)

@@ -1,48 +1,55 @@
 ---
 name: connectors
-description: 'Plug a project into Stripe, Resend, Gmail, OpenAI… (connector_* tools). Use when an app needs payments, email, AI or maps. NOT for: deploy keys.'
+description: 'Use when an app needs Stripe, email, Gmail, AI…: named connections (connection_* tools). NOT for: deploy keys.'
 ---
 
 # connectors
 
-A project has **Connectors**, the way Lovable does: a service is connected once
-for the machine (its keys stored, never shown again), then enabled on a project,
-and the project's code gets the keys as environment variables — in Preview and,
-after publish, in PROD. The person can do it in the dashboard (Connectors
-button in the editor and the room) or by asking you; you have the same panel as
-tools from the `bomclaw-connectors` MCP server.
+A workspace keeps its accounts as **named connections** (`stripe-live`,
+`stripe-test`, `resend-main`). A workspace admin makes them on the
+Connections page — values go in once and are never shown again, not even to
+you. A project **binds** a connection per connector and environment (`all`,
+`preview`, `prod`). Code never holds a key: it calls BomClaw's connector
+gateway, which puts the key on.
 
-## The tools
+Tools (`bomclaw-connectors` MCP server):
 
-- `connectors_list` — the catalog, what is connected, what the project enables.
-- `connector_guide` — variables (secret or public) and a working request. Read
-  it before writing code that calls the service.
-- `connector_connect` — store keys the person gave you (`values`), then check
-  them. Google connectors (gmail, google-drive, google-sheets, google-calendar,
-  google-search-console) take no values: the answer is a sign-in link to give
-  the person.
-- `connector_verify` — does the key work, which account/mode it reaches.
-- `connector_enable` / `connector_disable` — on the project (bomclaw.json).
-- `connector_disconnect` — delete stored keys. Only when asked.
+- `connections_list` — the workspace's connections by name, which the project
+  may use, what is bound where; BomClaw's own services (email, search, read,
+  storage); connectors nobody connected yet.
+- `connection_bind` — bind a connection shared with the project, for any env.
+  Prefer a test connection for `preview` and the live one for `prod`.
+- `connection_request` — ask an admin for a connection that does not exist
+  (or is not shared with the project). Tell the person it is in the request
+  inbox on the Connections page.
+- `connection_guide` — how to call it from this turn and from the app.
+- `connection_test` — does it work, which account, live or test.
 
 `project` defaults to the project you are working in.
 
 ## The flow for "thêm thanh toán Stripe", "gửi email khi có đơn"…
 
-1. `connectors_list` → is it connected? If not, ask the person for the keys
-   (say where to create them — the tool names the page) or send the sign-in
-   link; `connector_connect` them.
-2. `connector_enable` on the project.
-3. `connector_guide`, then write the code. Secrets only on a server: a static
-   site needs a Worker script (`deploy.main`) or server route for them.
-4. Test in Preview (it restarts with the keys by itself), or run a script with
-   `bomclaw connectors exec -- <cmd>`.
+1. `connections_list`. A `stripe-*` connection shared with the project?
+   `connection_bind` it (`preview` → test, `prod` → live, or `all`). None?
+   `connection_request connector=stripe why=…` and tell the person.
+2. `connection_guide stripe`, then write the code:
+   - server code (Worker `main` script, API route, Node server) calls
+     `${env.BOMCLAW_GATEWAY_URL}/stripe/<API path>` with
+     `Authorization: Bearer ${env.BOMCLAW_APP_KEY}`;
+   - `/stripe/` reaches the connection bound for the env the app runs in;
+     `/c/<name>/` reaches one connection by name;
+   - only public values (a publishable key) are in the app's env, also as
+     `VITE_…` / `NEXT_PUBLIC_…`.
+3. Try it from your turn: `curl -H "Authorization: Bearer $BOMCLAW_TURN_TOKEN" "$BOMCLAW_CONNECT_URL/stripe/v1/…"`.
+4. Preview restarts with a preview app key by itself. A PROD publish fails
+   while a connector the project uses has no connection for prod.
 
 ## Rules
 
-- **Never write a key into the project**, a commit, a log or your answer — not
-  even to test. The code reads `env.NAME` / `process.env.NAME`.
-- **Never invent, reuse or guess keys.** Only values the person gave in this
-  conversation, or a sign-in they completed.
-- Prefer **test/sandbox keys** (sk_test_, pdl_sdbx_) until the person says live.
-- A check that fails: say what the service answered and ask for a corrected key.
+- **Never ask for a key in chat** and never write one into the project, a
+  commit, a log or your answer. Keys are entered by people on the
+  Connections page.
+- Never call the gateway from browser code: the app key is a secret.
+- Prefer test/sandbox connections until the person says live.
+- A failing `connection_test`: say what the service answered; an admin
+  rotates the key on the Connections page.

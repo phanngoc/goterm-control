@@ -107,6 +107,11 @@ var DetachedMethods = map[string]bool{
 	"connections.share":      true,
 	"connections.verify":     true,
 	"connections.delete":     true,
+	"connections.rotate":     true,
+	"connections.update":     true,
+	"connections.bind":       true,
+	"connections.requests":   true,
+	"connections.events":     true,
 	"email.domain_add":       true,
 	"email.domain_check":     true,
 	"email.domain_delete":    true,
@@ -215,12 +220,6 @@ var DetachedMethods = map[string]bool{
 	"secrets.set":    true,
 	"secrets.unset":  true,
 	"secrets.verify": true,
-
-	"connectors.list":   true,
-	"connectors.set":    true,
-	"connectors.unset":  true,
-	"connectors.verify": true,
-	"connectors.enable": true,
 
 	// The machine itself, answered here so it keeps working while the agents
 	// it restarts are down.

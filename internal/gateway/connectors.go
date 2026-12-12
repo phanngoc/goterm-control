@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -10,123 +9,17 @@ import (
 	"strings"
 
 	"github.com/ngocp/goterm-control/internal/auth"
+	"github.com/ngocp/goterm-control/internal/connectgw"
 	"github.com/ngocp/goterm-control/internal/connectors"
+	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/secrets"
 )
 
-// The Connectors panel (internal/connectors): what a project can plug into,
-// Lovable's way. Answered by the dashboard process, from the same secrets
-// store as the Connections page; a value never comes back to the page, only
-// a mask. Enabling one writes the project's bomclaw.json, which is also what
-// an agent's connector_enable tool does.
-
-type connectorsParams struct {
-	ChannelID string            `json:"channel_id,omitempty"`
-	ID        string            `json:"id,omitempty"`
-	Values    map[string]string `json:"values,omitempty"`
-	On        bool              `json:"on,omitempty"`
-}
-
-// ConnectorsList is the panel's data.
-type ConnectorsList struct {
-	Categories []connectors.Category `json:"categories"`
-	Connectors []connectors.View     `json:"connectors"`
-	// ProjectDir is set when a channel was asked about and has a folder.
-	ProjectDir string `json:"project_dir,omitempty"`
-	// Missing: enabled on the project but not connected, with why.
-	Missing map[string]string `json:"missing,omitempty"`
-}
-
-func handleConnectors(ctx context.Context, deps Deps, method string, params json.RawMessage) (json.RawMessage, error) {
-	store, err := secretsStore(deps)
-	if err != nil {
-		return nil, err
-	}
-	var p connectorsParams
-	if len(params) > 0 {
-		if err := decodeParams(params, &p); err != nil {
-			return nil, err
-		}
-	}
-	projectDir := func() (string, error) {
-		if strings.TrimSpace(p.ChannelID) == "" {
-			return "", fmt.Errorf("channel_id is required")
-		}
-		dir, err := deps.Coord.ProjectFilePath(p.ChannelID, "")
-		if err != nil {
-			return "", fmt.Errorf("%s has no project folder: %w", p.ChannelID, err)
-		}
-		return dir, nil
-	}
-	conn := func() (*connectors.Connector, error) {
-		c, ok := connectors.ByID(p.ID)
-		if !ok {
-			return nil, fmt.Errorf("no connector %q", p.ID)
-		}
-		return c, nil
-	}
-	switch method {
-	case "connectors.list":
-		out := ConnectorsList{Categories: connectors.Categories}
-		if p.ChannelID != "" {
-			if dir, err := projectDir(); err == nil {
-				out.ProjectDir = dir
-				_, out.Missing, _ = connectors.ProjectEnv(dir, store.Lookup)
-			}
-		}
-		out.Connectors, err = connectors.Views(store, out.ProjectDir)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(out)
-	case "connectors.set":
-		c, err := conn()
-		if err != nil {
-			return nil, err
-		}
-		for env := range p.Values {
-			for _, f := range c.Fields {
-				if f.Env == env && f.Managed {
-					return nil, fmt.Errorf("%s is set by signing in, not typed", env)
-				}
-			}
-		}
-		if err := store.Set(c.ID, p.Values, "dashboard"); err != nil {
-			return nil, err
-		}
-		return json.Marshal(map[string]bool{"ok": true})
-	case "connectors.unset":
-		c, err := conn()
-		if err != nil {
-			return nil, err
-		}
-		if err := store.Unset(c.ID); err != nil {
-			return nil, err
-		}
-		return json.Marshal(map[string]bool{"ok": true})
-	case "connectors.verify":
-		c, err := conn()
-		if err != nil {
-			return nil, err
-		}
-		detail, err := connectors.Verify(ctx, c.ID, store.Lookup)
-		if err != nil {
-			return json.Marshal(VerifyResult{OK: false, Detail: err.Error()})
-		}
-		return json.Marshal(VerifyResult{OK: true, Detail: detail})
-	case "connectors.enable":
-		dir, err := projectDir()
-		if err != nil {
-			return nil, err
-		}
-		changed, err := connectors.SetEnabled(dir, p.ID, p.On)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(map[string]bool{"ok": true, "changed": changed})
-	}
-	return nil, fmt.Errorf("unknown method: %s", method)
-}
+// Google sign-in for a connection (coord v37, docs/connections.md): the
+// person signs in with BomClaw's Google OAuth client (the hidden
+// google-oauth connector in the machine's secrets), and the refresh token
+// becomes a connection of their workspace — personal for Gmail, Drive and
+// Calendar, the workspace's for Sheets — in the vault, never shown again.
 
 // ── Google sign-in ────────────────────────────────────────────────────────
 
@@ -145,7 +38,7 @@ func requestOrigin(r *http.Request) string {
 }
 
 // ConnectorsOAuthHandler serves StartPath and CallbackPath. Both need a
-// login: a sign-in stores a key every project on the machine can use.
+// login: the connection belongs to whoever signed in, in their workspace.
 func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 	return am.RequireAuthExceptLocal(func(w http.ResponseWriter, r *http.Request) {
 		store, err := secretsStore(deps)
@@ -153,6 +46,11 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 			oauthPage(w, http.StatusInternalServerError, "", err.Error())
 			return
 		}
+		if deps.Connect == nil {
+			oauthPage(w, http.StatusServiceUnavailable, "", errNoConnect().Error())
+			return
+		}
+		id := am.IdentityFromRequest(r)
 		switch r.URL.Path {
 		case connectors.StartPath:
 			c, ok := connectors.ByID(r.URL.Query().Get("id"))
@@ -163,17 +61,30 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 			clientID := store.Lookup("GOOGLE_CLIENT_ID")
 			if clientID == "" || store.Lookup("GOOGLE_CLIENT_SECRET") == "" {
 				oauthPage(w, http.StatusPreconditionFailed, c.ID,
-					"Google OAuth client chưa được thiết lập. Mở Connectors → "+c.Title+" và nhập Client ID / Client secret trước.")
+					"Google OAuth client của BomClaw chưa được thiết lập (operator: Connections → google-oauth).")
 				return
 			}
+			ws, by := coord.DefaultWorkspaceID, coord.OwnerUserID
+			if id != nil {
+				ws, by = id.WorkspaceID, id.AccountID
+				if !connectgw.Personal(c.ID) && !id.CanManageWorkspace() {
+					oauthPage(w, http.StatusForbidden, c.ID, "Kết nối "+c.Title+" của workspace do owner/admin tạo.")
+					return
+				}
+			}
 			redirect := requestOrigin(r) + connectors.CallbackPath
-			st := connectors.NewState(connectors.Pending{Connector: c.ID, Project: r.URL.Query().Get("project"), Redirect: redirect})
+			st := connectors.NewState(connectors.Pending{Connector: c.ID, Project: r.URL.Query().Get("project"), Redirect: redirect,
+				By: by, Workspace: ws})
 			http.Redirect(w, r, connectors.AuthURL(c, clientID, redirect, st), http.StatusFound)
 		case connectors.CallbackPath:
 			q := r.URL.Query()
 			pend, ok := connectors.TakeState(q.Get("state"))
 			if !ok {
 				oauthPage(w, http.StatusBadRequest, "", "Phiên đăng nhập đã hết hạn hoặc không hợp lệ — bấm Kết nối lại.")
+				return
+			}
+			if id != nil && id.AccountID != pend.By {
+				oauthPage(w, http.StatusForbidden, pend.Connector, "Phiên đăng nhập này của người khác.")
 				return
 			}
 			if e := q.Get("error"); e != "" {
@@ -187,16 +98,36 @@ func ConnectorsOAuthHandler(deps Deps, am *auth.Manager) http.HandlerFunc {
 				oauthPage(w, http.StatusBadGateway, c.ID, err.Error())
 				return
 			}
-			if err := store.Set(c.ID, map[string]string{c.TokenField(): refresh}, "google sign-in"); err != nil {
+			kind, owner, share := coord.ConnWorkspace, "", coord.ShareWorkspace
+			if connectgw.Personal(c.ID) {
+				kind, owner, share = coord.ConnPersonal, pend.By, coord.SharePrivate
+			}
+			conn, err := deps.Coord.CreateConnection(coord.Connection{WorkspaceID: pend.Workspace, Connector: c.ID, Kind: kind,
+				Owner: owner, Share: share, CreatedBy: pend.By})
+			if err != nil {
 				oauthPage(w, http.StatusInternalServerError, c.ID, err.Error())
 				return
 			}
-			detail, verr := connectors.Verify(r.Context(), c.ID, store.Lookup)
+			if err := deps.Connect.Vault.Put(conn.ID, map[string]string{c.TokenField(): refresh}); err != nil {
+				_ = deps.Coord.DeleteConnection(conn.ID)
+				oauthPage(w, http.StatusInternalServerError, c.ID, err.Error())
+				return
+			}
+			logConnEvent(deps, pend.Workspace, conn, "create", pend.By, "", conn.Name+" (google sign-in)")
+			deps.Coord.CloseRequestsFor(pend.Workspace, c.ID, conn.ID)
+			if pend.Project != "" && kind != coord.ConnPersonal {
+				if ch, err := deps.Coord.ScopeChannel(coord.Scope{Workspace: pend.Workspace}, pend.Project); err == nil {
+					if _, err := deps.Coord.BindConnection(ch.ID, coord.EnvAll, conn.ID, pend.By, "person"); err == nil {
+						logConnEvent(deps, pend.Workspace, conn, "bind", pend.By, ch.ID, coord.EnvAll)
+					}
+				}
+			}
+			detail, verr := deps.Connect.Verify(r.Context(), conn)
 			if verr != nil {
 				detail = "đã lưu, nhưng kiểm tra lỗi: " + verr.Error()
 			}
-			log.Printf("connectors: %s connected (%s)", c.ID, detail)
-			oauthPage(w, http.StatusOK, c.ID, "✓ Đã kết nối "+c.Title+" — "+detail)
+			log.Printf("connections: %s %s connected in %s", conn.Name, c.ID, pend.Workspace)
+			oauthPage(w, http.StatusOK, c.ID, "✓ Đã kết nối "+c.Title+" ("+conn.Name+") — "+detail)
 		default:
 			http.NotFound(w, r)
 		}

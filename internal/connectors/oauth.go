@@ -98,6 +98,7 @@ type Pending struct {
 	Project   string // channel to return to, optional
 	Redirect  string // the redirect_uri sent, which the exchange must repeat
 	By        string
+	Workspace string // whose connection the sign-in makes
 	at        time.Time
 }
 

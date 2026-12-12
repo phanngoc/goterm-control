@@ -212,7 +212,7 @@ func fargateArch() (ecstypes.ExpressCpuArchitecture, string) {
 func (a *AWS) deployApp(ctx context.Context, r Resolved, opt Options, log io.Writer) (*Result, error) {
 	step := func(format string, x ...any) { fmt.Fprintf(log, "▸ "+format+"\n", x...) }
 	res := &Result{DryRun: opt.DryRun}
-	vars := projectConnectors(r, step)
+	vars := projectConnectors(ctx, r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
 		if err := ExecRunner(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {

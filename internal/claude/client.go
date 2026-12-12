@@ -506,6 +506,13 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			return serr
 		}
 		defer done()
+	} else if hs := sess.HostScope(); hs.Workspace != "" {
+		// The operator's own turn: a token for the connector gateway on
+		// this machine's proxy, the same rules as a customer's.
+		env, done := activeSandbox.Load().HostToken(egress.Scope{Workspace: hs.Workspace, Channel: hs.Channel,
+			Requester: hs.Requester, Task: hs.Task, Agent: os.Getenv("BOMCLAW_AGENT_ID")})
+		cmd.Env = append(cmd.Env, env...)
+		defer done()
 	}
 
 	stdout, err := cmd.StdoutPipe()

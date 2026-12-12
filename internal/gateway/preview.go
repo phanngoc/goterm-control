@@ -100,9 +100,14 @@ type PreviewManager struct {
 	// Allowed, when set, may refuse a room's Preview: a customer workspace's
 	// dev server would run on this host, outside any sandbox.
 	Allowed func(channelID string) error
-	coord   *coord.DB
-	mu      sync.Mutex
-	runs    map[string]*previewRun
+	// ConnectionEnv, when set, is what a project's bound connections give
+	// its dev server (coord v37): public values, delivery=env values, and —
+	// when issueKey — a fresh preview app key and the gateway's address.
+	// It replaces the secrets.yaml path.
+	ConnectionEnv func(channelID string, issueKey bool) ([]connectors.Var, string)
+	coord         *coord.DB
+	mu            sync.Mutex
+	runs          map[string]*previewRun
 }
 
 type previewRun struct {
@@ -229,7 +234,7 @@ func (m *PreviewManager) Status(channelID string) PreviewStatus {
 	st.State, st.Port, st.ExitCode, st.Error = run.state, run.port, run.exit, run.err
 	st.StartedAt = run.started.UTC().Format(time.RFC3339Nano)
 	if root, err := m.root(channelID); err == nil {
-		vars, _ := projectConnectorEnv(root)
+		vars, _ := m.connectorEnv(channelID, root, false)
 		st.EnvStale = run.state != "exited" && connectors.Fingerprint(vars) != run.envPrint
 	}
 	return st
@@ -267,7 +272,7 @@ func (m *PreviewManager) Start(channelID string) (PreviewStatus, error) {
 	if err != nil {
 		return PreviewStatus{}, err
 	}
-	vars, note := projectConnectorEnv(root)
+	vars, note := m.connectorEnv(channelID, root, true)
 	// The connectors' values, then the project's own DEV variables, which
 	// win on a clash (deploy.EnvStore).
 	extra := connectors.ServerEnv(vars)
@@ -285,7 +290,7 @@ func (m *PreviewManager) Start(channelID string) (PreviewStatus, error) {
 		return PreviewStatus{}, err
 	}
 	run := &previewRun{spec: *spec, port: port, proc: cmd.Process, started: time.Now(), logs: logs, done: make(chan struct{}), state: "starting",
-		envPrint: connectors.Fingerprint(vars)}
+		envPrint: connectors.Fingerprint(withoutKey(vars))}
 	m.mu.Lock()
 	m.runs[channelID] = run
 	m.mu.Unlock()
@@ -569,6 +574,26 @@ func (m *PreviewManager) root(channelID string) (string, error) {
 		return "", err
 	}
 	return filepath.Dir(path), nil
+}
+
+// connectorEnv is the connection path when wired, secrets.yaml otherwise.
+func (m *PreviewManager) connectorEnv(channelID, root string, issueKey bool) ([]connectors.Var, string) {
+	if m.ConnectionEnv != nil {
+		return m.ConnectionEnv(channelID, issueKey)
+	}
+	return projectConnectorEnv(root)
+}
+
+// withoutKey drops the app key, which is new on every start and says
+// nothing about whether the values are stale.
+func withoutKey(vars []connectors.Var) []connectors.Var {
+	out := make([]connectors.Var, 0, len(vars))
+	for _, v := range vars {
+		if v.Name != "BOMCLAW_APP_KEY" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // projectConnectorEnv is what a project's enabled connectors give a process

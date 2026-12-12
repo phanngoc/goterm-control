@@ -250,7 +250,7 @@ func (f *Fly) Deploy(ctx context.Context, r Resolved, opt Options, log io.Writer
 	step := func(format string, a ...any) { fmt.Fprintf(log, "▸ "+format+"\n", a...) }
 	res := &Result{DryRun: opt.DryRun}
 
-	vars := projectConnectors(r, step)
+	vars := projectConnectors(ctx, r, step)
 	if r.Build != "" {
 		step("build: %s", r.Build)
 		if err := run(ctx, r.WorkDir, buildEnv(r, vars), log, "sh", "-c", r.Build); err != nil {

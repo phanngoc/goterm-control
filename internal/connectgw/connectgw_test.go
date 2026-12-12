@@ -260,3 +260,58 @@ func TestReadRefusesPrivateAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestBindingsAndNamesPickTheConnection(t *testing.T) {
+	f := setup(t)
+	var gotAuth string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Write([]byte(`{}`))
+	}))
+	defer up.Close()
+	old := apis["stripe"]
+	apis["stripe"] = apiSpec{base: up.URL, inject: bearer("STRIPE_SECRET_KEY")}
+	defer func() { apis["stripe"] = old }()
+
+	live := f.connect(t, f.acme, "stripe", coord.ConnWorkspace, f.an, coord.ShareWorkspace, map[string]string{"STRIPE_SECRET_KEY": "sk_live_A"})
+	test := f.connect(t, f.acme, "stripe", coord.ConnWorkspace, f.an, coord.ShareWorkspace, map[string]string{"STRIPE_SECRET_KEY": "sk_test_A"})
+	_ = f.db.RenameConnection(test.ID, "stripe-test")
+	if _, err := f.db.BindConnection(f.room, coord.EnvPreview, test.ID, f.an, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	turn := coord.Scope{Workspace: f.acme, Channel: f.room, Via: "turn", Env: coord.EnvPreview}
+	if w := call(f.g, turn, "GET", "stripe/v1/x", nil); w.Code != 200 || gotAuth != "Bearer sk_test_A" {
+		t.Fatalf("preview binding: %d %q", w.Code, gotAuth)
+	}
+	app := coord.Scope{Workspace: f.acme, Channel: f.room, Via: "app", Env: coord.EnvProd}
+	if w := call(f.g, app, "GET", "stripe/v1/x", nil); w.Code != 200 || gotAuth != "Bearer sk_live_A" {
+		t.Fatalf("prod falls to the default (%s): %d %q", live.Name, w.Code, gotAuth)
+	}
+	for _, p := range []string{"stripe-test/v1/x", "c/stripe-test/v1/x"} {
+		gotAuth = ""
+		if w := call(f.g, app, "GET", p, nil); w.Code != 200 || gotAuth != "Bearer sk_test_A" {
+			t.Fatalf("%s: %d %q", p, w.Code, gotAuth)
+		}
+	}
+	if w := call(f.g, app, "GET", "nope-thing/v1/x", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown ref: %d", w.Code)
+	}
+	if w := call(f.g, coord.Scope{Workspace: f.other, Via: "turn"}, "GET", "stripe-test/v1/x", nil); w.Code == 200 {
+		t.Fatal("another workspace reached a connection by name")
+	}
+}
+
+func TestForwardRateLimit(t *testing.T) {
+	g := &Gateway{}
+	for i := 0; i < forwardPerMinute; i++ {
+		if !g.allow("w/c") {
+			t.Fatalf("refused at %d", i)
+		}
+	}
+	if g.allow("w/c") {
+		t.Fatal("no limit")
+	}
+	if !g.allow("w/other") {
+		t.Fatal("the limit is per connection")
+	}
+}

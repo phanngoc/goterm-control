@@ -68,6 +68,8 @@ var memberMethods = map[string]bool{
 	// admin for the workspace's, anyone for their own personal ones.
 	"connections.list": true, "connections.create": true, "connections.share": true,
 	"connections.verify": true, "connections.delete": true,
+	"connections.rotate": true, "connections.update": true, "connections.bind": true,
+	"connections.requests": true, "connections.events": true,
 	"email.domain_add": true, "email.domain_check": true, "email.domain_delete": true,
 }
 

@@ -158,6 +158,7 @@ func runDashboard(args []string) {
 		defer buildSandbox.Close()
 	}
 	envs.Isolate = customerIsolation(coordDB, buildSandbox, connectGW, publicOrigin(coordDB))
+	previews.ConnectionEnv = previewConnections(coordDB, connectGW, fmt.Sprintf("http://127.0.0.1:%d", *port))
 	// A Preview runs the project's dev server on this host: for a customer's
 	// project that is its code outside the sandbox, so it is refused until
 	// previews run sandboxed. Publishing (built in the sandbox) still works.

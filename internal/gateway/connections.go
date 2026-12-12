@@ -90,6 +90,22 @@ func handleConnectionsList(ctx context.Context, deps Deps, params json.RawMessag
 	sort.Slice(choices, func(i, j int) bool { return choices[i].Title < choices[j].Title })
 	out := map[string]any{"workspace_id": ws, "connections": views, "connectors": choices,
 		"managed": connectgw.Managed(), "can_manage": id == nil || id.CanManageWorkspace()}
+	// Projects and their bindings, and what agents asked for (v37).
+	type projectView struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	projects := []projectView{}
+	if chs, err := deps.Coord.ListWorkspaceChannels(ws, ""); err == nil {
+		for _, c := range chs {
+			if c.Kind != "dm" && c.ArchivedAt.IsZero() {
+				projects = append(projects, projectView{ID: c.ID, Name: c.Name})
+			}
+		}
+	}
+	out["projects"] = projects
+	out["bindings"], _ = deps.Coord.WorkspaceBindings(ws)
+	out["requests"], _ = deps.Coord.ConnectionRequests(ws, "open")
 	if deps.Connect != nil {
 		domains, _ := deps.Coord.EmailDomains(ws)
 		plan, _ := deps.Coord.WorkspacePlan(ws)
@@ -106,6 +122,9 @@ type connCreateParams struct {
 	Values    map[string]string `json:"values"`
 	Label     string            `json:"label"`
 	Share     string            `json:"share"`
+	Name      string            `json:"name"`     // "" → suggested: <connector>-<mode>
+	Delivery  string            `json:"delivery"` // proxy (default) | env (admin)
+	Project   string            `json:"project"`  // bind it to this project at once (all envs)
 }
 
 func handleConnectionCreate(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -154,8 +173,22 @@ func handleConnectionCreate(ctx context.Context, deps Deps, params json.RawMessa
 			share = coord.ShareWorkspace
 		}
 	}
+	name := strings.ToLower(strings.TrimSpace(p.Name))
+	if name != "" {
+		if err := checkName(name); err != nil {
+			return nil, err
+		}
+	}
+	if p.Delivery == coord.DeliveryEnv {
+		if kind != coord.ConnWorkspace {
+			return nil, fmt.Errorf("only a workspace connection can be delivered as env")
+		}
+		if err := requireManager(id); err != nil {
+			return nil, err
+		}
+	}
 	c, err := deps.Coord.CreateConnection(coord.Connection{WorkspaceID: ws, Connector: cn.ID, Kind: kind, Owner: owner,
-		Share: share, Label: strings.TrimSpace(p.Label), CreatedBy: owner})
+		Share: share, Label: strings.TrimSpace(p.Label), CreatedBy: owner, Name: name, Delivery: p.Delivery, AccountHint: modeSeed(vals)})
 	if err != nil {
 		return nil, err
 	}
@@ -163,10 +196,33 @@ func handleConnectionCreate(ctx context.Context, deps Deps, params json.RawMessa
 		_ = deps.Coord.DeleteConnection(c.ID)
 		return nil, err
 	}
+	logConnEvent(deps, ws, c, "create", actorOf(id), "", c.Name)
+	deps.Coord.CloseRequestsFor(ws, c.Connector, c.ID)
 	hint, verr := deps.Connect.Verify(ctx, c)
-	res := map[string]any{"ok": true, "id": c.ID, "account_hint": hint}
+	// The provider knows the mode better than the key's prefix: a
+	// suggested name follows what verify said.
+	if verr == nil && name == "" {
+		if want := deps.Coord.SuggestConnectionName(ws, c.Connector, hint); !strings.HasPrefix(c.Name, strings.TrimRight(want, "0123456789-")) {
+			if deps.Coord.RenameConnection(c.ID, want) == nil {
+				c.Name = want
+			}
+		}
+	}
+	res := map[string]any{"ok": true, "id": c.ID, "name": c.Name, "account_hint": hint}
 	if verr != nil {
 		res["verify_error"] = verr.Error()
+	}
+	if p.Project != "" && kind != coord.ConnPersonal {
+		if ch, err := deps.Coord.ScopeChannel(coord.Scope{Workspace: ws}, p.Project); err == nil {
+			if _, err := deps.Coord.BindConnection(ch.ID, coord.EnvAll, c.ID, actorOf(id), "person"); err != nil {
+				res["bind_error"] = err.Error()
+			} else {
+				if ch.Workspace != "" {
+					_, _ = connectors.SetEnabled(ch.Workspace, c.Connector, true)
+				}
+				logConnEvent(deps, ws, c, "bind", actorOf(id), ch.ID, coord.EnvAll)
+			}
+		}
 	}
 	return json.Marshal(res)
 }
@@ -209,13 +265,14 @@ func handleConnectionShare(ctx context.Context, deps Deps, params json.RawMessag
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	c, _, err := connForCaller(ctx, deps, p.ID)
+	c, cid, err := connForCaller(ctx, deps, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	if err := deps.Coord.SetConnectionShare(c.ID, p.Share, p.With); err != nil {
 		return nil, err
 	}
+	logConnEvent(deps, c.WorkspaceID, c, "share", actorOf(cid), "", p.Share+" "+strings.Join(p.With, ","))
 	return json.Marshal(map[string]any{"ok": true})
 }
 
@@ -253,7 +310,7 @@ func handleConnectionDelete(ctx context.Context, deps Deps, params json.RawMessa
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
 	}
-	c, _, err := connForCaller(ctx, deps, p.ID)
+	c, cid, err := connForCaller(ctx, deps, p.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -261,10 +318,12 @@ func handleConnectionDelete(ctx context.Context, deps Deps, params json.RawMessa
 		if err := deps.Connect.Vault.Delete(c.ID); err != nil {
 			return nil, err
 		}
+		deps.Connect.Forget(c.ID)
 	}
 	if err := deps.Coord.DeleteConnection(c.ID); err != nil {
 		return nil, err
 	}
+	logConnEvent(deps, c.WorkspaceID, c, "delete", actorOf(cid), "", c.Name)
 	return json.Marshal(map[string]any{"ok": true})
 }
 
