@@ -36,7 +36,7 @@ export default function TracesPane({ call, agents }: { call: Call; agents: strin
 
   const tabBtn = (t: Tab, label: string) => (
     <button type="button" role="tab" aria-selected={tab === t} onClick={() => goTab(t)}
-      className={`px-4 py-2 text-sm -mb-px border-b-2 ${FOCUS} ${tab === t ? 'border-sky-400 text-sky-200' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>{label}</button>
+      className={`px-4 py-2 text-sm -mb-px border-b-2 ${FOCUS} ${tab === t ? 'border-indigo-400 text-indigo-200' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>{label}</button>
   )
 
   return (

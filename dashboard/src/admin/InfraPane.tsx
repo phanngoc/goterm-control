@@ -151,16 +151,16 @@ function Badge({ tone, children, title }: { tone: 'ok' | 'warn' | 'bad' | 'dim';
     bad: 'ring-red-500/30 bg-red-500/10 text-red-300',
     dim: 'ring-gray-700 text-gray-500',
   }[tone]
-  return <span title={title} className={`text-[10px] px-1.5 py-0.5 rounded ring-1 whitespace-nowrap ${c}`}>{children}</span>
+  return <span title={title} className={`text-[11px] px-1.5 py-0.5 rounded ring-1 whitespace-nowrap ${c}`}>{children}</span>
 }
 
 function Btn({ onClick, children, danger, disabled, title }: { onClick: () => void; children: React.ReactNode; danger?: boolean; disabled?: boolean; title?: string }) {
   return (
     <button
       onClick={onClick} disabled={disabled} title={title}
-      className={`px-1.5 py-0.5 text-[11px] rounded ring-1 disabled:opacity-40 ${danger
+      className={`px-1.5 py-0.5 text-[12px] rounded ring-1 disabled:opacity-40 ${danger
         ? 'ring-red-500/30 text-red-300 hover:bg-red-500/10'
-        : 'ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40'}`}
+        : 'ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40'}`}
     >
       {children}
     </button>
@@ -172,7 +172,7 @@ function Ports({ ports }: { ports?: number[] }) {
   return (
     <span className="space-x-1">
       {ports.map(p => (
-        <a key={p} href={`http://127.0.0.1:${p}`} target="_blank" rel="noopener" className="font-mono text-sky-300 hover:underline">{p}</a>
+        <a key={p} href={`http://127.0.0.1:${p}`} target="_blank" rel="noopener" className="font-mono text-indigo-300 hover:underline">{p}</a>
       ))}
     </span>
   )
@@ -203,15 +203,15 @@ function LogsModal({ call, kind, target, onClose }: { call: Call; kind: Kind; ta
           <span className="font-mono text-sm text-gray-100">{target}</span>
           {(['out', 'err'] as const).filter(k => logs?.[k] !== undefined).map(k => (
             <button key={k} onClick={() => setTab(k)}
-              className={`px-2 py-0.5 text-[11px] rounded ring-1 ${tab === k ? 'ring-sky-500/40 text-sky-300' : 'ring-gray-800 text-gray-500'}`}>
+              className={`px-2 py-0.5 text-[12px] rounded ring-1 ${tab === k ? 'ring-indigo-500/40 text-indigo-300' : 'ring-gray-800 text-gray-500'}`}>
               {k === 'out' ? 'stdout' : 'stderr'}
             </button>
           ))}
-          <span className="text-[11px] text-gray-600 font-mono truncate">{logs?.[`${tab}_path`]}</span>
+          <span className="text-[12px] text-gray-600 font-mono truncate">{logs?.[`${tab}_path`]}</span>
           <div className="ml-auto flex gap-1.5"><Btn onClick={load}>tải lại</Btn><Btn onClick={onClose}>đóng</Btn></div>
         </div>
         {err && <div className="p-3 text-xs text-red-300">{err}</div>}
-        <pre className="flex-1 overflow-auto p-3 text-[11px] leading-snug text-gray-300 whitespace-pre-wrap">{logs ? (logs[tab] || '(trống)') : 'Đang tải…'}</pre>
+        <pre className="flex-1 overflow-auto p-3 text-[12px] leading-snug text-gray-300 whitespace-pre-wrap">{logs ? (logs[tab] || '(trống)') : 'Đang tải…'}</pre>
       </div>
     </div>
   )
@@ -306,7 +306,7 @@ function MachinePane({ call }: { call: Call }) {
     <div className="h-full overflow-y-auto p-4 space-y-4">
       <div className="flex items-baseline gap-3 flex-wrap">
         <span className="text-xs text-gray-500">mọi thứ đang chạy trên máy này — app theo dự án, launchd, cổng đang mở</span>
-        <div className="ml-auto flex items-center gap-2 text-[11px] text-gray-500">
+        <div className="ml-auto flex items-center gap-2 text-[12px] text-gray-500">
           <label className="flex items-center gap-1"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> tự làm mới 5s</label>
           <span>{new Date(snap.at).toLocaleTimeString()}</span>
           <Btn onClick={load}>làm mới</Btn>
@@ -316,28 +316,28 @@ function MachinePane({ call }: { call: Call }) {
       {/* Host */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
-          <div className="text-[10px] uppercase tracking-wider text-gray-500">Tải CPU (1/5/15 phút)</div>
+          <div className="text-[11px] uppercase tracking-wider text-gray-500">Tải CPU (1/5/15 phút)</div>
           <div className="mt-1 text-lg text-gray-100 font-mono">{h.load.map(x => x.toFixed(2)).join(' · ')}</div>
           <div className="mt-1"><Bar used={h.load[0]} total={h.cpus || 1} warn={1} /></div>
-          <div className="mt-1 text-[11px] text-gray-500">{h.cpus} nhân</div>
+          <div className="mt-1 text-[12px] text-gray-500">{h.cpus} nhân</div>
         </div>
         <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
-          <div className="text-[10px] uppercase tracking-wider text-gray-500">Bộ nhớ</div>
+          <div className="text-[11px] uppercase tracking-wider text-gray-500">Bộ nhớ</div>
           <div className="mt-1 text-lg text-gray-100 font-mono">{gib(h.mem_used)} <span className="text-xs text-gray-500">/ {gib(h.mem_total)}</span></div>
           <div className="mt-1"><Bar used={h.mem_used} total={h.mem_total} /></div>
         </div>
         <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
-          <div className="text-[10px] uppercase tracking-wider text-gray-500">Ổ đĩa /</div>
+          <div className="text-[11px] uppercase tracking-wider text-gray-500">Ổ đĩa /</div>
           <div className="mt-1 text-lg text-gray-100 font-mono">{gib(h.disk_free)} <span className="text-xs text-gray-500">trống / {gib(h.disk_total)}</span></div>
           <div className="mt-1"><Bar used={h.disk_total - h.disk_free} total={h.disk_total} warn={0.9} /></div>
         </div>
         <div className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
-          <div className="text-[10px] uppercase tracking-wider text-gray-500">Đang chạy</div>
+          <div className="text-[11px] uppercase tracking-wider text-gray-500">Đang chạy</div>
           <div className="mt-1 text-lg text-gray-100 font-mono">
             {rows.filter(a => a.status === 'online').length}<span className="text-xs text-gray-500"> app</span>{' · '}
             {snap.services.filter(s => s.pid).length}<span className="text-xs text-gray-500"> launchd</span>
           </div>
-          <div className="mt-1 text-[11px] text-gray-500">máy bật {h.booted_at ? since(Date.parse(h.booted_at)) : '—'}</div>
+          <div className="mt-1 text-[12px] text-gray-500">máy bật {h.booted_at ? since(Date.parse(h.booted_at)) : '—'}</div>
         </div>
       </div>
 
@@ -357,15 +357,15 @@ function MachinePane({ call }: { call: Call }) {
       <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40">
         <header className="flex items-baseline gap-2 px-3 py-2 border-b border-gray-800">
           <span className="text-sm text-gray-100">Dịch vụ dự án (runtime)</span>
-          {snap.runtime_error && <span className="text-[11px] text-red-300 truncate">{snap.runtime_error}</span>}
-          <span className="ml-auto text-[11px] text-gray-500" title="bomclaw infra run / adopt ghi ~/.goterm-shared/runtime/apps/<app>.json: chạy trong sandbox — chỉ ghi được trong thư mục dự án, không đọc được ~/.ssh, ~/.aws, kho bí mật bomclaw; môi trường đúng như khai báo, HOST=127.0.0.1">
+          {snap.runtime_error && <span className="text-[12px] text-red-300 truncate">{snap.runtime_error}</span>}
+          <span className="ml-auto text-[12px] text-gray-500" title="bomclaw infra run / adopt ghi ~/.goterm-shared/runtime/apps/<app>.json: chạy trong sandbox — chỉ ghi được trong thư mục dự án, không đọc được ~/.ssh, ~/.aws, kho bí mật bomclaw; môi trường đúng như khai báo, HOST=127.0.0.1">
             ⛨ = sandbox · <code>bomclaw infra run|adopt</code>
           </span>
         </header>
         {groups.length === 0 && <p className="px-3 py-3 text-xs text-gray-600">chưa có app nào</p>}
         {groups.map(([project, apps]) => (
           <div key={project} className="px-3 py-2 border-b border-gray-800/60 last:border-0">
-            <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-1">{project}</div>
+            <div className="text-[11px] uppercase tracking-wider text-gray-500 mb-1">{project}</div>
             <table className="w-full text-xs">
               <tbody>
                 {apps.map(a => {
@@ -376,7 +376,7 @@ function MachinePane({ call }: { call: Call }) {
                     <tr key={a.name} className="border-t border-gray-800/40 first:border-0">
                       <td className="py-1 pr-2 font-mono text-gray-100" title={`${a.interpreter ?? ''} ${a.script}\n${a.cwd}`}>
                         {a.name}
-                        {kind === 'pm2' && <span className="ml-1 text-[10px] text-amber-400" title="còn chạy dưới pm2 — bomclaw infra migrate-pm2">pm2</span>}
+                        {kind === 'pm2' && <span className="ml-1 text-[11px] text-amber-400" title="còn chạy dưới pm2 — bomclaw infra migrate-pm2">pm2</span>}
                         {a.sandboxed
                           ? <span className="ml-1 text-emerald-400" title="sandbox: chỉ ghi trong thư mục dự án, không đọc bí mật, môi trường sạch">⛨</span>
                           : <span className="ml-1 text-gray-600" title="không sandbox — chạy lại bằng bomclaw infra run để cách ly">·</span>}
@@ -411,8 +411,8 @@ function MachinePane({ call }: { call: Call }) {
       <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40">
         <header className="flex items-baseline gap-2 px-3 py-2 border-b border-gray-800">
           <span className="text-sm text-gray-100">Hệ thống (launchd)</span>
-          <span className="text-[11px] text-gray-500">agent bomclaw, tunnel, job theo lịch</span>
-          <label className="ml-auto text-[11px] text-gray-500 flex items-center gap-1">
+          <span className="text-[12px] text-gray-500">agent bomclaw, tunnel, job theo lịch</span>
+          <label className="ml-auto text-[12px] text-gray-500 flex items-center gap-1">
             <input type="checkbox" checked={showIdle} onChange={e => setShowIdle(e.target.checked)} /> hiện job chưa nạp
           </label>
         </header>
@@ -429,7 +429,7 @@ function MachinePane({ call }: { call: Call }) {
                 <tr key={s.label} className="border-t border-gray-800/40">
                   <td className="py-1 px-3 font-mono text-gray-100" title={`${s.program.join(' ')}\n${s.plist}`}>
                     {s.label}
-                    {s.project && <span className="ml-1 text-[10px] text-gray-500">#{s.project}</span>}
+                    {s.project && <span className="ml-1 text-[11px] text-gray-500">#{s.project}</span>}
                   </td>
                   <td className="py-1 pr-2"><Badge tone={st.tone}>{st.text}</Badge></td>
                   <td className="py-1 pr-2"><Ports ports={s.ports} /></td>
@@ -458,8 +458,8 @@ function MachinePane({ call }: { call: Call }) {
       <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40">
         <header className="flex items-baseline gap-2 px-3 py-2 border-b border-gray-800">
           <span className="text-sm text-gray-100">Cổng đang mở</span>
-          <span className="text-[11px] text-gray-500">server không ai quản lý = không ai restart, không ai dừng</span>
-          <label className="ml-auto text-[11px] text-gray-500 flex items-center gap-1">
+          <span className="text-[12px] text-gray-500">server không ai quản lý = không ai restart, không ai dừng</span>
+          <label className="ml-auto text-[12px] text-gray-500 flex items-center gap-1">
             <input type="checkbox" checked={showSystem} onChange={e => setShowSystem(e.target.checked)} /> hiện của macOS/app
           </label>
         </header>
@@ -508,7 +508,7 @@ function MachinePane({ call }: { call: Call }) {
         </table>
       </section>
 
-      {snap.errors?.map(e => <p key={e} className="text-[11px] text-amber-300/80">⚠ {e}</p>)}
+      {snap.errors?.map(e => <p key={e} className="text-[12px] text-amber-300/80">⚠ {e}</p>)}
       {logs && <LogsModal call={call} kind={logs.kind} target={logs.target} onClose={() => setLogs(null)} />}
     </div>
   )
@@ -534,7 +534,7 @@ export default function InfraPane({ call }: { call: Call }) {
           {tabs.map(t => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => pick(t.id)} title={t.hint}
               className={`px-3 pb-2 pt-1 text-xs border-b-2 -mb-px cursor-pointer transition-colors ${tab === t.id
-                ? 'border-sky-400 text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
+                ? 'border-indigo-400 text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
               {t.label}
             </button>
           ))}

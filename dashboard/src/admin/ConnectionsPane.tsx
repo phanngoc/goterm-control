@@ -110,15 +110,15 @@ function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onCha
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-sm text-gray-100 font-medium">{s.title}</span>
-            {s.planned && <span className="text-[10px] px-1.5 rounded bg-gray-800 text-gray-400">sắp dùng</span>}
-            <span className={`text-[11px] ${s.connected ? 'text-emerald-300' : 'text-gray-500'}`}>
+            {s.planned && <span className="text-[11px] px-1.5 rounded bg-gray-800 text-gray-400">sắp dùng</span>}
+            <span className={`text-[12px] ${s.connected ? 'text-emerald-300' : 'text-gray-500'}`}>
               {s.connected ? 'đã kết nối' : 'chưa kết nối'}
             </span>
           </div>
           <div className="text-xs text-gray-500">{s.purpose}</div>
         </div>
         {s.docs && (
-          <a href={s.docs} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-[11px] text-sky-400 hover:underline">
+          <a href={s.docs} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-[12px] text-indigo-400 hover:underline">
             tạo khóa ↗
           </a>
         )}
@@ -127,7 +127,7 @@ function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onCha
       <div className="space-y-2">
         {s.fields.map(f => (
           <label key={f.env} className="block">
-            <div className="flex items-baseline gap-2 text-[11px]">
+            <div className="flex items-baseline gap-2 text-[12px]">
               <span className="text-gray-300">{f.label}{f.required && <span className="text-amber-400"> *</span>}</span>
               <span className="font-mono text-gray-600">{f.env}</span>
               {f.set && (
@@ -145,14 +145,14 @@ function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onCha
               placeholder={f.set ? `${f.masked} — để trống để giữ nguyên` : (f.placeholder || '')}
               className={`${input} mt-0.5`}
             />
-            {f.help && <div className="mt-0.5 text-[11px] text-gray-600">{f.help}</div>}
+            {f.help && <div className="mt-0.5 text-[12px] text-gray-600">{f.help}</div>}
           </label>
         ))}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <button disabled={busy || !dirty} onClick={save}
-          className={`${btn} ring-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>
+          className={`${btn} ring-indigo-500/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25`}>
           Lưu & kiểm tra
         </button>
         <button disabled={busy || !s.connected} onClick={verify}
@@ -171,7 +171,7 @@ function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onCha
         </div>
       )}
       {err && <div className="text-xs text-red-300">{err}</div>}
-      <div className="text-[11px] text-gray-600">
+      <div className="text-[12px] text-gray-600">
         Qua chat: dán khóa cho agent, nó chạy{' '}
         <code className="font-mono text-gray-500">bomclaw secrets set {s.id} {s.fields.filter(f => f.required).map(f => `${f.env}=…`).join(' ') || `${s.fields[0].env}=…`}</code>
       </div>

@@ -43,11 +43,11 @@ const SCOPE_TITLE: Record<HubPlugin['scope'], string> = {
 function Chip({ children, title, tone = 'gray' }: { children: React.ReactNode; title?: string; tone?: 'gray' | 'sky' | 'amber' }) {
   const tones = {
     gray: 'ring-gray-700 text-gray-400',
-    sky: 'ring-sky-500/30 bg-sky-500/10 text-sky-300',
+    sky: 'ring-indigo-500/30 bg-indigo-500/10 text-indigo-300',
     amber: 'ring-amber-500/30 bg-amber-500/10 text-amber-300',
   }
   return (
-    <span title={title} className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${tones[tone]}`}>{children}</span>
+    <span title={title} className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${tones[tone]}`}>{children}</span>
   )
 }
 
@@ -91,11 +91,11 @@ function SettingsForm({ settings, onSave, busy }: {
           <label key={s.key} className="block">
             <div className="flex items-baseline gap-2">
               <span className="text-xs text-gray-200 font-mono">{s.key}</span>
-              {s.required && <span className="text-[10px] text-amber-300">bắt buộc</span>}
-              {s.secret && <span className="text-[10px] text-gray-500">bí mật</span>}
-              <span className="ml-auto text-[10px] text-gray-600 font-mono" title="Tên biến mà code của plugin đọc">${s.var}</span>
+              {s.required && <span className="text-[11px] text-amber-300">bắt buộc</span>}
+              {s.secret && <span className="text-[11px] text-gray-500">bí mật</span>}
+              <span className="ml-auto text-[11px] text-gray-600 font-mono" title="Tên biến mà code của plugin đọc">${s.var}</span>
             </div>
-            {s.description && <div className="text-[11px] text-gray-500">{s.description}</div>}
+            {s.description && <div className="text-[12px] text-gray-500">{s.description}</div>}
             <div className="mt-1 flex gap-1.5">
               {s.enum?.length ? (
                 <select
@@ -121,7 +121,7 @@ function SettingsForm({ settings, onSave, busy }: {
                   type="button"
                   onClick={() => set(s.key, '')}
                   title="Xoá giá trị đã đặt — dùng lại mặc định hoặc biến môi trường"
-                  className="px-1.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300"
+                  className="px-1.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300"
                 >
                   xoá
                 </button>
@@ -162,20 +162,20 @@ function SkillList({ skills, plugin, onOpen }: {
             className="group w-full text-left rounded px-1.5 py-1 -mx-1.5 hover:bg-gray-800/50"
           >
             <span className="flex items-baseline gap-1.5">
-              <span className="text-[10px] text-sky-400/80">skill</span>
-              {s.name !== plugin && <span className="text-xs text-gray-200 group-hover:text-sky-300">{s.name}</span>}
+              <span className="text-[11px] text-indigo-400/80">skill</span>
+              {s.name !== plugin && <span className="text-xs text-gray-200 group-hover:text-indigo-300">{s.name}</span>}
               {s.edited && (
                 <span
                   title="Bản của agent này đã khác bản gốc — nó học được điều gì đó các con khác chưa có"
-                  className="text-[10px] px-1 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300"
+                  className="text-[11px] px-1 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300"
                 >
                   đã sửa
                 </span>
               )}
-              <span className="text-[10px] text-sky-300/0 group-hover:text-sky-300/80">đọc / sửa</span>
+              <span className="text-[11px] text-indigo-300/0 group-hover:text-indigo-300/80">đọc / sửa</span>
             </span>
             {s.description && (
-              <span className="block text-[11px] text-gray-500 leading-snug line-clamp-2">{s.description}</span>
+              <span className="block text-[12px] text-gray-500 leading-snug line-clamp-2">{s.description}</span>
             )}
           </button>
         </li>
@@ -201,7 +201,7 @@ function ScopeEditor({ p, agent, projects, busy, act, onDone }: {
     onDone()
   }
   return (
-    <div className="mt-1.5 rounded ring-1 ring-gray-800 bg-gray-950/50 p-2 text-[11px]">
+    <div className="mt-1.5 rounded ring-1 ring-gray-800 bg-gray-950/50 p-2 text-[12px]">
       <div className="text-gray-400 mb-1">Chỉ nạp khi agent làm việc trong:</div>
       {projects.length === 0 && <div className="text-gray-600">chưa có dự án nào có thư mục</div>}
       <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -214,7 +214,7 @@ function ScopeEditor({ p, agent, projects, busy, act, onDone }: {
       </div>
       <div className="mt-2 flex gap-1.5">
         <button disabled={busy || picked.length === 0} onClick={() => save(picked)}
-          className="px-1.5 py-0.5 rounded ring-1 ring-sky-500/40 text-sky-300 disabled:opacity-40">chỉ các dự án đã chọn</button>
+          className="px-1.5 py-0.5 rounded ring-1 ring-indigo-500/40 text-indigo-300 disabled:opacity-40">chỉ các dự án đã chọn</button>
         <button disabled={busy} onClick={() => save([])}
           className="px-1.5 py-0.5 rounded ring-1 ring-gray-800 text-gray-400 hover:text-gray-200">global (mọi nơi)</button>
         <button onClick={onDone} className="ml-auto px-1.5 py-0.5 text-gray-500 hover:text-gray-300">đóng</button>
@@ -240,25 +240,25 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
       <div className="flex items-baseline gap-2 flex-wrap">
         <button
           onClick={() => setOpen(o => !o)}
-          className="text-sm text-gray-100 hover:text-sky-300 text-left"
+          className="text-sm text-gray-100 hover:text-indigo-300 text-left"
           title="Xem chi tiết"
         >
           {p.name}
         </button>
-        <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${STATUS_STYLE[p.status]}`}>{STATUS_LABEL[p.status]}</span>
+        <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${STATUS_STYLE[p.status]}`}>{STATUS_LABEL[p.status]}</span>
         {p.kind === 'skill' && <Chip title="Một thư mục skill trơn — cũng là plugin, chỉ đóng góp chính skill đó">skill</Chip>}
         {p.scope !== 'agent' && <Chip title={SCOPE_TITLE[p.scope]} tone="amber">{p.scope === 'installed' ? 'cài ngoài' : 'repo'}</Chip>}
         {!p.project && (p.only?.length
           ? <Chip tone="sky" title="Chỉ nạp cho lượt chạy trong các dự án này">chỉ {p.only.map(o => '#' + o.name).join(', ')}</Chip>
           : <Chip title="Nạp ở mọi lượt của agent, trong mọi channel">global</Chip>)}
-        {p.version && <span className="text-[10px] text-gray-600 font-mono">v{p.version}</span>}
+        {p.version && <span className="text-[11px] text-gray-600 font-mono">v{p.version}</span>}
 
         <div className="ml-auto flex items-center gap-1.5">
           {!p.project && (
             <button
               onClick={() => setScoping(s => !s)}
               title="Plugin này nạp ở đâu: mọi nơi, hay chỉ trong vài dự án"
-              className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40"
+              className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40"
             >
               phạm vi
             </button>
@@ -266,7 +266,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
           <button
             onClick={onBrowse}
             title="Xem plugin gồm những file gì và đọc nội dung từng file"
-            className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40"
+            className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40"
           >
             file
           </button>
@@ -276,7 +276,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
               onClick={() => act('plugins.set', { ...base, trusted: !p.trusted },
                 p.trusted ? undefined
                   : `Tin cậy "${p.name}" trên ${agent}?\n\nLệnh, biến môi trường, MCP server và hook của nó sẽ chạy ở mọi lượt kế tiếp của agent${p.hooks?.length ? ' — hook chạy trước MỌI lần agent gọi tool khớp' : ''}. Đây là code của người khác — hãy bấm "file" để đọc nó trước.\n\n${p.dir}`)}
-              className={`px-1.5 py-0.5 text-[11px] rounded ring-1 ${p.trusted
+              className={`px-1.5 py-0.5 text-[12px] rounded ring-1 ${p.trusted
                 ? 'ring-gray-800 text-gray-500 hover:text-amber-300'
                 : 'ring-amber-500/40 text-amber-300 hover:bg-amber-500/10'}`}
             >
@@ -287,7 +287,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
             disabled={busy || p.status === 'broken'}
             onClick={() => act('plugins.set', { ...base, enabled: !enabled })}
             title={enabled ? 'Tắt — agent không thấy plugin này từ lượt sau' : 'Bật lại'}
-            className={`px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 ${enabled ? 'text-gray-400 hover:text-gray-200' : 'text-emerald-300'}`}
+            className={`px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 ${enabled ? 'text-gray-400 hover:text-gray-200' : 'text-emerald-300'}`}
           >
             {enabled ? 'tắt' : 'bật'}
           </button>
@@ -302,10 +302,10 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
       {p.skills?.length ? <SkillList skills={p.skills} plugin={p.name} onOpen={onSkill} /> : null}
 
       {p.status !== 'active' && p.status !== 'disabled' && p.reasons?.map(r => (
-        <p key={r} className={`mt-0.5 text-[11px] ${p.status === 'broken' ? 'text-red-300' : 'text-amber-300'}`}>• {r}</p>
+        <p key={r} className={`mt-0.5 text-[12px] ${p.status === 'broken' ? 'text-red-300' : 'text-amber-300'}`}>• {r}</p>
       ))}
       {p.untrusted && (
-        <p className="mt-0.5 text-[11px] text-amber-300/80">
+        <p className="mt-0.5 text-[12px] text-amber-300/80">
           • chưa tin cậy: skill và prompt đã dùng được; lệnh, env và MCP đang tắt
         </p>
       )}
@@ -314,23 +314,23 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
 
       {open && (
         <div className="mt-2 space-y-1.5">
-          <p className="text-[10px] text-gray-600 font-mono break-all">{p.dir}</p>
+          <p className="text-[11px] text-gray-600 font-mono break-all">{p.dir}</p>
           {p.source && (
-            <p className="text-[11px] text-gray-500">
+            <p className="text-[12px] text-gray-500">
               nguồn: <span className="font-mono text-gray-400 break-all">{p.source.url}</span>
               {p.source.ref && <> @ <span className="font-mono">{p.source.ref}</span></>}
               {p.source.path && <> / <span className="font-mono">{p.source.path}</span></>}
               {p.source.commit && <> · <span className="font-mono">{p.source.commit.slice(0, 12)}</span></>}
             </p>
           )}
-          {p.commands?.length ? <p className="text-[11px] text-gray-500">lệnh: <span className="font-mono text-gray-400">{p.commands.join(' ')}</span></p> : null}
-          {p.mcp?.length ? <p className="text-[11px] text-gray-500">MCP: <span className="font-mono text-gray-400">{p.mcp.join(', ')}</span></p> : null}
+          {p.commands?.length ? <p className="text-[12px] text-gray-500">lệnh: <span className="font-mono text-gray-400">{p.commands.join(' ')}</span></p> : null}
+          {p.mcp?.length ? <p className="text-[12px] text-gray-500">MCP: <span className="font-mono text-gray-400">{p.mcp.join(', ')}</span></p> : null}
           {p.hooks?.length ? (
-            <p className="text-[11px] text-gray-500" title="Chạy quanh mỗi lần agent gọi tool khớp">
+            <p className="text-[12px] text-gray-500" title="Chạy quanh mỗi lần agent gọi tool khớp">
               hook: <span className="font-mono text-gray-400">{p.hooks.join(' · ')}</span>
             </p>
           ) : null}
-          {p.prompt && <pre className="text-[11px] text-gray-400 whitespace-pre-wrap bg-gray-950/60 rounded p-2 ring-1 ring-gray-800">{p.prompt}</pre>}
+          {p.prompt && <pre className="text-[12px] text-gray-400 whitespace-pre-wrap bg-gray-950/60 rounded p-2 ring-1 ring-gray-800">{p.prompt}</pre>}
 
           {p.settings?.length ? (
             <SettingsForm
@@ -346,7 +346,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
                 disabled={busy}
                 onClick={() => act('plugins.update', base,
                   `Cập nhật "${p.name}" từ ${p.source!.url}?\n\nCode mới sẽ ở trạng thái chưa tin cậy cho tới khi bạn tin cậy lại.`)}
-                className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300"
+                className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300"
               >
                 cập nhật
               </button>
@@ -360,7 +360,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
                   if (to) act('plugins.copy', { from: agent, agent_id: to, name: p.name },
                     `Chép "${p.name}" của ${agent} sang ${to}?\n\nBản hiện có trên ${to} (nếu có) sẽ bị thay, và ${to} phải tin cậy lại.`)
                 }}
-                className="px-1.5 py-0.5 text-[11px] bg-gray-950 rounded ring-1 ring-gray-800 text-gray-400 outline-none"
+                className="px-1.5 py-0.5 text-[12px] bg-gray-950 rounded ring-1 ring-gray-800 text-gray-400 outline-none"
               >
                 <option value="">chép sang…</option>
                 {peers.map(a => <option key={a} value={a}>{a}</option>)}
@@ -371,7 +371,7 @@ function PluginRow({ p, agent, peers, projects, busy, act, onBrowse, onSkill }: 
                 disabled={busy}
                 onClick={() => act('plugins.uninstall', base,
                   `Gỡ "${p.name}" khỏi ${agent}?\n\nThư mục và các cấu hình của nó sẽ bị xoá.`)}
-                className="ml-auto px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300 hover:ring-red-500/40"
+                className="ml-auto px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300 hover:ring-red-500/40"
               >
                 gỡ
               </button>
@@ -421,7 +421,7 @@ function InstallBar({ agents, busy, onInstall }: {
         >
           {agents.map(a => <option key={a} value={a}>{a}</option>)}
         </select>
-        <button onClick={() => setMore(m => !m)} className="text-[11px] text-gray-500 hover:text-gray-300">
+        <button onClick={() => setMore(m => !m)} className="text-[12px] text-gray-500 hover:text-gray-300">
           {more ? 'bớt' : 'tuỳ chọn'}
         </button>
         <button
@@ -440,7 +440,7 @@ function InstallBar({ agents, busy, onInstall }: {
             className="flex-1 min-w-[14rem] px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none font-mono" />
         </div>
       )}
-      <p className="mt-1.5 text-[11px] text-gray-600">
+      <p className="mt-1.5 text-[12px] text-gray-600">
         Cài xong ở trạng thái <span className="text-amber-300">chưa tin cậy</span>: skill và prompt dùng được ngay,
         lệnh và MCP chỉ chạy sau khi bạn bấm <em>tin cậy</em>.
       </p>
@@ -523,8 +523,8 @@ export default function PluginsPane({ call }: { call: Call }) {
           <button
             key={k}
             onClick={() => setFilter(k)}
-            className={`px-2 py-0.5 text-[11px] rounded ring-1 ${filter === k
-              ? 'ring-sky-500/40 bg-sky-500/10 text-sky-300'
+            className={`px-2 py-0.5 text-[12px] rounded ring-1 ${filter === k
+              ? 'ring-indigo-500/40 bg-indigo-500/10 text-indigo-300'
               : 'ring-gray-800 text-gray-500 hover:text-gray-300'}`}
           >
             {label}
@@ -541,8 +541,8 @@ export default function PluginsPane({ call }: { call: Call }) {
             <section key={r.agent_id} className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
               <header className="flex items-baseline gap-2 pb-2 border-b border-gray-800">
                 <span className="font-mono text-sm text-gray-100">{r.agent_id}</span>
-                {r.provider && <span className="text-[11px] text-gray-500">{r.provider}</span>}
-                <span className={`ml-auto text-[10px] px-1.5 py-0.5 rounded ring-1 ${r.online
+                {r.provider && <span className="text-[12px] text-gray-500">{r.provider}</span>}
+                <span className={`ml-auto text-[11px] px-1.5 py-0.5 rounded ring-1 ${r.online
                   ? 'ring-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                   : 'ring-gray-700 text-gray-500'}`}>
                   {r.online ? 'online' : 'offline'}
@@ -572,7 +572,7 @@ export default function PluginsPane({ call }: { call: Call }) {
                     const openFiles = () => ref.channel_id && window.open(`/app/files/${encodeURIComponent(ref.channel_id)}`, '_blank', 'noopener')
                     return (
                       <div key={dir} className="pt-2 mt-1 border-t border-gray-800">
-                        <div className="text-[10px] uppercase tracking-wider text-gray-600" title={dir}>
+                        <div className="text-[11px] uppercase tracking-wider text-gray-600" title={dir}>
                           đi kèm dự án #{ref.name} — chỉ nạp trong dự án này
                         </div>
                         <ul>
@@ -591,7 +591,7 @@ export default function PluginsPane({ call }: { call: Call }) {
               )}
               {(r.missing?.length ?? 0) > 0 && (
                 <div className="pt-2 mt-1 border-t border-gray-800">
-                  <div className="text-[10px] uppercase tracking-wider text-gray-600 mb-1">mặc định chưa có</div>
+                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">mặc định chưa có</div>
                   <div className="flex flex-wrap gap-1.5">
                     {r.missing!.map(n => (
                       <button
@@ -599,7 +599,7 @@ export default function PluginsPane({ call }: { call: Call }) {
                         disabled={busy}
                         onClick={() => act('skills.install', { agent_id: r.agent_id, name: n })}
                         title="Cài lại plugin mặc định đi kèm"
-                        className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40"
+                        className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40"
                       >
                         + {n}
                       </button>
@@ -607,7 +607,7 @@ export default function PluginsPane({ call }: { call: Call }) {
                   </div>
                 </div>
               )}
-              {r.warnings?.map(w => <p key={w} className="pt-1 text-[11px] text-amber-300/80">⚠ {w}</p>)}
+              {r.warnings?.map(w => <p key={w} className="pt-1 text-[12px] text-amber-300/80">⚠ {w}</p>)}
             </section>
           )
         })}

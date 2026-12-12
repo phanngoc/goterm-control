@@ -40,6 +40,8 @@ type ConnectorChoice struct {
 	Category string `json:"category"`
 	Personal bool   `json:"personal"`
 	Auth     string `json:"auth"`
+	Icon     string `json:"icon,omitempty"`  // simpleicons.org slug
+	Color    string `json:"color,omitempty"` // brand color, hex without #
 	Fields   []struct {
 		Env, Label, Placeholder, Help string
 		Secret, Required, Public      bool
@@ -79,7 +81,7 @@ func handleConnectionsList(ctx context.Context, deps Deps, params json.RawMessag
 		if !ownClient && (cn.Hidden || !connectgw.Callable(cn.ID)) {
 			continue
 		}
-		ch := ConnectorChoice{ID: cn.ID, Title: cn.Title, Short: cn.Short, Category: cn.Category, Personal: connectgw.Personal(cn.ID), Auth: cn.Auth}
+		ch := ConnectorChoice{ID: cn.ID, Title: cn.Title, Short: cn.Short, Category: cn.Category, Personal: connectgw.Personal(cn.ID), Auth: cn.Auth, Icon: cn.Icon, Color: cn.Color}
 		for _, f := range cn.Envs() {
 			if f.Managed {
 				continue

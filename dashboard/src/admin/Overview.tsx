@@ -6,7 +6,7 @@ function Tile({ label, value, hint, accent }: {
 }) {
   return (
     <div className="rounded-lg bg-gray-900 ring-1 ring-gray-800 px-4 py-3">
-      <div className="text-[11px] uppercase tracking-wider text-gray-500">{label}</div>
+      <div className="text-[12px] uppercase tracking-wider text-gray-500">{label}</div>
       <div className={`mt-1 text-2xl font-semibold tabular-nums ${accent ?? 'text-gray-100'}`}>{value}</div>
       {hint && <div className="mt-0.5 text-xs text-gray-500">{hint}</div>}
     </div>
@@ -27,7 +27,7 @@ function AgentCard({ agent, isSelf }: { agent: OverviewData['agents'][number]; i
             </span>
             <span className="font-medium text-gray-100 truncate">{agent.display_name || agent.id}</span>
             {isSelf && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">this gateway</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">this gateway</span>
             )}
           </div>
           <div className="mt-0.5 font-mono text-xs text-gray-500 truncate">{agent.id}</div>
@@ -36,18 +36,18 @@ function AgentCard({ agent, isSelf }: { agent: OverviewData['agents'][number]; i
           <div className={`text-xs font-medium ${agent.online ? 'text-emerald-400' : 'text-gray-500'}`}>
             {agent.online ? 'online' : 'offline'}
           </div>
-          <div className="text-[11px] text-gray-600">{ago(agent.last_seen_at)}</div>
+          <div className="text-[12px] text-gray-600">{ago(agent.last_seen_at)}</div>
         </div>
       </div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {agent.provider && (
-          <span className="text-[11px] px-2 py-0.5 rounded ring-1 ring-sky-500/30 bg-sky-500/10 text-sky-300">
+          <span className="text-[12px] px-2 py-0.5 rounded ring-1 ring-indigo-500/30 bg-indigo-500/10 text-indigo-300">
             {agent.provider}
           </span>
         )}
         {agent.model && (
-          <span className="text-[11px] px-2 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 font-mono">
+          <span className="text-[12px] px-2 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 font-mono">
             {agent.model}
           </span>
         )}
@@ -142,7 +142,7 @@ export default function Overview({ data }: { data: OverviewData | null }) {
         </div>
       </section>
 
-      <p className="text-[11px] text-gray-600 font-mono">{data.db_path}</p>
+      <p className="text-[12px] text-gray-600 font-mono">{data.db_path}</p>
     </div>
   )
 }

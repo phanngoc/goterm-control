@@ -103,11 +103,11 @@ export default function TraceTimeline({ rows, selectedId, matches, bounds, now, 
         <button type="button" className={BTN} onClick={() => zoom(0.5)} aria-label="Phóng to" title="Phóng to (ctrl/cmd + cuộn)">+</button>
         <button type="button" className={BTN} onClick={() => zoom(2)} aria-label="Thu nhỏ" title="Thu nhỏ">−</button>
         <button type="button" className={BTN} onClick={() => setFit(true)} disabled={fit}>Fit</button>
-        <span className="ml-auto text-[11px] font-mono text-gray-500">{dur(view.start)} – {dur(view.start + view.span)} / {dur(total)}</span>
+        <span className="ml-auto text-[12px] font-mono text-gray-500">{dur(view.start)} – {dur(view.start + view.span)} / {dur(total)}</span>
       </div>
       <div ref={box} className="relative h-6 shrink-0 border-b border-gray-800 overflow-hidden select-none">
         {ticks.map(t => (
-          <span key={t} className="absolute top-0 h-full text-[10px] font-mono text-gray-500 pl-1 border-l border-gray-700" style={{ left: `${pct(t)}%` }}>{dur(t)}</span>
+          <span key={t} className="absolute top-0 h-full text-[11px] font-mono text-gray-500 pl-1 border-l border-gray-700" style={{ left: `${pct(t)}%` }}>{dur(t)}</span>
         ))}
       </div>
       <div
@@ -140,7 +140,7 @@ export default function TraceTimeline({ rows, selectedId, matches, bounds, now, 
                 data-id={r.id}
                 onClick={() => { if (!moved.current) onSelect(r.id) }}
                 onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r.id) } }}
-                className={`absolute left-0 right-0 ${FOCUS} ${sel ? 'bg-sky-500/15' : 'hover:bg-gray-900/70'} ${dim ? 'opacity-30' : ''}`}
+                className={`absolute left-0 right-0 ${FOCUS} ${sel ? 'bg-indigo-500/15' : 'hover:bg-gray-900/70'} ${dim ? 'opacity-30' : ''}`}
                 style={{ top: 0, height: v.size, transform: `translateY(${v.start}px)` }}
               >
                 {r.run_type === 'event' || (d === 0 && r.status !== 'pending') ? (
@@ -155,7 +155,7 @@ export default function TraceTimeline({ rows, selectedId, matches, bounds, now, 
                 </div>
                 )}
                 <span
-                  className="absolute top-0 leading-[26px] text-[11px] text-gray-100 whitespace-nowrap pointer-events-none"
+                  className="absolute top-0 leading-[26px] text-[12px] text-gray-100 whitespace-nowrap pointer-events-none"
                   style={{ left: wPx > 90 ? labelLeftPx : Math.max((left / 100) * width + (d === 0 ? 8 : wPx), 0) + 4, textShadow: '0 0 3px #030712, 0 0 3px #030712' }}
                 >
                   {r.name} <span className="text-gray-400 font-mono">{dur(d)}</span>

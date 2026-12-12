@@ -153,11 +153,11 @@ export default function AutomationPane({ call, schema, onChanged, onOpenRecord }
                   <Chip text={statusLabel[r.status] ?? r.status} color={tone[r.status]} />
                   <span className="text-gray-200">{r.rule}</span>
                   <span className="text-xs text-gray-500">{r.trigger}</span>
-                  <button type="button" className="text-xs text-blue-300 hover:underline" onClick={e => { e.preventDefault(); onOpenRecord(r.record) }}>record</button>
+                  <button type="button" className="text-xs text-indigo-300 hover:underline" onClick={e => { e.preventDefault(); onOpenRecord(r.record) }}>record</button>
                   <span className="ml-auto text-xs text-gray-600">{ago(r.created_at)}</span>
                 </summary>
                 {r.error && <div className="mt-1 text-xs text-red-300">{r.error}</div>}
-                {r.log && <pre className="mt-1 rounded bg-black/40 p-2 text-[11px] text-gray-300 whitespace-pre-wrap">{r.log}</pre>}
+                {r.log && <pre className="mt-1 rounded bg-black/40 p-2 text-[12px] text-gray-300 whitespace-pre-wrap">{r.log}</pre>}
               </details>
             </li>
           ))}

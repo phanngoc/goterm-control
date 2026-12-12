@@ -84,7 +84,7 @@ export type Tone = 'live' | 'ok' | 'idle' | 'warn' | 'bad' | 'busy'
  *  signal — every state also has its own words. */
 export const toneClass: Record<Tone, { dot: string; ring: string; text: string; soft: string }> = {
   live: { dot: 'bg-emerald-400', ring: 'ring-emerald-500/40', text: 'text-emerald-300', soft: 'bg-emerald-500/10' },
-  ok: { dot: 'bg-sky-400', ring: 'ring-sky-500/35', text: 'text-sky-300', soft: 'bg-sky-500/10' },
+  ok: { dot: 'bg-indigo-400', ring: 'ring-indigo-500/35', text: 'text-indigo-300', soft: 'bg-indigo-500/10' },
   idle: { dot: 'bg-gray-500', ring: 'ring-gray-700', text: 'text-gray-400', soft: 'bg-gray-800/40' },
   warn: { dot: 'bg-amber-400', ring: 'ring-amber-500/40', text: 'text-amber-300', soft: 'bg-amber-500/10' },
   bad: { dot: 'bg-red-400', ring: 'ring-red-500/40', text: 'text-red-300', soft: 'bg-red-500/10' },
@@ -205,8 +205,8 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
       <button
         onClick={e => { e.currentTarget.blur(); onOpen() }}
         aria-label={summary}
-        className={`flex items-center gap-1.5 @2xl:gap-2 h-7 pl-2 pr-2 @md:pr-2.5 rounded-full ring-1 ${c.ring} ${c.soft} text-[11px] cursor-pointer
-          transition-colors duration-200 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400`}
+        className={`flex items-center gap-1.5 @2xl:gap-2 h-7 pl-2 pr-2 @md:pr-2.5 rounded-full ring-1 ${c.ring} ${c.soft} text-[12px] cursor-pointer
+          transition-colors duration-200 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400`}
       >
         <Dot tone={err ? 'bad' : prod.tone} />
         <span className={`${c.text} whitespace-nowrap hidden @md:inline`}>
@@ -245,14 +245,14 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
             <span>{proj.label}</span>
           </div>
           <dl className="grid grid-cols-[44px_1fr] gap-x-2 gap-y-1.5 pt-1 border-t border-gray-800">
-            <dt className="text-orange-300 font-semibold text-[10px] tracking-wider pt-px">PROD</dt>
+            <dt className="text-orange-300 font-semibold text-[11px] tracking-wider pt-px">PROD</dt>
             <dd className="min-w-0 text-gray-300">
               <span className={toneClass[prod.tone].text}>{prod.label}</span>
               {pv && <span className="font-mono text-gray-400"> · {pv.text}</span>}
               {p?.deployed_at && <span className="text-gray-500"> · {ago(p.deployed_at)}</span>}
-              {p?.url && <div className="font-mono text-sky-300 truncate">{host(p.url)}</div>}
+              {p?.url && <div className="font-mono text-indigo-300 truncate">{host(p.url)}</div>}
             </dd>
-            <dt className="text-sky-300 font-semibold text-[10px] tracking-wider pt-px">DEV</dt>
+            <dt className="text-indigo-300 font-semibold text-[11px] tracking-wider pt-px">DEV</dt>
             <dd className="min-w-0 text-gray-300">
               <span className={toneClass[dev.tone].text}>{dev.label}</span>
               {st.dev.git && <span className="font-mono text-gray-400"> · {devVersion(st)}{st.dev.git.branch ? ` (${st.dev.git.branch})` : ''}</span>}

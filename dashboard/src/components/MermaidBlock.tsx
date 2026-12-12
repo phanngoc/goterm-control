@@ -52,7 +52,7 @@ export default function MermaidBlock({ code }: { code: string }) {
 
   if (err) return (
     <div className="my-3 rounded-lg ring-1 ring-red-500/40">
-      <div className="border-b border-red-500/30 bg-red-950/30 px-3 py-1 text-[11px] text-red-300">Sơ đồ Mermaid lỗi cú pháp: {err}</div>
+      <div className="border-b border-red-500/30 bg-red-950/30 px-3 py-1 text-[12px] text-red-300">Sơ đồ Mermaid lỗi cú pháp: {err}</div>
       <pre className="m-0 overflow-x-auto px-3 py-2 font-mono text-xs"><code>{code}</code></pre>
     </div>
   )

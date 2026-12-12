@@ -191,7 +191,7 @@ function summarize(items: ToolItem[]): string {
   return s.charAt(0).toUpperCase() + s.slice(1).replace(/, ([A-ZĐ])/g, (_, c) => ', ' + c.toLowerCase())
 }
 
-const Dot = ({ cls }: { cls: string }) => <span className={`w-3 shrink-0 text-center text-[10px] leading-5 ${cls}`}>●</span>
+const Dot = ({ cls }: { cls: string }) => <span className={`w-3 shrink-0 text-center text-[11px] leading-5 ${cls}`}>●</span>
 
 function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -217,8 +217,8 @@ function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
           {arg && <span className="text-gray-400">({arg})</span>}
           {meta.desc && meta.desc !== arg && <span className="font-sans text-gray-500"> — {meta.desc}</span>}
         </span>
-        {meta.background && <span className="shrink-0 rounded px-1 text-[10px] font-sans bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/20" title="Chạy nền: chết theo lượt khi lượt kết thúc">nền</span>}
-        {running && elapsed && <span className="ml-auto shrink-0 pl-2 font-sans text-[11px] text-amber-300/90 tabular-nums">{elapsed}</span>}
+        {meta.background && <span className="shrink-0 rounded px-1 text-[11px] font-sans bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/20" title="Chạy nền: chết theo lượt khi lượt kết thúc">nền</span>}
+        {running && elapsed && <span className="ml-auto shrink-0 pl-2 font-sans text-[12px] text-amber-300/90 tabular-nums">{elapsed}</span>}
       </button>
       {!open && outLines.length > 0 && (
         <div className="flex gap-1.5 pl-[18px] text-gray-500">
@@ -231,14 +231,14 @@ function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
       )}
       {open && (
         <div className="pl-[18px] mt-0.5 mb-1 space-y-1">
-          {input && <pre className="text-[11px] text-gray-400 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-64 overflow-auto">{input}</pre>}
+          {input && <pre className="text-[12px] text-gray-400 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-64 overflow-auto">{input}</pre>}
           {out && (
             <div className="flex gap-1.5">
               <span className="shrink-0 text-gray-500">⎿</span>
-              <pre className={`flex-1 min-w-0 text-[11px] rounded p-2 ring-1 whitespace-pre-wrap break-words max-h-64 overflow-auto ${failed ? 'text-red-300 bg-red-500/5 ring-red-500/20' : 'text-gray-300 bg-black/40 ring-gray-800'}`}>{out}</pre>
+              <pre className={`flex-1 min-w-0 text-[12px] rounded p-2 ring-1 whitespace-pre-wrap break-words max-h-64 overflow-auto ${failed ? 'text-red-300 bg-red-500/5 ring-red-500/20' : 'text-gray-300 bg-black/40 ring-gray-800'}`}>{out}</pre>
             </div>
           )}
-          {!input && !out && <div className="text-[11px] text-gray-600">không có chi tiết</div>}
+          {!input && !out && <div className="text-[12px] text-gray-600">không có chi tiết</div>}
         </div>
       )}
     </div>
@@ -284,7 +284,7 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
     case 'status': {
       if (e.label === 'start') {
         return (
-          <div className="flex items-center gap-2 pt-2 text-[11px] text-gray-500">
+          <div className="flex items-center gap-2 pt-2 text-[12px] text-gray-500">
             <span className="h-px flex-1 bg-gray-800" />
             <span>{e.content}</span>
             <span className="text-gray-600">{clock(e.created_at)}</span>
@@ -295,7 +295,7 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
       const how = (e.label ?? '').replace(/^end:/, '')
       const l = END_LABEL[how] ?? { text: how, cls: PILL_TONE.neutral }
       return (
-        <div className="flex items-baseline gap-2 text-[11px]">
+        <div className="flex items-baseline gap-2 text-[12px]">
           <span className={`${PILL_BASE} ${l.cls}`}>■ {l.text}</span>
           {e.content && <span className="text-gray-500 truncate" title={e.content}>{e.content}</span>}
         </div>
@@ -305,13 +305,13 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
       return (
         <div className="font-mono text-[12px] leading-5">
           <button onClick={() => setOpen(o => !o)} className="w-full flex items-start gap-1.5 text-left hover:bg-gray-900/70 rounded px-1 -mx-1">
-            <span className="w-3 shrink-0 text-center text-sky-400">›</span>
+            <span className="w-3 shrink-0 text-center text-indigo-400">›</span>
             <span className="min-w-0 truncate">
-              <span className="text-sky-300">Brief gửi agent</span>
+              <span className="text-indigo-300">Brief gửi agent</span>
               <span className="text-gray-500"> · {((e.content ?? '').length / 1000).toFixed(1)}k ký tự · bấm để xem</span>
             </span>
           </button>
-          {open && <pre className="ml-[18px] mt-1 text-[11px] text-gray-300 bg-gray-900 rounded p-2 ring-1 ring-sky-500/20 whitespace-pre-wrap break-words max-h-96 overflow-auto">{e.content}</pre>}
+          {open && <pre className="ml-[18px] mt-1 text-[12px] text-gray-300 bg-gray-900 rounded p-2 ring-1 ring-indigo-500/20 whitespace-pre-wrap break-words max-h-96 overflow-auto">{e.content}</pre>}
         </div>
       )
     case 'thinking':
@@ -331,10 +331,10 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
       return (
         <div className="flex justify-end pt-1">
           <div className="max-w-[85%]">
-            <div className="rounded-lg rounded-br-sm bg-sky-600/20 ring-1 ring-sky-500/30 px-3 py-1.5 text-sm text-gray-100 whitespace-pre-wrap break-words">
+            <div className="rounded-lg rounded-br-sm bg-indigo-600/20 ring-1 ring-indigo-500/30 px-3 py-1.5 text-sm text-gray-100 whitespace-pre-wrap break-words">
               {e.content}
             </div>
-            <div className="mt-0.5 text-right text-[10px] text-gray-600">
+            <div className="mt-0.5 text-right text-[11px] text-gray-600">
               bạn · {clock(e.created_at)}
               {followUp?.mode === 'interrupt' && <span className="ml-1 text-amber-300">· ■ chỉ hướng</span>}
               {st && <span className={`ml-1 ${st.cls}`}>· {st.text}</span>}
@@ -501,7 +501,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
           : <span className="text-gray-600">{open ? 'đang chờ lượt chạy' : 'đã dừng'}</span>}
         {legacy && <span className="text-gray-600" title="Lượt chạy trước khi có log phiên: chỉ có tool call và câu trả lời cuối, không có lời ở giữa.">· dựng lại từ trace</span>}
         <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
-          <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-sky-500" />
+          <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-indigo-500" />
           suy nghĩ
         </label>
       </div>
@@ -530,13 +530,13 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
         {inThread ? (
           <button
             onClick={() => onOpenThread?.(threadRoot!)}
-            className="w-full px-3 py-2 text-sm rounded ring-1 ring-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+            className="w-full px-3 py-2 text-sm rounded ring-1 ring-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20"
           >
             Việc này nằm trong thread của phòng — mở thread để nhắn tiếp →
           </button>
         ) : (
           <>
-            <div className={`rounded-lg ring-1 bg-gray-900 ${mode.disabled ? 'ring-gray-800 opacity-60' : 'ring-gray-700 focus-within:ring-sky-500/60'}`}>
+            <div className={`rounded-lg ring-1 bg-gray-900 ${mode.disabled ? 'ring-gray-800 opacity-60' : 'ring-gray-700 focus-within:ring-indigo-500/60'}`}>
               <textarea
                 value={draft}
                 onChange={e => setDraft(e.target.value)}
@@ -554,7 +554,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
                 className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
               />
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
-                <span className="text-[11px] text-gray-500 leading-snug flex-1 min-w-[8rem]">{mode.hint}</span>
+                <span className="text-[12px] text-gray-500 leading-snug flex-1 min-w-[8rem]">{mode.hint}</span>
                 {running && task.state === 'working' && (
                   <button
                     onClick={() => send(true)}
@@ -568,7 +568,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
                 <button
                   onClick={() => send(false)}
                   disabled={mode.disabled || sending || !draft.trim()}
-                  className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-sky-500 text-white font-medium hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {sending ? 'Đang gửi…' : mode.label}
                 </button>
@@ -677,7 +677,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           ? <span className="flex items-center gap-1 text-amber-300"><span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />đang chạy</span>
           : <span className="text-gray-600">{turns ? `${turns} lượt làm việc` : 'chưa có lượt làm việc'}</span>}
         <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
-          <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-sky-500" />
+          <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-indigo-500" />
           suy nghĩ
         </label>
       </div>
@@ -700,7 +700,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
       </div>
       <div className="border-t border-gray-800 p-3 min-w-0">
         {err && <div className="mb-2 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2">{err}</div>}
-        <div className="rounded-lg ring-1 bg-gray-900 ring-gray-700 focus-within:ring-sky-500/60">
+        <div className="rounded-lg ring-1 bg-gray-900 ring-gray-700 focus-within:ring-indigo-500/60">
           <textarea
             value={draft}
             onChange={e => setDraft(e.target.value)}
@@ -716,7 +716,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
             className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
           />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
-            <span className="text-[11px] text-gray-500 leading-snug flex-1 min-w-[8rem]">
+            <span className="text-[12px] text-gray-500 leading-snug flex-1 min-w-[8rem]">
               {live
                 ? 'Enter: tin vào thẳng lượt đang chạy, agent đọc ở bước kế tiếp (backend chưa hỗ trợ thì chờ lượt này xong) · ■ Dừng & chỉ hướng: cắt lượt này, trả lời tin của bạn ngay.'
                 : 'Tin vào thread, gửi cho agent — lượt sau tiếp tục cùng phiên.'}
@@ -733,7 +733,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
             <button
               onClick={() => send(false)}
               disabled={sending || !draft.trim()}
-              className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-sky-500 text-white font-medium hover:bg-sky-400 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {sending ? 'Đang gửi…' : live ? 'Gửi vào lượt' : 'Gửi'}
             </button>
@@ -776,10 +776,10 @@ function RunningNow({ entries, tools }: { entries: TaskLogEntry[]; tools: number
         {tools > 0 && <span className="text-gray-600 shrink-0">· {tools} tool call</span>}
       </div>
       {pending && meta?.command && (
-        <pre className="mt-1 ml-[18px] text-[11px] text-gray-300 bg-black/40 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-40 overflow-auto font-mono">{meta.command}</pre>
+        <pre className="mt-1 ml-[18px] text-[12px] text-gray-300 bg-black/40 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-40 overflow-auto font-mono">{meta.command}</pre>
       )}
       {pending && head && !meta?.command && head.arg && (
-        <div className="mt-0.5 ml-[18px] font-mono text-[11px] text-gray-400 truncate">{head.arg}</div>
+        <div className="mt-0.5 ml-[18px] font-mono text-[12px] text-gray-400 truncate">{head.arg}</div>
       )}
     </div>
   )

@@ -44,11 +44,11 @@ function TaskCard({ task, kids, onOpen }: { task: Task; kids: { total: number; d
       className="w-full text-left rounded-lg bg-gray-900 ring-1 ring-gray-800 hover:ring-gray-700 p-3 transition-colors"
     >
       <div className="flex items-start gap-2">
-        <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>
+        <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>
           {task.state}
         </span>
         {task.priority > 0 && (
-          <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300 shrink-0">
+          <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300 shrink-0">
             P{task.priority}
           </span>
         )}
@@ -58,22 +58,22 @@ function TaskCard({ task, kids, onOpen }: { task: Task; kids: { total: number; d
         {truncate(task.title, 90)}
       </div>
       {kids && (
-        <div className="mt-1 text-[11px] text-gray-500" title="child tasks split off this one">
+        <div className="mt-1 text-[12px] text-gray-500" title="child tasks split off this one">
           {kids.done}/{kids.total} children finished
           {task.state === 'blocked' && task.blocked_on === 'children' && kids.done < kids.total && ' — wakes when they all have'}
         </div>
       )}
-      <div className="mt-2 flex items-center gap-2 text-[11px] text-gray-500">
+      <div className="mt-2 flex items-center gap-2 text-[12px] text-gray-500">
         <span className="font-mono">{task.created_by}</span>
         <span>→</span>
         <span className="font-mono">{task.claimed_by || task.assigned_to || 'any'}</span>
         <span className="ml-auto">{ago(task.created_at)}</span>
       </div>
       {task.state === 'failed' && task.fail_reason && (
-        <div className="mt-1.5 text-[11px] text-red-400">{FAIL_REASON[task.fail_reason] ?? task.fail_reason}</div>
+        <div className="mt-1.5 text-[12px] text-red-400">{FAIL_REASON[task.fail_reason] ?? task.fail_reason}</div>
       )}
       {task.state === 'blocked' && (
-        <div className="mt-1.5 text-[11px] text-violet-300">
+        <div className="mt-1.5 text-[12px] text-violet-300">
           {task.blocked_on === 'human'
             ? /* Says what to do, not just what is true — this is the one state
                  on the board that needs a person and can be cleared by one. */
@@ -82,7 +82,7 @@ function TaskCard({ task, kids, onOpen }: { task: Task; kids: { total: number; d
         </div>
       )}
       {task.state !== 'failed' && (task.attempts > 1 || task.continuations > 0 || leaseExpired) && (
-        <div className="mt-1.5 text-[11px] text-amber-400">
+        <div className="mt-1.5 text-[12px] text-amber-400">
           {leaseExpired
             ? 'lease lapsed — will be reclaimed'
             : [
@@ -114,7 +114,7 @@ function Exchange({ mail, sideTalk, self }: { mail: AgentMessage[]; sideTalk: Ag
           onClick={() => setOpen(expanded ? null : m.id)}
           className="w-full text-left flex items-baseline gap-2 hover:bg-gray-900/60 rounded px-1 -mx-1 py-0.5"
         >
-          <span className={`font-mono shrink-0 ${m.from_agent === self ? 'text-sky-300' : 'text-gray-300'}`}>
+          <span className={`font-mono shrink-0 ${m.from_agent === self ? 'text-indigo-300' : 'text-gray-300'}`}>
             {m.from_agent}
           </span>
           {m.to_agent && <span className="text-gray-600 shrink-0">→ {m.to_agent}</span>}
@@ -122,7 +122,7 @@ function Exchange({ mail, sideTalk, self }: { mail: AgentMessage[]; sideTalk: Ag
           <span className="ml-auto text-gray-600 shrink-0">{ago(m.created_at)}</span>
         </button>
         {expanded && (
-          <div className={`mt-1 ml-1 pl-2 border-l ${loose ? 'border-gray-800' : 'border-sky-500/30'}`}>
+          <div className={`mt-1 ml-1 pl-2 border-l ${loose ? 'border-gray-800' : 'border-indigo-500/30'}`}>
             <MessageMarkdown>{m.body}</MessageMarkdown>
           </div>
         )}
@@ -134,7 +134,7 @@ function Exchange({ mail, sideTalk, self }: { mail: AgentMessage[]; sideTalk: Ag
     <div className="space-y-3">
       {mail.length > 0 && (
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-2">
+          <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-2">
             Trao đổi về task này · {mail.length}
           </div>
           <ol className="space-y-0.5">{mail.map(m => line(m, false))}</ol>
@@ -142,10 +142,10 @@ function Exchange({ mail, sideTalk, self }: { mail: AgentMessage[]; sideTalk: Ag
       )}
       {sideTalk.length > 0 && (
         <div>
-          <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">
+          <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-1">
             Cùng lúc, giữa các agent này · {sideTalk.length}
           </div>
-          <p className="text-[11px] text-gray-600 mb-2">
+          <p className="text-[12px] text-gray-600 mb-2">
             Suy ra từ ai đang làm task và khoảng thời gian nó chạy — không phải agent chủ động gắn vào task.
             Gắn đúng bằng <code className="font-mono">bomclaw msg --task</code>.
           </p>
@@ -166,7 +166,7 @@ function Output({ call, artifacts, taskID, channelID }: { call: Call; artifacts:
   if (artifacts.length === 0) return null
   return (
     <div>
-      <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-2">
+      <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-2">
         Output · {artifacts.length}
       </div>
       {modal}
@@ -176,7 +176,7 @@ function Output({ call, artifacts, taskID, channelID }: { call: Call; artifacts:
             <button
               onClick={() => open(a)}
               disabled={busy}
-              className="min-w-0 flex-1 text-left truncate text-sky-300 hover:underline"
+              className="min-w-0 flex-1 text-left truncate text-indigo-300 hover:underline"
             >
               {a.title}
             </button>
@@ -303,24 +303,24 @@ function Project({ call, detail, projects, onChanged, onOpenFiles, readOnly }: {
 
       {detail.project?.workspace ? (
         <div className="flex items-baseline gap-2">
-          <span className="font-mono text-[11px] text-gray-500 break-all min-w-0" title="thư mục các run chạy trong đó">
+          <span className="font-mono text-[12px] text-gray-500 break-all min-w-0" title="thư mục các run chạy trong đó">
             {detail.project.workspace}
           </span>
           {onOpenFiles && (
             <button
               onClick={() => onOpenFiles(detail.project!.id)}
-              className="shrink-0 text-[11px] text-sky-300 hover:underline"
+              className="shrink-0 text-[12px] text-indigo-300 hover:underline"
             >
               Preview ▸
             </button>
           )}
         </div>
       ) : (
-        <div className="text-[11px] text-amber-400/80">
+        <div className="text-[12px] text-amber-400/80">
           Chưa thuộc dự án nào — run chạy trong thư mục riêng của agent, không phải folder dự án.
         </div>
       )}
-      {err && <div className="text-[11px] text-red-300">{err}</div>}
+      {err && <div className="text-[12px] text-red-300">{err}</div>}
     </div>
   )
 }
@@ -431,7 +431,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
           <button
             onClick={() => { void navigator.clipboard?.writeText(location.href) }}
             title="Chép link tới task này"
-            className="shrink-0 px-1.5 py-0.5 rounded ring-1 ring-gray-800 text-[11px] text-gray-500 hover:text-sky-300 hover:ring-sky-500/40"
+            className="shrink-0 px-1.5 py-0.5 rounded ring-1 ring-gray-800 text-[12px] text-gray-500 hover:text-indigo-300 hover:ring-indigo-500/40"
           >
             link
           </button>
@@ -441,7 +441,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
         <div className="md:hidden flex border-b border-gray-800 text-xs">
           {(['session', 'detail'] as const).map(k => (
             <button key={k} onClick={() => setPane(k)}
-              className={`flex-1 py-2 ${pane === k ? 'text-gray-100 border-b-2 border-sky-500' : 'text-gray-500'}`}>
+              className={`flex-1 py-2 ${pane === k ? 'text-gray-100 border-b-2 border-indigo-500' : 'text-gray-500'}`}>
               {k === 'session' ? 'Phiên' : 'Chi tiết'}
             </button>
           ))}
@@ -457,8 +457,8 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
             <>
               <div>
                 <div className="flex items-center gap-2">
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${taskStateStyle(t.state)}`}>{t.state}</span>
-                  <span className="text-[11px] text-gray-500">
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${taskStateStyle(t.state)}`}>{t.state}</span>
+                  <span className="text-[12px] text-gray-500">
                     attempt {t.attempts}/{t.max_attempts} · run {t.continuations + 1}/{t.max_continuations} · depth {t.depth}
                     {t.kind !== 'manual' && <> · {t.kind}</>}
                   </span>
@@ -482,8 +482,8 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {t.checkpoint && (
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">Checkpoint · fed to the next run</div>
-                  <pre className="text-xs text-gray-300 bg-gray-900 rounded p-3 ring-1 ring-sky-500/20 whitespace-pre-wrap break-words">
+                  <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-1">Checkpoint · fed to the next run</div>
+                  <pre className="text-xs text-gray-300 bg-gray-900 rounded p-3 ring-1 ring-indigo-500/20 whitespace-pre-wrap break-words">
                     {t.checkpoint}
                   </pre>
                 </div>
@@ -491,7 +491,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {t.result && (
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">Result</div>
+                  <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-1">Result</div>
                   <pre className="text-xs text-gray-300 bg-gray-900 rounded p-3 ring-1 ring-gray-800 whitespace-pre-wrap break-words">
                     {t.result}
                   </pre>
@@ -517,7 +517,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
                   <dt className="text-gray-600">goal</dt>
                   <dd className="text-gray-300">
                     {detail.context_open
-                      ? <span className="text-sky-300">{detail.context_open} still open</span>
+                      ? <span className="text-indigo-300">{detail.context_open} still open</span>
                       : <span className="text-emerald-300">nothing open</span>}
                     {!!detail.context_budget && (
                       // Amber as the budget runs out: past it the goal stops
@@ -544,14 +544,14 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
               {detail.thread_root && onOpenThread ? (
                 <button
                   onClick={() => onOpenThread(detail.thread_root!)}
-                  className="block text-left text-xs text-sky-300 hover:underline"
+                  className="block text-left text-xs text-indigo-300 hover:underline"
                 >
                   → thread trong phòng{detail.project ? ` #${detail.project.name}` : ''} (nơi việc này được giao)
                 </button>
               ) : detail.project && onOpenChannel ? (
                 <button
                   onClick={() => onOpenChannel(detail.project!.id)}
-                  className="block text-left text-xs text-sky-300 hover:underline"
+                  className="block text-left text-xs text-indigo-300 hover:underline"
                 >
                   → mở phòng #{detail.project.name}
                 </button>
@@ -566,7 +566,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {detail!.children?.length > 0 && (
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-2">
+                  <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-2">
                     Children · {detail!.children.filter(c => ['completed', 'failed', 'canceled', 'rejected'].includes(c.state)).length}/{detail!.children.length} finished
                   </div>
                   <ol className="space-y-1.5">
@@ -580,7 +580,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
                     ))}
                   </ol>
                   {t.state === 'blocked' && t.blocked_on === 'children' && (
-                    <div className="mt-1.5 text-[11px] text-violet-300">it resumes, with their results, when the last one finishes</div>
+                    <div className="mt-1.5 text-[12px] text-violet-300">it resumes, with their results, when the last one finishes</div>
                   )}
                 </div>
               )}
@@ -636,7 +636,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {detail!.runs?.length > 0 && (
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-2">Runs</div>
+                  <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-2">Runs</div>
                   <ol className="space-y-1.5">
                     {detail!.runs.map((r, i) => {
                       const ended = r.ended_at ? new Date(r.ended_at).getTime() : Date.now()
@@ -658,7 +658,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {awaitingPerson && (
                 <div className="rounded ring-1 ring-violet-500/40 bg-violet-500/5 p-3">
-                  <div className="text-[11px] uppercase tracking-wider text-violet-300/80 mb-2">
+                  <div className="text-[12px] uppercase tracking-wider text-violet-300/80 mb-2">
                     Agent đang chờ bạn
                   </div>
                   {t.checkpoint ? (
@@ -676,7 +676,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
 
               {detail!.events.length > 0 && (
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-2">History</div>
+                  <div className="text-[12px] uppercase tracking-wider text-gray-600 mb-2">History</div>
                   <ol className="space-y-1.5">
                     {detail!.events.map(e => (
                       <li key={e.id} className="flex items-baseline gap-2 text-xs">
@@ -709,7 +709,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
               <button
                 onClick={resume}
                 disabled={busy}
-                className="px-3 py-1.5 text-sm rounded ring-1 ring-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm rounded ring-1 ring-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
                 title="Grant 5 more attempts/continuations and put it back in the queue"
               >
                 Resume (+5)

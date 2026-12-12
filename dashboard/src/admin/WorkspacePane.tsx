@@ -255,7 +255,7 @@ function InviteBox({ call, onCreated }: { call: Call; onCreated: () => void }) {
         <label className="flex items-center gap-1 text-xs text-gray-400">
           <input type="checkbox" checked={multi} onChange={e => setMulti(e.target.checked)} /> dùng nhiều lần
         </label>
-        <button type="submit" disabled={busy} className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-sm disabled:opacity-50">
+        <button type="submit" disabled={busy} className="px-3 py-1.5 rounded-md bg-brand hover:bg-brand-hover text-sm disabled:opacity-50">
           {busy ? 'Đang tạo…' : 'Tạo link mời'}
         </button>
       </form>
@@ -349,8 +349,8 @@ function TwoFactor({ me }: { me: Me }) {
     <div className="pt-3 mt-1 border-t border-gray-800 space-y-2">
       <div className="flex items-center gap-2">
         <h3 className="text-sm text-gray-200">Xác thực hai lớp</h3>
-        <span className={`text-[11px] px-1.5 rounded ${on ? 'bg-green-500/15 text-green-300' : 'bg-gray-700 text-gray-400'}`}>{on ? 'đang bật' : 'đang tắt'}</span>
-        {on && left !== undefined && left <= 3 && <span className="text-[11px] text-amber-300">còn {left} mã khôi phục</span>}
+        <span className={`text-[12px] px-1.5 rounded ${on ? 'bg-green-500/15 text-green-300' : 'bg-gray-700 text-gray-400'}`}>{on ? 'đang bật' : 'đang tắt'}</span>
+        {on && left !== undefined && left <= 3 && <span className="text-[12px] text-amber-300">còn {left} mã khôi phục</span>}
       </div>
       {codes.length > 0 && (
         <div className="rounded-md bg-amber-500/10 ring-1 ring-amber-500/30 p-3 text-xs text-amber-100 space-y-1">
@@ -365,7 +365,7 @@ function TwoFactor({ me }: { me: Me }) {
         <form onSubmit={enable} className="space-y-2 text-xs text-gray-400">
           <p>Trong Google Authenticator / 1Password / Authy, thêm tài khoản bằng khoá này (hoặc mở link trên điện thoại):</p>
           <code className="block font-mono text-sm text-gray-100 break-all select-all">{setup.secret.match(/.{1,4}/g)?.join(' ')}</code>
-          <a href={setup.uri} className="text-sky-300 hover:text-sky-200 break-all">{setup.uri.slice(0, 60)}…</a>
+          <a href={setup.uri} className="text-indigo-300 hover:text-indigo-200 break-all">{setup.uri.slice(0, 60)}…</a>
           <div className="flex gap-2">
             <input value={code} onChange={e => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code"
               placeholder="Mã 6 số" className={`${field} w-32 font-mono`} />
@@ -409,7 +409,7 @@ function PlanBox({ call }: { call: Call }) {
       <div key={label} className="min-w-0">
         <div className="flex justify-between text-xs"><span className="text-gray-400">{label}</span>
           <span className={`tabular-nums ${full ? 'text-amber-300' : 'text-gray-300'}`}>{fmt(used)} / {unlimited ? '∞' : fmt(max)}</span></div>
-        <div className="mt-1 h-1.5 rounded bg-gray-800 overflow-hidden"><div className={`h-full ${full ? 'bg-amber-400' : 'bg-sky-500'}`} style={{ width: `${pct}%` }} /></div>
+        <div className="mt-1 h-1.5 rounded bg-gray-800 overflow-hidden"><div className={`h-full ${full ? 'bg-amber-400' : 'bg-brand'}`} style={{ width: `${pct}%` }} /></div>
       </div>
     )
   }
@@ -418,10 +418,10 @@ function PlanBox({ call }: { call: Call }) {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-gray-300">Gói {p.name}</h2>
         {u.subscription?.period_end && !String(u.subscription.period_end).startsWith('0001') && (
-          <span className="text-[11px] text-gray-500">tới {new Date(u.subscription.period_end).toLocaleDateString()}</span>
+          <span className="text-[12px] text-gray-500">tới {new Date(u.subscription.period_end).toLocaleDateString()}</span>
         )}
         {p.id !== 'internal' && (
-          <a href="/pricing" target="_blank" rel="noreferrer" className="ml-auto text-xs text-sky-300 hover:underline">Xem các gói · nâng gói ↗</a>
+          <a href="/pricing" target="_blank" rel="noreferrer" className="ml-auto text-xs text-indigo-300 hover:underline">Xem các gói · nâng gói ↗</a>
         )}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -430,7 +430,7 @@ function PlanBox({ call }: { call: Call }) {
         {row('Bot', u.bots, p.bots)}
       </div>
       <CreditBox call={call} />
-      {p.id === 'free' && <p className="text-[11px] text-gray-500">Chạm giới hạn thì không mất gì, chỉ không thêm được. Nâng gói: liên hệ quản trị viên (thanh toán qua chuyển khoản).</p>}
+      {p.id === 'free' && <p className="text-[12px] text-gray-500">Chạm giới hạn thì không mất gì, chỉ không thêm được. Nâng gói: liên hệ quản trị viên (thanh toán qua chuyển khoản).</p>}
     </section>
   )
 }
@@ -459,14 +459,14 @@ function CreditBox({ call }: { call: Call }) {
           </>
         )}
       </div>
-      <p className="text-[11px] text-gray-500">
+      <p className="text-[12px] text-gray-500">
         1 credit = 1.000đ. Mỗi lượt trừ theo lượng việc thật (token + {c.sandbox_per_minute} credit mỗi phút máy chạy), tối đa một trần mỗi lượt.
         Gõ <code className="text-gray-400">#nhanh</code>, <code className="text-gray-400">#kỹ</code> hoặc <code className="text-gray-400">#max</code> trong tin nhắn để tự chọn mức; không gõ gì thì hệ thống tự chọn.
       </p>
       {c.turns?.length > 0 && (
         <div className="overflow-x-auto">
           <table className="min-w-full text-xs">
-            <thead className="text-[10px] uppercase tracking-wide text-gray-500"><tr><th className="py-1 pr-3 text-left">Lúc</th><th className="py-1 pr-3 text-left">Phòng</th><th className="py-1 pr-3 text-left">Mức</th><th className="py-1 text-right">Credit</th></tr></thead>
+            <thead className="text-[11px] uppercase tracking-wide text-gray-500"><tr><th className="py-1 pr-3 text-left">Lúc</th><th className="py-1 pr-3 text-left">Phòng</th><th className="py-1 pr-3 text-left">Mức</th><th className="py-1 text-right">Credit</th></tr></thead>
             <tbody>
               {c.turns.map((t: any) => (
                 <tr key={t.trace_id} className="border-t border-gray-800/70">
@@ -481,7 +481,7 @@ function CreditBox({ call }: { call: Call }) {
         </div>
       )}
       {c.grants?.length > 0 && (
-        <p className="text-[11px] text-gray-500">Đã nạp: {c.grants.map((g: any) => `${g.credits > 0 ? '+' : ''}${fmtCredit(g.credits)} (${g.note || g.kind}, ${new Date(g.created_at).toLocaleDateString()})`).join(' · ')}</p>
+        <p className="text-[12px] text-gray-500">Đã nạp: {c.grants.map((g: any) => `${g.credits > 0 ? '+' : ''}${fmtCredit(g.credits)} (${g.note || g.kind}, ${new Date(g.created_at).toLocaleDateString()})`).join(' · ')}</p>
       )}
     </div>
   )

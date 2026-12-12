@@ -104,7 +104,7 @@ export default function BurnPane({ call }: { call: Call }) {
             {data.days.map(d => (
               <div key={d.day} className="relative flex flex-col items-center justify-end h-full min-w-[22px] flex-1" title={`${d.day}: ${usd(d.cost_usd)} · ${d.calls} lượt`}>
                 <div className="w-full max-w-[28px] rounded-t bg-amber-400/80" style={{ height: `${Math.max(2, 100 * d.cost_usd / maxDay)}%` }} />
-                <span className="absolute -bottom-5 text-[10px] text-gray-500 tabular-nums">{d.day.slice(5)}</span>
+                <span className="absolute -bottom-5 text-[11px] text-gray-500 tabular-nums">{d.day.slice(5)}</span>
               </div>
             ))}
           </div>
@@ -121,7 +121,7 @@ export default function BurnPane({ call }: { call: Call }) {
         </div>
         <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
           <table className="min-w-full text-sm tabular-nums">
-            <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+            <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
               <tr>
                 {[view === 'channels' ? 'Phòng' : 'Người yêu cầu', 'Chi phí', 'Tỉ lệ', 'Lượt', 'Token', 'Cache hit'].map(h => (
                   <th key={h} className="px-3 py-2 text-right first:text-left whitespace-nowrap">{h}</th>
@@ -139,8 +139,8 @@ export default function BurnPane({ call }: { call: Call }) {
                       <td className="px-3 py-2 text-left">
                         <span className="mr-1 text-gray-500">{isOpen ? '▾' : '▸'}</span>
                         <span className="text-gray-100">{row.label}</span>
-                        {'kind' in row && <span className="ml-2 rounded px-1 text-[10px] text-gray-400 ring-1 ring-gray-700">{KIND[row.kind]}</span>}
-                        {'archived' in row && row.archived && <span className="ml-1 text-[10px] text-gray-500">đã archive</span>}
+                        {'kind' in row && <span className="ml-2 rounded px-1 text-[11px] text-gray-400 ring-1 ring-gray-700">{KIND[row.kind]}</span>}
+                        {'archived' in row && row.archived && <span className="ml-1 text-[11px] text-gray-500">đã archive</span>}
                       </td>
                       <td className="px-3 py-2 text-right text-amber-200">{usd(row.cost_usd)}</td>
                       <td className="px-3 py-2 text-right"><Bar part={row.cost_usd} whole={total?.cost_usd ?? 0} /></td>
@@ -167,7 +167,7 @@ export default function BurnPane({ call }: { call: Call }) {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[11px] text-gray-500">
+        <p className="mt-2 text-[12px] text-gray-500">
           Người yêu cầu là người viết dòng gọi agent trong phòng, người (hoặc agent) tạo task, hoặc lịch tự động. Chat Telegram và chat dashboard với agent tính cho superadmin.
         </p>
       </section>
@@ -193,7 +193,7 @@ function Bar({ part, whole }: { part: number; whole: number }) {
 function Breakdown({ title, rows, whole }: { title: string; rows: Share[]; whole: number }) {
   return (
     <div>
-      <div className="mb-1 text-[11px] uppercase tracking-wider text-gray-500">{title}</div>
+      <div className="mb-1 text-[12px] uppercase tracking-wider text-gray-500">{title}</div>
       <ul className="space-y-1">
         {rows.map(r => (
           <li key={r.key} className="flex items-center gap-2 text-xs">
@@ -211,9 +211,9 @@ function Breakdown({ title, rows, whole }: { title: string; rows: Share[]; whole
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="rounded-lg bg-gray-900/60 ring-1 ring-gray-800 px-4 py-3 min-w-0">
-      <div className="text-[11px] uppercase tracking-wider text-gray-500">{label}</div>
+      <div className="text-[12px] uppercase tracking-wider text-gray-500">{label}</div>
       <div className="mt-1 truncate text-xl font-semibold text-gray-100 tabular-nums" title={value}>{value}</div>
-      {hint && <div className="mt-0.5 truncate text-[11px] text-gray-500" title={hint}>{hint}</div>}
+      {hint && <div className="mt-0.5 truncate text-[12px] text-gray-500" title={hint}>{hint}</div>}
     </div>
   )
 }

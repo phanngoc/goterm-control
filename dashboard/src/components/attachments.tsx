@@ -141,7 +141,7 @@ export function PostedFiles({ files }: { files: PostedFile[] }) {
       ) : (
         <a
           key={f.path} href={f.url} target="_blank" rel="noopener noreferrer" title={f.path}
-          className="rounded-md bg-gray-800 px-2 py-1 text-xs text-sky-300 ring-1 ring-gray-700 hover:bg-gray-700"
+          className="rounded-md bg-gray-800 px-2 py-1 text-xs text-indigo-300 ring-1 ring-gray-700 hover:bg-gray-700"
         >
           📎 {f.name}
         </a>
@@ -166,13 +166,13 @@ export function AttachmentChips({ items, onRemove }: { items: Attachment[]; onRe
           {a.isImage && a.preview ? (
             <img src={a.preview} alt={a.name} className={`h-16 w-16 object-cover ${a.state === 'uploading' ? 'opacity-50' : ''}`} />
           ) : (
-            <div className="flex h-16 w-28 items-center px-2 text-[11px] text-gray-300 break-all">📎 {a.name}</div>
+            <div className="flex h-16 w-28 items-center px-2 text-[12px] text-gray-300 break-all">📎 {a.name}</div>
           )}
           {a.state === 'uploading' && (
             <span className="absolute inset-0 m-auto block h-4 w-4 animate-spin rounded-full border-2 border-gray-200 border-t-transparent" />
           )}
           {a.state === 'error' && (
-            <span className="absolute bottom-0 inset-x-0 bg-red-600/80 text-center text-[10px] text-white">lỗi</span>
+            <span className="absolute bottom-0 inset-x-0 bg-red-600/80 text-center text-[11px] text-white">lỗi</span>
           )}
           <button
             type="button" onClick={() => onRemove(a.key)} title="Bỏ tệp này"

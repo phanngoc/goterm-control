@@ -118,7 +118,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
           <div role="tablist" className="flex rounded ring-1 ring-gray-700 overflow-hidden">
             {([['tree', 'Cây'], ['timeline', 'Timeline'], ['log', 'Log']] as const).map(([k, l]) => (
               <button key={k} role="tab" type="button" aria-selected={view === k} onClick={() => setView(k)}
-                className={`px-2.5 py-1 text-xs ${FOCUS} ${view === k ? 'bg-sky-500/20 text-sky-200' : 'text-gray-400 hover:bg-gray-800'}`}>{l}</button>
+                className={`px-2.5 py-1 text-xs ${FOCUS} ${view === k ? 'bg-indigo-500/20 text-indigo-200' : 'text-gray-400 hover:bg-gray-800'}`}>{l}</button>
             ))}
           </div>
           {view === 'tree' && (
@@ -144,7 +144,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
                       {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
                     </select>
                   </label>
-                  <p className="text-[11px] text-gray-600">Node bị ẩn: con của nó được đưa lên cha, không mất nhánh.</p>
+                  <p className="text-[12px] text-gray-600">Node bị ẩn: con của nó được đưa lên cha, không mất nhánh.</p>
                 </div>
               </>
             )}
@@ -153,7 +153,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
         <div className="flex items-center gap-2">
           <input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm trong trace…" aria-label="Tìm trong trace"
             className={`flex-1 min-w-0 px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 placeholder:text-gray-600 ${FOCUS}`} />
-          {matches && <span className="text-[11px] text-gray-500 shrink-0">{matches.size} kết quả</span>}
+          {matches && <span className="text-[12px] text-gray-500 shrink-0">{matches.size} kết quả</span>}
         </div>
       </div>
       <div className="flex-1 min-h-0">
@@ -188,7 +188,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
           <button type="button" onClick={onBack} className={BTN} aria-label="Về danh sách">← Traces</button>
           <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status] ?? ''}`} title={r.status} />
           <span className="text-sm font-medium text-gray-100 truncate max-w-[40ch]" title={r.name}>{r.name}</span>
-          <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">{r.agent_id}</span>
+          <span className="text-[12px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">{r.agent_id}</span>
           <span className="text-xs font-mono text-gray-400">{r.status === 'pending' ? 'đang chạy…' : dur(r.duration_ms)}</span>
           {r.ttft_ms > 0 && <span className="text-xs font-mono text-gray-500">ttft {dur(r.ttft_ms)}</span>}
           <span className="text-xs font-mono text-gray-400">{usd(r.cost_usd)}</span>
@@ -204,7 +204,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
           )}
           <span className="ml-auto flex items-center gap-2">
             {sessionKey && <button type="button" className={BTN} onClick={() => setSession(s => !s)} aria-pressed={session}>Session</button>}
-            <span className="font-mono text-[11px] text-gray-600">{r.trace_id.slice(0, 8)}</span>
+            <span className="font-mono text-[12px] text-gray-600">{r.trace_id.slice(0, 8)}</span>
             <CopyButton text={r.trace_id} label="copy id" />
           </span>
         </div>

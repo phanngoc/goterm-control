@@ -55,7 +55,7 @@ export default function SplitPane({ left, right }: { left: ReactNode; right: Rea
       <div
         role="separator" aria-orientation="vertical" aria-valuenow={leftW} aria-valuemin={LEFT_MIN} aria-valuemax={maxLeft}
         tabIndex={0} onPointerDown={onDown} onKeyDown={onKey}
-        className={`w-1.5 shrink-0 cursor-col-resize bg-gray-800 hover:bg-sky-500/50 active:bg-sky-500/70 ${FOCUS}`}
+        className={`w-1.5 shrink-0 cursor-col-resize bg-gray-800 hover:bg-indigo-500/50 active:bg-indigo-500/70 ${FOCUS}`}
         title="Kéo để đổi cỡ"
       />
       <div className="flex-1 min-w-0" style={{ minWidth: RIGHT_MIN }}>{right}</div>

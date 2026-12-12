@@ -124,7 +124,7 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
               {!rooms.some(r => r.id === channelID) && <option value={channelID}>{name}</option>}
               {rooms.filter(r => r.kind === 'channel' || r.id === channelID).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
-            <div className="text-[11px] text-fg-subtle">Wiki dự án · {visible.length} trang</div>
+            <div className="text-[12px] text-fg-subtle">Wiki dự án · {visible.length} trang</div>
           </div>
           {navOpen && <button onClick={() => setNavOpen(false)} className="text-fg-subtle md:hidden" aria-label="Đóng">✕</button>}
           <button onClick={() => setWikiNavHidden(true)} title="Thu gọn danh sách trang" aria-label="Thu gọn danh sách trang"
@@ -133,13 +133,13 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
         <div className="mt-3 flex gap-1.5">
           <button onClick={() => setAdding({ tab: 'new' })} className="flex-1 rounded bg-accent px-2 py-1 text-xs font-medium text-white">+ Trang mới</button>
           <button onClick={() => setAdding({ tab: 'paste' })} title="Dán hoặc tải lên plan / doc (md, html) — kể cả Claude artifact"
-            className="flex-1 rounded px-2 py-1 text-xs text-fg-muted ring-1 ring-line-strong hover:text-sky-300">⇪ Nhập plan/doc</button>
+            className="flex-1 rounded px-2 py-1 text-xs text-fg-muted ring-1 ring-line-strong hover:text-indigo-300">⇪ Nhập plan/doc</button>
         </div>
         <div className="mt-2 flex gap-1.5">
           <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Tìm trang, cả nội dung…"
             className="min-w-0 flex-1 rounded bg-surface-raised px-2 py-1 text-xs text-fg ring-1 ring-line outline-none focus:ring-line-strong" />
           <button onClick={() => setAsking(v => !v)} aria-pressed={asking} title="Hỏi wiki: trả lời từ các trang, có trích nguồn"
-            className={`shrink-0 rounded px-2 py-1 text-xs ring-1 ${asking ? 'bg-accent-soft text-fg ring-accent' : 'text-fg-muted ring-line-strong hover:text-sky-300'}`}>💬 Hỏi</button>
+            className={`shrink-0 rounded px-2 py-1 text-xs ring-1 ${asking ? 'bg-accent-soft text-fg ring-accent' : 'text-fg-muted ring-line-strong hover:text-indigo-300'}`}>💬 Hỏi</button>
         </div>
       </div>
       <nav className="chat-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-2 text-sm">
@@ -148,24 +148,24 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           🏠 Tổng quan
         </button>
         {q ? (<>
-          {found.length > 0 && <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Tiêu đề</div>}
+          {found.length > 0 && <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Tiêu đề</div>}
           {found.map(p => <PageLink key={p.path} p={p} active={p.path === path} depth={0} onOpen={open} href={wikiHref(channelID, p.path)} />)}
           {q.length >= 2 && (<>
-            <div className="px-2 pb-1 pt-3 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Trong nội dung{searching ? ' …' : ''}</div>
+            <div className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Trong nội dung{searching ? ' …' : ''}</div>
             {hits !== null && inBody.length === 0 && !searching && <p className="px-2 text-xs text-fg-subtle">Không thấy trong nội dung trang nào.</p>}
             {inBody.map(h => (
               <a key={h.path} href={wikiHref(channelID, h.path)}
                 onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); open(h.path) }}
                 className={`block rounded px-2 py-1.5 ${h.path === path ? 'bg-accent-soft' : 'hover:bg-surface-raised'}`}>
                 <span className="block truncate text-[13px] text-fg">{h.title}</span>
-                {h.snippet && <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-fg-subtle"><Snippet text={h.snippet} /></span>}
+                {h.snippet && <span className="mt-0.5 line-clamp-2 block text-[12px] leading-4 text-fg-subtle"><Snippet text={h.snippet} /></span>}
               </a>
             ))}
           </>)}
           {found.length === 0 && q.length < 2 && <p className="px-2 py-2 text-xs text-fg-subtle">Không có trang nào khớp.</p>}
         </>) : (
           <>
-            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-fg-subtle">Các trang</div>
+            <div className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-fg-subtle">Các trang</div>
             {pages === null ? <p className="px-2 text-xs text-fg-subtle">Đang tải…</p> :
               tree.length === 0 ? <p className="px-2 text-xs text-fg-subtle">Chưa có trang nào.</p> :
                 tree.map(n => <TreeItem key={n.path} n={n} depth={0} active={path} onOpen={open} channelID={channelID} />)}
@@ -177,11 +177,11 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
           className="w-full rounded px-2 py-1 text-xs text-fg-muted ring-1 ring-line-strong hover:text-violet-300 disabled:opacity-50">
           {genBusy ? 'Đang giao…' : '⚙ Sinh wiki Code'}
         </button>
-        {genNote && <p className="mt-1 text-[11px] text-fg-subtle">{genNote}</p>}
+        {genNote && <p className="mt-1 text-[12px] text-fg-subtle">{genNote}</p>}
       </div>
       <a href={`/app/admin/messages/${encodeURIComponent(channelID)}`}
         onClick={e => { e.preventDefault(); navigate(`/app/admin/messages/${encodeURIComponent(channelID)}`) }}
-        className="border-t border-line px-3 py-2 text-[11px] text-fg-subtle hover:text-fg">← Về phòng #{name}</a>
+        className="border-t border-line px-3 py-2 text-[12px] text-fg-subtle hover:text-fg">← Về phòng #{name}</a>
     </aside>
   )
 
@@ -197,7 +197,7 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
       }}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-sky-500/10 text-sm text-sky-200 ring-2 ring-inset ring-sky-400">
+        <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-indigo-500/10 text-sm text-indigo-200 ring-2 ring-inset ring-indigo-400">
           Thả file .md / .html để thêm vào wiki của {name}
         </div>
       )}
@@ -250,7 +250,7 @@ function PageLink({ p, active, depth, onOpen, href }: { p: WikiPageInfo; active:
       style={{ paddingLeft: `${depth * 14 + 22}px` }}>
       <span className="shrink-0 text-xs">{icon(p)}</span>
       <span className="truncate">{p.title}</span>
-      {p.generated && <span className="shrink-0 text-[10px] text-violet-300" title="Trang tự sinh từ code">⚙</span>}
+      {p.generated && <span className="shrink-0 text-[11px] text-violet-300" title="Trang tự sinh từ code">⚙</span>}
       {p.stale && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="Có thể lỗi thời: code nó mô tả đã đổi" />}
     </a>
   )
@@ -268,11 +268,11 @@ function TreeItem({ n, depth, active, onOpen, channelID }: { n: TreeNode; depth:
       <div className={`flex items-center rounded text-[13px] ${isActive ? 'bg-accent-soft text-fg' : 'text-fg-muted hover:bg-surface-raised hover:text-fg'}`}
         style={{ paddingLeft: `${depth * 14 + 4}px` }}>
         <button onClick={() => setOpen(v => !v)} aria-label={open ? 'Thu gọn' : 'Mở rộng'} aria-expanded={open}
-          className="grid h-6 w-[18px] shrink-0 place-items-center text-[10px] text-fg-subtle hover:text-fg">{open ? '▾' : '▸'}</button>
+          className="grid h-6 w-[18px] shrink-0 place-items-center text-[11px] text-fg-subtle hover:text-fg">{open ? '▾' : '▸'}</button>
         <button onClick={() => n.page ? onOpen(n.page.path) : setOpen(v => !v)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pr-2 text-left">
           <span className="shrink-0 text-xs">{n.path === KINDS.plan.folder ? KINDS.plan.icon : n.path === KINDS.doc.folder ? KINDS.doc.icon : n.page ? icon(n.page) : '📁'}</span>
           <span className="truncate">{label}</span>
-          <span className="ml-auto shrink-0 text-[10px] text-fg-subtle">{count(n)}</span>
+          <span className="ml-auto shrink-0 text-[11px] text-fg-subtle">{count(n)}</span>
         </button>
       </div>
       {open && n.children.map(c => <TreeItem key={c.path + (c.folder ? '/' : '')} n={c} depth={depth + 1} active={active} onOpen={onOpen} channelID={channelID} />)}
@@ -311,9 +311,9 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
         </div>
         <div className="mt-5 flex flex-wrap gap-2">
           <button onClick={() => onAdd('new')} className="rounded bg-accent px-3 py-1.5 text-xs font-medium text-white">+ Trang mới</button>
-          <button onClick={() => onAdd('paste')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-sky-300">⇪ Dán plan / doc HTML</button>
-          <button onClick={() => onAdd('file')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-sky-300">Tải file lên</button>
-          <button onClick={() => onAdd('artifact')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-sky-300">Từ artifact của task</button>
+          <button onClick={() => onAdd('paste')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-indigo-300">⇪ Dán plan / doc HTML</button>
+          <button onClick={() => onAdd('file')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-indigo-300">Tải file lên</button>
+          <button onClick={() => onAdd('artifact')} className="rounded px-3 py-1.5 text-xs text-fg-muted ring-1 ring-line-strong hover:text-indigo-300">Từ artifact của task</button>
         </div>
 
         {pages !== null && list.length === 0 && (
@@ -326,7 +326,7 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
 
         {home && (
           <button onClick={() => onOpen(home.path)} className="mt-6 block w-full rounded-xl bg-surface-raised p-4 text-left ring-1 ring-line hover:ring-line-strong">
-            <div className="text-[11px] uppercase tracking-wider text-fg-subtle">Trang chủ</div>
+            <div className="text-[12px] uppercase tracking-wider text-fg-subtle">Trang chủ</div>
             <div className="mt-1 text-base font-medium text-fg">{home.title}</div>
           </button>
         )}
@@ -353,9 +353,9 @@ function Section({ title, pages, onOpen, wide }: { title: string; pages: WikiPag
               <span className="shrink-0">{icon(p)}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-fg">{p.title}</span>
-                <span className="block truncate font-mono text-[10px] text-fg-subtle">{p.path}</span>
+                <span className="block truncate font-mono text-[11px] text-fg-subtle">{p.path}</span>
               </span>
-              <span className="shrink-0 text-right text-[11px] text-fg-subtle">
+              <span className="shrink-0 text-right text-[12px] text-fg-subtle">
                 {ago(p.mtime)}<br />{who(p.updated_by)}{p.version && p.version > 1 ? ` · v${p.version}` : ''}
               </span>
             </button>
@@ -415,7 +415,7 @@ function WikiHome({ call }: { call: Call }) {
                   <span className="min-w-0 flex-1 truncate font-medium text-fg">{c.name}</span>
                 </div>
                 {c.purpose && <p className="mt-2 line-clamp-2 text-xs text-fg-muted">{c.purpose}</p>}
-                <p className="mt-2 text-[11px] text-fg-subtle">
+                <p className="mt-2 text-[12px] text-fg-subtle">
                   {pages.length ? `${pages.length} trang · ${pages.filter(p => kindOf(p.path) === 'plan').length} plan · ${pages.filter(p => kindOf(p.path) === 'doc').length} doc · ${ago(pages[0].mtime)}` : 'chưa có trang'}
                 </p>
               </a>
@@ -434,9 +434,9 @@ function WikiHome({ call }: { call: Call }) {
                     <span className="shrink-0">{icon(p)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-fg">{p.title}</span>
-                      <span className="block truncate text-[11px] text-fg-subtle">{c.name} · <span className="font-mono">{p.path}</span></span>
+                      <span className="block truncate text-[12px] text-fg-subtle">{c.name} · <span className="font-mono">{p.path}</span></span>
                     </span>
-                    <span className="shrink-0 text-right text-[11px] text-fg-subtle">{ago(p.mtime)}<br />{who(p.updated_by)}</span>
+                    <span className="shrink-0 text-right text-[12px] text-fg-subtle">{ago(p.mtime)}<br />{who(p.updated_by)}</span>
                   </a>
                 </li>
               ))}

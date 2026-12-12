@@ -157,7 +157,7 @@ export default function AuthView({ config, invite, inviteToken, onDone, initialM
               <div>
                 <input autoFocus value={code} onChange={e => setCode(e.target.value)} inputMode="numeric"
                   placeholder="Mã 6 số từ ứng dụng xác thực" autoComplete="one-time-code" className={`${input} font-mono tracking-widest`} />
-                <p className="mt-1 text-[11px] text-gray-500">Mất điện thoại? Nhập một mã khôi phục (dạng abcd-efgh).</p>
+                <p className="mt-1 text-[12px] text-gray-500">Mất điện thoại? Nhập một mã khôi phục (dạng abcd-efgh).</p>
               </div>
             )}
           </>
@@ -168,14 +168,14 @@ export default function AuthView({ config, invite, inviteToken, onDone, initialM
             {!byEmail && <div>
               <input value={username} onChange={e => { setUserTouched(true); setUsername(e.target.value.toLowerCase()) }}
                 placeholder="username" autoComplete="username" className={input} />
-              <p className="mt-1 text-[11px] text-gray-500">Mọi người @{username || 'username'} để gọi bạn trong phòng.</p>
+              <p className="mt-1 text-[12px] text-gray-500">Mọi người @{username || 'username'} để gọi bạn trong phòng.</p>
             </div>}
             <input type="email" value={email} onChange={e => setEmail(e.target.value)} readOnly={!!invite?.email}
               placeholder="Email công việc" autoComplete="email" className={input} />
             <input type="password" value={password} onChange={e => setPassword(e.target.value)}
               placeholder="Mật khẩu (ít nhất 8 ký tự)" autoComplete="new-password" className={input} />
             {byEmail && (
-              <p className="text-[11px] text-gray-500">{config.self_serve
+              <p className="text-[12px] text-gray-500">{config.self_serve
                 ? 'Username được tạo từ email. Bước kế tiếp: đặt tên workspace của bạn.'
                 : 'Username được tạo từ email. Sau khi đăng ký, quản trị viên duyệt bạn vào workspace; tới lúc đó bạn chưa thấy phòng nào.'}</p>
             )}
@@ -200,7 +200,7 @@ export default function AuthView({ config, invite, inviteToken, onDone, initialM
 
         <button type="submit"
           disabled={busy || (mode === 'forgot' ? !login : !password || (mode === 'signin' ? !login || (needCode && !code.trim()) : byEmail ? !email.trim() : !username || (needsWorkspace && !config.bootstrap && !wsName.trim())))}
-          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm font-medium transition-colors">
+          className="w-full py-2 bg-brand hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed rounded-md text-sm font-medium transition-colors">
           {busy ? 'Đang xử lý…'
             : mode === 'forgot' ? 'Gửi link đặt lại'
             : mode === 'signin' ? (inviteToken ? 'Đăng nhập và tham gia' : 'Đăng nhập')
@@ -211,7 +211,7 @@ export default function AuthView({ config, invite, inviteToken, onDone, initialM
 
         {config.google && mode !== 'forgot' && (
           <>
-            <div className="flex items-center gap-2 text-[11px] text-gray-600"><span className="flex-1 border-t border-gray-800" />hoặc<span className="flex-1 border-t border-gray-800" /></div>
+            <div className="flex items-center gap-2 text-[12px] text-gray-600"><span className="flex-1 border-t border-gray-800" />hoặc<span className="flex-1 border-t border-gray-800" /></div>
             <a href={`/api/auth/google/start${inviteToken ? `?invite=${encodeURIComponent(inviteToken)}` : ''}`}
               className="w-full flex items-center justify-center gap-2 py-2 rounded-md bg-white text-gray-900 text-sm font-medium hover:bg-gray-100">
               <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden="true">

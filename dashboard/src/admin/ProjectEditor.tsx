@@ -609,24 +609,24 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             draggable onDragStart={ev => startPathDrag(ev, e.dir ? e.path + '/' : e.path)}
             title={`${e.path} — kéo vào khung Agent để nhắc tới`}
             className={`group flex items-center gap-1 pr-1 py-[3px] text-[13px] cursor-pointer select-none ${
-              isActive ? 'bg-sky-900/40 text-white' : isFolder ? 'bg-gray-800/60 text-gray-200' : 'text-gray-300 hover:bg-gray-800/50'}`}
+              isActive ? 'bg-indigo-900/40 text-white' : isFolder ? 'bg-gray-800/60 text-gray-200' : 'text-gray-300 hover:bg-gray-800/50'}`}
             style={{ paddingLeft: 8 + depth * 12 }}
           >
-            <span className="w-3 shrink-0 text-[10px] text-gray-500">{e.dir ? (expanded.has(e.path) ? '▾' : '▸') : ''}</span>
-            <span className={`truncate ${e.dir ? 'text-sky-300' : ''}`}>{e.name}</span>
-            {tabs.some(t => t.path === e.path && t.dirty) && <span className="text-amber-300 text-[10px]">●</span>}
+            <span className="w-3 shrink-0 text-[11px] text-gray-500">{e.dir ? (expanded.has(e.path) ? '▾' : '▸') : ''}</span>
+            <span className={`truncate ${e.dir ? 'text-indigo-300' : ''}`}>{e.name}</span>
+            {tabs.some(t => t.path === e.path && t.dirty) && <span className="text-amber-300 text-[11px]">●</span>}
             {/* On the selected row always, so a touch screen — no hover — can
                 still reach them. */}
             <span className={`ml-auto gap-0.5 shrink-0 ${isActive || isFolder ? 'flex' : 'hidden group-hover:flex'}`}>
               <button
                 title="Đổi tên / chuyển"
                 onClick={ev => { ev.stopPropagation(); rename(e) }}
-                className="px-1 text-[11px] text-gray-400 hover:text-sky-300"
+                className="px-1 text-[12px] text-gray-400 hover:text-indigo-300"
               >đổi</button>
               <button
                 title="Xoá"
                 onClick={ev => { ev.stopPropagation(); remove(e) }}
-                className="px-1 text-[11px] text-gray-400 hover:text-red-300"
+                className="px-1 text-[12px] text-gray-400 hover:text-red-300"
               >xoá</button>
             </span>
           </div>
@@ -685,8 +685,8 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             onClick={() => layoutRef.current.agent()} aria-pressed={agentOpen} aria-label="Agent"
             title={agentOpen ? 'Ẩn khung agent (⌘⇧I)' : 'Hiện khung agent (⌘⇧I)'}
             className={`ml-auto shrink-0 h-7 w-7 grid place-items-center rounded-lg cursor-pointer transition-colors duration-150
-              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
-              ${agentOpen ? 'text-sky-300 bg-[#2f3540]' : 'text-gray-400 hover:text-gray-100 hover:bg-white/5'}`}
+              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400
+              ${agentOpen ? 'text-indigo-300 bg-[#2f3540]' : 'text-gray-400 hover:text-gray-100 hover:bg-white/5'}`}
           >{Icon.agent}</button>
         </div>
         {/* Views. */}
@@ -699,23 +699,23 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             <button
               key={icon} onClick={() => toggle()} title={title} aria-pressed={on} aria-label={label}
               className={`flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs cursor-pointer transition-colors duration-150
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
-                ${on ? 'bg-[#2f3540] text-sky-200 shadow-sm' : 'text-gray-400 hover:text-gray-100'}`}
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400
+                ${on ? 'bg-[#2f3540] text-indigo-200 shadow-sm' : 'text-gray-400 hover:text-gray-100'}`}
             >
               {Icon[icon]}<span className="hidden lg:inline">{label}</span>
             </button>
           ))}
         </nav>
-        <span className="hidden xl:block text-[11px] text-gray-500 font-mono truncate min-w-0" title={root}>{root}</span>
+        <span className="hidden xl:block text-[12px] text-gray-500 font-mono truncate min-w-0" title={root}>{root}</span>
         <div className="flex items-center justify-end gap-2 min-w-0 flex-1">
           {standalone ? (
             <button
               onClick={() => navigator.clipboard?.writeText(location.origin + here)}
               title="Chép link tới file và dòng đang mở"
-              className="shrink-0 whitespace-nowrap text-xs text-gray-400 hover:text-sky-300 cursor-pointer hidden md:inline"
+              className="shrink-0 whitespace-nowrap text-xs text-gray-400 hover:text-indigo-300 cursor-pointer hidden md:inline"
             >chép link</button>
           ) : (
-            <a href={here} target="_blank" rel="noopener noreferrer" title="Mở editor ở tab riêng, tại file và dòng đang mở" className="text-xs text-gray-400 hover:text-sky-300 hidden md:inline">Tab riêng ↗</a>
+            <a href={here} target="_blank" rel="noopener noreferrer" title="Mở editor ở tab riêng, tại file và dòng đang mở" className="text-xs text-gray-400 hover:text-indigo-300 hidden md:inline">Tab riêng ↗</a>
           )}
           <button onClick={close} title={standalone ? 'Về phòng chat của dự án' : 'Đóng editor'}
             className="shrink-0 whitespace-nowrap text-xs text-gray-400 hover:text-white cursor-pointer">{standalone ? 'về phòng chat' : 'đóng'}</button>
@@ -743,7 +743,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
               </Suspense>
             </div>
             {!phone && !agentFlex && (
-              <div onPointerDown={e => dragWidth(e, agentWidth, setAgentWidth, 1)} className="w-1 shrink-0 cursor-col-resize bg-black/40 hover:bg-sky-700" title="Kéo để đổi cỡ" />
+              <div onPointerDown={e => dragWidth(e, agentWidth, setAgentWidth, 1)} className="w-1 shrink-0 cursor-col-resize bg-black/40 hover:bg-indigo-700" title="Kéo để đổi cỡ" />
             )}
           </>
         )}
@@ -752,9 +752,9 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
           <aside className="max-w-[45vw] shrink-0 flex flex-col border-r border-black/40 bg-[#181818] relative" style={{ width: explorerWidth }}>
             <div
               onPointerDown={e => dragWidth(e, explorerWidth, w => setExplorerWidth(Math.min(520, w)), 1, 180)}
-              className="absolute top-0 right-0 h-full w-1 cursor-col-resize hover:bg-sky-700 z-10" title="Kéo để đổi cỡ"
+              className="absolute top-0 right-0 h-full w-1 cursor-col-resize hover:bg-indigo-700 z-10" title="Kéo để đổi cỡ"
             />
-            <div className="flex items-center gap-2 px-3 h-8 text-[11px] uppercase tracking-wide shrink-0">
+            <div className="flex items-center gap-2 px-3 h-8 text-[12px] uppercase tracking-wide shrink-0">
               <button
                 onClick={() => setView('explorer')}
                 className={view === 'explorer' ? 'text-gray-200' : 'text-gray-500 hover:text-gray-300'}
@@ -803,7 +803,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             <button
               onClick={() => setSidebar(v => !v)} aria-pressed={sidebar}
               title="Files — cây thư mục / tìm kiếm (⌘B)" aria-label="Files"
-              className={`shrink-0 px-2.5 grid place-items-center border-r border-black/40 cursor-pointer ${sidebar ? 'text-sky-300' : 'text-gray-500 hover:text-gray-200'}`}
+              className={`shrink-0 px-2.5 grid place-items-center border-r border-black/40 cursor-pointer ${sidebar ? 'text-indigo-300' : 'text-gray-500 hover:text-gray-200'}`}
             >{Icon.sidebar}</button>
             {tabs.map(t => (
               <div
@@ -825,7 +825,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             {activeTab && isMarkdown(active) && (
               <button
                 onClick={() => setTabs(ts => ts.map(t => t.path === active ? { ...t, preview: !t.preview } : t))}
-                className={`ml-auto px-3 text-xs ${activeTab.preview ? 'text-sky-300' : 'text-gray-400 hover:text-white'}`}
+                className={`ml-auto px-3 text-xs ${activeTab.preview ? 'text-indigo-300' : 'text-gray-400 hover:text-white'}`}
               >xem trước</button>
             )}
           </div>
@@ -854,7 +854,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
                 {IMAGE.test(active)
                   ? <img src={projectURL(active)} alt={active} className="max-w-full max-h-[70vh] object-contain" />
                   : <p className="text-sm text-gray-500">File nhị phân — không mở được trong editor.</p>}
-                <a href={projectURL(active)} target="_blank" rel="noopener noreferrer" className="text-xs text-sky-300 hover:underline">mở file ↗</a>
+                <a href={projectURL(active)} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-300 hover:underline">mở file ↗</a>
               </div>
             ) : (
               <>
@@ -893,7 +893,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
               style={termMax || !codeOpen ? undefined : { height: termHeight }}
             >
               {!termMax && codeOpen && (
-                <div onPointerDown={startDrag} className="h-1 shrink-0 cursor-row-resize bg-black/40 hover:bg-sky-700" title="Kéo để đổi cỡ" />
+                <div onPointerDown={startDrag} className="h-1 shrink-0 cursor-row-resize bg-black/40 hover:bg-indigo-700" title="Kéo để đổi cỡ" />
               )}
               <div className="flex-1 min-h-0">
                 <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-gray-500">Đang mở terminal…</div>}>
@@ -910,7 +910,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
           )}
 
           {/* Status bar */}
-          <footer className="flex items-center gap-4 h-6 px-3 text-[11px] bg-[#007acc] text-white shrink-0" hidden={!codeOpen}>
+          <footer className="flex items-center gap-4 h-6 px-3 text-[12px] bg-[#007acc] text-white shrink-0" hidden={!codeOpen}>
             <span className="truncate">{active || project}</span>
             {activeTab && !activeTab.binary && (
               <span className="ml-auto flex items-center gap-4 whitespace-nowrap">
@@ -925,7 +925,7 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
         {showPreviewCol && (
           <>
             {!phone && showMain && (
-              <div onPointerDown={e => dragWidth(e, previewWidth, setPreviewWidth)} className="w-1 shrink-0 cursor-col-resize bg-black/40 hover:bg-sky-700" title="Kéo để đổi cỡ" />
+              <div onPointerDown={e => dragWidth(e, previewWidth, setPreviewWidth)} className="w-1 shrink-0 cursor-col-resize bg-black/40 hover:bg-indigo-700" title="Kéo để đổi cỡ" />
             )}
             <div className={previewFlex ? 'flex-1 min-w-0' : 'shrink-0 min-w-0'} style={phone ? { width: '100%' } : previewFlex ? undefined : { width: previewW }}>
               <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-gray-500">Đang mở preview…</div>}>

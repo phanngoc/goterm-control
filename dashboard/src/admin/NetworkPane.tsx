@@ -151,7 +151,7 @@ export default function NetworkPane({ call }: { call: Call }) {
         </header>
 
         {!view.sandboxed && (
-          <div className="rounded-md bg-sky-500/10 ring-1 ring-sky-500/30 px-3 py-2 text-sm text-sky-200">
+          <div className="rounded-md bg-indigo-500/10 ring-1 ring-indigo-500/30 px-3 py-2 text-sm text-indigo-200">
             Đây là workspace của operator: agent chạy trực tiếp trên máy, không qua sandbox, nên chính sách này không áp dụng.
           </div>
         )}
@@ -167,9 +167,9 @@ export default function NetworkPane({ call }: { call: Call }) {
           <div role="radiogroup" className="space-y-2">
             {MODES.map(m => (
               <label key={m.id}
-                className={`flex gap-3 rounded-lg p-3 ring-1 cursor-pointer ${mode === m.id ? 'ring-sky-500/60 bg-sky-500/5' : 'ring-gray-800 hover:bg-gray-900/60'} ${edit ? '' : 'cursor-default opacity-90'}`}>
+                className={`flex gap-3 rounded-lg p-3 ring-1 cursor-pointer ${mode === m.id ? 'ring-indigo-500/60 bg-indigo-500/5' : 'ring-gray-800 hover:bg-gray-900/60'} ${edit ? '' : 'cursor-default opacity-90'}`}>
                 <input type="radio" name="net-mode" value={m.id} checked={mode === m.id} disabled={!edit}
-                  onChange={() => setMode(m.id)} className="mt-1 accent-sky-500" />
+                  onChange={() => setMode(m.id)} className="mt-1 accent-indigo-500" />
                 <span>
                   <span className="block text-sm font-medium text-gray-100">{m.title}</span>
                   <span className="block text-xs text-gray-400 mt-0.5">{m.body}</span>
@@ -209,7 +209,7 @@ export default function NetworkPane({ call }: { call: Call }) {
         {edit && (
           <div className="flex items-center gap-3">
             <button type="button" onClick={() => save()} disabled={!dirty || busy}
-              className="px-3 py-1.5 rounded-md text-sm bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50">
+              className="px-3 py-1.5 rounded-md text-sm bg-brand hover:bg-brand-hover text-white disabled:opacity-50">
               {busy ? 'Đang lưu…' : 'Lưu thay đổi'}
             </button>
             {dirty && <button type="button" className={btn} onClick={() => take(view)}>Huỷ</button>}

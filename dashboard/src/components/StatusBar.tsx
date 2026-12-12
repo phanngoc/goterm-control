@@ -109,7 +109,7 @@ function StatCard({ label, value, color }: { label: string; value: string; color
 // turn while a judge checks it. One line each says what it is, where it stands
 // and why — enough to answer "what is it doing and how far along".
 const goalState: Record<string, { text: string; color: string }> = {
-  running: { text: 'đang chạy', color: 'text-blue-400' },
+  running: { text: 'đang chạy', color: 'text-indigo-400' },
   met: { text: 'đạt', color: 'text-green-400' },
   stopped: { text: 'dừng, chờ bạn', color: 'text-amber-400' },
   capped: { text: 'chạm trần, chờ bạn', color: 'text-amber-400' },

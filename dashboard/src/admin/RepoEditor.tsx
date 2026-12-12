@@ -98,14 +98,14 @@ export default function RepoEditor({ call, channelID, channelName, onClose, onCh
             <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
               {repos.map(r => (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
-                  <a href={r.url} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-sky-300 hover:underline">
+                  <a href={r.url} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-indigo-300 hover:underline">
                     <GitHubMark className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                     <span className="truncate">{r.repo}</span>
                   </a>
                   {r.role === 'primary'
-                    ? <span className="rounded bg-emerald-500/15 px-1.5 text-[11px] text-emerald-300 ring-1 ring-emerald-500/30">chính</span>
-                    : <span className="rounded bg-gray-800 px-1.5 text-[11px] text-gray-400">phụ</span>}
-                  {r.branch && <span className="font-mono text-[11px] text-gray-500">⎇ {r.branch}</span>}
+                    ? <span className="rounded bg-emerald-500/15 px-1.5 text-[12px] text-emerald-300 ring-1 ring-emerald-500/30">chính</span>
+                    : <span className="rounded bg-gray-800 px-1.5 text-[12px] text-gray-400">phụ</span>}
+                  {r.branch && <span className="font-mono text-[12px] text-gray-500">⎇ {r.branch}</span>}
                   {r.label && <span className="text-xs text-gray-400">{r.label}</span>}
                   <span className="ml-auto flex items-center gap-3 text-xs">
                     {r.role !== 'primary' && (
@@ -113,14 +113,14 @@ export default function RepoEditor({ call, channelID, channelName, onClose, onCh
                     )}
                     <button disabled={busy} onClick={() => apply('channels.repo_remove', { repo: r.id })} className="text-gray-500 hover:text-red-300 disabled:opacity-40" title="Chỉ bỏ link; repo trên GitHub và bản checkout giữ nguyên">bỏ link</button>
                   </span>
-                  {r.path && <div className="w-full font-mono text-[11px] text-gray-500 truncate" title={r.path}>checkout: {r.path}</div>}
+                  {r.path && <div className="w-full font-mono text-[12px] text-gray-500 truncate" title={r.path}>checkout: {r.path}</div>}
                 </li>
               ))}
             </ul>
           )}
 
           <div className="space-y-2 rounded-lg bg-gray-900/40 p-3 ring-1 ring-gray-800">
-            <div className="text-[11px] uppercase tracking-wide text-gray-500">Link repo</div>
+            <div className="text-[12px] uppercase tracking-wide text-gray-500">Link repo</div>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input value={repo} onChange={e => setRepo(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add() }}
                 placeholder="owner/name hoặc https://github.com/…" className={`${field} flex-1 font-mono`} />

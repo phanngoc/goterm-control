@@ -121,13 +121,13 @@ function NewWorkspace({ me, onDone, onLogout }: { me: Me; onDone: (m: Me) => voi
           <p className="text-sm text-gray-400">Chào {me.account?.display_name || me.account?.username}. Workspace là nơi công ty hoặc nhóm của bạn làm việc: mời người, tạo phòng cho từng dự án.</p>
         </div>
         <input id="ws-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Tên công ty / nhóm (vd. Acme)"
-          className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-md text-sm focus:outline-none focus:border-blue-500" />
-        <p className="text-[11px] text-gray-500">
+          className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-md text-sm focus:outline-none focus:border-indigo-500" />
+        <p className="text-[12px] text-gray-500">
           Bắt đầu ở gói <b>Free</b>: 5 thành viên, 3 phòng.{wanted && wanted !== 'free' ? ` Bạn chọn gói ${wanted} — sau khi tạo, liên hệ quản trị viên để kích hoạt.` : ''}
         </p>
         {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         <button type="submit" disabled={busy || !name.trim()}
-          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-md text-sm font-medium">{busy ? 'Đang tạo…' : 'Tạo workspace'}</button>
+          className="w-full py-2 bg-brand hover:bg-brand-hover disabled:opacity-50 rounded-md text-sm font-medium">{busy ? 'Đang tạo…' : 'Tạo workspace'}</button>
         <button type="button" onClick={onLogout} className="block w-full text-center text-xs text-gray-500 hover:text-gray-300">Đăng xuất</button>
       </form>
     </div>
@@ -164,7 +164,7 @@ function JoinCard({ me, invite, token }: { me: Me; invite: InvitePreview; token:
         </p>
         {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         <button onClick={join} disabled={busy}
-          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-md text-sm font-medium">
+          className="w-full py-2 bg-brand hover:bg-brand-hover disabled:opacity-50 rounded-md text-sm font-medium">
           {busy ? 'Đang tham gia…' : `Tham gia ${invite.workspace}`}
         </button>
         <a href="/" className="block text-xs text-gray-500 hover:text-gray-300">Để sau</a>
@@ -219,7 +219,7 @@ function ResetView({ token }: { token: string }) {
           placeholder="Nhập lại mật khẩu" autoComplete="new-password" className={field} />
         {err && <p role="alert" className="text-sm text-red-400">{err}</p>}
         <button type="submit" disabled={busy || !pw || !pw2}
-          className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-md text-sm font-medium">
+          className="w-full py-2 bg-brand hover:bg-brand-hover disabled:opacity-50 rounded-md text-sm font-medium">
           {busy ? 'Đang lưu…' : 'Đặt mật khẩu và đăng nhập'}
         </button>
         <a href="/" className="block text-center text-xs text-gray-500 hover:text-gray-300">Về trang đăng nhập</a>

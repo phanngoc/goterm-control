@@ -55,14 +55,14 @@ type GitHubInfo = {
   previews: boolean; previews_supported: boolean; note?: string
 }
 
-const btn = 'h-7 px-2.5 text-[11px] rounded-md ring-1 cursor-pointer transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed ' +
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400'
+const btn = 'h-7 px-2.5 text-[12px] rounded-md ring-1 cursor-pointer transition-colors duration-200 disabled:opacity-40 disabled:cursor-not-allowed ' +
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400'
 const field = 'h-8 px-2 text-xs rounded-md bg-gray-900 ring-1 ring-gray-700 text-gray-100 placeholder:text-gray-600 ' +
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400'
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400'
 
 const statusLook: Record<Deployment['status'], { label: string; cls: string }> = {
   queued: { label: 'chờ', cls: 'bg-gray-500/15 text-gray-300 ring-gray-500/30' },
-  running: { label: 'đang chạy', cls: 'bg-sky-500/15 text-sky-300 ring-sky-500/30' },
+  running: { label: 'đang chạy', cls: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30' },
   succeeded: { label: 'xong', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30' },
   failed: { label: 'lỗi', cls: 'bg-red-500/15 text-red-300 ring-red-500/30' },
   cancelled: { label: 'đã huỷ', cls: 'bg-gray-500/15 text-gray-400 ring-gray-500/30' },
@@ -105,8 +105,8 @@ export default function ShipPane({ call, channelID, busy, hasDatabase, onChanged
       <div role="tablist" aria-label="Ship engine" className="flex items-center gap-1 px-3 pt-2 border-b border-gray-800">
         {TABS.map(t => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-            className={`h-8 px-3 text-xs rounded-t-md cursor-pointer transition-colors duration-200 border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-              tab === t.id ? 'border-sky-400 text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
+            className={`h-8 px-3 text-xs rounded-t-md cursor-pointer transition-colors duration-200 border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+              tab === t.id ? 'border-indigo-400 text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
             {t.label}
           </button>
         ))}
@@ -198,20 +198,20 @@ function Deploys({ call, channelID, busy, onChanged }: { call: Call; channelID: 
           return (
             <li key={d.id} className={`rounded-lg ring-1 ${isOpen ? 'ring-gray-600 bg-gray-900/70' : 'ring-gray-800'}`}>
               <div className="flex items-center gap-2 px-3 py-2 min-w-0">
-                <span className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded ring-1 ${look.cls}`}>{look.label}</span>
+                <span className={`shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded ring-1 ${look.cls}`}>{look.label}</span>
                 <button onClick={() => { setLog(''); setOpen(isOpen ? null : d.id) }} aria-expanded={isOpen}
-                  className="min-w-0 flex-1 text-left cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+                  className="min-w-0 flex-1 text-left cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
                   <div className="flex items-center gap-2 min-w-0 text-xs text-gray-200">
                     <span className="shrink-0 font-medium">{what(d)}</span>
                     {d.commit && (
-                      <span className="shrink-0 font-mono text-[11px] px-1.5 py-px rounded bg-gray-800/80 ring-1 ring-gray-700 text-gray-200" title={d.commit}>
+                      <span className="shrink-0 font-mono text-[12px] px-1.5 py-px rounded bg-gray-800/80 ring-1 ring-gray-700 text-gray-200" title={d.commit}>
                         {d.commit.slice(0, 7)}{d.source === 'workdir' && d.dirty ? `+${d.dirty}` : ''}
                       </span>
                     )}
                     {d.subject && <span className="truncate text-gray-400" title={d.subject}>{d.subject}</span>}
-                    {d.id === liveID && <span className="shrink-0 text-[10px] text-emerald-300">● đang live</span>}
+                    {d.id === liveID && <span className="shrink-0 text-[11px] text-emerald-300">● đang live</span>}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-gray-500">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-gray-500">
                     <span>{d.actor_id || '—'} · {triggerLabel[d.trigger] ?? d.trigger}</span>
                     <span>{ago(d.created_at)}</span>
                     {took(d) && <span>{took(d)}</span>}
@@ -222,7 +222,7 @@ function Deploys({ call, channelID, busy, onChanged }: { call: Call; channelID: 
                   </div>
                 </button>
                 {d.url && d.status === 'succeeded' && d.kind !== 'destroy' && (
-                  <a href={d.url} target="_blank" rel="noreferrer" className="shrink-0 text-[11px] text-sky-300 hover:underline">mở ↗</a>
+                  <a href={d.url} target="_blank" rel="noreferrer" className="shrink-0 text-[12px] text-indigo-300 hover:underline">mở ↗</a>
                 )}
                 {canRollback && (
                   <button className={`${btn} shrink-0 ring-amber-500/40 text-amber-200 hover:bg-amber-500/15`}
@@ -238,7 +238,7 @@ function Deploys({ call, channelID, busy, onChanged }: { call: Call; channelID: 
                 )}
               </div>
               {isOpen && (
-                <pre ref={logBox} className="max-h-72 overflow-auto border-t border-gray-800 bg-black/60 p-3 text-[11px] leading-relaxed font-mono text-gray-300 whitespace-pre-wrap rounded-b-lg">
+                <pre ref={logBox} className="max-h-72 overflow-auto border-t border-gray-800 bg-black/60 p-3 text-[12px] leading-relaxed font-mono text-gray-300 whitespace-pre-wrap rounded-b-lg">
                   {log || (d.status === 'queued' ? 'Đang chờ lượt — mỗi dự án chỉ chạy một lần deploy tại một thời điểm.' : 'Không còn log (đã dọn bớt).')}
                 </pre>
               )}
@@ -257,7 +257,7 @@ const SCOPES = [
   { id: 'prod', label: 'PROD' },
 ]
 const scopeCls: Record<string, string> = {
-  all: 'bg-gray-500/15 text-gray-300', dev: 'bg-sky-500/15 text-sky-300',
+  all: 'bg-gray-500/15 text-gray-300', dev: 'bg-indigo-500/15 text-indigo-300',
   preview: 'bg-violet-500/15 text-violet-300', prod: 'bg-orange-500/15 text-orange-300',
 }
 
@@ -353,7 +353,7 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
       {note && <div className="text-xs text-emerald-300 rounded-lg bg-emerald-500/10 ring-1 ring-emerald-500/30 p-2.5">{note}</div>}
 
       {pol && (
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-400 rounded-lg ring-1 ring-gray-800 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2 text-[12px] text-gray-400 rounded-lg ring-1 ring-gray-800 px-3 py-2">
           <span>Agent publish PROD:</span>
           <span className={pol.required ? 'text-amber-300' : 'text-emerald-300'}>{pol.required ? 'chờ người duyệt' : 'tự làm'}</span>
           <select className={`${field} ml-auto py-0.5`} value={pol.mode} disabled={working} onChange={e => void setPolicy(e.target.value)}>
@@ -371,19 +371,19 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
       )}
 
       {slots.length > 0 && (
-        <div className="rounded-lg ring-1 ring-sky-500/30 bg-sky-500/5 p-3 space-y-2">
-          <div className="text-xs text-sky-200 font-medium">Secret agent đang xin — điền ở đây, agent không thấy giá trị</div>
+        <div className="rounded-lg ring-1 ring-indigo-500/30 bg-indigo-500/5 p-3 space-y-2">
+          <div className="text-xs text-indigo-200 font-medium">Secret agent đang xin — điền ở đây, agent không thấy giá trị</div>
           {slots.map(v => (
             <div key={v.name + v.scope} className="grid gap-1.5 sm:grid-cols-[auto_1fr_auto_auto] items-center text-xs">
-              <span className="font-mono text-gray-100">{v.name} <span className={`text-[10px] px-1 rounded ${scopeCls[v.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === v.scope)?.label ?? v.scope}</span>
-                {v.required && <span className="ml-1 text-[10px] text-amber-300">bắt buộc</span>}</span>
+              <span className="font-mono text-gray-100">{v.name} <span className={`text-[11px] px-1 rounded ${scopeCls[v.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === v.scope)?.label ?? v.scope}</span>
+                {v.required && <span className="ml-1 text-[11px] text-amber-300">bắt buộc</span>}</span>
               <input className={`${field} font-mono`} type="password" autoComplete="off" placeholder={v.why || 'giá trị'}
                 value={fill[v.name + v.scope] ?? ''} onChange={e => setFill(f => ({ ...f, [v.name + v.scope]: e.target.value }))} />
               <button disabled={working || !(fill[v.name + v.scope] ?? '')} onClick={() => void fillSecret(v)}
-                className={`${btn} ring-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>Lưu</button>
+                className={`${btn} ring-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25`}>Lưu</button>
               <button disabled={working} onClick={() => void generate(v)} title="Máy chủ tạo giá trị ngẫu nhiên — hợp cho khóa ký cookie/webhook do chính app dùng"
                 className={`${btn} ring-gray-700 text-gray-300 hover:bg-gray-800`}>Tạo ngẫu nhiên</button>
-              {v.why && <span className="sm:col-span-4 text-[11px] text-gray-500">Để làm gì: {v.why} · xin bởi {v.updated_by}</span>}
+              {v.why && <span className="sm:col-span-4 text-[12px] text-gray-500">Để làm gì: {v.why} · xin bởi {v.updated_by}</span>}
             </div>
           ))}
         </div>
@@ -395,8 +395,8 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
           {view!.proposals.map(p => (
             <div key={p.id} className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-mono text-gray-100">{p.unset ? 'xoá' : 'đặt'} {p.name}{p.unset ? '' : ` = ${p.value}`}</span>
-              <span className={`text-[10px] px-1 rounded ${scopeCls[p.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === p.scope)?.label ?? p.scope}</span>
-              <span className="text-[11px] text-gray-500">bởi {p.proposed_by}</span>
+              <span className={`text-[11px] px-1 rounded ${scopeCls[p.scope] ?? scopeCls.all}`}>{SCOPES.find(s => s.id === p.scope)?.label ?? p.scope}</span>
+              <span className="text-[12px] text-gray-500">bởi {p.proposed_by}</span>
               <span className="ml-auto flex gap-1.5">
                 <button disabled={working} onClick={() => void decide(p, true)} className={`${btn} ring-emerald-500/50 bg-emerald-500/15 text-emerald-200`}>Duyệt</button>
                 <button disabled={working} onClick={() => void decide(p, false)} className={`${btn} ring-gray-700 text-gray-400`}>Từ chối</button>
@@ -423,7 +423,7 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
         <ul className="divide-y divide-gray-800 rounded-lg ring-1 ring-gray-800">
           {vars.map(v => (
             <li key={v.name + v.scope} className="flex items-center gap-2 px-3 py-2 text-xs min-w-0">
-              <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${scopeCls[v.scope] ?? scopeCls.all}`}>
+              <span className={`shrink-0 text-[11px] px-1.5 py-0.5 rounded ${scopeCls[v.scope] ?? scopeCls.all}`}>
                 {SCOPES.find(s => s.id === v.scope)?.label ?? v.scope}
               </span>
               <span className="font-mono text-gray-100 shrink-0">{v.name}</span>
@@ -432,8 +432,8 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
                     🔒 {v.filled ? <span title="dấu vân tay — đổi khi giá trị đổi">#{v.digest}</span> : <span className="text-amber-300">chưa điền</span>}
                   </span>
                 : <span className="font-mono text-gray-500 truncate min-w-0 flex-1" title={v.value}>= {v.value}</span>}
-              <span className="shrink-0 text-[10px] text-gray-500">{[v.build && 'build', v.runtime && 'runtime'].filter(Boolean).join(' · ')}</span>
-              {v.actor_kind && <span className="shrink-0 text-[10px] text-gray-600" title={v.updated_at}>{v.actor_kind === 'agent' ? '🤖' : '👤'} {v.updated_by}</span>}
+              <span className="shrink-0 text-[11px] text-gray-500">{[v.build && 'build', v.runtime && 'runtime'].filter(Boolean).join(' · ')}</span>
+              {v.actor_kind && <span className="shrink-0 text-[11px] text-gray-600" title={v.updated_at}>{v.actor_kind === 'agent' ? '🤖' : '👤'} {v.updated_by}</span>}
               <button onClick={() => remove(v)} aria-label={`Xoá ${v.name}`}
                 className={`${btn} shrink-0 ring-gray-700 text-gray-400 hover:text-red-300 hover:bg-gray-800`}>Xoá</button>
             </li>
@@ -442,25 +442,25 @@ function Vars({ call, channelID }: { call: Call; channelID: string }) {
       )}
       {vars?.length === 0 && <div className="text-xs text-gray-500">Chưa có biến nào.</div>}
       <form onSubmit={save} className="grid gap-2 sm:grid-cols-[1fr_1.4fr_auto] items-end">
-        <label className="grid gap-1 text-[11px] text-gray-500">Tên
+        <label className="grid gap-1 text-[12px] text-gray-500">Tên
           <input className={`${field} font-mono`} value={name} onChange={e => setName(e.target.value)} placeholder="API_BASE_URL" required pattern="[A-Za-z_][A-Za-z0-9_]*" />
         </label>
-        <label className="grid gap-1 text-[11px] text-gray-500">Giá trị
+        <label className="grid gap-1 text-[12px] text-gray-500">Giá trị
           <input className={`${field} font-mono`} value={value} onChange={e => setValue(e.target.value)} type={secret ? 'password' : 'text'} autoComplete="off" />
         </label>
-        <label className="grid gap-1 text-[11px] text-gray-500">Môi trường
+        <label className="grid gap-1 text-[12px] text-gray-500">Môi trường
           <select className={field} value={scope} onChange={e => setScope(e.target.value)}>
             {SCOPES.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </label>
         <div className="sm:col-span-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-400">
           <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={secret && !publicName} disabled={publicName || build}
-            onChange={e => setSecret(e.target.checked)} className="accent-sky-400" />secret (mã hóa, không hiện lại)</label>
-          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={runtime && !publicName} disabled={publicName} onChange={e => setRuntime(e.target.checked)} className="accent-sky-400" />runtime (app đang chạy)</label>
+            onChange={e => setSecret(e.target.checked)} className="accent-indigo-400" />secret (mã hóa, không hiện lại)</label>
+          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={runtime && !publicName} disabled={publicName} onChange={e => setRuntime(e.target.checked)} className="accent-indigo-400" />runtime (app đang chạy)</label>
           <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={build || publicName} disabled={publicName || secret}
-            onChange={e => setBuild(e.target.checked)} className="accent-sky-400" />build (vào bundle — công khai)</label>
-          {scope === 'all' && secret && <span className="text-[11px] text-amber-300/90">“mọi môi trường”: giá trị này cũng tới Preview và DEV.</span>}
-          <button type="submit" disabled={!name.trim() || working} className={`${btn} ml-auto ring-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25`}>Lưu biến</button>
+            onChange={e => setBuild(e.target.checked)} className="accent-indigo-400" />build (vào bundle — công khai)</label>
+          {scope === 'all' && secret && <span className="text-[12px] text-amber-300/90">“mọi môi trường”: giá trị này cũng tới Preview và DEV.</span>}
+          <button type="submit" disabled={!name.trim() || working} className={`${btn} ml-auto ring-indigo-500/50 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25`}>Lưu biến</button>
         </div>
       </form>
     </div>
@@ -522,10 +522,10 @@ function Ops({ call, channelID, hasDatabase }: { call: Call; channelID: string; 
               <dt className="text-gray-500">Secret</dt>
               <dd className="font-mono text-gray-200 break-all">
                 {show ? gh.secret : '••••••••••••'}
-                <button onClick={() => setShow(s => !s)} className="ml-2 font-sans text-[11px] text-sky-300 hover:underline cursor-pointer">{show ? 'ẩn' : 'hiện'}</button>
+                <button onClick={() => setShow(s => !s)} className="ml-2 font-sans text-[12px] text-indigo-300 hover:underline cursor-pointer">{show ? 'ẩn' : 'hiện'}</button>
               </dd>
             </dl>
-            <p className="text-[11px] text-gray-500 leading-relaxed">
+            <p className="text-[12px] text-gray-500 leading-relaxed">
               Bật trong <code className="font-mono">bomclaw.json</code>:{' '}
               <code className="font-mono text-gray-300">{'"deploy": { "auto": {"branch": "main"}, "previews": true, "health": {"path": "/"} }'}</code>.
               Tạo webhook: <code className="font-mono text-gray-300">bomclaw env github {channelID} --install</code> (sự kiện push và pull_request, JSON).
@@ -543,7 +543,7 @@ function Ops({ call, channelID, hasDatabase }: { call: Call; channelID: string; 
               {working ? 'Đang sao lưu…' : 'Sao lưu ngay'}
             </button>
           </div>
-          <p className="text-[11px] text-gray-500">
+          <p className="text-[12px] text-gray-500">
             Trước mỗi lần publish kèm database, bản PROD hiện tại luôn được sao lưu; không sao lưu được thì không ghi đè.
             Khôi phục: <code className="font-mono text-gray-300">bomclaw env restore {channelID} &lt;tên file&gt; --yes</code>.
           </p>

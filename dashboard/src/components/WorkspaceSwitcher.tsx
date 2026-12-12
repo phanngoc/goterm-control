@@ -48,19 +48,19 @@ export default function WorkspaceSwitcher({ me, onHome }: { me: Me; onHome: () =
       </button>
       {open && (
         <div role="menu" className="absolute left-0 top-8 z-40 w-64 rounded-lg bg-gray-900 ring-1 ring-gray-700 shadow-xl py-1">
-          <div className="px-3 py-1.5 text-[11px] text-gray-500">
+          <div className="px-3 py-1.5 text-[12px] text-gray-500">
             @{me.account?.username} · {me.workspace?.role ?? me.account?.role}{isOperator(me) ? ' · operator' : ''}
           </div>
-          {others.length > 0 && <div className="px-3 pt-1 text-[10px] uppercase tracking-wide text-gray-600">Chuyển workspace</div>}
+          {others.length > 0 && <div className="px-3 pt-1 text-[11px] uppercase tracking-wide text-gray-600">Chuyển workspace</div>}
           {others.map(w => (
             <button key={w.id} role="menuitem" onClick={() => switchWorkspace(w.id)}
               className="w-full text-left px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800">
-              {w.name} <span className="text-[11px] text-gray-500">· {w.role}</span>
+              {w.name} <span className="text-[12px] text-gray-500">· {w.role}</span>
             </button>
           ))}
           {canCreate && !creating && (
             <button role="menuitem" onClick={() => setCreating(true)}
-              className="w-full text-left px-3 py-1.5 text-sm text-sky-300 hover:bg-gray-800">
+              className="w-full text-left px-3 py-1.5 text-sm text-indigo-300 hover:bg-gray-800">
               + Tạo workspace mới
             </button>
           )}
@@ -68,9 +68,9 @@ export default function WorkspaceSwitcher({ me, onHome }: { me: Me; onHome: () =
             <form onSubmit={create} className="px-3 py-2 space-y-2">
               <input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Tên công ty"
                 className="w-full px-2 py-1.5 bg-gray-800 rounded-md border border-gray-700 text-sm focus:outline-none" />
-              {err && <div className="text-[11px] text-red-400">{err}</div>}
+              {err && <div className="text-[12px] text-red-400">{err}</div>}
               <button type="submit" disabled={!name.trim()}
-                className="w-full py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-sm disabled:opacity-50">Tạo</button>
+                className="w-full py-1.5 rounded-md bg-brand hover:bg-brand-hover text-sm disabled:opacity-50">Tạo</button>
             </form>
           )}
         </div>

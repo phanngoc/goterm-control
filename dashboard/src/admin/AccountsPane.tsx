@@ -94,20 +94,20 @@ function StatusBadges({ t }: { t: TokenView }) {
     <>
       {t.role === 'failover' && (
         <span title="Chỉ dùng khi mọi tài khoản chính đang nghỉ (hết hạn mức) — key Console tính tiền theo token"
-          className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-violet-500/30 text-violet-300">dự phòng</span>
+          className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-violet-500/30 text-violet-300">dự phòng</span>
       )}
-      {t.status === 'ok' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-emerald-500/30 text-emerald-300">✓ kiểm {t.verified_at ? ago(t.verified_at) : ''}</span>}
-      {t.status === 'auth_failed' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-red-500/40 text-red-300">✗ không xác thực được</span>}
-      {t.status === 'error' && <span title={t.status_detail} className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 text-amber-300">lỗi khi kiểm</span>}
+      {t.status === 'ok' && <span title={t.status_detail} className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-emerald-500/30 text-emerald-300">✓ kiểm {t.verified_at ? ago(t.verified_at) : ''}</span>}
+      {t.status === 'auth_failed' && <span title={t.status_detail} className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-red-500/40 text-red-300">✗ không xác thực được</span>}
+      {t.status === 'error' && <span title={t.status_detail} className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 text-amber-300">lỗi khi kiểm</span>}
       {days !== undefined && days !== null && (
         <span title={t.expires ? `hết hạn ${new Date(t.expires).toLocaleDateString()}` : ''}
-          className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${days <= 0 ? 'ring-red-500/40 text-red-300' : days < 30 ? 'ring-amber-500/30 text-amber-300' : 'ring-gray-700 text-gray-500'}`}>
+          className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${days <= 0 ? 'ring-red-500/40 text-red-300' : days < 30 ? 'ring-amber-500/30 text-amber-300' : 'ring-gray-700 text-gray-500'}`}>
           {days <= 0 ? 'đã hết hạn' : `còn ${days} ngày`}
         </span>
       )}
-      {t.purposes?.includes('connector') && <span title="Connector gateway cũng dùng key này cho app" className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-sky-500/30 text-sky-300">connector</span>}
-      {t.source && t.source !== 'dashboard' && <span className="text-[10px] text-gray-600">từ {t.source}</span>}
-      {t.fingerprint && <span title="Dấu vân tay: cùng một key ở hai chỗ có cùng dấu" className="text-[10px] text-gray-600 font-mono">#{t.fingerprint}</span>}
+      {t.purposes?.includes('connector') && <span title="Connector gateway cũng dùng key này cho app" className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-indigo-500/30 text-indigo-300">connector</span>}
+      {t.source && t.source !== 'dashboard' && <span className="text-[11px] text-gray-600">từ {t.source}</span>}
+      {t.fingerprint && <span title="Dấu vân tay: cùng một key ở hai chỗ có cùng dấu" className="text-[11px] text-gray-600 font-mono">#{t.fingerprint}</span>}
     </>
   )
 }
@@ -124,7 +124,7 @@ function until(stamp?: string): string {
 function LiveLine({ l, every }: { l: TokenLive; every: number }) {
   const cooling = until(l.cooling_until)
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
+    <div className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
       <span className="font-mono text-gray-400">{l.agent_id}</span>
       {l.current && (
         <span className="px-1 rounded ring-1 ring-emerald-500/30 bg-emerald-500/10 text-emerald-300">
@@ -190,10 +190,10 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
   const valid = problem === ''
 
   return (
-    <div className="rounded-lg ring-1 ring-sky-500/30 bg-gray-950/60 p-3 space-y-2">
+    <div className="rounded-lg ring-1 ring-indigo-500/30 bg-gray-950/60 p-3 space-y-2">
       <div className="flex flex-wrap gap-2">
         <label className="flex-1 min-w-[10rem]">
-          <span className="block text-[10px] uppercase tracking-wider text-gray-600">tên</span>
+          <span className="block text-[11px] uppercase tracking-wider text-gray-600">tên</span>
           <input
             value={d.name}
             onChange={e => setD({ ...d, name: tokenName(e.target.value) })}
@@ -202,7 +202,7 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
           />
         </label>
         <label>
-          <span className="block text-[10px] uppercase tracking-wider text-gray-600">loại</span>
+          <span className="block text-[11px] uppercase tracking-wider text-gray-600">loại</span>
           <select
             value={d.kind}
             onChange={e => setD({ ...d, kind: e.target.value as Kind })}
@@ -213,7 +213,7 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
         </label>
       </div>
       <label className="block">
-        <span className="block text-[10px] uppercase tracking-wider text-gray-600">giá trị</span>
+        <span className="block text-[11px] uppercase tracking-wider text-gray-600">giá trị</span>
         <input
           type="password"
           autoComplete="off"
@@ -222,22 +222,22 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
           placeholder={editing ? `${initial!.masked} — để trống để giữ nguyên` : meta.placeholder}
           className="w-full mt-0.5 px-2 py-1 text-xs bg-gray-900 rounded ring-1 ring-gray-800 focus:ring-gray-600 text-gray-200 outline-none font-mono"
         />
-        <span className="block mt-1 text-[11px] text-gray-500">{meta.help}</span>
+        <span className="block mt-1 text-[12px] text-gray-500">{meta.help}</span>
       </label>
       {(provider === 'claude' || provider === 'codex') && (
         <label className="block">
-          <span className="block text-[10px] uppercase tracking-wider text-gray-600">vai trò</span>
+          <span className="block text-[11px] uppercase tracking-wider text-gray-600">vai trò</span>
           <select value={d.role} onChange={e => setD({ ...d, role: e.target.value as Role })}
             className="mt-0.5 px-2 py-1 text-xs bg-gray-900 rounded ring-1 ring-gray-800 text-gray-200 outline-none">
             <option value="primary">chính — vào vòng xoay</option>
             <option value="failover">dự phòng — chỉ khi mọi tài khoản chính đang nghỉ</option>
           </select>
-          <span className="block mt-1 text-[11px] text-gray-500">Key Console (tính tiền theo token) nên để dự phòng: gói subscription dùng trước, hết hạn mức mới tới nó.</span>
+          <span className="block mt-1 text-[12px] text-gray-500">Key Console (tính tiền theo token) nên để dự phòng: gói subscription dùng trước, hết hạn mức mới tới nó.</span>
         </label>
       )}
       {allAgents.length > 1 && (
         <div className="text-xs text-gray-300">
-          <span className="block text-[10px] uppercase tracking-wider text-gray-600">agent được dùng</span>
+          <span className="block text-[11px] uppercase tracking-wider text-gray-600">agent được dùng</span>
           <div className="mt-1 flex flex-wrap items-center gap-3">
             {allAgents.map(a => (
               <label key={a} className="flex items-center gap-1.5 cursor-pointer">
@@ -250,12 +250,12 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
                 <span className="font-mono">{a}</span>
               </label>
             ))}
-            <span className="text-[11px] text-gray-500">— bỏ chọn để agent đó không dùng</span>
+            <span className="text-[12px] text-gray-500">— bỏ chọn để agent đó không dùng</span>
           </div>
         </div>
       )}
       <label className="block">
-        <span className="block text-[10px] uppercase tracking-wider text-gray-600">ghi chú</span>
+        <span className="block text-[11px] uppercase tracking-wider text-gray-600">ghi chú</span>
         <input
           value={d.note}
           onChange={e => setD({ ...d, note: e.target.value })}
@@ -266,7 +266,7 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
       <label className="flex items-center gap-2 text-xs text-gray-300">
         <input type="checkbox" checked={d.rotate} onChange={e => setD({ ...d, rotate: e.target.checked })} />
         Cho vào vòng xoay
-        <span className="text-[11px] text-gray-500">— tắt nếu chỉ muốn dùng khi chọn đích danh (vd tài khoản của đồng nghiệp)</span>
+        <span className="text-[12px] text-gray-500">— tắt nếu chỉ muốn dùng khi chọn đích danh (vd tài khoản của đồng nghiệp)</span>
       </label>
       <div className="flex items-center gap-2 pt-1">
         <button
@@ -278,8 +278,8 @@ function TokenForm({ provider, initial, taken, busy, onSave, onCancel, allAgents
         </button>
         <button onClick={onCancel} className="text-xs text-gray-500 hover:text-gray-300">huỷ</button>
         {problem
-          ? <span className="text-[11px] text-amber-300">{problem}</span>
-          : <span className="ml-auto text-[11px] text-gray-600">Lưu trong coord.db, giá trị được mã hóa · agent dùng từ lượt kế tiếp</span>}
+          ? <span className="text-[12px] text-amber-300">{problem}</span>
+          : <span className="ml-auto text-[12px] text-gray-600">Lưu trong coord.db, giá trị được mã hóa · agent dùng từ lượt kế tiếp</span>}
       </div>
     </div>
   )
@@ -306,7 +306,7 @@ function ProviderSection({ call, pv, busy, act }: {
     <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-4">
       <header className="flex flex-wrap items-baseline gap-2 pb-3 border-b border-gray-800">
         <h3 className="text-sm text-gray-100 font-medium">{pv.title || PROVIDER_LABEL[pv.provider]}</h3>
-        <span className="text-[11px] text-gray-500">
+        <span className="text-[12px] text-gray-500">
           {pv.agents.length ? `dùng bởi ${pv.agents.join(', ')}` : 'chưa có agent nào chạy provider này'}
         </span>
         <div className="ml-auto flex items-center gap-1.5 text-xs text-gray-400">
@@ -322,14 +322,14 @@ function ProviderSection({ call, pv, busy, act }: {
             <button
               disabled={busy}
               onClick={() => act('tokens.settings', { provider: pv.provider, rotate_every: n })}
-              className="px-2 py-0.5 text-[11px] rounded bg-gray-100 text-gray-900 hover:bg-white disabled:opacity-40"
+              className="px-2 py-0.5 text-[12px] rounded bg-gray-100 text-gray-900 hover:bg-white disabled:opacity-40"
             >
               lưu
             </button>
           )}
         </div>
       </header>
-      <p className="pt-2 text-[11px] text-gray-500 leading-relaxed">
+      <p className="pt-2 text-[12px] text-gray-500 leading-relaxed">
         {(pv.rotate_every || 0) > 0
           ? <>Mỗi tài khoản trong vòng xoay phục vụ <strong className="text-gray-300">{pv.rotate_every}</strong> lượt (đếm trên mọi hội thoại) rồi chuyển sang cái kế tiếp — kể cả giữa một hội thoại. Cái nào hết hạn mức hay bị từ chối thì tự bỏ qua, và lượt đang chạy chuyển ngay sang cái kế tiếp.</>
           : <>0 = mỗi hội thoại ở yên trên tài khoản nó bắt đầu (theo <code>accounts.rotate_every</code> trong config). Token vẫn được dùng để chia hội thoại mới, và để chạy tiếp khi một tài khoản hết hạn mức.</>}
@@ -352,28 +352,28 @@ function ProviderSection({ call, pv, busy, act }: {
           <li key={t.name} className="rounded ring-1 ring-gray-800 px-3 py-2">
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="text-sm text-gray-100 font-mono">{t.name}</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">{KIND_LABEL[t.kind]}</span>
-              <span className="text-[11px] text-gray-500 font-mono">{t.masked}</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400">{KIND_LABEL[t.kind]}</span>
+              <span className="text-[12px] text-gray-500 font-mono">{t.masked}</span>
               {!t.rotate && (
-                <span title="Chỉ dùng khi chọn đích danh" className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 text-amber-300">ngoài vòng xoay</span>
+                <span title="Chỉ dùng khi chọn đích danh" className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 text-amber-300">ngoài vòng xoay</span>
               )}
               {!!t.agents?.length && (
-                <span title="Chỉ các agent này dùng" className="text-[10px] px-1.5 py-0.5 rounded ring-1 ring-sky-500/30 text-sky-300">chỉ {t.agents.join(', ')}</span>
+                <span title="Chỉ các agent này dùng" className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-indigo-500/30 text-indigo-300">chỉ {t.agents.join(', ')}</span>
               )}
               <StatusBadges t={t} />
-              <span className="text-[11px] text-gray-500">{t.last_used ? `dùng ${ago(t.last_used)}` : 'chưa dùng'}</span>
+              <span className="text-[12px] text-gray-500">{t.last_used ? `dùng ${ago(t.last_used)}` : 'chưa dùng'}</span>
               <div className="ml-auto flex items-center gap-1.5">
                 {t.kind === 'api_key' && <VerifyButton call={call} provider={pv.provider} name={t.name} />}
                 <button
                   disabled={busy}
                   onClick={() => act('tokens.save', { provider: pv.provider, old_name: t.name, name: t.name, kind: t.kind, rotate: !t.rotate, note: t.note, role: t.role, purposes: t.purposes, agents: t.agents })}
-                  className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-gray-200"
+                  className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-gray-200"
                 >
                   {t.rotate ? 'bỏ khỏi vòng xoay' : 'cho vào vòng xoay'}
                 </button>
                 <button
                   onClick={() => { setEditing(t.name); setAdding(false) }}
-                  className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300"
+                  className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300"
                 >
                   sửa
                 </button>
@@ -381,17 +381,17 @@ function ProviderSection({ call, pv, busy, act }: {
                   disabled={busy}
                   onClick={() => act('tokens.delete', { provider: pv.provider, name: t.name },
                     `Xoá token "${t.name}" của ${PROVIDER_LABEL[pv.provider]}?\n\nCác hội thoại đang chạy trên nó sẽ chuyển sang tài khoản khác trong vòng xoay ở lượt kế tiếp.`)}
-                  className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300 hover:ring-red-500/40"
+                  className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300 hover:ring-red-500/40"
                 >
                   xoá
                 </button>
               </div>
             </div>
-            {t.note && <p className="mt-0.5 text-[11px] text-gray-500">{t.note}</p>}
-            {t.status === 'auth_failed' && t.status_detail && <p className="mt-0.5 text-[11px] text-red-300/90">{t.status_detail}</p>}
+            {t.note && <p className="mt-0.5 text-[12px] text-gray-500">{t.note}</p>}
+            {t.status === 'auth_failed' && t.status_detail && <p className="mt-0.5 text-[12px] text-red-300/90">{t.status_detail}</p>}
             {(t.live?.length ?? 0) > 0
               ? <div className="mt-1 space-y-0.5">{t.live!.map(l => <LiveLine key={l.agent_id} l={l} every={pv.rotate_every} />)}</div>
-              : <p className="mt-1 text-[11px] text-gray-600">chưa agent nào báo về token này (agent offline, hoặc chưa tới lượt kế tiếp)</p>}
+              : <p className="mt-1 text-[12px] text-gray-600">chưa agent nào báo về token này (agent offline, hoặc chưa tới lượt kế tiếp)</p>}
           </li>
         ))}
         {adding && (
@@ -402,7 +402,7 @@ function ProviderSection({ call, pv, busy, act }: {
       {!adding && (
         <button
           onClick={() => { setAdding(true); setEditing(null) }}
-          className="mt-3 px-2.5 py-1 text-xs rounded ring-1 ring-gray-700 text-gray-300 hover:text-sky-300 hover:ring-sky-500/40"
+          className="mt-3 px-2.5 py-1 text-xs rounded ring-1 ring-gray-700 text-gray-300 hover:text-indigo-300 hover:ring-indigo-500/40"
         >
           + thêm token
         </button>
@@ -410,7 +410,7 @@ function ProviderSection({ call, pv, busy, act }: {
 
       {(pv.other?.length ?? 0) > 0 && (
         <div className="mt-4 pt-3 border-t border-gray-800">
-          <div className="text-[10px] uppercase tracking-wider text-gray-600 mb-1">
+          <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">
             còn trong config.yaml — đọc giá trị từ biến môi trường nên không chuyển vào kho được (login CLI không còn được dùng)
           </div>
           <ul className="space-y-1">
@@ -436,10 +436,10 @@ function VerifyButton({ call, provider, name }: { call: Call; provider: string; 
       <button disabled={busy} onClick={async () => {
         setBusy(true)
         try { setRes(await call('tokens.verify', { provider, name })) } catch (e: any) { setRes({ ok: false, detail: String(e?.message ?? e) }) } finally { setBusy(false) }
-      }} className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-emerald-300 disabled:opacity-40">
+      }} className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-emerald-300 disabled:opacity-40">
         {busy ? 'đang kiểm…' : 'kiểm tra'}
       </button>
-      {res && <span className={`text-[11px] truncate max-w-[16rem] ${res.ok ? 'text-emerald-300' : 'text-red-300'}`} title={res.detail}>{res.ok ? '✓ ' : '✗ '}{res.detail}</span>}
+      {res && <span className={`text-[12px] truncate max-w-[16rem] ${res.ok ? 'text-emerald-300' : 'text-red-300'}`} title={res.detail}>{res.ok ? '✓ ' : '✗ '}{res.detail}</span>}
     </span>
   )
 }
@@ -461,29 +461,29 @@ function VendorSection({ call, pv, busy, act }: {
     <section className="rounded-lg ring-1 ring-gray-800 bg-gray-900/40 p-3">
       <header className="flex flex-wrap items-baseline gap-2">
         <h3 className="text-sm text-gray-100 font-medium">{pv.title}</h3>
-        <code className="text-[10px] text-gray-500">{pv.env}</code>
-        {pv.region && <span className="text-[10px] text-gray-500">{pv.region}</span>}
-        <a href={pv.keys_url} target="_blank" rel="noreferrer" className="ml-auto text-[11px] text-sky-300 hover:underline">lấy key ↗</a>
+        <code className="text-[11px] text-gray-500">{pv.env}</code>
+        {pv.region && <span className="text-[11px] text-gray-500">{pv.region}</span>}
+        <a href={pv.keys_url} target="_blank" rel="noreferrer" className="ml-auto text-[12px] text-indigo-300 hover:underline">lấy key ↗</a>
       </header>
       <ul className="mt-2 space-y-1.5">
-        {pv.tokens.length === 0 && !adding && <li className="text-[11px] text-gray-600">chưa có key</li>}
+        {pv.tokens.length === 0 && !adding && <li className="text-[12px] text-gray-600">chưa có key</li>}
         {pv.tokens.map(t => (
           <li key={t.name} className="flex flex-wrap items-center gap-2 rounded ring-1 ring-gray-800 px-2 py-1.5">
             <span className="text-xs text-gray-100 font-mono">{t.name}</span>
-            <span className="text-[11px] text-gray-500 font-mono">{t.masked}</span>
-            {!!t.agents?.length && <span className="text-[10px] px-1.5 rounded ring-1 ring-sky-500/30 text-sky-300">chỉ {t.agents.join(', ')}</span>}
+            <span className="text-[12px] text-gray-500 font-mono">{t.masked}</span>
+            {!!t.agents?.length && <span className="text-[11px] px-1.5 rounded ring-1 ring-indigo-500/30 text-indigo-300">chỉ {t.agents.join(', ')}</span>}
             <StatusBadges t={t} />
             <span className="ml-auto flex items-center gap-1.5">
               <VerifyButton call={call} provider={pv.provider} name={t.name} />
               <button disabled={busy} onClick={() => act('tokens.delete', { provider: pv.provider, name: t.name }, `Xoá key "${t.name}" của ${pv.title}?`)}
-                className="px-1.5 py-0.5 text-[11px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300">xoá</button>
+                className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300">xoá</button>
             </span>
           </li>
         ))}
         {adding && <li><TokenForm provider={pv.provider} kindsOverride={kinds} taken={pv.tokens.map(x => x.name)} busy={busy}
           onSave={async d => { const ok = await save(d); if (ok) setAdding(false); return ok }} onCancel={() => setAdding(false)} allAgents={pv.agents} /></li>}
       </ul>
-      {!adding && <button onClick={() => setAdding(true)} className="mt-2 px-2 py-0.5 text-[11px] rounded ring-1 ring-gray-700 text-gray-300 hover:text-sky-300">+ thêm API key</button>}
+      {!adding && <button onClick={() => setAdding(true)} className="mt-2 px-2 py-0.5 text-[12px] rounded ring-1 ring-gray-700 text-gray-300 hover:text-indigo-300">+ thêm API key</button>}
     </section>
   )
 }

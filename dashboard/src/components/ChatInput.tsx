@@ -112,11 +112,11 @@ const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         ta.current?.focus()
       })}
       className={`relative rounded-2xl bg-gray-800/80 ring-1 ${
-        dragging ? 'ring-2 ring-sky-400 bg-sky-500/10' : 'ring-gray-700 focus-within:ring-gray-500'
+        dragging ? 'ring-2 ring-indigo-400 bg-indigo-500/10' : 'ring-gray-700 focus-within:ring-gray-500'
       } transition-shadow ${className}`}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl text-sm text-sky-200">
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl text-sm text-indigo-200">
           Thả ảnh / tệp vào đây
         </div>
       )}
@@ -151,7 +151,7 @@ const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {/* The controls keep their width; the hint gives way first, then
             disappears in a narrow side panel rather than sitting on them. */}
         <div className="flex min-w-0 shrink items-center gap-2 text-xs">{tools}</div>
-        <span className="min-w-0 flex-1 truncate text-right text-[11px] text-gray-500 select-none">
+        <span className="min-w-0 flex-1 truncate text-right text-[12px] text-gray-500 select-none">
           Shift+Enter xuống dòng{onFiles ? ' · kéo/dán ảnh' : ''}
         </span>
         {busy && onStop ? (

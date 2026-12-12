@@ -70,13 +70,13 @@ export default function SkillModal({ call, agent, name, onClose, onSaved }: {
         className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl">
         <header className="flex items-center gap-3 px-5 py-3 border-b border-gray-800">
           <span className="text-sm text-gray-200 font-medium">{name}</span>
-          <span className="text-[11px] text-gray-600 font-mono">{agent}</span>
+          <span className="text-[12px] text-gray-600 font-mono">{agent}</span>
 
           {original !== null && draft === null && (
             <button
               onClick={() => setShowOriginal(v => !v)}
               title="So bản của agent này với bản gốc đi kèm"
-              className="text-[11px] text-sky-300 hover:underline"
+              className="text-[12px] text-indigo-300 hover:underline"
             >
               {showOriginal ? 'bản của agent' : 'bản gốc đi kèm'}
             </button>
@@ -86,7 +86,7 @@ export default function SkillModal({ call, agent, name, onClose, onSaved }: {
             {draft === null && !showOriginal && body !== null && (
               <button
                 onClick={() => setDraft(body)}
-                className="px-2 py-1 text-[11px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40"
+                className="px-2 py-1 text-[12px] rounded ring-1 ring-gray-800 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40"
               >
                 sửa
               </button>
@@ -131,7 +131,7 @@ export default function SkillModal({ call, agent, name, onClose, onSaved }: {
               className="px-2 py-1.5 text-sm text-gray-500 hover:text-gray-300">
               huỷ
             </button>
-            <span className="text-[11px] text-gray-600">
+            <span className="text-[12px] text-gray-600">
               có hiệu lực ở lượt kế tiếp của agent — không cần restart
             </span>
           </div>

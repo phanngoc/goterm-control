@@ -58,7 +58,7 @@ export default function TerminalPanel({ channelID, visible, onHide, maximized, o
   return (
     <div className="h-full flex flex-col bg-[#1e1e1e] border-t border-black/60">
       <div className="flex items-center h-8 px-2 gap-1 text-[12px] bg-[#181818] shrink-0 overflow-x-auto">
-        <span className="px-1 text-[11px] uppercase tracking-wide text-gray-500">Terminal</span>
+        <span className="px-1 text-[12px] uppercase tracking-wide text-gray-500">Terminal</span>
         {tabs.map(t => (
           <div
             key={t.id}
@@ -78,7 +78,7 @@ export default function TerminalPanel({ channelID, visible, onHide, maximized, o
         <button onClick={add} title="Terminal mới" className="px-1.5 text-gray-400 hover:text-white">+</button>
         <span className="ml-auto flex items-center gap-2 pl-2">
           {ended[active] && (
-            <button onClick={() => restart(active)} className="text-sky-300 hover:underline">mở lại shell</button>
+            <button onClick={() => restart(active)} className="text-indigo-300 hover:underline">mở lại shell</button>
           )}
           <button onClick={onToggleMax} title={maximized ? 'Thu nhỏ' : 'Phóng to'} className="text-gray-400 hover:text-white">
             {maximized ? '▾' : '▴'}

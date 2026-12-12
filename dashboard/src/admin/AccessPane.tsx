@@ -90,15 +90,15 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
       ) : tab === 'members' ? (
         <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
           <table className="min-w-full text-sm">
-            <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+            <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
               <tr>{['Người', 'Workspace · vai trò', 'Quản lý phòng', 'Superadmin', 'Trạng thái'].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
             </thead>
             <tbody>
               {accounts.map(a => (
                 <tr key={a.id} className={`border-t border-gray-800 ${a.disabled ? 'opacity-50' : ''}`}>
                   <td className="px-3 py-2">
-                    <div className="text-gray-100">{a.display_name || a.username}{a.id === meID && <span className="ml-1 text-[10px] text-gray-500">(bạn)</span>}</div>
-                    <div className="text-[11px] text-gray-500">@{a.username}{a.email ? ` · ${a.email}` : ''}</div>
+                    <div className="text-gray-100">{a.display_name || a.username}{a.id === meID && <span className="ml-1 text-[11px] text-gray-500">(bạn)</span>}</div>
+                    <div className="text-[12px] text-gray-500">@{a.username}{a.email ? ` · ${a.email}` : ''}</div>
                   </td>
                   <td className="px-3 py-2">
                     {a.workspaces.length === 0 && !a.platform_admin && !a.disabled && (
@@ -108,14 +108,14 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
                     <div className="flex flex-wrap gap-1">
                       {a.workspaces.length === 0 && a.platform_admin && <span className="text-xs text-gray-600">—</span>}
                       {a.workspaces.map(w => (
-                        <span key={w.id} className="rounded px-1.5 py-0.5 text-[11px] ring-1 ring-gray-700 text-gray-300">{w.name} · <span className={w.role === 'owner' ? 'text-amber-300' : w.role === 'admin' ? 'text-sky-300' : 'text-gray-400'}>{w.role}</span></span>
+                        <span key={w.id} className="rounded px-1.5 py-0.5 text-[12px] ring-1 ring-gray-700 text-gray-300">{w.name} · <span className={w.role === 'owner' ? 'text-amber-300' : w.role === 'admin' ? 'text-indigo-300' : 'text-gray-400'}>{w.role}</span></span>
                       ))}
                     </div>
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap gap-1">
                       {a.manages.length === 0 && <span className="text-xs text-gray-600">—</span>}
-                      {a.manages.map(id => <span key={id} className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-300">#{roomName(id)}</span>)}
+                      {a.manages.map(id => <span key={id} className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[12px] text-emerald-300">#{roomName(id)}</span>)}
                     </div>
                   </td>
                   <td className="px-3 py-2">
@@ -166,7 +166,7 @@ function ChannelsTable({ channels, names, wsNames, busy, act }: {
       </label>
       <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
         <table className="min-w-full text-sm">
-          <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+          <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
             <tr>{['Phòng', 'Workspace', 'Manager', 'Thành viên', 'Read-only', 'Archive'].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
           </thead>
           <tbody>
@@ -181,13 +181,13 @@ function ChannelsTable({ channels, names, wsNames, busy, act }: {
                         <span className="mr-1 text-gray-500">{isOpen ? '▾' : '▸'}</span>
                         <span className="text-gray-100">#{c.name}</span>
                       </button>
-                      {c.purpose && <div className="ml-4 max-w-xs truncate text-[11px] text-gray-500">{c.purpose}</div>}
+                      {c.purpose && <div className="ml-4 max-w-xs truncate text-[12px] text-gray-500">{c.purpose}</div>}
                     </td>
                     <td className="px-3 py-2 text-xs text-gray-400">{wsNames.get(c.workspace_id) ?? c.workspace_id}</td>
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap gap-1">
                         {managers.length === 0 && <span className="text-xs text-gray-600">chỉ admin workspace</span>}
-                        {managers.map(m => <span key={m.id} className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] text-emerald-300">{who(m)}</span>)}
+                        {managers.map(m => <span key={m.id} className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[12px] text-emerald-300">{who(m)}</span>)}
                       </div>
                     </td>
                     <td className="px-3 py-2 text-xs text-gray-400 tabular-nums">{c.members.filter(m => m.kind === 'user').length} người · {c.members.filter(m => m.kind === 'agent').length} bot</td>
@@ -219,7 +219,7 @@ function ChannelsTable({ channels, names, wsNames, busy, act }: {
                         }}>
                           <input id={`add-${c.id}`} value={adding} onChange={e => setAdding(e.target.value)} placeholder="username, email đăng nhập hoặc id bot (vd bomclaw2)"
                             className="h-7 w-80 max-w-full rounded bg-gray-900 px-2 text-xs text-gray-100 ring-1 ring-gray-700 outline-none" />
-                          <button type="submit" disabled={busy !== '' || !adding.trim()} className="rounded bg-sky-600 px-3 text-xs text-white disabled:opacity-40">Thêm vào phòng</button>
+                          <button type="submit" disabled={busy !== '' || !adding.trim()} className="rounded bg-brand px-3 text-xs text-white disabled:opacity-40">Thêm vào phòng</button>
                         </form>
                       </td>
                     </tr>
@@ -263,18 +263,18 @@ function Approve({ id, workspaces, busy, onApprove }: {
   useEffect(() => { if (!ws && workspaces[0]) setWs(workspaces[0].id) }, [workspaces, ws])
   return (
     <div className="mb-1 flex flex-wrap items-center gap-1.5">
-      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-300">Chờ duyệt</span>
+      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[12px] text-amber-300">Chờ duyệt</span>
       <select id={`ap-ws-${id}`} value={ws} onChange={e => setWs(e.target.value)} aria-label="Workspace"
-        className="h-6 rounded bg-gray-900 px-1 text-[11px] text-gray-200 ring-1 ring-gray-700">
+        className="h-6 rounded bg-gray-900 px-1 text-[12px] text-gray-200 ring-1 ring-gray-700">
         {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
       <select id={`ap-role-${id}`} value={role} onChange={e => setRole(e.target.value)} aria-label="Vai trò"
-        className="h-6 rounded bg-gray-900 px-1 text-[11px] text-gray-200 ring-1 ring-gray-700">
+        className="h-6 rounded bg-gray-900 px-1 text-[12px] text-gray-200 ring-1 ring-gray-700">
         <option value="member">member</option>
         <option value="admin">admin</option>
       </select>
       <button disabled={busy || !ws} onClick={() => onApprove(ws, role)}
-        className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-40">Duyệt</button>
+        className="rounded bg-emerald-600 px-2 py-0.5 text-[12px] text-white disabled:opacity-40">Duyệt</button>
     </div>
   )
 }
@@ -289,7 +289,7 @@ function GrantCredits({ ws, busy, act, done }: { ws: string; busy: string; act: 
       <input id={`credit-${ws}`} value={n} onChange={e => setN(e.target.value.replace(/[^0-9]/g, ''))} placeholder="+credit"
         className="h-6 w-16 rounded bg-gray-900 px-1 text-xs text-gray-100 ring-1 ring-gray-700" />
       <button disabled={busy !== '' || !n} onClick={() => act(`credit:${ws}`, 'admin.grant_credits', { workspace_id: ws, credits: Number(n), kind: 'purchase' }).then(() => { setN(''); done() })}
-        className="rounded bg-emerald-700 px-1.5 py-0.5 text-[11px] text-white disabled:opacity-40">Nạp</button>
+        className="rounded bg-emerald-700 px-1.5 py-0.5 text-[12px] text-white disabled:opacity-40">Nạp</button>
     </span>
   )
 }
@@ -305,7 +305,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
   return (
     <div className="overflow-x-auto rounded-lg ring-1 ring-gray-800">
       <table className="min-w-full text-sm">
-        <thead className="bg-gray-900/80 text-[11px] uppercase tracking-wide text-gray-400">
+        <thead className="bg-gray-900/80 text-[12px] uppercase tracking-wide text-gray-400">
           <tr>{['Workspace', 'Thành viên', 'Phòng', 'Bot', 'Credit AI', 'Gói', 'Hết hạn', ''].map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr>
         </thead>
         <tbody>
@@ -317,7 +317,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
             const over = (used: number, max: number) => max !== -1 && used >= max ? 'text-amber-300' : 'text-gray-300'
             return (
               <tr key={w.id} className="border-t border-gray-800">
-                <td className="px-3 py-2"><div className="text-gray-100">{w.name}</div><div className="text-[11px] text-gray-500">{w.slug}</div></td>
+                <td className="px-3 py-2"><div className="text-gray-100">{w.name}</div><div className="text-[12px] text-gray-500">{w.slug}</div></td>
                 <td className={`px-3 py-2 tabular-nums ${over(u.members, p.members)}`}>{u.members}/{cap(p.members)}</td>
                 <td className={`px-3 py-2 tabular-nums ${over(u.rooms, p.rooms)}`}>{u.rooms}/{cap(p.rooms)}</td>
                 <td className="px-3 py-2 tabular-nums text-gray-300">{u.bots}/{cap(p.bots)}</td>
@@ -335,7 +335,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-1.5">
                     <button disabled={busy !== ''} onClick={() => act(`plan:${w.id}`, 'admin.set_plan', { workspace_id: w.id, plan: e.plan, period_end: e.end }).then(load)}
-                      className="rounded bg-sky-600 px-2 py-0.5 text-xs text-white disabled:opacity-40">Lưu</button>
+                      className="rounded bg-brand px-2 py-0.5 text-xs text-white disabled:opacity-40">Lưu</button>
                     {w.id !== 'w_default' && (
                       <DeleteButton disabled={busy !== ''} why={`Xoá workspace ${w.name} cùng các phòng, tin nhắn và wiki của nó. Tài khoản vẫn giữ.`}
                         onDelete={() => act(`delws:${w.id}`, 'admin.workspace_delete', { workspace_id: w.id }).then(load)} />
@@ -347,7 +347,7 @@ function WorkspacesTable({ call, busy, act }: { call: Call; busy: string; act: (
           })}
         </tbody>
       </table>
-      <p className="px-3 py-2 text-[11px] text-gray-500 border-t border-gray-800">Gán gói và nạp credit tay sau khi khách chuyển khoản (1 credit = 1.000đ). Để trống "Hết hạn" là không hết hạn; quá hạn thì workspace tự về Free (không mất dữ liệu).</p>
+      <p className="px-3 py-2 text-[12px] text-gray-500 border-t border-gray-800">Gán gói và nạp credit tay sau khi khách chuyển khoản (1 credit = 1.000đ). Để trống "Hết hạn" là không hết hạn; quá hạn thì workspace tự về Free (không mất dữ liệu).</p>
     </div>
   )
 }

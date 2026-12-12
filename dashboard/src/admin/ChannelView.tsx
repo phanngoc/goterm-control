@@ -35,7 +35,7 @@ const PAGE = 30
 
 // pill is the shape every action in a room's header shares: one height, one
 // radius, a visible keyboard focus and a short colour transition.
-const pill = 'h-7 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 rounded-full ring-1 text-[11px] cursor-pointer ' +
+const pill = 'h-7 shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 rounded-full ring-1 text-[12px] cursor-pointer ' +
   'transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg ' +
   'ring-line-strong bg-surface text-fg-muted hover:bg-surface-hover hover:text-fg'
 
@@ -456,19 +456,19 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'} ${railFolded ? 'md:hidden' : ''}`}>
         {brand}
         <div className="flex-1 min-h-0 overflow-y-auto">
-        <div className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Channels</div>
+        <div className="px-3 py-2 text-[12px] font-semibold uppercase tracking-wide text-fg-subtle">Channels</div>
         {channels.filter(c => c.kind === 'channel' && c.joined !== false).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
         {/* Public rooms you have not joined, Slack's "browse channels": open
             one to read it; saying something there joins it. */}
         {channels.some(c => c.kind === 'channel' && c.joined === false) && (
-          <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-fg-subtle">Có thể tham gia</div>
+          <div className="px-3 pt-2 pb-1 text-[11px] uppercase tracking-wide text-fg-subtle">Có thể tham gia</div>
         )}
         {channels.filter(c => c.kind === 'channel' && c.joined === false).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
-        <div className="px-3 py-2 mt-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Direct</div>
+        <div className="px-3 py-2 mt-2 text-[12px] font-semibold uppercase tracking-wide text-fg-subtle">Direct</div>
         {channels.filter(c => c.kind === 'dm').map(c => (
           <ChannelRow
             key={c.id} c={c} active={!tool && c.id === active} bot={bots?.[c.name]}
@@ -486,12 +486,12 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             <button
               onClick={() => setToolsOpen(!toolsOpen)}
               aria-expanded={toolsOpen}
-              className="w-full flex items-center gap-1 px-3 py-2 mt-3 text-[11px] uppercase tracking-wide text-gray-500 hover:text-gray-300"
+              className="w-full flex items-center gap-1 px-3 py-2 mt-3 text-[12px] uppercase tracking-wide text-gray-500 hover:text-gray-300"
             >
               <span className={`inline-block transition-transform ${toolsOpen ? 'rotate-90' : ''}`}>▸</span>
               Hệ thống
               {!toolsOpen && tools.some(t => t.badge) && (
-                <span className="ml-auto normal-case tracking-normal text-[10px] px-1.5 rounded-full bg-amber-500/20 text-amber-300">
+                <span className="ml-auto normal-case tracking-normal text-[11px] px-1.5 rounded-full bg-amber-500/20 text-amber-300">
                   {tools.reduce((n, t) => n + (t.badge ?? 0), 0)}
                 </span>
               )}
@@ -507,7 +507,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               >
                 <span className="truncate">{t.label}</span>
                 {!!t.badge && (
-                  <span className="ml-auto text-[10px] px-1.5 rounded-full bg-amber-500/20 text-amber-300">{t.badge}</span>
+                  <span className="ml-auto text-[11px] px-1.5 rounded-full bg-amber-500/20 text-amber-300">{t.badge}</span>
                 )}
               </button>
             ))}
@@ -515,7 +515,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         )}
         </div>
         <button onClick={() => setRailHidden(true)} title="Thu gọn sidebar (⌘\)"
-          className="max-md:hidden flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[11px] text-fg-subtle hover:text-fg">
+          className="max-md:hidden flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[12px] text-fg-subtle hover:text-fg">
           « Thu gọn sidebar
         </button>
         {footer}
@@ -572,7 +572,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               >
                 <CodeIcon className="h-3.5 w-3.5" />
                 <span className="hidden @6xl:inline">Code</span>
-                <span className="hidden @3xl:inline text-[10px] px-1 rounded bg-surface-hover text-fg-muted">Agent</span>
+                <span className="hidden @3xl:inline text-[11px] px-1 rounded bg-surface-hover text-fg-muted">Agent</span>
               </a>
             )}
             {/* Wiki, repos and gateways: in the row when it has room, in a
@@ -592,7 +592,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             {operator && current && (() => {
               const primary = repos.find(r => r.role === 'primary')
               return (
-                <span className="h-7 shrink-0 whitespace-nowrap flex items-center rounded-full ring-1 ring-line-strong bg-surface text-[11px] text-fg-muted">
+                <span className="h-7 shrink-0 whitespace-nowrap flex items-center rounded-full ring-1 ring-line-strong bg-surface text-[12px] text-fg-muted">
                   {primary && (
                     <a href={primary.url} target="_blank" rel="noopener noreferrer" title={`Mở ${primary.repo} trên GitHub`}
                       className="h-full flex items-center gap-1.5 pl-2.5 pr-2 rounded-l-full font-mono cursor-pointer transition-colors duration-200 hover:text-fg hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg">
@@ -623,7 +623,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 {roomGateways.length > 0 && (
                   // Amber when one is paused: a destination that has quietly
                   // stopped carrying is worth seeing without opening the panel.
-                  <span className={`min-w-4 px-1 rounded-full text-[10px] text-center ${roomGateways.some(g => g.mode === 'off') ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>
+                  <span className={`min-w-4 px-1 rounded-full text-[11px] text-center ${roomGateways.some(g => g.mode === 'off') ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>
                     {roomGateways.length}
                   </span>
                 )}
@@ -661,7 +661,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           className="flex-1 overflow-y-auto py-3 chat-scroll"
         >
           {more && (
-            <div className="text-center text-[11px] text-fg-subtle py-1">
+            <div className="text-center text-[12px] text-fg-subtle py-1">
               kéo lên để xem thêm…
             </div>
           )}
@@ -759,7 +759,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                   </div>
                   <div className="mt-1 text-sm font-semibold text-gray-100 leading-snug line-clamp-2">{rootTask.title}</div>
                   <button onClick={() => onOpenTask?.(rootTask.id)} title="Mở task trên bảng"
-                    className="mt-0.5 font-mono text-[10px] text-gray-600 hover:text-sky-300">{rootTask.id.slice(0, 10)} ↗</button>
+                    className="mt-0.5 font-mono text-[11px] text-gray-600 hover:text-indigo-300">{rootTask.id.slice(0, 10)} ↗</button>
                 </div>
               ) : (
                 <span className="text-[15px] font-bold text-fg">Thread{current && <span className="ml-2 text-xs font-normal text-fg-subtle">{current.kind === 'channel' ? '# ' : ''}{current.name}</span>}</span>
@@ -804,7 +804,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               <button
                 onClick={() => setFilesOpen(!filesOpen)}
                 aria-expanded={filesOpen}
-                className="flex w-full items-center gap-1.5 text-[11px] uppercase tracking-wide text-gray-500 hover:text-gray-300"
+                className="flex w-full items-center gap-1.5 text-[12px] uppercase tracking-wide text-gray-500 hover:text-gray-300"
               >
                 <span className={`inline-block transition-transform ${filesOpen ? 'rotate-90' : ''}`}>▸</span>
                 Files
@@ -967,7 +967,7 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
       {unseen && (
         <button
           onClick={toEnd}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-sky-600 px-3 py-1 text-xs text-white shadow-lg hover:bg-sky-500"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-brand px-3 py-1 text-xs text-white shadow-lg hover:bg-brand-hover"
         >
           ↓ tin mới nhất
         </button>
@@ -1009,10 +1009,10 @@ function ChannelRow({ c, active, onPick, bot }: {
       <span className="truncate">{c.name}</span>
       {/* A mention is an obligation; unread is only news. Two badges, on purpose. */}
       {c.mentions > 0 && (
-        <span className="ml-auto rounded-full bg-mention-bar px-1.5 text-[10px] font-bold text-[#1a1300]">@{c.mentions}</span>
+        <span className="ml-auto rounded-full bg-mention-bar px-1.5 text-[11px] font-bold text-[#1a1300]">@{c.mentions}</span>
       )}
       {c.mentions === 0 && c.unread > 0 && (
-        <span className="ml-auto rounded-full bg-surface-hover px-1.5 text-[10px] font-semibold text-fg">{c.unread}</span>
+        <span className="ml-auto rounded-full bg-surface-hover px-1.5 text-[11px] font-semibold text-fg">{c.unread}</span>
       )}
     </button>
     {bot && (
@@ -1022,7 +1022,7 @@ function ChannelRow({ c, active, onPick, bot }: {
         rel="noopener noreferrer"
         onClick={e => e.stopPropagation()}
         title={`Nhắn riêng agent này trên Telegram — @${bot}`}
-        className="shrink-0 px-2 py-1.5 text-[11px] text-fg-subtle hover:text-accent-fg"
+        className="shrink-0 px-2 py-1.5 text-[12px] text-fg-subtle hover:text-accent-fg"
       >
         ↗
       </a>
@@ -1192,7 +1192,7 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
       {/* gutter: the avatar, or the time on hover for a continuation */}
       <div className="w-9 shrink-0">
         {grouped
-          ? <span className="invisible block pt-px text-right text-[11px] leading-[22px] text-fg-subtle group-hover:visible">{time}</span>
+          ? <span className="invisible block pt-px text-right text-[12px] leading-[22px] text-fg-subtle group-hover:visible">{time}</span>
           : <AgentAvatar id={m.author_id} person={mine} size="lg" />}
       </div>
 
@@ -1201,16 +1201,16 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-snug">
             <span className="truncate text-[15px] font-bold text-fg">{name}</span>
             {!mine && (
-              <span className="self-center rounded border border-line bg-surface-sunken px-1 text-[10px] font-semibold uppercase tracking-wide text-fg-muted">bot</span>
+              <span className="self-center rounded border border-line bg-surface-sunken px-1 text-[11px] font-semibold uppercase tracking-wide text-fg-muted">bot</span>
             )}
             <span className="text-xs text-fg-subtle">{time}</span>
             {asTask && <span className="text-xs text-fg-subtle">{task?.state === 'submitted' ? 'tạo việc' : 'nhận việc'}</span>}
             {unlisted.map(w => (
-              <span key={w} className="rounded bg-mention px-1.5 font-mono text-[11px] text-mention-fg">→ @{people[w]?.username ?? w}</span>
+              <span key={w} className="rounded bg-mention px-1.5 font-mono text-[12px] text-mention-fg">→ @{people[w]?.username ?? w}</span>
             ))}
             {m.task_id && !asTask && (
               <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title="Mở task trên bảng"
-                className="font-mono text-[10px] text-fg-subtle enabled:hover:text-accent-fg">#{m.task_id.slice(2, 10)}</button>
+                className="font-mono text-[11px] text-fg-subtle enabled:hover:text-accent-fg">#{m.task_id.slice(2, 10)}</button>
             )}
           </div>
         )}
@@ -1227,7 +1227,7 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
               {worker && <span className="inline-flex items-center gap-1">làm bởi <AgentName id={worker} size="sm" /></span>}
               {by && by !== worker && <span>· giao bởi <span className="text-fg-muted">{by}</span></span>}
               <button onClick={() => onOpenTask?.(m.task_id!)} disabled={!onOpenTask} title={`Mở task ${m.task_id} trên bảng`}
-                className="font-mono text-[10px] text-fg-subtle enabled:hover:text-accent-fg">· {m.task_id!.slice(0, 10)}</button>
+                className="font-mono text-[11px] text-fg-subtle enabled:hover:text-accent-fg">· {m.task_id!.slice(0, 10)}</button>
             </div>
             <PostedFiles files={posted.files} />
           </div>
@@ -1322,7 +1322,7 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
             <span className="flex min-w-0 max-w-[16rem] items-center gap-1 truncate text-xs" title={named.length ? 'Các agent được nhắc trong tin sẽ được gọi' : 'Tin không nhắc ai sẽ tới agent này'}>
               <span className="shrink-0 text-fg-subtle">{asTask ? 'giao cho' : 'gọi'}</span>
               {(asTask ? calls.slice(0, 1) : calls).map(a => (
-                <span key={a} className="truncate rounded bg-mention px-1.5 font-mono text-[11px] text-mention-fg">@{a}</span>
+                <span key={a} className="truncate rounded bg-mention px-1.5 font-mono text-[12px] text-mention-fg">@{a}</span>
               ))}
             </span>
           ) : agents.length > 0 && (
@@ -1404,7 +1404,7 @@ function FileRow({ a, call, channelID, onReview, reviewer }: {
           onSaveToWiki={channelID ? async () => wikiHref(channelID, await saveArtifactToWiki(call, channelID, a.id, { kind: /plan|kế hoạch|roadmap/i.test(a.title) ? 'plan' : 'doc' })) : undefined}
         />
       )}
-      <button onClick={open} disabled={busy} className="min-w-0 flex-1 text-left truncate text-sky-300 hover:underline">
+      <button onClick={open} disabled={busy} className="min-w-0 flex-1 text-left truncate text-indigo-300 hover:underline">
         {a.title}
       </button>
       <span className="text-gray-600 shrink-0">{a.kind}</span>
@@ -1412,7 +1412,7 @@ function FileRow({ a, call, channelID, onReview, reviewer }: {
         onClick={onReview}
         disabled={!reviewer}
         title={reviewer ? `Soạn sẵn câu nhờ ${reviewer} xem lại — bạn bấm Send` : 'Chọn một agent trước'}
-        className="shrink-0 px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-sky-300 hover:ring-sky-500/40 disabled:opacity-40"
+        className="shrink-0 px-1.5 py-0.5 rounded ring-1 ring-gray-700 text-gray-400 hover:text-indigo-300 hover:ring-indigo-500/40 disabled:opacity-40"
       >
         review
       </button>
@@ -1449,7 +1449,7 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
     return (
       <button
         onClick={() => setOpen(true)}
-        className="w-full text-left px-3 py-1.5 mt-2 text-xs text-gray-500 hover:text-sky-300"
+        className="w-full text-left px-3 py-1.5 mt-2 text-xs text-gray-500 hover:text-indigo-300"
       >
         + dự án mới
       </button>
@@ -1469,7 +1469,7 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
         placeholder="dự án này để làm gì"
         className="w-full px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
       />
-      {err && <div className="text-[11px] text-red-300">{err}</div>}
+      {err && <div className="text-[12px] text-red-300">{err}</div>}
       <div className="flex gap-2">
         <button
           onClick={create} disabled={!name.trim() || busy}
@@ -1477,7 +1477,7 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
         >{busy ? 'đang tạo…' : 'tạo'}</button>
         <button onClick={() => setOpen(false)} className="px-2 py-1 text-xs text-gray-500 hover:text-gray-300">huỷ</button>
       </div>
-      <p className="text-[11px] text-gray-600">
+      <p className="text-[12px] text-gray-600">
         Tạo kèm một thư mục và file {'AGENTS.md'} — agent đọc nó trước khi làm.
       </p>
     </div>
@@ -1548,7 +1548,7 @@ function StartDM({ call, agents, onOpened }: { call: Call; agents: string[]; onO
         <option value="">+ Nhắn riêng bot…</option>
         {agents.map(a => <option key={a} value={a}>@{a}</option>)}
       </select>
-      {err && <div className="text-[11px] text-red-400">{err}</div>}
+      {err && <div className="text-[12px] text-red-400">{err}</div>}
     </div>
   )
 }
@@ -1576,7 +1576,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         title="Thành viên của phòng"
-        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-line-strong bg-surface px-2 text-[11px] text-fg-muted hover:bg-surface-hover hover:text-fg"
+        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-line-strong bg-surface px-2 text-[12px] text-fg-muted hover:bg-surface-hover hover:text-fg"
       >
         <span className="hidden @2xl:flex items-center -space-x-1.5">
           {(channel.members ?? []).slice(0, 4).map(m => (
@@ -1589,7 +1589,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
       </button>
       {open && (
         <div className="absolute right-0 top-9 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-surface-raised ring-1 ring-line shadow-xl p-2 space-y-1">
-          <div className="flex items-center gap-2 px-1 pb-1 text-[11px] uppercase tracking-wide text-gray-500">
+          <div className="flex items-center gap-2 px-1 pb-1 text-[12px] uppercase tracking-wide text-gray-500">
             <span className="truncate"># {channel.name}</span>
             {channel.read_only && <span className="normal-case tracking-normal rounded px-1 text-amber-300 ring-1 ring-amber-500/30">read-only</span>}
           </div>
@@ -1599,23 +1599,23 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
             return (
               <div key={m.kind + m.id} className="group flex items-center gap-2 px-1 py-0.5 text-sm">
                 <AgentName id={m.id} person={m.kind === 'user'} size="sm" />
-                <span className="ml-auto flex items-center gap-1.5 text-[10px] text-gray-500">
+                <span className="ml-auto flex items-center gap-1.5 text-[11px] text-gray-500">
                   {manager && <span className="rounded px-1 text-emerald-300 ring-1 ring-emerald-500/30">manager</span>}
                   {m.kind === 'agent' ? 'bot' : wm?.role ?? ''}
                   {channel.can_manage && m.kind === 'user' && (
                     <button onClick={() => act(() => call('channels.set_role', { channel_id: channel.id, member: m.id, role: manager ? '' : 'manager' }))}
                       title={manager ? 'Gỡ quyền manager' : 'Cho làm manager của phòng'}
-                      className="hidden group-hover:inline text-sky-300 hover:text-sky-200">{manager ? 'gỡ' : '+manager'}</button>
+                      className="hidden group-hover:inline text-indigo-300 hover:text-indigo-200">{manager ? 'gỡ' : '+manager'}</button>
                   )}
                 </span>
               </div>
             )
           })}
           {!channel.can_manage && addable.length > 0 && (
-            <div className="px-1 pt-1 text-[11px] text-gray-500">Chỉ manager của phòng (hoặc admin workspace) thêm được người và bot.</div>
+            <div className="px-1 pt-1 text-[12px] text-gray-500">Chỉ manager của phòng (hoặc admin workspace) thêm được người và bot.</div>
           )}
           {channel.can_manage && channel.kind === 'channel' && (
-            <div className="flex items-center gap-2 border-t border-line px-1 pt-2 mt-1 text-[11px]">
+            <div className="flex items-center gap-2 border-t border-line px-1 pt-2 mt-1 text-[12px]">
               <button onClick={() => act(() => call('channels.set_read_only', { channel_id: channel.id, read_only: !channel.read_only }))}
                 title="Read-only: chỉ manager, admin workspace và bot được nhắn"
                 className="rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-fg">
@@ -1624,7 +1624,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
               <select value={channel.ai_mode || ''} aria-label="Chế độ AI mặc định của phòng"
                 title="Chế độ AI mặc định cho mọi tin nhắn trong phòng; #nhanh / #kỹ / #max trong tin nhắn vẫn thắng"
                 onChange={e => { const mode = e.target.value; act(() => call('channels.set_ai_mode', { channel_id: channel.id, mode })) }}
-                className="h-6 rounded bg-gray-800 px-1 text-[11px] text-fg-muted ring-1 ring-line-strong">
+                className="h-6 rounded bg-gray-800 px-1 text-[12px] text-fg-muted ring-1 ring-line-strong">
                 <option value="">AI: Tự động</option>
                 <option value="nhanh">AI: Nhanh</option>
                 <option value="ky">AI: Kỹ</option>
@@ -1651,10 +1651,10 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
           )}
           <div className="flex justify-end pt-1">
             {joined
-              ? <button onClick={() => act(() => call('channels.leave', { channel_id: channel.id }))} className="text-[11px] text-gray-500 hover:text-red-300">Rời phòng</button>
-              : <button onClick={() => act(() => call('channels.join', { channel_id: channel.id }))} className="text-[11px] text-sky-300 hover:text-sky-200">Tham gia phòng</button>}
+              ? <button onClick={() => act(() => call('channels.leave', { channel_id: channel.id }))} className="text-[12px] text-gray-500 hover:text-red-300">Rời phòng</button>
+              : <button onClick={() => act(() => call('channels.join', { channel_id: channel.id }))} className="text-[12px] text-indigo-300 hover:text-indigo-200">Tham gia phòng</button>}
           </div>
-          {err && <div className="text-[11px] text-red-400 px-1">{err}</div>}
+          {err && <div className="text-[12px] text-red-400 px-1">{err}</div>}
         </div>
       )}
     </div>

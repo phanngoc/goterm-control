@@ -22,10 +22,10 @@ export const DEFAULT_FILTERS: ListFilters = {
 }
 
 const PAGE = 50
-const COLS = 'grid grid-cols-[84px_88px_64px_minmax(260px,1fr)_68px_60px_68px_64px_44px_72px_120px] gap-x-3 items-center'
+const COLS = 'grid grid-cols-[104px_88px_64px_minmax(260px,1fr)_68px_60px_68px_64px_44px_72px_120px] gap-x-3 items-center'
 
 const KIND_CHIP: Record<string, string> = {
-  turn: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  turn: 'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   task: 'bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/30',
   schedule: 'bg-slate-500/20 text-slate-300 ring-slate-500/40',
   memory: 'bg-amber-500/15 text-amber-300 ring-amber-500/30',
@@ -148,7 +148,7 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
   }, [cur])
 
   const set = (p: Partial<ListFilters>) => onFilters({ ...filters, ...p })
-  const chip = (on: boolean) => `px-2 py-1 text-xs rounded ring-1 ${FOCUS} ${on ? 'ring-sky-500/50 bg-sky-500/10 text-sky-200' : 'ring-gray-800 text-gray-500 hover:text-gray-300'}`
+  const chip = (on: boolean) => `px-2 py-1 text-xs rounded ring-1 ${FOCUS} ${on ? 'ring-indigo-500/50 bg-indigo-500/10 text-indigo-200' : 'ring-gray-800 text-gray-500 hover:text-gray-300'}`
   const sel = `px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 ${FOCUS}`
 
   return (
@@ -188,9 +188,9 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
       </div>
 
       <div ref={listRef} tabIndex={0} onKeyDown={onKey} aria-label="Danh sách trace (J/K để di chuyển, Enter để mở)"
-        className="flex-1 min-h-0 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500/50">
+        className="flex-1 min-h-0 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500/50">
         <div className="min-w-[1100px]">
-          <div className={`${COLS} px-3 py-1.5 sticky top-0 z-10 bg-gray-950 border-b border-gray-800 text-[10px] uppercase tracking-wide text-gray-600`}>
+          <div className={`${COLS} px-3 py-1.5 sticky top-0 z-10 bg-gray-950 border-b border-gray-800 text-[11px] uppercase tracking-wide text-gray-600`}>
             <span>Thời điểm</span><span>Agent</span><span>Loại</span><span>Tên / input</span>
             <span className="text-right">Thời lượng</span><span className="text-right">TTFT</span><span className="text-right">Cost</span>
             <span className="text-right">Tokens</span><span className="text-right">Tools</span><span>Lỗi</span><span>Room</span>
@@ -204,17 +204,17 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
             return (
               <div key={t.trace_id} data-row={i} role="button" tabIndex={-1} onClick={() => { setCur(i); onOpen(t.trace_id) }}
                 className={`${COLS} px-3 py-2 border-b border-gray-800/60 cursor-pointer ${
-                  t.trace_id === selectedId ? 'bg-sky-500/10' : i === cur ? 'bg-gray-800' : 'hover:bg-gray-900'}`}>
+                  t.trace_id === selectedId ? 'bg-indigo-500/10' : i === cur ? 'bg-gray-800' : 'hover:bg-gray-900'}`}>
                 <span className="text-xs font-mono text-gray-400 flex items-center gap-1.5" title={t.started_at}>
                   <span className={`h-2 w-2 rounded-full shrink-0 ${STATUS_DOT[t.status] ?? ''}`} title={t.status} />
-                  <span>{clock(t.started_at)}<span className="block text-[10px] text-gray-600">{ago(t.started_at)}</span></span>
+                  <span>{clock(t.started_at)}<span className="block text-[11px] text-gray-600">{ago(t.started_at)}</span></span>
                 </span>
-                <span className="text-[11px] text-gray-400 truncate">{t.agent_id}</span>
-                <span><span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${KIND_CHIP[t.kind] ?? KIND_CHIP.other}`}>{t.kind}</span></span>
+                <span className="text-[12px] text-gray-400 truncate">{t.agent_id}</span>
+                <span><span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${KIND_CHIP[t.kind] ?? KIND_CHIP.other}`}>{t.kind}</span></span>
                 <span className="min-w-0">
                   <span className="flex items-center gap-1 text-sm text-gray-200 truncate">
                     {t.bookmarked && <span className="text-amber-300" title={t.note}>★</span>}
-                    <span className="truncate">{t.name}</span>
+                    <span className="truncate shrink-0 max-w-[55%]">{t.name}</span>
                     {t.input_preview && <span className="text-gray-500 text-xs truncate">— {truncate(t.input_preview, 120)}</span>}
                   </span>
                 </span>
@@ -224,9 +224,9 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
                 <span className="text-xs font-mono text-gray-500 text-right">{t.tokens > 0 ? tokens(t.tokens) : '—'}</span>
                 <span className="text-xs font-mono text-gray-500 text-right">{t.tools}</span>
                 <span>{(t.errors > 0 || lv !== 'DEFAULT') && lv !== 'DEBUG' && (
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded ring-1 ${LEVEL_CHIP[lv]}`}>{lv}{t.errors > 0 ? ` · ${t.errors}` : ''}</span>
+                  <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${LEVEL_CHIP[lv]}`}>{lv}{t.errors > 0 ? ` · ${t.errors}` : ''}</span>
                 )}</span>
-                <span className="text-[11px] font-mono text-gray-600 truncate" title={t.channel_id}>{t.channel_id ?? ''}</span>
+                <span className="text-[12px] font-mono text-gray-600 truncate" title={t.channel_id}>{t.channel_id ?? ''}</span>
               </div>
             )
           })}

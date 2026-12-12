@@ -70,7 +70,7 @@ export function ProgressSummary({ p, fallbackSince }: { p: Progress; fallbackSin
   return (
     <div className="flex items-center gap-1.5 text-xs text-gray-300 min-w-0">
       <Spinner />
-      <span className="font-mono text-sky-300 shrink-0">{p.agent}</span>
+      <span className="font-mono text-indigo-300 shrink-0">{p.agent}</span>
       <span className="text-amber-300/90 shrink-0">{p.label}</span>
       {elapsed && <span className="text-gray-500 shrink-0 tabular-nums">· {elapsed}</span>}
       {step
