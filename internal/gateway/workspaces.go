@@ -49,6 +49,9 @@ var memberMethods = map[string]bool{
 	// A room thread's session: what its agent is doing, for a thread the
 	// caller can read.
 	"threads.log": true,
+	// Stopping the turn in a thread, and changing or re-asking one's own line
+	// (threadcontrol.go): held to posting in the room.
+	"threads.stop": true, "channels.edit": true, "channels.resend": true,
 	// What is waiting on a person, and answering it — for the rooms the
 	// caller can read. See handleInboxList.
 	"inbox.list": true, "tasks.unblock": true,
@@ -140,6 +143,24 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 			return fmt.Errorf("%w: no such thread", ErrForbidden)
 		}
 		return requireRoom(deps, id, ch)
+	case "threads.stop", "channels.edit", "channels.resend":
+		msg := p.RootID
+		if msg == "" {
+			msg = p.ID
+		}
+		ch, err := deps.Coord.MessageChannel(msg)
+		if err != nil {
+			return fmt.Errorf("%w: no such message", ErrForbidden)
+		}
+		if err := requireRoom(deps, id, ch); err != nil {
+			return err
+		}
+		if ok, err := deps.Coord.CanPost(ch, coord.MemberUser, id.AccountID); err != nil {
+			return err
+		} else if !ok {
+			return fmt.Errorf("%w: %s is read-only", ErrForbidden, ch)
+		}
+		return nil
 	case "tasks.get", "tasks.log":
 		return requireTask(deps, id, p.ID)
 	case "tasks.followup", "tasks.cancel":

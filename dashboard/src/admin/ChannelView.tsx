@@ -1,6 +1,6 @@
 import { PILL_BASE, PILL_TONE } from './pills'
 import { useLayout, useLayoutKeys } from '../lib/layout'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Artifact, Channel, ChannelGateway, ChannelMessage, GatewayList, Task } from './types'
 import RichComposer from '../editor/RichComposer'
 import { useMentionables } from '../editor/mentionables'
@@ -23,6 +23,19 @@ import { personName, usePeople, type WorkspaceMember } from '../lib/session'
 import TaskSession, { ThreadSession } from './TaskSession'
 
 type Call = (method: string, params?: any) => Promise<any>
+
+// What a person can do to their own line and to the turn answering it
+// (gateway/threadcontrol.go): ■ Dừng the turn, Sửa the line, Gửi lại it.
+type MsgActions = {
+  meID: string
+  agents: string[]
+  // Each resolves to null when done, or the reason it was refused, which the
+  // caller shows beside the button pressed.
+  edit: (id: string, body: string, resend: boolean) => Promise<string | null>
+  resend: (id: string) => Promise<string | null>
+  stop: (rootID: string) => Promise<string | null>
+}
+const MsgActionsCtx = createContext<MsgActions | null>(null)
 
 // The agents' shared room.
 //
@@ -443,7 +456,27 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const roomGateways = gateways.filter(g => g.channel_id === active)
   const infra = useEnvStatus(call, operator && current?.workspace ? active : '', operator && !!current?.workspace && !tool)
 
+  const msgActions = useMemo<MsgActions>(() => {
+    const run = async (fn: () => Promise<any>) => {
+      try {
+        await fn()
+      } catch (e: any) {
+        return String(e?.message ?? e)
+      }
+      await loadMessages(active)
+      if (threadRoot) await loadThread(threadRoot)
+      return null
+    }
+    return {
+      meID, agents,
+      edit: (id, body, resend) => run(() => call('channels.edit', { id, body, resend })),
+      resend: id => run(() => call('channels.resend', { id })),
+      stop: rootID => run(() => call('threads.stop', { root_id: rootID })),
+    }
+  }, [call, meID, agents, active, threadRoot, loadMessages, loadThread])
+
   return (
+    <MsgActionsCtx.Provider value={msgActions}>
     <div className="h-full min-w-0 flex min-h-0">
       {/* Rooms */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
@@ -841,6 +874,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         )
       })()}
     </div>
+    </MsgActionsCtx.Provider>
   )
 }
 
@@ -886,6 +920,7 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
     if (showAll) setShowAll(false)
   }
 
+  const actions = useContext(MsgActionsCtx)
   const root = thread[0]
   // A line an agent is still working in is pinned under the thread, out of
   // the scroll: wherever you are reading, what is running stays in view.
@@ -976,7 +1011,8 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
     {live.length > 0 && (
       <div className="shrink-0 max-h-[45%] overflow-y-auto border-t border-gray-800 bg-gray-900/60 p-2 space-y-2">
         {live.map(m => (
-          <ProgressCard key={m.id} p={parseProgress(m.body)!} author={m.author_id} fallbackSince={m.created_at} />
+          <ProgressCard key={m.id} p={parseProgress(m.body)!} author={m.author_id} fallbackSince={m.created_at}
+            onStop={actions ? () => actions.stop(rootID) : undefined} />
         ))}
       </div>
     )}
@@ -1141,6 +1177,16 @@ const ReplyIcon = (
     <path d="M3.5 4.5h13v8.5H9l-4 3v-3H3.5z" />
   </svg>
 )
+const EditIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M12.8 3.7l3.5 3.5L7.5 16H4v-3.5z" /><path d="M11 5.5l3.5 3.5" />
+  </svg>
+)
+const ResendIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9" /><path d="M16 3.5v3.6h-3.6" />
+  </svg>
+)
 const CopyIcon = (
   <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <rect x="7" y="7" width="9.5" height="9.5" rx="1.8" /><path d="M13 7V5.3a1.8 1.8 0 0 0-1.8-1.8H5.3a1.8 1.8 0 0 0-1.8 1.8v5.9A1.8 1.8 0 0 0 5.3 13H7" />
@@ -1174,6 +1220,32 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
   const mentionsMe = (!mine || m.author_id !== meID)
     && !!m.mentions?.some(w => w === meID || w === people[meID]?.username)
   const unlisted = (m.mentions ?? []).filter(w => !posted.text.toLowerCase().includes('@' + (people[w]?.username ?? w).toLowerCase()))
+  const actions = useContext(MsgActionsCtx)
+  // Your own line can be changed and asked again; one that named an agent
+  // is answered again by it (gateway/threadcontrol.go).
+  const own = !!actions && mine && m.author_id === actions.meID && !progress
+  const asksAgent = own && !!m.mentions?.some(w => actions!.agents.includes(w))
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [actErr, setActErr] = useState<string | null>(null)
+  const startEdit = () => { setDraft(posted.text); setActErr(null); setEditing(true) }
+  const saveEdit = async (resend: boolean) => {
+    const text = draft.trim()
+    if (!text || !actions) return
+    setBusy(true)
+    // The files under the line stay as they were: only the words change.
+    const fail = await actions.edit(m.id, text + m.body.slice(posted.text.length), resend)
+    setBusy(false)
+    setActErr(fail)
+    if (!fail) setEditing(false)
+  }
+  const resend = async () => {
+    if (!actions) return
+    setBusy(true)
+    setActErr(await actions.resend(m.id))
+    setBusy(false)
+  }
   const [copied, setCopied] = useState(false)
   const copy = () => {
     navigator.clipboard?.writeText(posted.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }).catch(() => {})
@@ -1238,8 +1310,43 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
           // a single newline kept as a line break, as older lines were typed.
           <div className={`max-w-3xl break-words ${grouped ? '' : 'mt-0.5'}`}>
             {progress
-              ? <ProgressCard p={progress} author={m.author_id} fallbackSince={m.created_at} />
-              : <MessageMarkdown breaks={mine}>{posted.text}</MessageMarkdown>}
+              ? <ProgressCard p={progress} author={m.author_id} fallbackSince={m.created_at}
+                  onStop={actions ? () => actions.stop(m.thread_root || m.id) : undefined} />
+              : editing
+                ? (
+                  <div className="mt-1 rounded-xl bg-surface-raised ring-1 ring-line focus-within:ring-2 focus-within:ring-indigo-500/60">
+                    <textarea
+                      autoFocus value={draft} onChange={e => setDraft(e.target.value)} disabled={busy}
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') setEditing(false)
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void saveEdit(asksAgent) }
+                      }}
+                      rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+                      aria-label="Sửa tin"
+                      className="block w-full resize-y bg-transparent px-3 pt-2 text-[14px] text-fg outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2 px-2 pb-2">
+                      <span className="mr-auto pl-1 text-[12px] text-fg-subtle">Esc huỷ · Enter {asksAgent ? 'lưu và gửi lại' : 'lưu'}</span>
+                      <button onClick={() => setEditing(false)} disabled={busy}
+                        className="h-8 rounded-md px-3 text-[13px] text-fg-muted hover:bg-surface-hover hover:text-fg">Huỷ</button>
+                      {asksAgent && (
+                        <button onClick={() => saveEdit(false)} disabled={busy || !draft.trim()}
+                          className="h-8 rounded-md px-3 text-[13px] text-fg ring-1 ring-line-strong hover:bg-surface-hover disabled:opacity-50">Chỉ lưu</button>
+                      )}
+                      <button onClick={() => saveEdit(asksAgent)} disabled={busy || !draft.trim()}
+                        className="h-8 rounded-md bg-brand px-3 text-[13px] font-medium text-white hover:bg-brand-hover disabled:opacity-50">
+                        {busy ? 'Đang lưu…' : asksAgent ? 'Lưu và gửi lại' : 'Lưu'}
+                      </button>
+                    </div>
+                  </div>
+                )
+                : <MessageMarkdown breaks={mine}>{posted.text}</MessageMarkdown>}
+            {actErr && (
+              <div className="mt-1 flex items-start gap-2 text-[12px] text-red-300">
+                <span className="flex-1">{actErr}</span>
+                <button onClick={() => setActErr(null)} className="text-fg-subtle hover:text-fg" aria-label="Đóng">×</button>
+              </div>
+            )}
             <PostedFiles files={posted.files} />
           </div>
         )}
@@ -1268,11 +1375,15 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
         )}
       </div>
 
-      {/* Hover toolbar: what you can do with this message. There is no edit
-          or delete — the server keeps a room's history as written. */}
+      {/* Hover toolbar: what you can do with this message. Your own line can
+          be edited and sent again; nothing is ever deleted. */}
       <div className="absolute -top-1 right-3 z-20 hidden items-center rounded-lg border border-line bg-surface p-0.5 shadow-md group-has-[:focus-visible]:flex group-hover:flex pointer-coarse:flex">
         {!compact && (
           <HoverButton title={asTask && task && task.kind !== 'mention' ? 'Xem agent làm' : 'Trả lời trong thread'} onClick={onThread}>{ReplyIcon}</HoverButton>
+        )}
+        {own && !editing && <HoverButton title="Sửa tin" onClick={startEdit}>{EditIcon}</HoverButton>}
+        {asksAgent && !editing && (
+          <HoverButton title={busy ? 'Đang gửi lại…' : 'Gửi lại — agent trả lời tin này lần nữa'} onClick={busy ? undefined : resend}>{ResendIcon}</HoverButton>
         )}
         <HoverButton title={copied ? 'Đã chép' : 'Sao chép nội dung'} onClick={copy}>
           {copied ? <span className="text-xs font-semibold text-ok">✓</span> : CopyIcon}

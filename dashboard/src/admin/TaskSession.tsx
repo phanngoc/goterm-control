@@ -646,6 +646,21 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [entries])
 
+  const [stopping, setStopping] = useState(false)
+  const stop = async () => {
+    setStopping(true)
+    setErr(null)
+    try {
+      await call('threads.stop', { root_id: rootID })
+      onPosted?.()
+      await load()
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    } finally {
+      setStopping(false)
+    }
+  }
+
   const send = async (interrupt = false) => {
     const text = draft.trim()
     if (!text || sending) return
@@ -676,6 +691,12 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
         {live
           ? <span className="flex items-center gap-1 text-amber-300"><span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />đang chạy</span>
           : <span className="text-gray-600">{turns ? `${turns} lượt làm việc` : 'chưa có lượt làm việc'}</span>}
+        {live && (
+          <button onClick={stop} disabled={stopping} title="Dừng lượt này — agent ngừng ngay, không trả lời thêm"
+            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-red-300 ring-1 ring-red-500/30 hover:bg-red-500/10 disabled:opacity-60">
+            <span className="inline-block h-2 w-2 rounded-[2px] bg-current" />{stopping ? 'Đang dừng…' : 'Dừng'}
+          </button>
+        )}
         <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
           <input type="checkbox" checked={showThinking} onChange={e => setShowThinking(e.target.checked)} className="accent-indigo-500" />
           suy nghĩ

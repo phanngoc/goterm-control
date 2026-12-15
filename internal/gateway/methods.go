@@ -311,6 +311,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTaskFollowUp(ctx, deps, params)
 		case "threads.log":
 			return handleThreadLog(deps, params)
+		case "threads.stop":
+			return handleThreadStop(ctx, deps, params)
+		case "channels.edit":
+			return handleMessageEdit(ctx, deps, params)
+		case "channels.resend":
+			return handleMessageResend(ctx, deps, params)
 		case "messages.list":
 			return handleMessagesList(deps, params)
 		case "messages.send":

@@ -910,6 +910,9 @@ func classify(before, after *coord.Task, sendErr, ctxErr error, reply string, to
 		// left it, and the owner's line is in the next prompt.
 		return coord.RunOutcome{Liveness: coord.RunAdvanced, Checkpoint: checkpoint, Result: reply,
 			Note: "owner interrupted to steer; continuing with the new instruction"}
+	case errors.Is(ctxErr, ErrStopped):
+		return coord.RunOutcome{Liveness: coord.RunCanceled, Checkpoint: checkpoint, Result: reply,
+			Note: "stopped by the person who asked"}
 	case errors.Is(ctxErr, ErrLeaseLost):
 		// Canceled, not failed: the attempt is refunded, which is right —
 		// losing a lease is not the agent's mistake. FinishRun will usually
@@ -1014,6 +1017,11 @@ var ErrLeaseLost = errors.New("taskrunner: lease lost")
 // session, starts from what they wrote.
 var ErrSteered = errors.New("taskrunner: stopped by the owner to steer")
 
+// ErrStopped stops a run because a person pressed ■ Dừng (coord.AddStop):
+// the task was canceled first, so this run's outcome only records how it
+// ended.
+var ErrStopped = errors.New("taskrunner: stopped by the person who asked")
+
 // steerPoll is how often a run in flight checks for an interrupting line.
 var steerPoll = 2 * time.Second
 
@@ -1056,6 +1064,11 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Se
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if r.db.TakeStop(taskID) {
+				log.Printf("taskrunner: %s: stopped by the person who asked", taskID)
+				abort(ErrStopped)
+				return
+			}
 			if r.db.WantsInterrupt(taskID) {
 				log.Printf("taskrunner: %s: owner interrupted the run to steer it", taskID)
 				abort(ErrSteered)

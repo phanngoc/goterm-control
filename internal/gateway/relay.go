@@ -77,6 +77,9 @@ var DetachedMethods = map[string]bool{
 	"tasks.log":        true,
 	"tasks.followup":   true,
 	"threads.log":      true,
+	"threads.stop":     true,
+	"channels.edit":    true,
+	"channels.resend":  true,
 
 	"messages.list": true,
 	"messages.send": true,

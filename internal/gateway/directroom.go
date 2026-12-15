@@ -104,7 +104,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 			rt.Abandon()
 			return
 		}
-		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, billing.ErrCreditCap) {
+		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, ErrRoomStopped) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}
 		log.Printf("direct: turn for %s: %v", m.ID, err)

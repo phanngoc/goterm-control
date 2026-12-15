@@ -80,10 +80,14 @@ export function ProgressSummary({ p, fallbackSince }: { p: Progress; fallbackSin
   )
 }
 
-export default function ProgressCard({ p, author, fallbackSince }: {
+export default function ProgressCard({ p, author, fallbackSince, onStop }: {
   p: Progress; author: string; fallbackSince?: string
+  /** ■ Dừng: ends the turn (threads.stop); null when sent, else why not. */
+  onStop?: () => Promise<string | null>
 }) {
   const [open, setOpen] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [stopErr, setStopErr] = useState<string | null>(null)
   const elapsed = useElapsed(validSince(p.since) ?? fallbackSince)
   const steps = p.steps ?? []
   const current = steps.length ? steps[steps.length - 1] : ''
@@ -105,6 +109,20 @@ export default function ProgressCard({ p, author, fallbackSince }: {
         <span className="ml-auto shrink-0 tabular-nums text-gray-400">
           {elapsed}{p.step_count > 0 && <span className="text-gray-600"> · {p.step_count} bước</span>}
         </span>
+        {onStop && (
+          <button
+            onClick={async () => {
+              setStopping(true); setStopErr(null)
+              const fail = await onStop()
+              if (fail) { setStopping(false); setStopErr(fail) }
+            }}
+            disabled={stopping}
+            title="Dừng lượt này — agent ngừng ngay, không trả lời thêm"
+            className="shrink-0 ml-1 inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-red-300 ring-1 ring-red-500/30 hover:bg-red-500/10 disabled:opacity-60"
+          >
+            <span className="inline-block h-2 w-2 rounded-[2px] bg-current" />{stopping ? 'Đang dừng…' : 'Dừng'}
+          </button>
+        )}
         <button
           onClick={() => setOpen(v => !v)}
           className="shrink-0 ml-1 px-1.5 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-800"
@@ -113,6 +131,7 @@ export default function ProgressCard({ p, author, fallbackSince }: {
           {open ? '▾' : '▸'}
         </button>
       </div>
+      {stopErr && <div className="mt-1 pl-4 font-sans text-[12px] text-red-300">{stopErr}</div>}
 
       {/* Thinking: dim and italic, the newest paragraph only. */}
       {p.thinking && (
