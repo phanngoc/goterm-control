@@ -182,7 +182,7 @@ const (
 
 // settingsHint tells the agent, and through it the person, where the policy
 // is changed: a refusal that only says "blocked" sends people to the operator.
-const settingsHint = " — a workspace owner or admin can change this under Workspace → Bảo mật Internet (/app/admin/network)"
+const settingsHint = " — a workspace owner or admin can change this under Workspace → Bảo mật Internet (/app/network)"
 
 type unixListener struct {
 	ln   net.Listener

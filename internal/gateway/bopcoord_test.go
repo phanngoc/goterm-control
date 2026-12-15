@@ -81,7 +81,7 @@ func TestBOPRulesReachRoomsAndAgents(t *testing.T) {
 	// The room has the message, with a card both readers can follow.
 	msgs, _ := cdb.ChannelMessages(sales.ID, 10, timeZero())
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Body, "🎉 Globex đã chốt") ||
-		!strings.Contains(msgs[0].Body, "/admin/business/"+d.ID) || !strings.Contains(msgs[0].Body, "`"+d.ID+"`") {
+		!strings.Contains(msgs[0].Body, "/app/business/"+d.ID) || !strings.Contains(msgs[0].Body, "`"+d.ID+"`") {
 		t.Fatalf("message: %+v", msgs)
 	}
 	// The agent has the task, which says what record it is about and how

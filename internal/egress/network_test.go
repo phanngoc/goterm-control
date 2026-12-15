@@ -82,7 +82,7 @@ func TestNetworkModes(t *testing.T) {
 			t.Errorf("%s %s: reported %v, want %s", c.pol.Mode, c.dest, blocks, c.reason)
 		}
 		// A refusal the policy can lift says where; the floor does not.
-		hint := strings.Contains(err.Error(), "/app/admin/network")
+		hint := strings.Contains(err.Error(), "/app/network")
 		if want := c.reason != BlockPort && c.reason != BlockPrivate; hint != want {
 			t.Errorf("%s %s: hint %v in %q", c.pol.Mode, c.dest, hint, err)
 		}

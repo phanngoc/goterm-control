@@ -54,13 +54,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   /** channelID is the room on screen, and onChannel is how it changes. The
    *  selection lives in the address bar rather than in this component, so a
    *  room can be linked, bookmarked and reloaded — every room in the sidebar
-   *  used to share the one address /admin/messages. */
+   *  used to share the one address /app/messages. */
   channelID: string; onChannel: (id: string) => void
   /** bots maps an agent id to its own Telegram bot name, so a direct room can
    *  offer the private chat that agent actually answers on. */
   bots?: Record<string, string>
   openThreadID?: string; onOpenedThread?: () => void; onOpenTask?: (taskID: string) => void
-  /** Opens a room's wiki on its own page (/admin/wiki/<room>). It was a
+  /** Opens a room's wiki on its own page (/app/wiki/<room>). It was a
    *  modal over the room, with no address for a page. */
   onOpenWiki?: (channelID: string) => void
   /** The rest of the dashboard lives in this sidebar too, under the rooms: one

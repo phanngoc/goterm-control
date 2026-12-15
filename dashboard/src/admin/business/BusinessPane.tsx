@@ -21,7 +21,7 @@ const NUMERIC = ['number', 'currency', 'rating']
 
 export default function BusinessPane({ call, canManage, openID, onOpenID, onOpenRoom, onOpenTask }: {
   call: Call; canManage: boolean
-  /** the open record, owned by the address bar: /admin/business/<id> */
+  /** the open record, owned by the address bar: /app/business/<id> */
   openID: string; onOpenID: (id: string) => void
   onOpenRoom?: (id: string) => void; onOpenTask?: (id: string) => void
 }) {

@@ -144,7 +144,7 @@ func TestPromptNoteFollowsThePolicy(t *testing.T) {
 		"w-off":  {"TẮT Internet"},
 	} {
 		note := m.PromptNote(ws)
-		for _, w := range append(want, "/app/admin/network", "cổng khác 80/443") {
+		for _, w := range append(want, "/app/network", "cổng khác 80/443") {
 			if !strings.Contains(note, w) {
 				t.Errorf("%s: %q missing from %q", ws, w, note)
 			}

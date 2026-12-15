@@ -623,7 +623,7 @@ func (m *Manager) PromptNote(ws string) string {
 	}
 	b.WriteString("Mạng nội bộ, địa chỉ private và cổng khác 80/443 luôn bị chặn. " +
 		"Lỗi \"Operation not permitted\" hay proxy từ chối (403, \"CONNECT tunnel failed\") là ranh giới cố ý, đừng tìm cách vượt qua. " +
-		"Khi một trang bị chặn, nói rõ tên miền cho người dùng và rằng owner/admin của workspace mở được ở Workspace → Bảo mật Internet (/app/admin/network).")
+		"Khi một trang bị chặn, nói rõ tên miền cho người dùng và rằng owner/admin của workspace mở được ở Workspace → Bảo mật Internet (/app/network).")
 	return b.String()
 }
 

@@ -1304,7 +1304,7 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"A document the room should KEEP and come back to — a plan, a design doc, a guide, a living report — also "+
 		"goes in the project's wiki (markdown or HTML, kept in the shared database — not a folder — with every earlier version kept): "+
 		"`bomclaw wiki put --channel <room id> --kind plan|doc --file <path>` files a plan under plans/ and a doc under docs/, "+
-		"named from its heading, and prints the page's link (<dashboard>/app/admin/wiki/<room>/<page>) — give the person that link, not a path. "+
+		"named from its heading, and prints the page's link (<dashboard>/app/wiki/<room>/<page>) — give the person that link, not a path. "+
 		"`bomclaw wiki list --channel <room id>` (or the wiki_list / wiki_search tools) shows what is already there, so update a page rather than writing a second one. "+
 		"A page that describes code is saved with `--covers <files>` (wiki_write: covers) so it is flagged when those files change; pages link to each other with [[path]].\n\n"+
 		"When the work is finished: `bomclaw task done --id %s --result \"<the deliverable>\"`. Your result is what "+
