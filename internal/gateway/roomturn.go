@@ -80,6 +80,10 @@ type RoomTurn struct {
 // interrupts it to say something else.
 var ErrRoomSteered = errors.New("gateway: the owner interrupted the turn")
 
+// ErrRoomStopped is the cause a room turn is canceled with when the person
+// pressed ■ Dừng: stop, and say nothing new (coord.AddStop).
+var ErrRoomStopped = errors.New("gateway: stopped by the person who asked")
+
 // OpenRoomTurn announces a turn answering root, in thread threadRoot. trace
 // gives the trace id once the turn has one; nil is fine.
 func OpenRoomTurn(deps Deps, root coord.ChannelMessage, threadRoot string, trace func() string) *RoomTurn {
@@ -298,6 +302,19 @@ func (t *RoomTurn) WatchInterrupts(cancel context.CancelCauseFunc) {
 			case <-t.unwatch:
 				return
 			case <-tick.C:
+				// ■ Dừng: under the task once there is one, under the line
+				// being answered before that (a turn becomes a task only on
+				// its first tool call).
+				taskID := ""
+				if task := t.Task(); task != nil {
+					taskID = task.ID
+				}
+				if t.deps.Coord.TakeStop(taskID, coord.TurnLogKey(t.root.ID)) {
+					t.interrupted.Store(true)
+					log.Printf("room turn: %s stopped by the person who asked", t.root.ID)
+					cancel(ErrRoomStopped)
+					return
+				}
 				if task := t.Task(); task != nil && t.deps.Coord.WantsInterrupt(task.ID) {
 					t.interrupted.Store(true)
 					// The line itself is already in the thread as a mention;
@@ -415,6 +432,9 @@ func (t *RoomTurn) Finish(reply string, turnErr error) string {
 		case errors.Is(turnErr, ErrRoomSteered):
 			note = "■ _bạn đã dừng lượt này để chỉ hướng — agent trả lời tin tiếp theo của bạn_"
 			label = "end:steered"
+		case errors.Is(turnErr, ErrRoomStopped):
+			note = "■ _đã dừng theo yêu cầu — bấm “Gửi lại” dưới tin để agent làm lại_"
+			label = "end:stopped"
 		case errors.Is(turnErr, context.DeadlineExceeded):
 			// Work that outgrew a reply is not a failure: when the turn is
 			// already a task, the task carries on in the queue.
@@ -430,13 +450,16 @@ func (t *RoomTurn) Finish(reply string, turnErr error) string {
 				"Bấm “Giao việc” khi gửi (hoặc nhờ agent mở task), task chạy được lâu hơn và "+
 				"giữ tiến độ qua nhiều lượt.", mentionTurnTimeout)
 		}
-		if partial := reply; partial != "" && errors.Is(turnErr, ErrRoomSteered) {
+		byPerson := errors.Is(turnErr, ErrRoomSteered) || errors.Is(turnErr, ErrRoomStopped)
+		if partial := reply; partial != "" && byPerson {
 			note = partial + "\n\n" + note
 		}
-		t.closeTask(errors.Is(turnErr, ErrRoomSteered), note)
+		t.closeTask(byPerson, note)
 		t.log.Status(label, "")
 		t.finishProgress(note)
-		if errors.Is(turnErr, ErrRoomSteered) {
+		if errors.Is(turnErr, ErrRoomStopped) {
+			t.reportInProject("■ dừng theo yêu cầu")
+		} else if errors.Is(turnErr, ErrRoomSteered) {
 			t.reportInProject("■ dừng giữa chừng — người giao đổi hướng")
 		} else {
 			t.reportInProject("⚠️ không xong: " + truncateLine(note, 300))
