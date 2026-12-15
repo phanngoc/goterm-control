@@ -77,3 +77,8 @@ html.light .hover\:bg-white:hover { background-color: var(--color-gray-200); }
 html.light .bg-black\/40, html.light .bg-black\/30, html.light .bg-black\/20 {
   background-color: color-mix(in oklab, var(--color-gray-900) 70%, transparent);
 }
+
+/* While a column is being dragged (ProjectEditor dragWidth), frames must not
+   take the pointer, or the drag stops at the preview's edge. */
+body.col-resizing { cursor: col-resize; user-select: none; }
+body.col-resizing iframe { pointer-events: none; }
