@@ -24,14 +24,15 @@ func TestTheSiteServesTheLandingTheAppAndRedirectsOldLinks(t *testing.T) {
 	if w := get("/"); w.Code != 200 || !strings.Contains(w.Body.String(), "/app/signup") || !strings.Contains(w.Body.String(), "490.000đ") {
 		t.Errorf("landing: %d, signup link or prices missing", w.Code)
 	}
-	if w := get("/app/admin/messages/ch_x"); w.Code != 200 || !strings.Contains(w.Body.String(), "app") {
+	if w := get("/app/messages/ch_x"); w.Code != 200 || !strings.Contains(w.Body.String(), "app") {
 		t.Errorf("an app route did not get the SPA: %d", w.Code)
 	}
 	if w := get("/app/assets/x.js"); w.Body.String() != "js" {
 		t.Errorf("an asset under /app was not served: %q", w.Body.String())
 	}
 	for from, to := range map[string]string{
-		"/admin/wiki/ch_a/docs/p.html": "/app/admin/wiki/ch_a/docs/p.html",
+		"/admin/wiki/ch_a/docs/p.html": "/app/wiki/ch_a/docs/p.html",
+		"/app/admin/tasks/t_1?x=1":     "/app/tasks/t_1?x=1",
 		"/files/ch_a/x.go?code=1":      "/app/files/ch_a/x.go?code=1",
 		"/invite/tok":                  "/app/invite/tok",
 		"/reset/tok":                   "/app/reset/tok",

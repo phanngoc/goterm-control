@@ -9,9 +9,9 @@ import AddPageDialog, { type AddTab } from './AddPageDialog'
 
 // The Wiki, on a page of its own — learnt from Confluence:
 //
-//   /admin/wiki                  every room's wiki ("spaces"), and what changed lately
-//   /admin/wiki/<room>           one room's wiki: its page tree and an overview
-//   /admin/wiki/<room>/<page>    one page, read with its byline, outline and history
+//   /app/wiki                  every room's wiki ("spaces"), and what changed lately
+//   /app/wiki/<room>           one room's wiki: its page tree and an overview
+//   /app/wiki/<room>/<page>    one page, read with its byline, outline and history
 //
 // Each page is a link that can be sent to someone, bookmarked and reloaded. It
 // used to be a modal over the room: no address, so "read the plan" meant
@@ -179,8 +179,8 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
         </button>
         {genNote && <p className="mt-1 text-[12px] text-fg-subtle">{genNote}</p>}
       </div>
-      <a href={`/app/admin/messages/${encodeURIComponent(channelID)}`}
-        onClick={e => { e.preventDefault(); navigate(`/app/admin/messages/${encodeURIComponent(channelID)}`) }}
+      <a href={`/app/messages/${encodeURIComponent(channelID)}`}
+        onClick={e => { e.preventDefault(); navigate(`/app/messages/${encodeURIComponent(channelID)}`) }}
         className="border-t border-line px-3 py-2 text-[12px] text-fg-subtle hover:text-fg">← Về phòng #{name}</a>
     </aside>
   )
@@ -302,7 +302,7 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
           <button onClick={onMenu} className="mt-1 rounded px-1.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>
           <div className="min-w-0 flex-1">
             <div className="text-xs text-fg-subtle">
-              <a href="/app/admin/wiki" onClick={e => { e.preventDefault(); navigate('/app/admin/wiki') }} className="hover:text-fg">Wiki</a> › {name}
+              <a href="/app/wiki" onClick={e => { e.preventDefault(); navigate('/app/wiki') }} className="hover:text-fg">Wiki</a> › {name}
             </div>
             <h1 className="mt-1 text-[28px] font-semibold leading-tight text-fg">Wiki · {name}</h1>
             {channel?.purpose && <p className="mt-1 text-sm text-fg-muted">{channel.purpose}</p>}

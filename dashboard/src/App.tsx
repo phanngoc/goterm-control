@@ -6,7 +6,7 @@ import type { Me } from './Root'
 import { isOperator } from './lib/session'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
-import { parseRoute, pathFor, isRefinement, lineFromHash, type AdminPane } from './lib/route'
+import { parseRoute, pathFor, isRefinement, isLegacyAdmin, lineFromHash, type AdminPane } from './lib/route'
 
 // Monaco is several MB; only the editor's own page and dialog load it.
 const ProjectEditor = lazy(() => import('./admin/ProjectEditor'))
@@ -31,7 +31,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // above: one address per room, so a room can be linked and reloaded.
   const [adminChannel, setAdminChannel] = useState<string>('')
   // The wiki on the Wiki pane: a room's, and one of its pages — the address
-  // a page is shared by (/admin/wiki/<room>/<page>).
+  // a page is shared by (/app/wiki/<room>/<page>).
   const [wikiChannel, setWikiChannel] = useState<string>('')
   const [wikiPath, setWikiPath] = useState<string>('')
   // The editor on a page of its own: /files/<channel>/<path>#L<line>.
@@ -59,7 +59,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
         })
         return
       }
-      // Only when the address names one. A bare /admin/messages leaves the
+      // Only when the address names one. A bare /app/messages leaves the
       // pane's own pick alone rather than blanking the room it just chose.
       if (r.channelId) setAdminChannel(r.channelId)
     }
@@ -73,8 +73,8 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // which keeps the effect from stacking an entry per render (including the one
   // right after the read above).
   //
-  // The exception is filling in a detail already on screen — /admin/messages
-  // becoming /admin/messages/<id> when the busiest room is auto-selected. That
+  // The exception is filling in a detail already on screen — /app/messages
+  // becoming /app/messages/<id> when the busiest room is auto-selected. That
   // is the same navigation, not a second one (see isRefinement).
   useEffect(() => {
     // The editor page keeps its own address current (file and line); this
@@ -94,7 +94,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     if (path === here) return
     // The bare address is only ever a way in to Messages, so it is replaced
     // rather than left behind for Back to bounce off.
-    history[here === '/' || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
+    history[here === '/' || isLegacyAdmin(here) || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
   }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath])
 
   const operator = isOperator(me)

@@ -20,17 +20,17 @@ export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'agents', 'networ
 export interface Route {
   tab: Tab
   adminPane?: AdminPane
-  /** taskId opens that task's detail on the Tasks pane: /admin/tasks/<id>.
+  /** taskId opens that task's detail on the Tasks pane: /tasks/<id>.
    *  A drawer that lives only in component state cannot be sent to anybody —
    *  "look at this task" meant "open the board and find it". */
   taskId?: string
-  /** channelId opens that room on the Messages pane: /admin/messages/<id>.
+  /** channelId opens that room on the Messages pane: /messages/<id>.
    *  Same reason as taskId, and the same failure without it: every room in
    *  the sidebar shared one address, so "read what they said in #Trading"
    *  meant "open Messages and click around until you find it". */
   channelId?: string
   /** recordId opens that business record on the Business pane:
-   *  /admin/business/<id>. Messages and tasks about a record link here, so a
+   *  /business/<id>. Messages and tasks about a record link here, so a
    *  person follows the same reference an agent reads as an id. */
   recordId?: string
   /** filePath, with tab 'files', is a file inside project channelId's folder:
@@ -39,7 +39,7 @@ export interface Route {
    *  current — so the address bar is always a link to exactly where you are. */
   filePath?: string
   /** wikiChannel and wikiPath, on the Wiki pane, are a room's wiki and one of
-   *  its pages: /admin/wiki/<room>/<path/of/page.md>. A page used to open in
+   *  its pages: /wiki/<room>/<path/of/page.md>. A page used to open in
    *  a modal over the room, with no address of its own — "read the plan"
    *  meant "open the room, open the wiki, find the page". Now a page is a
    *  link, as it is in Confluence. */
@@ -61,14 +61,38 @@ export function appPath(pathname: string): string {
  *  already there, or outside the dashboard (/api, /wiki, /preview, …), is
  *  left alone. */
 export function withApp(href: string): string {
+  href = dropAdmin(href)
   return /^\/(admin|files|invite|reset|status|chat)(\/|$|\?|#)/.test(href) ? APP + href : href
+}
+
+/** dropAdmin rewrites an address from when every pane sat under /admin
+ *  (/app/admin/wiki/…, /admin/tasks/…) to where it is now (/app/wiki/…).
+ *  Links already sent — in rooms, wiki pages, Telegram — keep working.
+ *  A bare /admin names no pane and is left for parseRoute (Overview). */
+export function dropAdmin(href: string): string {
+  return href.replace(/^(\/app)?\/admin(?=\/[^/?#])/, APP)
+}
+
+/** isLegacyAdmin says whether a pathname still carries the old /admin. */
+export function isLegacyAdmin(pathname: string): boolean {
+  return /^(\/app)?\/admin(\/|$)/.test(pathname)
 }
 
 /** parseRoute reads a pathname into the view it names. */
 export function parseRoute(pathname: string): Route {
-  const parts = appPath(pathname).split('/').filter(Boolean)
+  let parts = appPath(pathname).split('/').filter(Boolean)
+  // /admin/<pane>/… is the address from before the panes moved up to
+  // /app/<pane>/…; it names the same view. A bare /admin is Overview.
+  const legacy = parts[0] === 'admin'
+  if (legacy) {
+    parts = parts.slice(1)
+    if (!parts.length) return { tab: 'admin', adminPane: 'overview' }
+  }
 
   switch (parts[0]) {
+    case undefined:
+      return HOME
+
     case 'chat':
       // The web chat was the owner's conversation with agent 1, which the
       // Direct room carries now — Telegram included.
@@ -87,32 +111,25 @@ export function parseRoute(pathname: string): Route {
         filePath: parts.slice(2).map(decodeURIComponent).join('/') || undefined,
       }
 
-    case 'admin': {
-      // An unknown or missing pane lands on Overview rather than a blank panel,
-      // which is what a stale or hand-typed link deserves.
-      // Skills live inside plugins now; an old /admin/skills link lands there.
-      const wanted = parts[1] === 'skills' ? 'plugins' : parts[1]
+    default: {
+      // /<pane>[/<detail>]. Skills live inside plugins now; an old /skills
+      // link lands there. An unknown pane under the old /admin lands on
+      // Overview, as it always did; anything else unknown goes home.
+      const wanted = parts[0] === 'skills' ? 'plugins' : parts[0]
       const pane = ADMIN_PANES.find(p => p === wanted)
-      if (pane === 'tasks' && parts[2]) {
-        return { tab: 'admin', adminPane: 'tasks', taskId: decodeURIComponent(parts[2]) }
-      }
-      if (pane === 'business' && parts[2]) {
-        return { tab: 'admin', adminPane: 'business', recordId: decodeURIComponent(parts[2]) }
-      }
-      if (pane === 'messages' && parts[2]) {
-        return { tab: 'admin', adminPane: 'messages', channelId: decodeURIComponent(parts[2]) }
-      }
-      if (pane === 'wiki' && parts[2]) {
+      if (!pane) return legacy ? { tab: 'admin', adminPane: 'overview' } : HOME
+      const detail = parts[1] ? decodeURIComponent(parts[1]) : ''
+      if (pane === 'tasks' && detail) return { tab: 'admin', adminPane: 'tasks', taskId: detail }
+      if (pane === 'business' && detail) return { tab: 'admin', adminPane: 'business', recordId: detail }
+      if (pane === 'messages' && detail) return { tab: 'admin', adminPane: 'messages', channelId: detail }
+      if (pane === 'wiki' && detail) {
         return {
-          tab: 'admin', adminPane: 'wiki', wikiChannel: decodeURIComponent(parts[2]),
-          wikiPath: parts.slice(3).map(decodeURIComponent).join('/') || undefined,
+          tab: 'admin', adminPane: 'wiki', wikiChannel: detail,
+          wikiPath: parts.slice(2).map(decodeURIComponent).join('/') || undefined,
         }
       }
-      return { tab: 'admin', adminPane: pane ?? 'overview' }
+      return { tab: 'admin', adminPane: pane }
     }
-
-    default:
-      return HOME
   }
 }
 
@@ -127,11 +144,11 @@ export function pathFor(r: Route): string {
     case 'files':
       return filesPath(r.channelId ?? '', r.filePath)
     case 'admin':
-      if (r.adminPane === 'tasks' && r.taskId) return `${APP}/admin/tasks/${encodeURIComponent(r.taskId)}`
-      if (r.adminPane === 'messages' && r.channelId) return `${APP}/admin/messages/${encodeURIComponent(r.channelId)}`
-      if (r.adminPane === 'business' && r.recordId) return `${APP}/admin/business/${encodeURIComponent(r.recordId)}`
+      if (r.adminPane === 'tasks' && r.taskId) return `${APP}/tasks/${encodeURIComponent(r.taskId)}`
+      if (r.adminPane === 'messages' && r.channelId) return `${APP}/messages/${encodeURIComponent(r.channelId)}`
+      if (r.adminPane === 'business' && r.recordId) return `${APP}/business/${encodeURIComponent(r.recordId)}`
       if (r.adminPane === 'wiki' && r.wikiChannel) return wikiHref(r.wikiChannel, r.wikiPath)
-      return `${APP}/admin/${r.adminPane ?? 'overview'}`
+      return `${APP}/${r.adminPane ?? 'overview'}`
   }
 }
 
@@ -146,9 +163,9 @@ export function filesPath(channelId: string, filePath?: string, line?: number): 
 }
 
 /** wikiHref is the address of a room's wiki, or of one page in it:
- *  /admin/wiki/<room>/<path>. Segments are encoded one by one, as filesPath. */
+ *  /app/wiki/<room>/<path>. Segments are encoded one by one, as filesPath. */
 export function wikiHref(channelId: string, pagePath?: string): string {
-  let p = `${APP}/admin/wiki/${encodeURIComponent(channelId)}`
+  let p = `${APP}/wiki/${encodeURIComponent(channelId)}`
   if (pagePath) p += '/' + pagePath.split('/').map(encodeURIComponent).join('/')
   return p
 }
@@ -184,7 +201,12 @@ export function isAppHref(href: string | undefined): boolean {
   if (!href) return false
   try {
     const u = new URL(href, location.href)
-    return u.origin === location.origin && /^\/(admin|files)(\/|$)/.test(appPath(u.pathname))
+    if (u.origin !== location.origin) return false
+    // Panes are only dashboard addresses under /app: a bare /wiki/… is the
+    // gateway's hosted wiki file, not the Wiki pane.
+    if (/^\/(admin|files)(\/|$)/.test(u.pathname)) return true
+    const first = u.pathname.startsWith(APP + '/') ? u.pathname.slice(APP.length + 1).split('/')[0] : ''
+    return first === 'admin' || first === 'files' || ADMIN_PANES.includes(first as AdminPane)
   } catch { return false }
 }
 
@@ -211,5 +233,5 @@ export function lineFromHash(hash: string): number | undefined {
  */
 export function isRefinement(here: string, path: string): boolean {
   if (here === '/' || here === APP + '/' || !path.startsWith(here + '/')) return false
-  return here === APP + '/admin/messages'
+  return here === APP + '/messages'
 }

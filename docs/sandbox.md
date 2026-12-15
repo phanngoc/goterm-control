@@ -26,7 +26,7 @@ else, following the workspace's **internet policy**.
 ### Internet policy per workspace
 
 Each workspace's owners and admins choose what its agents reach, on
-**Workspace → Bảo mật Internet** (`/app/admin/network`, RPC
+**Workspace → Bảo mật Internet** (`/app/network`, RPC
 `workspace.network|set_network|network_dismiss`, stored in coord
 `workspace_network`, schema v35). Modelled on Devin's security profiles:
 

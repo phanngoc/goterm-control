@@ -44,7 +44,7 @@ func localConnectGateway(db *coord.DB) (*connectgw.Gateway, error) {
 
 // connectionsLink is the Connections page.
 func connectionsLink(dashURL string) string {
-	return strings.TrimRight(dashURL, "/") + "/app/admin/workspace#connections"
+	return strings.TrimRight(dashURL, "/") + "/app/workspace#connections"
 }
 
 func connectionTools(db *coord.DB, gw *connectgw.Gateway, sc coord.Scope, dashURL string) []mcpserver.Tool {

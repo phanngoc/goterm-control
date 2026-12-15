@@ -53,7 +53,7 @@ export default function PageView({ call, channelID, channelName, path, pages, on
   const [back, setBack] = useState<{ path: string; title: string }[]>([])
   const [refreshing, setRefreshing] = useState(false)
   const article = useRef<HTMLDivElement>(null)
-  // A page just made blank opens in the editor: /admin/wiki/<room>/<page>?edit=1.
+  // A page just made blank opens in the editor: /app/wiki/<room>/<page>?edit=1.
   const wantEdit = useRef(new URLSearchParams(location.search).has('edit'))
   const [toc, setToc] = useState<{ level: number; text: string; el: HTMLElement }[]>([])
 
@@ -335,7 +335,7 @@ export default function PageView({ call, channelID, channelName, path, pages, on
       <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-line py-1.5 pl-12 pr-3 text-xs md:pl-3">
         {onMenu && <button onClick={onMenu} className="rounded px-1.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>}
         <nav className="flex min-w-0 flex-1 items-center gap-1 text-fg-subtle" aria-label="Breadcrumb">
-          <a href="/app/admin/wiki" onClick={e => { e.preventDefault(); navigate('/app/admin/wiki') }} className="shrink-0 hover:text-fg">Wiki</a>
+          <a href="/app/wiki" onClick={e => { e.preventDefault(); navigate('/app/wiki') }} className="shrink-0 hover:text-fg">Wiki</a>
           <span>›</span>
           <a href={wikiHref(channelID)} onClick={e => { e.preventDefault(); navigate(wikiHref(channelID)) }} className="max-w-[10rem] shrink-0 truncate hover:text-fg">{channelName}</a>
           {segs.map((s, i) => (

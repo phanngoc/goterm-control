@@ -18,9 +18,10 @@ import (
 //	/            landing: what BomClaw is, how work goes, pricing, sign up
 //	/pricing     the same page, scrolled to the prices
 //	/app/…       the dashboard SPA (built with base /app/)
-//	/admin/…     the SPA's addresses before /app: 301 to /app/admin/…, so a
+//	/admin/…     the SPA's addresses before /app: 301 to /app/…, so a
 //	             link already sent — in a room, a wiki page, Telegram, an
 //	             invite email — still opens
+//	/app/admin/… the panes before they moved up a level: 301 to /app/…
 //
 // Everything a program calls stays where it was: /api, /ws, /wiki, /project,
 // /preview, the webhooks. The CLI, the browser extension, the tray and the
@@ -86,6 +87,8 @@ func SiteHandler(dashboardDir string) http.Handler {
 			}
 		case p == AppPrefix:
 			http.Redirect(w, r, AppPrefix+"/", http.StatusMovedPermanently)
+		case strings.HasPrefix(p, AppPrefix+"/admin/"):
+			http.Redirect(w, r, withQuery(AppPrefix+strings.TrimPrefix(p, AppPrefix+"/admin"), r), http.StatusMovedPermanently)
 		case strings.HasPrefix(p, AppPrefix+"/"):
 			rel := strings.TrimPrefix(p, AppPrefix+"/")
 			r2 := r.Clone(r.Context())
@@ -99,10 +102,10 @@ func SiteHandler(dashboardDir string) http.Handler {
 			files.ServeHTTP(w, r2)
 		case legacyAppPath(p):
 			target := AppPrefix + p
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
+			if strings.HasPrefix(p, "/admin/") {
+				target = AppPrefix + strings.TrimPrefix(p, "/admin")
 			}
-			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			http.Redirect(w, r, withQuery(target, r), http.StatusMovedPermanently)
 		case exists(strings.TrimPrefix(p, "/")):
 			// favicon.ico, robots.txt and the like at the root.
 			files.ServeHTTP(w, r)
@@ -110,4 +113,12 @@ func SiteHandler(dashboardDir string) http.Handler {
 			http.NotFound(w, r)
 		}
 	})
+}
+
+// withQuery keeps a redirected address's query string.
+func withQuery(target string, r *http.Request) string {
+	if r.URL.RawQuery != "" {
+		return target + "?" + r.URL.RawQuery
+	}
+	return target
 }

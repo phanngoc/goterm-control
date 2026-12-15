@@ -123,7 +123,7 @@ function ProjectConnectorsDialog({ call, channelID, projectName, data, err, relo
               className="h-8 px-3 rounded-lg text-xs font-medium text-white bg-gradient-to-b from-violet-500 to-violet-600 disabled:opacity-40">Nhờ agent</button>
           </div>
         </div>
-        <a href="/app/admin/workspace#connections" className="inline-block text-[12px] text-indigo-300">Quản lý kết nối của workspace (tạo, đổi khóa, chia sẻ) →</a>
+        <a href="/app/workspace#connections" className="inline-block text-[12px] text-indigo-300">Quản lý kết nối của workspace (tạo, đổi khóa, chia sẻ) →</a>
       </div>
     </div>
   )
