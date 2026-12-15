@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 37
+const schemaVersion = 38
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -877,6 +877,11 @@ func (db *DB) migrate() error {
 	}
 	// v37: connections unified — names, project bindings, events and
 	// requests run inside migrateConnections (connections_v37.go).
+	// v38: system alerts, the Infra page's one list of what is wrong; see
+	// alerts.go.
+	if _, err := db.conn.Exec(alertsSchema); err != nil {
+		return fmt.Errorf("system alerts: %w", err)
+	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.
 	if _, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,

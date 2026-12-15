@@ -10,3 +10,4 @@ config.local.yaml
 /bdscrawler
 __pycache__/
 dashboard/.rt
+.gstack/

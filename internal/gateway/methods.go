@@ -461,6 +461,12 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleInfraAction(deps, params)
 		case "infra.logs":
 			return handleInfraLogs(deps, params)
+		case "infra.alerts":
+			return handleInfraAlerts(ctx, deps, params)
+		case "infra.alert_ack":
+			return handleInfraAlertAck(ctx, deps, params)
+		case "infra.credits":
+			return handleInfraCredits(deps)
 		case "tokens.list":
 			return handleTokensList(deps, params)
 		case "tokens.usage":

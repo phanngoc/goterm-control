@@ -137,7 +137,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
 
               <div className="flex flex-col gap-2 md:items-end">
                 {p && !p.connected ? (
-                  <a href="/app/connections"
+                  <a href="/app/infra/cloud"
                     className={`${btn} inline-flex items-center ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25`}>
                     Kết nối {provider} ▸
                   </a>
@@ -269,7 +269,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                   {!p.deployed && !p.error && <Row label="Trạng thái"><span className="text-gray-500">chưa deploy lần nào</span></Row>}
                 </>
               ) : null}
-              <a href="/app/infra"
+              <a href="/app/infra/cloud"
                 className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80 text-[12px] text-gray-500 hover:text-indigo-300">
                 <CloudIcon className="h-3.5 w-3.5" />
                 Tài khoản, gói, metric của {provider} → Infra ▸

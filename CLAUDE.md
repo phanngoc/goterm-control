@@ -139,3 +139,14 @@ connector gateway and never hold a key. `secrets.yaml` no longer feeds a
 project's connectors (it still holds the machine's own: Cloudflare, the
 Google OAuth client). A PROD publish fails while a used connector has no
 prod connection. Design: `docs/connections.md`.
+
+## Hạ tầng and system alerts (coord v38)
+
+Status, Economics, Token burn, Kết nối and Infra are one page,
+`/app/infra/<tab>` (overview, alerts, cloud, machine, credit, tokens,
+economics); their old addresses open the tab. The platform's cloud keys
+(`secrets.*`) live on each provider's card in the Cloud tab; Connectors is
+still a workspace's app connections. The dashboard process evaluates
+`system_alerts` every 2 minutes (`gateway/alerts.go`); a gateway with a
+Telegram bot sends each bad alert once. A new health signal belongs there as
+a source, not as a page of its own. Design: `docs/infra-hub.md`.
