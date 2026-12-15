@@ -1,0 +1,46 @@
+# Hạ tầng: the platform in one page
+
+`/app/infra/<tab>` replaces six sidebar pages that each held a piece of the
+platform and linked to one another: Status, Infra (Cloud + this machine),
+Kết nối (keys for the same four clouds Infra listed), Economics and Token
+burn. None of them said what was wrong.
+
+| Tab | Was | Holds |
+|---|---|---|
+| `overview` | Status | alerts, agents, machine, apps, cloud traffic, model spend (14 days), credit, then the agent cards and 24h numbers |
+| `alerts` | — | every open alert, acknowledge, "Kiểm tra ngay", 7 days of resolved |
+| `cloud` | Infra → Cloud **and** Kết nối | each provider's card carries its key form (`secrets.*`); services with keys and no card (Supabase) below |
+| `machine` | Infra → Máy này | apps, LaunchAgents, ports |
+| `credit` | — | every workspace's AI credit this month; add credit |
+| `tokens` | Token burn | unchanged |
+| `economics` | Economics | unchanged |
+
+Old addresses (`/app/overview`, `/app/status`, `/app/economics`, `/app/burn`,
+`/app/connections`, `/app/infra#machine`, and their `/admin/…` forms) open
+the matching tab. **Connectors** stays separate: those are a workspace's app
+connections (Stripe, Google…) bound per project, not the platform's keys.
+
+## Alerts (coord v38, `system_alerts`)
+
+The dashboard process runs `gateway.AlertsLoop`: every 2 minutes each source
+is evaluated and `SyncAlerts` records the result. An alert's id is stable for
+its condition (`prod:<room>`, `machine:app:<name>`…), so the same outage is
+one row; an alert no longer found resolves, and one found again reopens. A
+source whose check errors is left out of the sync, so its alerts do not flap.
+
+| Source | Bad | Warn |
+|---|---|---|
+| `prod` | the ship monitor marked PROD down | |
+| `schedule` | turned itself off after failures | failing ≥ 2 in a row |
+| `machine` | app errored/unsupervised, LaunchAgent broken, disk < 5% | app not answering, disk < 10% |
+| `agent` | a gateway seen this week stopped checking in | |
+| `cloud` | > 25% of 24h requests errors | > 5% errors, metrics unreadable |
+| `credit` | a metered workspace is out | under 10% of its allowance |
+| `credential` | a model key failed auth or expired | expires within 7 days |
+
+Every gateway with a Telegram bot runs `gateway.AlertNotifier`: a bad alert
+open for 3 minutes is claimed (`ClaimAlertNotices`, an `UPDATE … RETURNING`,
+so it is sent once) and sent to the owner, and its clearing is sent too.
+Warnings stay on the page. RPCs: `infra.alerts {refresh?}`,
+`infra.alert_ack {id}`, `infra.credits` — operator only, answered by the
+dashboard process.

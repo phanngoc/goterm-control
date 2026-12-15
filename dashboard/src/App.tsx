@@ -6,7 +6,7 @@ import type { Me } from './Root'
 import { isOperator } from './lib/session'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
-import { parseRoute, pathFor, isRefinement, isLegacyAdmin, lineFromHash, type AdminPane } from './lib/route'
+import { parseRoute, pathFor, isRefinement, isLegacyAdmin, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
 
 // Monaco is several MB; only the editor's own page and dialog load it.
 const ProjectEditor = lazy(() => import('./admin/ProjectEditor'))
@@ -34,6 +34,8 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   // a page is shared by (/app/wiki/<room>/<page>).
   const [wikiChannel, setWikiChannel] = useState<string>('')
   const [wikiPath, setWikiPath] = useState<string>('')
+  // The Infra page's tab: /app/infra/<tab>.
+  const [infraTab, setInfraTab] = useState<InfraTab>('overview')
   // The editor on a page of its own: /files/<channel>/<path>#L<line>.
   const [filesRoute, setFilesRoute] = useState<{ channelId: string; filePath?: string; line?: number; preview?: boolean; agent?: boolean; code?: boolean } | null>(null)
   const [filesRoot, setFilesRoot] = useState('')
@@ -50,6 +52,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       setAdminRecord(r.recordId ?? '')
       setWikiChannel(r.wikiChannel ?? '')
       setWikiPath(r.wikiPath ?? '')
+      if (r.infraTab) setInfraTab(r.infraTab)
       if (r.tab === 'files') {
         setFilesRoute({
           channelId: r.channelId!, filePath: r.filePath, line: lineFromHash(location.hash),
@@ -89,13 +92,14 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       channelId: adminChannel || undefined,
       wikiChannel: wikiChannel || undefined,
       wikiPath: wikiPath || undefined,
+      infraTab,
     })
     const here = location.pathname
     if (path === here) return
     // The bare address is only ever a way in to Messages, so it is replaced
     // rather than left behind for Back to bounce off.
     history[here === '/' || isLegacyAdmin(here) || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
-  }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath])
+  }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath, infraTab])
 
   const operator = isOperator(me)
 
@@ -186,6 +190,7 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
         recordId={adminRecord} onRecordId={setAdminRecord}
         channelId={adminChannel} onChannelId={setAdminChannel}
         wikiChannel={wikiChannel} wikiPath={wikiPath}
+        infraTab={infraTab} onInfraTab={setInfraTab}
         onWiki={(ch, p = '') => { setWikiChannel(ch); setWikiPath(p); setAdminPane('wiki') }}
         brand={brand} footer={footer}
       />

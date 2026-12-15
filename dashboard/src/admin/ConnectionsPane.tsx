@@ -12,12 +12,12 @@ type Call = (method: string, params?: any) => Promise<any>
 // The same store an agent writes with `bomclaw secrets set` when you hand it a
 // token in chat, so either way of entering one is the same thing.
 
-interface FieldView {
+export interface FieldView {
   env: string; label: string; secret: boolean; required: boolean
   placeholder?: string; help?: string
   set: boolean; source?: 'store' | 'env'; masked?: string; updated?: string; by?: string
 }
-interface ServiceView {
+export interface ServiceView {
   id: string; title: string; purpose: string; docs?: string; planned?: boolean
   fields: FieldView[]; connected: boolean
 }
@@ -58,7 +58,7 @@ export default function ConnectionsPane({ call }: { call: Call }) {
   )
 }
 
-function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onChanged: () => void }) {
+export function ServiceCard({ s, call, onChanged }: { s: ServiceView; call: Call; onChanged: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [check, setCheck] = useState<{ ok: boolean; detail: string } | null>(null)

@@ -226,6 +226,10 @@ var DetachedMethods = map[string]bool{
 	"infra.snapshot": true,
 	"infra.action":   true,
 	"infra.logs":     true,
+	// Alerts and every workspace's credit, the Infra page's overview.
+	"infra.alerts":    true,
+	"infra.alert_ack": true,
+	"infra.credits":   true,
 }
 
 // SetRelay turns this server into a dashboard server. Call before Start.

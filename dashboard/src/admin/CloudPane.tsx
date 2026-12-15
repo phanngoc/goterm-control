@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ago } from './format'
+import { ServiceCard, type ServiceView } from './ConnectionsPane'
 import { CloudIcon, Dot, host, shortVer, toneClass, type InfraAccount, type ProdVersion, type GitVersion, type Tone } from './InfraBadge'
 
 type Call = (method: string, params?: any) => Promise<any>
 
-// Admin → Infra → Cloud: the providers every project's PROD runs on —
+// Infra → Cloud. The keys were a page of their own ("Kết nối") listing the
+// same providers this page lists; each provider's card now holds its key
+// form, so connecting one and seeing what it runs are one place.
+//
+// The providers every project's PROD runs on —
 // Cloudflare, Fly.io, AWS, Vercel. Per
 // provider: connected or not, whose account, which plan, what the account did
 // in the last day (requests, errors, CPU, databases), and which projects live
@@ -53,6 +58,12 @@ export default function CloudPane({ call }: { call: Call }) {
   const [st, setSt] = useState<CloudStatus | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [keys, setKeys] = useState<ServiceView[]>([])
+
+  const loadKeys = useCallback(async () => {
+    try { setKeys((await call('secrets.list')) || []) } catch { /* the cards still show the providers */ }
+  }, [call])
+  useEffect(() => { void loadKeys() }, [loadKeys])
 
   const load = useCallback(async (fresh = false) => {
     setBusy(true)
@@ -77,6 +88,11 @@ export default function CloudPane({ call }: { call: Call }) {
   }
   const built = st.providers.filter(p => p.built)
   const planned = st.providers.filter(p => !p.built)
+  const keyOf = new Map(keys.map(k => [k.id, k]))
+  // Services with keys and no provider card (Supabase, …): their forms below.
+  const known = new Set(built.map(p => p.name))
+  const otherKeys = keys.filter(k => !known.has(k.id))
+  const changed = () => { void loadKeys(); void load(true) }
 
   return (
     <div className="space-y-4">
@@ -89,7 +105,16 @@ export default function CloudPane({ call }: { call: Call }) {
       </div>
       {err && <div className="text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2 whitespace-pre-wrap">{err}</div>}
 
-      {built.map(p => <ProviderCard key={p.name} p={p} />)}
+      {built.map(p => <ProviderCard key={p.name} p={p} svc={keyOf.get(p.name)} call={call} onChanged={changed} />)}
+
+      {otherKeys.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-xs uppercase tracking-wider text-gray-500">Khoá dịch vụ khác</h3>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            {otherKeys.map(k => <ServiceCard key={k.id} s={k} call={call} onChanged={changed} />)}
+          </div>
+        </div>
+      )}
 
       {planned.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -120,7 +145,9 @@ function providerTone(p: CloudProvider): { tone: Tone; label: string } {
   return { tone: 'live', label: 'hoạt động bình thường' }
 }
 
-function ProviderCard({ p }: { p: CloudProvider }) {
+function ProviderCard({ p, svc, call, onChanged }: { p: CloudProvider; svc?: ServiceView; call: Call; onChanged: () => void }) {
+  // The key form opens on its own when there is nothing to show without it.
+  const [keyOpen, setKeyOpen] = useState(!p.connected)
   const t = providerTone(p)
   const c = toneClass[t.tone]
   const a = p.account
@@ -146,12 +173,20 @@ function ProviderCard({ p }: { p: CloudProvider }) {
             {p.connected ? <>tài khoản <span className="text-gray-300">{a?.name || '—'}</span> · {live}/{p.projects.length} dự án live</> : p.hint}
           </div>
         </div>
-        {!p.connected && (
-          <a href="/app/connections" className="ml-auto text-xs px-2.5 py-1 rounded-lg ring-1 ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25">
-            Kết nối {p.title} ▸
-          </a>
+        {svc && (
+          <button onClick={() => setKeyOpen(o => !o)} aria-expanded={keyOpen}
+            className={`ml-auto text-xs px-2.5 py-1 rounded-lg ring-1 ${p.connected
+              ? 'ring-gray-700 text-gray-300 hover:bg-gray-800'
+              : 'ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'}`}>
+            {keyOpen ? 'Ẩn khoá' : p.connected ? 'Khoá' : `Kết nối ${p.title}`}
+          </button>
         )}
       </header>
+      {svc && keyOpen && (
+        <div className="px-4 pt-3" id={`key-${p.name}`}>
+          <ServiceCard s={svc} call={call} onChanged={onChanged} />
+        </div>
+      )}
 
       {p.connected && (
         <div className="p-4 space-y-4">
@@ -164,7 +199,7 @@ function ProviderCard({ p }: { p: CloudProvider }) {
                   <span className="text-gray-500">Workers</span>
                   {a?.plan ? <PlanChip name={a.plan} /> : (
                     <span className="text-gray-500" title={a?.plan_hint}>
-                      chưa đọc được{a?.plan_hint && <a href="/app/connections" className="ml-1 text-indigo-300 hover:underline">cấp quyền Billing ▸</a>}
+                      chưa đọc được{a?.plan_hint && <button onClick={() => setKeyOpen(true)} className="ml-1 text-indigo-300 hover:underline">cấp quyền Billing ▸</button>}
                     </span>
                   )}
                 </>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import type { Overview as OverviewData } from './types'
-import Overview from './Overview'
 import TraceExplorer from './TraceExplorer'
 import TaskBoard from './TaskBoard'
 import ChannelView from './ChannelView'
@@ -10,11 +9,8 @@ import SettingsPane from './SettingsPane'
 import SchedulesPane from './SchedulesPane'
 import PluginsPane from './PluginsPane'
 import AccountsPane from './AccountsPane'
-import EconomicsPane from './EconomicsPane'
-import BurnPane from './BurnPane'
 import AccessPane from './AccessPane'
-import InfraPane from './InfraPane'
-import ConnectionsPane from './ConnectionsPane'
+import InfraHub, { useAlerts } from './InfraHub'
 import WorkspacePane from './WorkspacePane'
 import NetworkPane from './NetworkPane'
 import AgentsPane from './AgentsPane'
@@ -22,8 +18,7 @@ import BusinessPane from './business/BusinessPane'
 import WikiPane from './wiki/WikiPane'
 import { canManage, isOperator, usePeople, type Me, type WorkspaceMember } from '../lib/session'
 import ConnectionsBox from './ConnectionsBox'
-import StatusBar from '../components/StatusBar'
-import { type AdminPane as Pane } from '../lib/route'
+import { type AdminPane as Pane, type InfraTab } from '../lib/route'
 import type { ReactNode } from 'react'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -40,29 +35,26 @@ const LABELS: Record<Pane, string> = {
   wiki: 'Wiki',
   tasks: 'Tasks',
   schedules: 'Schedules',
-  overview: 'Status',
+  infra: 'Hạ tầng',
   traces: 'Traces',
-  economics: 'Economics',
-  burn: 'Token burn',
   access: 'Phân quyền',
   notes: 'Notes',
   plugins: 'Plugins',
   accounts: 'Accounts',
-  connections: 'Kết nối',
   connectors: 'Connectors',
-  infra: 'Infra',
   settings: 'Settings',
 }
 
 // The sidebar's System section, in the order work reaches for them: what is
-// being done, what will run, how the machine is, then configuration.
-const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'tasks', 'schedules', 'overview', 'traces', 'economics', 'burn', 'access', 'notes', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+// being done, what will run, how the platform is, then configuration. Hạ
+// tầng holds what were Status, Economics, Token burn, Kết nối and Infra.
+const TOOL_ORDER: Pane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'tasks', 'schedules', 'infra', 'traces', 'access', 'notes', 'plugins', 'accounts', 'connectors', 'settings']
 
 // The whole dashboard is one screen: rooms, threads and messages, with every
 // other page a tool in the same sidebar. It used to be four apps in a top bar
 // (Messages, Chat, Status, Admin) and a second bar of panes under Admin, while
 // the work itself had moved into channel > thread > message.
-export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, recordId, onRecordId, wikiChannel, wikiPath, onWiki, brand, footer }: {
+export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, channelId, onChannelId, recordId, onRecordId, wikiChannel, wikiPath, onWiki, infraTab, onInfraTab, brand, footer }: {
   call: Call; me: Me; pane: Pane; onPane: (p: Pane) => void
   /** taskId is the task whose detail is open, owned by the address bar. */
   taskId: string; onTaskId: (id: string) => void
@@ -75,6 +67,8 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   /** The wiki on the Wiki pane, owned by the address bar: a room's ('' =
    *  every room's) and one of its pages ('' = the room's overview). */
   wikiChannel: string; wikiPath: string; onWiki: (channelID: string, path?: string) => void
+  /** The Infra page's tab, owned by the address bar. */
+  infraTab: InfraTab; onInfraTab: (t: InfraTab) => void
   brand?: ReactNode; footer?: ReactNode
 }) {
   const [data, setData] = useState<OverviewData | null>(null)
@@ -90,6 +84,9 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
   // A workspace member who is not the operator sees the rooms and the
   // workspace; everything about the machine stays with the operator.
   const operator = isOperator(me)
+  // Open alerts: the sidebar's badge on Hạ tầng and the page's first tab.
+  const alerts = useAlerts(call, operator)
+  const alertCount = (alerts.data?.open ?? []).filter(a => !a.acked_at).length
   // Who is in this workspace — the people whose names a message shows, and
   // the bots a line can be addressed to.
   const [members, setMembersState] = useState<WorkspaceMember[]>([])
@@ -163,6 +160,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
     key, label: LABELS[key],
     badge: key === 'tasks' ? data?.stats.open_tasks || undefined
       : key === 'inbox' ? data?.stats.waiting_on_person || undefined
+      : key === 'infra' ? alertCount || undefined
       : undefined,
   }))
 
@@ -176,19 +174,14 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
         openID={recordId} onOpenID={onRecordId}
         onOpenRoom={id => { onChannelId(id); onPane('messages') }}
         onOpenTask={id => { onTaskId(id); onPane('tasks') }} />}
-      {operator && pane === 'overview' && (
-        <div className="h-full overflow-y-auto">
-          <Overview data={data} />
-          <StatusBar />
-        </div>
+      {operator && pane === 'infra' && (
+        <InfraHub call={call} tab={infraTab} onTab={onInfraTab} overview={data} agents={agentIDs} alerts={alerts} />
       )}
       {pane === 'inbox' && (
         <InboxPane call={call}
           onOpenTask={id => { onTaskId(id); onPane('tasks') }}
           onOpenThread={rootID => { setOpenThread(rootID); onPane('messages') }} />
       )}
-      {operator && pane === 'economics' && <EconomicsPane call={call} agents={agentIDs} />}
-      {operator && pane === 'burn' && <BurnPane call={call} />}
       {operator && pane === 'access' && <AccessPane call={call} meID={me.account?.id ?? 'owner'} />}
       {operator && pane === 'traces' && <TraceExplorer call={call} agents={agentIDs} />}
       {pane === 'tasks' && (
@@ -206,9 +199,7 @@ export default function AdminView({ call, me, pane, onPane, taskId, onTaskId, ch
       {operator && pane === 'notes' && <NotesPane call={call} />}
       {operator && pane === 'plugins' && <PluginsPane call={call} />}
       {operator && pane === 'accounts' && <AccountsPane call={call} />}
-      {operator && pane === 'connections' && <ConnectionsPane call={call} />}
       {operator && pane === 'connectors' && <ConnectorsPage call={call} />}
-      {operator && pane === 'infra' && <InfraPane call={call} />}
       {operator && pane === 'settings' && <SettingsPane call={call} />}
     </div>
   )

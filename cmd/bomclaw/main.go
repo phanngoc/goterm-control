@@ -735,6 +735,11 @@ func runGateway(args []string) {
 		})
 		report.Start(ctx)
 	}
+	// The Infra page's bad alerts reach the owner's Telegram once each (the
+	// dashboard process evaluates them; whichever bot claims a notice sends it).
+	if coordDB != nil && tgBot != nil {
+		go gateway.AlertNotifier(ctx, coordDB, publicOrigin(coordDB), tgBot.Notify)
+	}
 
 	// Scheduler — fires timed work from the shared database. Off by default:
 	// it creates tasks and runs commands with nobody typing. Any number of

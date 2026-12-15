@@ -13,9 +13,9 @@
 // until the dashboard became channel > thread > message with every other page
 // in the same sidebar; their addresses still resolve, to where that went.
 export type Tab = 'admin' | 'files'
-export type AdminPane = 'inbox' | 'workspace' | 'agents' | 'network' | 'business' | 'wiki' | 'overview' | 'economics' | 'burn' | 'access' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connections' | 'connectors' | 'infra' | 'settings'
+export type AdminPane = 'inbox' | 'workspace' | 'agents' | 'network' | 'business' | 'wiki' | 'infra' | 'access' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connectors' | 'settings'
 
-export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'overview', 'economics', 'burn', 'access', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connections', 'connectors', 'infra', 'settings']
+export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'infra', 'access', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connectors', 'settings']
 
 export interface Route {
   tab: Tab
@@ -45,6 +45,18 @@ export interface Route {
    *  link, as it is in Confluence. */
   wikiChannel?: string
   wikiPath?: string
+  /** infraTab is the Infra page's tab: /infra/<tab>. Status, Economics,
+   *  Token burn and the infrastructure keys were pages of their own; they are
+   *  tabs here now, and their old addresses open the tab. */
+  infraTab?: InfraTab
+}
+
+export type InfraTab = 'overview' | 'alerts' | 'cloud' | 'machine' | 'credit' | 'tokens' | 'economics'
+export const INFRA_TABS: InfraTab[] = ['overview', 'alerts', 'cloud', 'machine', 'credit', 'tokens', 'economics']
+
+/** The pages Infra absorbed, and the tab each one is now. */
+const INTO_INFRA: Partial<Record<string, InfraTab>> = {
+  overview: 'overview', status: 'overview', economics: 'economics', burn: 'tokens', connections: 'cloud',
 }
 
 /** APP is where the dashboard lives; the site's landing page owns /. */
@@ -86,7 +98,7 @@ export function parseRoute(pathname: string): Route {
   const legacy = parts[0] === 'admin'
   if (legacy) {
     parts = parts.slice(1)
-    if (!parts.length) return { tab: 'admin', adminPane: 'overview' }
+    if (!parts.length) return { tab: 'admin', adminPane: 'infra', infraTab: 'overview' }
   }
 
   switch (parts[0]) {
@@ -99,7 +111,7 @@ export function parseRoute(pathname: string): Route {
       return HOME
 
     case 'status':
-      return { tab: 'admin', adminPane: 'overview' }
+      return { tab: 'admin', adminPane: 'infra', infraTab: 'overview' }
 
     case 'files':
       // /files/<channel>[/<path…>]. Without a channel there is nothing to
@@ -116,12 +128,19 @@ export function parseRoute(pathname: string): Route {
       // link lands there. An unknown pane under the old /admin lands on
       // Overview, as it always did; anything else unknown goes home.
       const wanted = parts[0] === 'skills' ? 'plugins' : parts[0]
+      const into = INTO_INFRA[wanted]
+      if (into) return { tab: 'admin', adminPane: 'infra', infraTab: into }
       const pane = ADMIN_PANES.find(p => p === wanted)
-      if (!pane) return legacy ? { tab: 'admin', adminPane: 'overview' } : HOME
+      if (!pane) return legacy ? { tab: 'admin', adminPane: 'infra', infraTab: 'overview' } : HOME
       const detail = parts[1] ? decodeURIComponent(parts[1]) : ''
       if (pane === 'tasks' && detail) return { tab: 'admin', adminPane: 'tasks', taskId: detail }
       if (pane === 'business' && detail) return { tab: 'admin', adminPane: 'business', recordId: detail }
       if (pane === 'messages' && detail) return { tab: 'admin', adminPane: 'messages', channelId: detail }
+      if (pane === 'infra') {
+        // The old #machine fragment is read by the page itself.
+        const t = INFRA_TABS.find(x => x === parts[1])
+        return { tab: 'admin', adminPane: 'infra', infraTab: t ?? 'overview' }
+      }
       if (pane === 'wiki' && detail) {
         return {
           tab: 'admin', adminPane: 'wiki', wikiChannel: detail,
@@ -148,7 +167,8 @@ export function pathFor(r: Route): string {
       if (r.adminPane === 'messages' && r.channelId) return `${APP}/messages/${encodeURIComponent(r.channelId)}`
       if (r.adminPane === 'business' && r.recordId) return `${APP}/business/${encodeURIComponent(r.recordId)}`
       if (r.adminPane === 'wiki' && r.wikiChannel) return wikiHref(r.wikiChannel, r.wikiPath)
-      return `${APP}/${r.adminPane ?? 'overview'}`
+      if (r.adminPane === 'infra') return `${APP}/infra/${r.infraTab ?? 'overview'}`
+      return `${APP}/${r.adminPane ?? 'messages'}`
   }
 }
 
@@ -233,5 +253,5 @@ export function lineFromHash(hash: string): number | undefined {
  */
 export function isRefinement(here: string, path: string): boolean {
   if (here === '/' || here === APP + '/' || !path.startsWith(here + '/')) return false
-  return here === APP + '/messages'
+  return here === APP + '/messages' || here === APP + '/infra'
 }

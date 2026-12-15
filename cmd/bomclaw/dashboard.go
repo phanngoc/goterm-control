@@ -218,6 +218,9 @@ func runDashboard(args []string) {
 	gateway.RegisterBOPRunners(deps)
 	gateway.WatchBOPMentions(deps)
 	go bopStore.Work(ctx, "dashboard")
+	// System alerts (gateway/alerts.go): this process sees the machine, the
+	// clouds and the database, so it is the one that evaluates them.
+	go gateway.AlertsLoop(ctx, deps)
 
 	addr := fmt.Sprintf("%s:%d", *bind, *port)
 	srv := gateway.NewServer(addr, gateway.NewMethodHandler(deps), nil, resolveDashboardDir(), authMgr)
