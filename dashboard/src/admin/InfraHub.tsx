@@ -91,7 +91,7 @@ export default function InfraHub({ call, tab, onTab, overview, agents, alerts }:
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-end gap-4 px-4 pt-3 border-b border-gray-800 shrink-0 overflow-x-auto">
+      <div className="flex items-end gap-4 pl-12 pr-4 md:px-4 pt-3 border-b border-gray-800 shrink-0 overflow-x-auto">
         <h2 className="text-sm text-gray-200 font-medium pb-2 shrink-0">Hạ tầng</h2>
         <div role="tablist" className="flex gap-1">
           {TABS.map(t => (
@@ -179,8 +179,9 @@ function OverviewTab({ call, overview, alerts, onTab }: {
   const days = burn?.days ?? []
   const last7 = days.slice(-7).reduce((s, d) => s + d.cost_usd, 0)
   const today = days.length ? days[days.length - 1].cost_usd : 0
-  const metered = (credits ?? []).filter(c => !c.balance.unlimited && c.balance.included > 0)
-  const low = metered.filter(c => c.balance.total < c.balance.included * 0.1)
+  // Every workspace that can run out: a plan's allowance or trial credit.
+  const metered = (credits ?? []).filter(c => !c.balance.unlimited)
+  const low = metered.filter(c => c.balance.total < creditFloor(c.balance))
 
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 space-y-6">
@@ -228,7 +229,7 @@ function OverviewTab({ call, overview, alerts, onTab }: {
             <button onClick={() => onTab('credit')} className="ml-auto text-[12px] text-indigo-300 hover:underline">mọi workspace ▸</button>
           </div>
           {!credits ? <p className="text-sm text-gray-500">Đang tải…</p> : metered.length === 0
-            ? <p className="text-sm text-gray-500">Chưa workspace nào dùng gói có hạn mức.</p>
+            ? <p className="text-sm text-gray-500">Mọi workspace đang không giới hạn credit.</p>
             : (
               <>
                 <p className="text-xs text-gray-500">{metered.length} workspace có hạn mức · {low.length} sắp hết</p>
@@ -363,6 +364,12 @@ function AlertsTab({ call, alerts }: { call: Call; alerts: ReturnType<typeof use
 
 // --- Credit ------------------------------------------------------------------
 
+/** creditFloor is the balance under which a workspace is warned — the same
+ *  rule as the credit alert (gateway/alerts.go). */
+function creditFloor(b: CreditBalance): number {
+  return b.included > 0 ? b.included * 0.1 : 5
+}
+
 /** share is how much of the month's credit is left, 0–1 (unlimited is 1). */
 function share(b: CreditBalance): number {
   if (b.unlimited) return 1
@@ -422,7 +429,7 @@ function CreditTab({ call }: { call: Call }) {
     <div className="h-full overflow-y-auto p-4 sm:p-6 space-y-4">
       <div className="flex items-baseline gap-3 flex-wrap">
         <p className="text-xs text-gray-500 max-w-2xl">
-          Credit AI của mọi workspace trong tháng: phần gói tặng, phần mua thêm, đã dùng. Workspace còn dưới 10% được cảnh báo, hết thì cảnh báo đỏ.
+          Credit AI của mọi workspace trong tháng: phần gói tặng, phần mua thêm (gồm credit dùng thử), đã dùng. Còn dưới 10% gói (hoặc dưới 5 credit) thì cảnh báo, hết thì cảnh báo đỏ.
         </p>
         <span className="ml-auto text-xs text-gray-400 tabular-nums">
           đã dùng tháng này: {num(spent)} credit{vnd ? ` ≈ ${num(spent * vnd)}đ` : ''}

@@ -183,7 +183,9 @@ func scheduleAlerts(db *coord.DB) ([]coord.Alert, error) {
 		}
 		a := coord.Alert{ID: "schedule:" + sc.ID, Source: "schedule", Link: "/app/schedules"}
 		if !sc.Enabled && sc.ConsecutiveFailures >= coord.DisableAfterFailures {
-			a.Severity = coord.AlertBad
+			// Warn, not bad: the scheduler told the owner the moment it
+			// turned the schedule off, and nothing runs until someone acts.
+			a.Severity = coord.AlertWarn
 			a.Title = fmt.Sprintf("Lịch %s đã tự tắt sau %d lần lỗi liên tiếp", sc.Name, sc.ConsecutiveFailures)
 		} else if sc.Enabled {
 			a.Severity = coord.AlertWarn
@@ -220,9 +222,15 @@ func agentAlerts(db *coord.DB, now time.Time) ([]coord.Alert, error) {
 	return out, nil
 }
 
-// creditLowShare is the part of a month's allowance below which a workspace
-// is warned.
-const creditLowShare = 0.1
+// creditFloor is the balance under which a workspace is warned: a tenth of
+// its plan's monthly allowance, or a few credits for one living on trial or
+// bought credit only. The Infra page uses the same rule.
+func creditFloor(b coord.CreditBalance) float64 {
+	if b.Included > 0 {
+		return b.Included * 0.1
+	}
+	return 5
+}
 
 func creditAlerts(db *coord.DB) ([]coord.Alert, error) {
 	wss, err := db.ListWorkspaces()
@@ -242,9 +250,9 @@ func creditAlerts(db *coord.DB) ([]coord.Alert, error) {
 			a.Title = fmt.Sprintf("Workspace %s hết credit AI", w.Name)
 			a.Detail = fmt.Sprintf("Đã dùng %.0f credit tháng này; lượt AI mới bị từ chối tới %s hoặc khi được cộng thêm.",
 				b.SpentThisMonth, b.MonthEnd.Local().Format("02/01"))
-		case b.Included > 0 && b.Total < b.Included*creditLowShare:
+		case b.Total < creditFloor(b):
 			a.Severity = coord.AlertWarn
-			a.Title = fmt.Sprintf("Workspace %s sắp hết credit (còn %.0f/%.0f)", w.Name, b.Total, b.Included)
+			a.Title = fmt.Sprintf("Workspace %s sắp hết credit (còn %.0f)", w.Name, b.Total)
 		default:
 			continue
 		}

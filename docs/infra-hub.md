@@ -31,11 +31,11 @@ source whose check errors is left out of the sync, so its alerts do not flap.
 | Source | Bad | Warn |
 |---|---|---|
 | `prod` | the ship monitor marked PROD down | |
-| `schedule` | turned itself off after failures | failing ≥ 2 in a row |
+| `schedule` | | failing ≥ 2 in a row, or turned off by its failures (the scheduler already told the owner) |
 | `machine` | app errored/unsupervised, LaunchAgent broken, disk < 5% | app not answering, disk < 10% |
 | `agent` | a gateway seen this week stopped checking in | |
 | `cloud` | > 25% of 24h requests errors | > 5% errors, metrics unreadable |
-| `credit` | a metered workspace is out | under 10% of its allowance |
+| `credit` | a metered workspace is out | under 10% of its allowance (5 credits when it has none) |
 | `credential` | a model key failed auth or expired | expires within 7 days |
 
 Every gateway with a Telegram bot runs `gateway.AlertNotifier`: a bad alert
