@@ -39,8 +39,15 @@ source whose check errors is left out of the sync, so its alerts do not flap.
 | `credential` | a model key failed auth or expired | expires within 7 days |
 
 Every gateway with a Telegram bot runs `gateway.AlertNotifier`: a bad alert
-open for 3 minutes is claimed (`ClaimAlertNotices`, an `UPDATE … RETURNING`,
+seen by evaluations at least 3 minutes apart is claimed (`ClaimAlertNotices`, an `UPDATE … RETURNING`,
 so it is sent once) and sent to the owner, and its clearing is sent too.
 Warnings stay on the page. RPCs: `infra.alerts {refresh?}`,
 `infra.alert_ack {id}`, `infra.credits` — operator only, answered by the
 dashboard process.
+
+A Mac that sleeps does not stop the wall clock. An alert is announced only
+when evaluations at least 3 minutes apart both saw it, and the first
+evaluation after a long gap (the machine slept, or only dark-woke for
+maintenance) leaves `agent`, `machine` and `prod` as they were: their
+heartbeats and health checks are as old as the sleep. Before this, a
+night's dark wakes sent "agent không chạy" for all three gateways.

@@ -23,6 +23,14 @@ func TestAlertsOpenResolveReopen(t *testing.T) {
 	if n, _ := db.ClaimAlertNotices(3*time.Minute, t0.Add(time.Minute)); len(n) != 0 {
 		t.Fatalf("a one-minute-old alert was announced: %+v", n)
 	}
+	// Five minutes of wall clock with no evaluation in between (the
+	// machine slept): not announced.
+	if n, _ := db.ClaimAlertNotices(3*time.Minute, t0.Add(5*time.Minute)); len(n) != 0 {
+		t.Fatalf("an alert seen by one evaluation was announced: %+v", n)
+	}
+	if err := db.SyncAlerts([]string{"prod", "credit"}, []Alert{down, warn}, t0.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	n, _ := db.ClaimAlertNotices(3*time.Minute, t0.Add(5*time.Minute))
 	if len(n) != 1 || n[0].ID != "prod:ch_a" || n[0].Cleared {
 		t.Fatalf("notices: %+v", n)
@@ -50,6 +58,9 @@ func TestAlertsOpenResolveReopen(t *testing.T) {
 
 	// It goes down again: a new episode, announced again.
 	if err := db.SyncAlerts([]string{"prod"}, []Alert{down}, t0.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SyncAlerts([]string{"prod"}, []Alert{down}, t0.Add(24*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	n, _ = db.ClaimAlertNotices(3*time.Minute, t0.Add(25*time.Minute))
