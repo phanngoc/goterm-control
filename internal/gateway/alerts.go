@@ -73,7 +73,16 @@ func alertChecks(deps Deps) []alertCheck {
 }
 
 // EvaluateAlerts runs every check once and records the result.
-func EvaluateAlerts(ctx context.Context, deps Deps) error {
+func EvaluateAlerts(ctx context.Context, deps Deps) error { return evaluateAlerts(ctx, deps, nil) }
+
+// afterSleep are the sources not judged on the first evaluation after the
+// machine slept: every gateway's heartbeat and every app's health check are
+// as old as the sleep, which says nothing about whether they run. On a Mac
+// that only dark-wakes for maintenance, every evaluation comes after a sleep,
+// so these wait for the machine to be properly awake.
+var afterSleep = map[string]bool{"agent": true, "machine": true, "prod": true}
+
+func evaluateAlerts(ctx context.Context, deps Deps, skip map[string]bool) error {
 	if deps.Coord == nil {
 		return errNoCoord()
 	}
@@ -84,6 +93,9 @@ func EvaluateAlerts(ctx context.Context, deps Deps) error {
 		found   []coord.Alert
 	)
 	for _, c := range alertChecks(deps) {
+		if skip[c.source] {
+			continue
+		}
 		wg.Add(1)
 		go func(c alertCheck) {
 			defer wg.Done()
@@ -105,9 +117,22 @@ func EvaluateAlerts(ctx context.Context, deps Deps) error {
 }
 
 // AlertsLoop evaluates now and then every alertsEvery, until ctx ends.
+//
+// The gap between runs is read on the wall clock (Round(0) drops the
+// monotonic reading, which on macOS stops while asleep): a run far later
+// than planned means the machine slept, and that run leaves the
+// heartbeat-like sources as they were.
 func AlertsLoop(ctx context.Context, deps Deps) {
+	var last time.Time
 	for {
-		if err := EvaluateAlerts(ctx, deps); err != nil {
+		now := time.Now().Round(0)
+		var skip map[string]bool
+		if !last.IsZero() && now.Sub(last) > 3*alertsEvery {
+			skip = afterSleep
+			log.Printf("alerts: %s since the last check (asleep?) — agent, machine and prod wait for the next one", now.Sub(last).Round(time.Second))
+		}
+		last = now
+		if err := evaluateAlerts(ctx, deps, skip); err != nil {
 			log.Printf("alerts: %v", err)
 		}
 		select {

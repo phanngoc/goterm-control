@@ -189,14 +189,17 @@ type AlertNotice struct {
 // ClaimAlertNotices takes the notices nobody has sent yet, marking them sent
 // in the same statement so two gateways never both deliver one. Only bad
 // alerts are announced; an alert must have been open for minAge first, so a
-// blip that clears on the next evaluation is never sent. A clearance is
+// blip that clears on the next evaluation is never sent. Open means seen
+// by evaluations at least minAge apart, not merely minAge of wall clock: a
+// Mac asleep for the night advances the clock but evaluates nothing. A clearance is
 // announced only for an alert whose opening was.
 func (db *DB) ClaimAlertNotices(minAge time.Duration, now time.Time) ([]AlertNotice, error) {
 	at := ts(now)
 	var out []AlertNotice
 	rows, err := db.conn.Query(`UPDATE system_alerts SET notified_at = ?
 		WHERE resolved_at = '' AND notified_at = '' AND severity = 'bad' AND first_seen <= ?
-		RETURNING `+alertCols, at, ts(now.Add(-minAge)))
+			AND (julianday(last_seen) - julianday(first_seen)) * 86400 >= ?
+		RETURNING `+alertCols, at, ts(now.Add(-minAge)), minAge.Seconds()-1)
 	if err != nil {
 		return nil, err
 	}
