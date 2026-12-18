@@ -84,6 +84,11 @@ type Plugin struct {
 	// Library: found in the machine library (library.go), the folder of the
 	// ref its project declares.
 	Library bool `json:"library,omitempty"`
+	// SourceMismatch says the project declares this plugin by source, and
+	// the copy this turn uses is another one — the agent's own, which beats
+	// the library on a name (plan §3.3). It is a note, not a blocker: the
+	// plugin still loads. Empty when the copy is the one declared.
+	SourceMismatch string `json:"source_mismatch,omitempty"`
 	// inAgentFolder: found under the agent's own workspace (its plugins/ or
 	// a repo checked out there), not in the folder of the turn's project.
 	inAgentFolder bool
@@ -261,6 +266,11 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		k.Plugins = append(k.Plugins, byName[name])
 	}
 	sort.Slice(k.Plugins, func(i, j int) bool { return k.Plugins[i].Name < k.Plugins[j].Name })
+	if sc != nil {
+		for _, p := range k.Plugins {
+			p.SourceMismatch = sc.shadowed(p)
+		}
+	}
 	resolve(k.Plugins, st, turnWorkspace, pt, sc)
 	k.build()
 	if !o.quiet {

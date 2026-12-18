@@ -215,6 +215,17 @@ func TestPluginsInstallForProjectCLI(t *testing.T) {
 	lib := filepath.Join(dir, "library")
 	ws := t.TempDir()
 	env := []string{plugins.LibraryEnv + "=" + lib}
+
+	// A guest workspace's turn does not fetch for another workspace's room:
+	// the library is the whole machine's (as enable, review #388 M5).
+	guest := append([]string{`BOMCLAW_SCOPE={"workspace":"w_guest","agent":"bomclaw","via":"turn"}`}, env...)
+	if out, errOut, code := runCLIEnv(t, dbPath, guest, "plugins", "install", "--project", p.ID); code == 0 || !strings.Contains(errOut, "not reachable") {
+		t.Fatalf("a guest turn installed for %s: exit %d\n%s\n%s", p.ID, code, out, errOut)
+	}
+	if _, err := os.Stat(lib); !os.IsNotExist(err) {
+		t.Fatalf("the refused install touched the library: %v", err)
+	}
+
 	out, errOut, code := runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)
 	if code != 0 || !strings.Contains(out, "forge@v1.0.0") || !strings.Contains(out, "installed") {
 		t.Fatalf("install: exit %d\n%s\n%s", code, out, errOut)

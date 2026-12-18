@@ -131,6 +131,11 @@ func runPlugins(args []string) {
 	} else if st, err := os.Stat(turn); (err != nil || !st.IsDir()) && db != nil && !projectTrust && !projectEnable {
 		c, err := gateway.ResolveProject(db, turn)
 		exitIf(err)
+		// A turn fetches for its own workspace's rooms only, as enable
+		// edits only theirs: the library is the whole machine's.
+		if sc := turnScope(); projectInstall && sc != nil && !channelInScope(db, sc, c.ID) {
+			exitIf(fmt.Errorf("%s is not reachable from this turn", *project))
+		}
 		turn = c.Workspace
 	}
 	need := func(n int) {
@@ -499,6 +504,8 @@ func pluginList(k *plugins.Kit, asJSON bool) {
 			note = strings.Join(p.Reasons, "; ")
 		} else if p.Untrusted && p.UntrustedReason != "" {
 			note = p.UntrustedReason
+		} else if p.SourceMismatch != "" {
+			note = p.SourceMismatch
 		}
 		status := string(p.Status)
 		if p.Untrusted {
@@ -560,6 +567,9 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 	fmt.Printf("\n%s\n%s\n", p.Dir, orDash(p.Description))
 	for _, r := range p.Reasons {
 		fmt.Printf("  ! %s\n", r)
+	}
+	if p.SourceMismatch != "" {
+		fmt.Printf("  ! %s\n", p.SourceMismatch)
 	}
 	switch {
 	case p.Untrusted && p.UntrustedReason != "" && !p.TrustStale:

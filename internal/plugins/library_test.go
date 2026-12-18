@@ -241,6 +241,65 @@ func TestLibraryLosesANameToTheAgentAndTheRepo(t *testing.T) {
 	}
 }
 
+// The agent's own copy of a name the project declares by source still wins
+// over the library, but when it is not the declared source@ref the listing
+// says so (review #388 M3): the agent runs something other than what the
+// project asked for.
+func TestAgentCopyOfAnotherSourceIsNoted(t *testing.T) {
+	url, _ := kitRepo(t)
+	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
+	declare(t, project, forgeAt(url, "v1"))
+	InstallDeclared(project, lib, LibraryOptions{})
+
+	note := func(what string) string {
+		t.Helper()
+		p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge")
+		if p.Status != Active || p.Library {
+			t.Fatalf("%s: %s library=%v %v", what, p.Status, p.Library, p.Reasons)
+		}
+		return p.SourceMismatch
+	}
+
+	// Written by hand: noted, and the way out does not delete it.
+	plugin(t, filepath.Join(agent, Dir), "forge", "description: my forge\n")
+	if n := note("hand-written"); !strings.Contains(n, "#kits/forge@v1") || !strings.Contains(n, SourceFile) ||
+		strings.Contains(n, "uninstall") {
+		t.Errorf("hand-written copy: %q", n)
+	}
+
+	// Fetched from the declared source at another ref: noted, uninstall is the way out.
+	if _, err := Install(agent, Source{URL: url, Ref: "v2", Path: "kits/forge"}, InstallOptions{Replace: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := note("another ref"); !strings.Contains(n, "@v2") || !strings.Contains(n, "plugins uninstall forge") {
+		t.Errorf("copy at v2: %q", n)
+	}
+
+	// Fetched from exactly the declared source and ref: nothing to say.
+	if _, err := Install(agent, Source{URL: url, Ref: "v1", Path: "kits/forge"}, InstallOptions{Replace: true}); err != nil {
+		t.Fatal(err)
+	}
+	if n := note("the declared one"); n != "" {
+		t.Errorf("the declared source@ref is noted: %q", n)
+	}
+
+	// The library's own copy, the repo's, and a load with the flag off: nothing.
+	if err := Uninstall(agent, "forge"); err != nil {
+		t.Fatal(err)
+	}
+	if p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge"); !p.Library || p.SourceMismatch != "" {
+		t.Errorf("library copy: library=%v note=%q", p.Library, p.SourceMismatch)
+	}
+	plugin(t, filepath.Join(agent, Dir), "forge", "description: my forge\n")
+	if p := mustFind(t, Load(agent, project, Library(lib), ProjectScoped(false)), "forge"); p.SourceMismatch != "" {
+		t.Errorf("flag off: %q", p.SourceMismatch)
+	}
+	plugin(t, filepath.Join(project, ProjectDir), "forge", "description: the repo's forge\n")
+	if p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge"); p.SourceMismatch != "" {
+		t.Errorf("repo's copy: %q", p.SourceMismatch)
+	}
+}
+
 // The library folder of a declared name@ref that came from somewhere else
 // is not the plugin the project asked for: not used, not replaced.
 func TestLibraryConflictIsReportedNotReplaced(t *testing.T) {

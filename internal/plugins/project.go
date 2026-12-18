@@ -424,14 +424,51 @@ func (sc *projectScope) missing(have map[string]*Plugin, wanted *[]LibraryReques
 	return out
 }
 
+// declaredSource is an entry's source as people write it: source@ref.
+func declaredSource(d ProjectPlugin) string {
+	if d.Ref != "" {
+		return d.Source + "@" + d.Ref
+	}
+	return d.Source
+}
+
+// shadowed says, of a plugin the project declares with a source, that the
+// copy this turn uses is not the one declared: the agent's own — fetched
+// from another source or ref, or written by hand — beats the library on a
+// name (plan §3.3). It still loads, since an agent that revised a plugin
+// keeps its revision, but whoever reads the list hears that this agent runs
+// something other than what the project asked for. "" when the copy is the
+// declared one, or when the project's repo brought it (being there is the
+// project's own choice).
+func (sc *projectScope) shadowed(p *Plugin) string {
+	d := sc.declared[p.Name]
+	if d.Source == "" || p.Library || p.notHere || p.inTurnFolder || p.Status == Broken {
+		return ""
+	}
+	want, err := ParseSource(d.Source, d.Ref)
+	if err != nil {
+		return "" // the pending line of a bad source is the declaration's problem, not this copy's
+	}
+	have, err := ReadSource(p.Dir)
+	if err == nil && sameSource(have, want) {
+		return ""
+	}
+	// A fetched copy can go: uninstall leaves the library's. One written by
+	// hand is the agent's work, and uninstall would delete it.
+	what := "bản của agent (không có " + SourceFile + ": tự viết hoặc chép tay)"
+	fix := "đổi tên bản của agent để dùng bản khai báo"
+	if err == nil && have.URL != "" {
+		what = "bản của agent từ " + describe(have)
+		fix = "`bomclaw plugins uninstall " + p.Name + "` để dùng bản khai báo"
+	}
+	return "không phải bản " + ProjectFile + " khai báo (" + declaredSource(d) + "): lượt này dùng " + what +
+		" ở " + p.Dir + " — bản của agent thắng thư viện máy khi trùng tên; " + fix
+}
+
 // notInstalled says why a plugin declared with a source is not here, and
 // asks for it when the library could have it.
 func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) string {
-	src := d.Source
-	if d.Ref != "" {
-		src += "@" + d.Ref
-	}
-	where := ProjectFile + " (nguồn " + src + ")"
+	where := ProjectFile + " (nguồn " + declaredSource(d) + ")"
 	if _, err := ParseSource(d.Source, d.Ref); err != nil {
 		return "khai báo trong " + where + " nhưng nguồn không dùng được: " + err.Error()
 	}
