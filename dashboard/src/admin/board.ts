@@ -50,10 +50,13 @@ export const isFinished = (state: string) => FINISHED.has(state)
 const NOT_DOING = new Set(['canceled', 'rejected'])
 
 // The review checkpoint the task-flow plugin asked for before `stage`
-// existed: "review: PR #392", "review: #392" or "review: <pull URL>". Strict on
-// purpose — a task whose job IS reviewing writes "Review PR #389 …" and is
-// not waiting on anyone.
-const REVIEW_CHECKPOINT = /^\s*review\s*:\s*(?:PR\s*#?(\d+)|#(\d+)|(https?:\/\/\S+\/pull\/(\d+)))/i
+// existed. Its step 4 writes "review: PR #392" with `task progress`, then
+// `task block --note` replaces the checkpoint with "chờ review PR #392; khi
+// thức: …"; a second round reads "review vòng 2: … PR #392". So: a checkpoint
+// that STARTS as one of those, and names its PR (PR #n, #n or a pull URL)
+// soon after. Strict on purpose — a task whose job IS reviewing writes
+// "Review PR #389 …" and is not waiting on anyone.
+const REVIEW_CHECKPOINT = /^\s*(?:chờ\s+review\b|review(?:\s+vòng\s*\d+)?\s*:)[^\n]{0,80}?(?:PR\s*#?(\d+)|#(\d+)|(https?:\/\/\S+\/pull\/(\d+)))/i
 
 const PULL_URL = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/
 
@@ -187,7 +190,8 @@ export interface TreeNode {
  * Roots are epics and stories whose parent is not in the list, and any task
  * that has ticket children. Children are always newer than their parent and
  * the list is newest first, so a parent in the list has all of its children
- * in it too — the counts are exact, not a sample. `loose` is the [Task]
+ * in it too — the counts are exact within one room (a child filed in
+ * another room is not in a room's list). `loose` is the [Task]
  * tickets that belong to no epic or story.
  */
 export function buildTree(tasks: Task[]): { roots: TreeNode[]; loose: Task[] } {

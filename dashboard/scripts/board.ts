@@ -50,6 +50,17 @@ check('the review checkpoint stands in for stage on an older server', () => {
   assert.ok(inReview(T({ state: 'working', checkpoint: 'review: PR #392 (7e47766), chờ t_071b29f5' })))
   assert.ok(inReview(T({ state: 'working', checkpoint: 'Review: #12' })))
   assert.ok(inReview(T({ state: 'working', checkpoint: 'review: https://github.com/o/r/pull/7' })))
+  // What task-flow's step 4 leaves once the ticket blocks on its reviewer,
+  // as found on the live board.
+  assert.ok(inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'chờ review PR #398 (t_3761433c, bomclaw3). Khi thức: đọc review' })))
+  assert.ok(inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'Chờ review PR #396 (t_64c6771a, bomclaw3).' })))
+  assert.ok(inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'review vòng 2: PR #392, nhánh feat/x đã rebase' })))
+  assert.ok(inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'review vòng 2: t_e1e00239 (bomclaw2) cho PR #393 head 9c1a3fe' })))
+  assert.equal(prOf(T({ checkpoint: 'chờ review PR #398 (t_3761433c)' }))?.label, 'PR #398')
+  assert.equal(laneOf(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'chờ review PR #397; khi thức: merge' })), 'review')
+  // No PR named: not a review this board can show.
+  assert.ok(!inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'Vòng 1 review (t_856108ed): 1 Critical' })))
+  assert.ok(!inReview(T({ state: 'blocked', blocked_on: 'children', checkpoint: 'chờ review của owner' })))
   // A task whose job is reviewing is not waiting on a review.
   assert.ok(!inReview(T({ state: 'working', checkpoint: 'Review PR #389 cho bomclaw2: approve' })))
   assert.ok(!inReview(T({ state: 'working', checkpoint: 'reviewed the plan, coding next' })))
