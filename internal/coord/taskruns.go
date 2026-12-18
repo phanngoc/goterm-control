@@ -238,6 +238,28 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	liveness := o.Liveness
 	switch liveness {
 	case RunCompleted:
+		// A reply is not the end of a task whose children are still out:
+		// they report to it, and nothing else reads them. `task done` is
+		// refused for the same reason (FinishTask); this is the run that
+		// ended on a reply without typing it. It waits for them instead —
+		// what the agent should have done with `task block --on children` —
+		// and the reply is kept where the next run reads it.
+		open, err := db.openChildrenQ(tx, t.ID)
+		if err != nil {
+			return nil, fmt.Errorf("finish run: %w", err)
+		}
+		if len(open) > 0 {
+			liveness = RunBlocked
+			t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnChildren, now
+			note := fmt.Sprintf("The run ended with a reply while %d child task(s) were still open, "+
+				"so this task waits for them instead of finishing; the last one to finish wakes it.", len(open))
+			if r := strings.TrimSpace(o.Result); r != "" {
+				note += "\nReply of that run: " + truncateRunes(r, ChildResultRunes)
+			}
+			t.Checkpoint = appendNote(t.Checkpoint, note)
+			event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(open)))
+			break
+		}
 		t.State, t.Result, t.FailReason = TaskCompleted, o.Result, ""
 		event(TaskWorking, TaskCompleted, "")
 
@@ -302,11 +324,12 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	if _, err := tx.Exec(`UPDATE tasks SET
 			state = ?, result = ?, assigned_to = ?, lease_until = ?, attempts = ?,
 			checkpoint = ?, session_ref = ?, continuations = ?, blocked_on = ?,
-			fail_reason = ?, updated_at = ?
+			fail_reason = ?, updated_at = ?,
+			stage = CASE WHEN ? = ? THEN '' ELSE stage END
 		WHERE id = ?`,
 		t.State, t.Result, t.AssignedTo, ts(t.LeaseUntil), t.Attempts,
 		t.Checkpoint, t.SessionRef, t.Continuations, t.BlockedOn,
-		t.FailReason, ts(now), t.ID); err != nil {
+		t.FailReason, ts(now), t.State, TaskCompleted, t.ID); err != nil {
 		return nil, fmt.Errorf("finish run: update task: %w", err)
 	}
 	if err := closeRun(liveness, o.Note); err != nil {
@@ -316,6 +339,9 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		return nil, fmt.Errorf("finish run: commit: %w", err)
 	}
 	t.UpdatedAt = now
+	if t.State == TaskCompleted {
+		t.Stage = ""
+	}
 	return t, nil
 }
 

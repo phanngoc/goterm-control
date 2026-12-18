@@ -93,7 +93,10 @@ func (db *DB) CloseMentionTask(taskID, agent string, ok bool, result string) err
 	if !ok {
 		state, liveness = TaskFailed, "failed"
 	}
-	if err := db.FinishTask(taskID, agent, state, result, 1); err != nil {
+	// A turn's record ends with its turn, as it always has: it is closed by
+	// the gateway, not by an agent typing `task done`, and refusing it here
+	// would leave it "working" under a day-long lease with nobody to retry.
+	if err := db.finishTask(taskID, agent, state, result, 1, false); err != nil {
 		return err
 	}
 	_, err := db.conn.Exec(`UPDATE task_runs SET liveness = ?, ended_at = ?

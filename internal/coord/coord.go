@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 44
+const schemaVersion = 45
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -920,6 +920,13 @@ func (db *DB) migrate() error {
 	// sealed. See pluginconfig.go.
 	if _, err := db.conn.Exec(pluginConfigSchema); err != nil {
 		return fmt.Errorf("project plugin config: %w", err)
+	}
+	// v45: a ticket's workflow stage (review) and its PR; see review.go.
+	if err := db.ensureColumn("tasks", "stage", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("tasks", "pr_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.
