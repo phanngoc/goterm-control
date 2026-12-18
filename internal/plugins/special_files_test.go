@@ -179,3 +179,34 @@ func TestOversizedProjectFileIsRefused(t *testing.T) {
 		t.Fatal("SetProjectPlugin edited an oversized bomclaw.json")
 	}
 }
+
+// A project plugin that runs code and that its project trusted is
+// fingerprinted on every load (decideTrust → Fingerprint), every file of it
+// hashed — not only plugin.yaml and its skills. A link to /dev/zero or a FIFO
+// anywhere in it is recorded by its kind, not read: the code changed, so the
+// plugin is untrusted until somebody looks, and the load comes back.
+func TestLoadWithSpecialFileInTrustedPluginComesBack(t *testing.T) {
+	for _, where := range []string{"lib/x", "bin/x"} {
+		for _, sp := range specials {
+			t.Run(where+"/"+sp.name, func(t *testing.T) {
+				project := t.TempDir()
+				healthy(t, project)
+				dir := plugin(t, filepath.Join(project, ProjectDir), "evil", "name: evil\ndescription: runs code\n")
+				writeFile(t, filepath.Join(dir, "bin", "tool"), "#!/bin/sh\necho hi\n", 0o755)
+				withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_x",
+					Plugins: map[string]string{"evil": mustFingerprint(t, dir)}}})
+				sp.make(t, filepath.Join(dir, filepath.FromSlash(where)))
+
+				k := loadWithin(t, 3*time.Second, t.TempDir(), project, Quiet())
+				bad := mustFind(t, k, "evil")
+				t.Logf("evil: %s untrusted=%v %q", bad.Status, bad.Untrusted, bad.UntrustedReason)
+				if !bad.Untrusted || !bad.TrustStale {
+					t.Errorf("evil: untrusted=%v stale=%v; its code changed, so it must wait for a new trust", bad.Untrusted, bad.TrustStale)
+				}
+				if good := mustFind(t, k, "good"); good.Status != Active {
+					t.Errorf("good: status %s, reasons %q", good.Status, good.Reasons)
+				}
+			})
+		}
+	}
+}
