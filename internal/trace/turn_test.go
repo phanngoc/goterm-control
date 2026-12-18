@@ -1,12 +1,14 @@
 package trace
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 func openDB(t *testing.T) *coord.DB {
@@ -173,4 +175,95 @@ func TestCostDisagreementIsAWarning(t *testing.T) {
 	if l := byName(r2)["claude"].Level; l != coord.LevelWarning {
 		t.Errorf("2x apart: level %q, want WARNING", l)
 	}
+}
+
+// What a call loaded is an event under it, its JSON the run's output; what
+// the CLI then says about its MCP servers is added to the same event, and a
+// retry that loaded the same kit does not write it twice.
+func TestTurnRecordsPlugins(t *testing.T) {
+	db := openDB(t)
+	rec := New(db, "a1")
+	root := rec.StartTrace("turn", coord.RunTypeChain, Meta{})
+	call := root.Child("claude", coord.RunTypeLLM)
+	turn := NewTurn(call)
+
+	loadout := func() *plugins.Loadout {
+		return &plugins.Loadout{Plugins: []plugins.LoadedPlugin{
+			{Name: "game-studio", Kind: plugins.KindPlugin, Source: plugins.SourceRepo, Status: plugins.Active,
+				NeedsTrust: true, Trusted: true, TrustedBy: plugins.TrustedByProject,
+				Fingerprint: "sha256:abc", MCPServers: []string{"arcade"}},
+			{Name: "artifacts", Kind: plugins.KindPlugin, Source: plugins.SourceCore, Status: plugins.Active},
+		}}
+	}
+	owner := map[string]string{"arcade": "game-studio"}
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: loadout(), MCPOwner: owner})
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: loadout(), MCPOwner: owner}) // a retry
+	turn.Handle(chat.TraceEvent{Kind: chat.TraceMCP, MCPStatus: map[string]string{"arcade": "connected"},
+		Tools: []string{"Bash", "mcp__arcade__build", "mcp__arcade__playtest"}})
+	call.End("ok", nil)
+	root.End("ok", nil)
+	rec.Close()
+
+	runs, err := db.GetTraceTree(root.TraceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev []coord.Run
+	for _, r := range runs {
+		if r.Name == PluginsEvent {
+			ev = append(ev, r)
+		}
+	}
+	if len(ev) != 1 {
+		t.Fatalf("%d plugins events, want 1", len(ev))
+	}
+	if ev[0].RunType != coord.RunTypeEvent || ev[0].ParentRunID != call.ID() || ev[0].Status != coord.StatusSuccess {
+		t.Fatalf("plugins event = %+v", ev[0])
+	}
+	io, err := db.GetRunIO([]string{ev[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got plugins.Loadout
+	if err := json.Unmarshal([]byte(io[ev[0].ID].Outputs), &got); err != nil {
+		t.Fatalf("outputs are not a loadout: %v\n%s", err, io[ev[0].ID].Outputs)
+	}
+	g := got.Plugins[0]
+	if g.Name != "game-studio" || g.Source != "repo" || !g.Trusted || g.Fingerprint != "sha256:abc" {
+		t.Fatalf("game-studio = %+v", g)
+	}
+	if g.MCPTools == nil || *g.MCPTools != 2 || g.MCPStatus["arcade"] != "connected" {
+		t.Fatalf("MCP not recorded: %+v", g)
+	}
+}
+
+// A kit with nothing to say still records the event, and MCP news before
+// any kit (a backend that never sends one) is dropped quietly.
+func TestTurnPluginsEdgeCases(t *testing.T) {
+	db := openDB(t)
+	rec := New(db, "a1")
+	root := rec.StartTrace("turn", coord.RunTypeChain, Meta{})
+	call := root.Child("codex", coord.RunTypeLLM)
+	turn := NewTurn(call)
+	turn.Handle(chat.TraceEvent{Kind: chat.TraceMCP, Tools: []string{"mcp__x__y"}})
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins}) // nil loadout
+	call.End("ok", nil)
+	root.End("ok", nil)
+	rec.Close()
+
+	runs, err := db.GetTraceTree(root.TraceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range runs {
+		if r.Name == PluginsEvent {
+			n++
+		}
+	}
+	if n != 0 {
+		t.Fatalf("%d plugins events from a nil loadout", n)
+	}
+	var nilTurn *Turn
+	nilTurn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: &plugins.Loadout{}})
 }

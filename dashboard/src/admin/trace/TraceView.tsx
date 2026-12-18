@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tokens } from '../format'
 import DetailPanel from './DetailPanel'
+import { isPluginsRun } from './PluginsView'
 import { CopyButton } from './IOView'
 import SessionView from './SessionView'
 import SplitPane from './SplitPane'
@@ -93,6 +94,13 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
 
   const rootRun = runs?.find(r => !r.parent_run_id) ?? runs?.[0]
   const selected = (obs && runs?.find(r => r.id === obs)) || rootRun
+  // What each CLI call loaded: an event under its llm run. The root shows
+  // the latest call's; an llm run its own.
+  const pluginRuns = useMemo(() => (runs ?? []).filter(isPluginsRun), [runs])
+  const pluginsRunId = !selected ? undefined
+    : selected.id === rootRun?.id ? pluginRuns[pluginRuns.length - 1]?.id
+    : selected.run_type === 'llm' ? pluginRuns.find(p => p.parent_run_id === selected.id)?.id
+    : undefined
   const rootMs = data ? (data.root.duration_ms > 0 && data.root.status !== 'pending' ? data.root.duration_ms : bounds.total) : 1
   const totals = useMemo(() => totalsOf(tree, rootMs, data?.root.cost_usd ?? 0), [tree, rootMs, data?.root.cost_usd])
 
@@ -179,7 +187,8 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
 
   const right = session
     ? <SessionView call={call} root={r} onOpen={onOpenTrace} onClose={() => setSession(false)} />
-    : <DetailPanel key={selected.id} run={selected} root={r} isRoot={selected.id === rootRun.id} insights={insights} io={io} onSelectRun={select} onTagSearch={onTagSearch} />
+    : <DetailPanel key={selected.id} run={selected} root={r} isRoot={selected.id === rootRun.id} pluginsRunId={pluginsRunId} pluginCalls={pluginRuns.length}
+        insights={insights} io={io} onSelectRun={select} onTagSearch={onTagSearch} />
 
   return (
     <div className="h-full flex flex-col min-h-0">

@@ -1,10 +1,13 @@
 package claude
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
+	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/session"
 )
 
@@ -126,4 +129,64 @@ func TestNoTraceListenerNoTracker(t *testing.T) {
 	g.think("", "x")
 	g.toolEnd("", "x", "", false, time.Time{})
 	g.finish()
+}
+
+// A call says which plugins it started with before the CLI runs, and what
+// the CLI's init line reported of their MCP servers — the shape CLI 2.1.x
+// prints, trimmed. A hook line before init, and a second init, say nothing.
+func TestTraceReportsPluginsAndMCP(t *testing.T) {
+	fakeCLI(t,
+		`{"type":"system","subtype":"hook_started","hook_id":"h1","session_id":"s1"}`,
+		`{"type":"system","subtype":"init","session_id":"s1","tools":["Bash","mcp__bomclaw-wiki__wiki_list","mcp__bomclaw-wiki__wiki_read"],"mcp_servers":[{"name":"bomclaw-wiki","status":"connected","source":"dynamic"},{"name":"dead","status":"failed","source":"dynamic"}]}`,
+		`{"type":"system","subtype":"init","session_id":"s1","tools":[],"mcp_servers":[]}`,
+		`{"type":"result","is_error":false,"result":"ok"}`,
+	)
+	agent := t.TempDir()
+	dir := filepath.Join(agent, plugins.Dir, "wiki")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "name: wiki\ndescription: d\nmcp:\n  bomclaw-wiki: {command: bomclaw, args: [mcp, wiki]}\n"
+	if err := os.WriteFile(filepath.Join(dir, plugins.File), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := New("", nil)
+	c.plugins = func(turn string) *plugins.Kit { return plugins.Load(agent, turn) }
+
+	var evs []chat.TraceEvent
+	send(t, c, session.New(1), chat.StreamCallbacks{
+		OnTrace: func(ev chat.TraceEvent) {
+			if ev.Kind == chat.TracePlugins || ev.Kind == chat.TraceMCP {
+				evs = append(evs, ev)
+			}
+		},
+	})
+	if len(evs) != 2 || evs[0].Kind != chat.TracePlugins || evs[1].Kind != chat.TraceMCP {
+		t.Fatalf("events = %+v, want plugins then one MCP report", evs)
+	}
+	if l := evs[0].Loadout; l == nil || len(l.Plugins) != 1 || l.Plugins[0].Name != "wiki" ||
+		evs[0].MCPOwner["bomclaw-wiki"] != "wiki" || evs[0].At.IsZero() {
+		t.Fatalf("plugins event = %+v", evs[0])
+	}
+	m := evs[1]
+	if len(m.Tools) != 3 || m.MCPStatus["bomclaw-wiki"] != "connected" || m.MCPStatus["dead"] != "failed" {
+		t.Fatalf("MCP event = %+v", m)
+	}
+}
+
+// With no toolkit wired, or nobody listening, nothing is computed or sent.
+func TestNoKitNoPluginsEvent(t *testing.T) {
+	fakeCLI(t,
+		`{"type":"system","subtype":"init","session_id":"s1","tools":["Bash"],"mcp_servers":[]}`,
+		`{"type":"result","is_error":false,"result":"ok"}`,
+	)
+	var kinds []chat.TraceKind
+	send(t, New("", nil), session.New(1), chat.StreamCallbacks{
+		OnTrace: func(ev chat.TraceEvent) { kinds = append(kinds, ev.Kind) },
+	})
+	for _, k := range kinds {
+		if k == chat.TracePlugins {
+			t.Fatal("a plugins event from a client with no toolkit")
+		}
+	}
 }

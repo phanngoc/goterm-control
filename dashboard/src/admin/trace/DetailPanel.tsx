@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { tokens } from '../format'
-import { CopyButton, RunIOView } from './IOView'
+import { CopyButton } from './IOView'
+import PluginsView, { PluginsOrIO, parseLoadout } from './PluginsView'
 import type { TraceIO } from './hooks/useTraceIO'
 import { clockMs, dur, pct, usd } from './lib/fmt'
 import { tryParse } from './lib/payload'
@@ -109,17 +110,25 @@ interface Props {
   run: RunNode
   root: TraceSummary
   isRoot: boolean
+  /** the plugins event that goes with this run — the trace's last for the
+   *  root, its own for an llm run — and how many calls the trace has */
+  pluginsRunId?: string
+  pluginCalls?: number
   insights?: TraceInsights | null
   io: TraceIO
   onSelectRun: (id: string) => void
   onTagSearch: (q: string) => void
 }
 
-export default function DetailPanel({ run, root, isRoot, insights, io, onSelectRun, onTagSearch }: Props) {
+export default function DetailPanel({ run, root, isRoot, pluginsRunId, pluginCalls = 0, insights, io, onSelectRun, onTagSearch }: Props) {
   const [tab, setTab] = useState<Tab>('io')
 
   // Pending runs change under us, so ask again whenever they move.
   useEffect(() => { io.request([run.id], run.status === 'pending') }, [run.id, run.status, run.ended_at, run.output_len]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The plugins event's output fills in once the CLI reports its MCP servers.
+  useEffect(() => { if (pluginsRunId) io.request([pluginsRunId], run.status === 'pending') }, [pluginsRunId, run.status, run.ended_at]) // eslint-disable-line react-hooks/exhaustive-deps
+  const showPlugins = !!pluginsRunId && pluginsRunId !== run.id
+  const loadout = showPlugins ? parseLoadout(io.get(pluginsRunId!)?.outputs) : null
 
   const ts = typeStyle(run.run_type)
   const level = effLevel(run)
@@ -166,6 +175,21 @@ export default function DetailPanel({ run, root, isRoot, insights, io, onSelectR
 
         {isRoot && insights && <Insights ins={insights} onSelectRun={onSelectRun} />}
 
+        {showPlugins && (
+          <section aria-label="Plugin đã nạp" className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <h3 className="text-[11px] uppercase tracking-wide text-gray-500">Plugin đã nạp</h3>
+              {isRoot && pluginCalls > 1 && <span className="text-[11px] text-gray-600" title="Trace có nhiều lần gọi CLI; mỗi lần có danh sách riêng dưới node llm của nó">lần gọi cuối, trong {pluginCalls}</span>}
+              <button type="button" onClick={() => onSelectRun(pluginsRunId!)} className={`ml-auto text-[11px] text-indigo-300 hover:underline ${FOCUS}`}>mở node</button>
+            </div>
+            {loadout
+              ? <PluginsView loadout={loadout} />
+              : io.error(pluginsRunId!)
+                ? <div className="text-xs text-red-300">Không tải được danh sách plugin: {io.error(pluginsRunId!)} <button type="button" onClick={() => io.retry(pluginsRunId!)} className={`underline ${FOCUS}`}>Thử lại</button></div>
+                : <div className="text-xs text-gray-500">Đang tải…</div>}
+          </section>
+        )}
+
         <div role="tablist" className="flex gap-1 border-b border-gray-800">
           {([['io', 'IO'], ['meta', 'Metadata'], ['raw', 'Raw']] as const).map(([k, l]) => (
             <button key={k} role="tab" type="button" aria-selected={tab === k} onClick={() => setTab(k)}
@@ -173,7 +197,7 @@ export default function DetailPanel({ run, root, isRoot, insights, io, onSelectR
           ))}
         </div>
 
-        {tab === 'io' && <RunIOView run={run} io={ioData} error={io.error(run.id)} onRetry={() => io.retry(run.id)} />}
+        {tab === 'io' && <PluginsOrIO run={run} io={ioData} error={io.error(run.id)} onRetry={() => io.retry(run.id)} />}
 
         {tab === 'meta' && (
           <div className="space-y-3">

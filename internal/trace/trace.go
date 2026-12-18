@@ -306,14 +306,16 @@ func (s *Span) Mark(name string, start, end time.Time, note string) {
 	s.instant(name, coord.RunTypePhase, start, end, note)
 }
 
-// Event records an instant under s: a goal's verdict, a steer.
-func (s *Span) Event(name string, at time.Time, note string) {
-	s.instant(name, coord.RunTypeEvent, at, at, note)
+// Event records an instant under s: a goal's verdict, a steer, the plugins
+// a call loaded. The span it returns is already ended; SetOutputs may still
+// replace what it says.
+func (s *Span) Event(name string, at time.Time, note string) *Span {
+	return s.instant(name, coord.RunTypeEvent, at, at, note)
 }
 
-func (s *Span) instant(name, runType string, start, end time.Time, note string) {
+func (s *Span) instant(name, runType string, start, end time.Time, note string) *Span {
 	if s == nil || s.rec == nil || end.Before(start) {
-		return
+		return nil
 	}
 	id := uuid.NewString()
 	c := &Span{
@@ -329,6 +331,7 @@ func (s *Span) instant(name, runType string, start, end time.Time, note string) 
 	s.rec.submit(func(ex coord.Execer) error {
 		return coord.EndRunEx(ex, coord.RunEnd{ID: id, End: end, Outputs: note})
 	})
+	return c
 }
 
 // SetUsage records the call's cache tokens and cost on its run. Written when
@@ -363,6 +366,16 @@ func (s *Span) SetInputs(inputs string) {
 	}
 	id := s.id
 	s.rec.submit(func(ex coord.Execer) error { return coord.PutRunIO(ex, id, &inputs, nil) })
+}
+
+// SetOutputs replaces the run's output payload, ended or not: an event
+// that learns more after it happened (the MCP servers of a call's plugins).
+func (s *Span) SetOutputs(outputs string) {
+	if s == nil || s.rec == nil {
+		return
+	}
+	id := s.id
+	s.rec.submit(func(ex coord.Execer) error { return coord.PutRunIO(ex, id, nil, &outputs) })
 }
 
 // TraceID identifies the trace this span belongs to — the handle a task or a
