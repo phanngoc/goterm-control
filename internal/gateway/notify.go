@@ -79,6 +79,22 @@ func PeerURL(wsAddr, path string) (string, error) {
 	return strings.TrimSuffix(u, "/api/tasks/poke") + path, nil
 }
 
+// later runs f off the request path: a handler rings agents after it has
+// answered, because the caller must not wait on a peer's doorbell. It counts
+// f in d.Background when that is set, so the owner of d.Coord can wait for
+// it before closing the database (Deps.Background).
+func (d Deps) later(f func()) {
+	if d.Background == nil {
+		go f()
+		return
+	}
+	d.Background.Add(1)
+	go func() {
+		defer d.Background.Done()
+		f()
+	}()
+}
+
 // PokeHandler is the HTTP side of the doorbell. poke is the local runner's
 // Poke; a nil-safe no-op when this agent does not claim tasks, so the route can
 // always be mounted and a peer never gets a 404 for ringing.

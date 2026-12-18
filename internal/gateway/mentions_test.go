@@ -73,13 +73,14 @@ func mentionTestDeps(t *testing.T, turn *recordingTurn) (Deps, *coord.DB) {
 	if err != nil {
 		t.Fatalf("coord: %v", err)
 	}
-	t.Cleanup(func() { cdb.Close() })
+	bg := new(sync.WaitGroup) // rings outliving a handler; see newWSFixture
+	t.Cleanup(func() { bg.Wait(); cdb.Close() })
 	for _, id := range []string{"bomclaw", "bomclaw2"} {
 		if err := cdb.RegisterAgent(coord.Agent{ID: id, DisplayName: id, WSAddr: "ws://127.0.0.1:0/ws"}); err != nil {
 			t.Fatalf("register %s: %v", id, err)
 		}
 	}
-	return Deps{Coord: cdb, Turn: turn, AgentID: "bomclaw2", ProviderName: "claude"}, cdb
+	return Deps{Coord: cdb, Turn: turn, AgentID: "bomclaw2", ProviderName: "claude", Background: bg}, cdb
 }
 
 // TestMentionBecomesAChatTurn is the acceptance test of the whole feature:

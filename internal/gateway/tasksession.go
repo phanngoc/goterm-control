@@ -220,7 +220,7 @@ func handleTaskFollowUp(ctx context.Context, deps Deps, params json.RawMessage) 
 			ring = task.AssignedTo
 		}
 	}
-	go NotifyAgents(deps.Coord, ring, "", "about a follow-up on "+p.ID)
+	deps.later(func() { NotifyAgents(deps.Coord, ring, "", "about a follow-up on "+p.ID) })
 	return json.Marshal(map[string]any{"followup": f, "delivery": how})
 }
 
@@ -253,7 +253,7 @@ func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams, by, accou
 		return nil, err
 	}
 	for _, who := range wake {
-		go NotifyAgents(deps.Coord, who, "", "about a reply in "+channelID)
+		deps.later(func() { NotifyAgents(deps.Coord, who, "", "about a reply in "+channelID) })
 	}
 	how := "thread"
 	if interrupt {

@@ -108,7 +108,7 @@ func resend(deps Deps, m *coord.ChannelMessage) ([]string, error) {
 		return nil, fmt.Errorf("tin này không gọi agent nào — nhắc @agent trong tin rồi gửi lại")
 	}
 	for _, a := range agents {
-		go NotifyAgents(deps.Coord, a, "", "about a line sent again in "+m.ChannelID)
+		deps.later(func() { NotifyAgents(deps.Coord, a, "", "about a line sent again in "+m.ChannelID) })
 	}
 	return agents, nil
 }

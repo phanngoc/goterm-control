@@ -165,6 +165,14 @@ type Deps struct {
 	// put the records a conversation is about into their prompts and to link
 	// the messages they post; they run nothing.
 	BOP *bop.Store
+
+	// Background, when set, counts the work a handler leaves running after
+	// it has answered — today the doorbells it rings (later) — so whoever
+	// owns Coord can wait for it before closing the database. The gateway
+	// leaves it nil: a ring outliving its request is the point. Tests set
+	// it, because a ring still reading coord.db while the test removes its
+	// folder makes SQLite recreate coord.db-shm there.
+	Background *sync.WaitGroup
 }
 
 // TurnRunner is the slice of *bot.Handler the gateway needs. Declared here so
