@@ -1,0 +1,238 @@
+package gateway
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/plugins"
+)
+
+// Project plugin trust (coord v39), the glue between the shared database and
+// the plugin loader: plugins.Load asks about a folder, this answers from
+// project_plugin_trust. See internal/plugins/trust.go for the rule.
+
+// PluginTrustLookup reads project trust from db, for plugins.SetTrustLookup.
+func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
+	return func(dir string) (*plugins.ProjectTrust, error) {
+		c, err := db.ProjectForDir(dir)
+		if err != nil || c == nil {
+			return nil, err
+		}
+		rows, err := db.ProjectPluginTrust(c.ID)
+		if err != nil {
+			return nil, err
+		}
+		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}}
+		for _, r := range rows {
+			pt.Plugins[r.Plugin] = r.Fingerprint
+		}
+		return pt, nil
+	}
+}
+
+// InstallPluginTrust makes this process's plugin loads read project trust
+// from db, after moving the agents' old trust lists over once. Every process
+// that has the shared database open and loads plugins calls it at start.
+func InstallPluginTrust(db *coord.DB) {
+	if db == nil {
+		return
+	}
+	plugins.SetTrustLookup(PluginTrustLookup(db))
+	added, err := MigratePluginTrust(db)
+	if err != nil {
+		log.Printf("plugins: moving trust to projects: %v", err)
+	}
+	for _, t := range added {
+		log.Printf("plugins: %s trusted in %s from the agents' old trust lists (%s)", t.Plugin, t.ChannelID, t.TrustedBy)
+	}
+}
+
+// ErrNotProjectAdmin refuses a trust decision from someone who may not make it.
+var ErrNotProjectAdmin = errors.New("only an owner or admin of the project's workspace may trust its plugins")
+
+// ResolveProject finds the project room a person means: a room id, a room's
+// name, or a folder inside a project.
+func ResolveProject(db *coord.DB, ref string) (*coord.Channel, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, fmt.Errorf("which project? pass a room id or a project folder")
+	}
+	if st, err := os.Stat(ref); err == nil && st.IsDir() {
+		abs, _ := filepath.Abs(ref)
+		c, err := db.ProjectForDir(abs)
+		if err != nil {
+			return nil, err
+		}
+		if c == nil {
+			return nil, fmt.Errorf("%s is not inside any project's folder", abs)
+		}
+		return c, nil
+	}
+	for _, id := range []string{ref, "ch_" + strings.TrimPrefix(ref, "#")} {
+		if c, err := db.GetChannel(id); err == nil {
+			if c.Workspace == "" {
+				return nil, fmt.Errorf("%s has no project folder, so it has no plugins to trust", c.ID)
+			}
+			if !c.ArchivedAt.IsZero() {
+				return nil, fmt.Errorf("%s is archived", c.ID)
+			}
+			return c, nil
+		}
+	}
+	return nil, fmt.Errorf("%q is neither a project folder nor a room", ref)
+}
+
+// canTrustIn says whether account by may decide trust for c's plugins.
+func canTrustIn(db *coord.DB, c *coord.Channel, by string) error {
+	if strings.TrimSpace(by) == "" {
+		return ErrNotProjectAdmin
+	}
+	role, err := db.WorkspaceRole(c.WorkspaceID, coord.MemberUser, by)
+	if err != nil {
+		return err
+	}
+	if !coord.CanManage(role) {
+		return fmt.Errorf("%w (%s is %q in %s)", ErrNotProjectAdmin, by, orNoRole(role), c.WorkspaceID)
+	}
+	return nil
+}
+
+func orNoRole(r string) string {
+	if r == "" {
+		return "not a member"
+	}
+	return r
+}
+
+// TrustPluginForProject records that the project ref trusts its plugin name
+// as it is now, for every agent: one row, the plugin's current fingerprint.
+// by is the account deciding. The plugin is looked for in the project's
+// folder, then among agentWS's installed plugins ("" = the project only).
+func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.PluginTrust, error) {
+	c, err := ResolveProject(db, ref)
+	if err != nil {
+		return nil, err
+	}
+	if err := canTrustIn(db, c, by); err != nil {
+		return nil, err
+	}
+	p := plugins.Load(agentWS, c.Workspace).Find(name)
+	switch {
+	case p == nil:
+		return nil, fmt.Errorf("no plugin %q in %s (%s)", name, c.ID, c.Workspace)
+	case p.Kind != plugins.KindPlugin || p.Status == plugins.Broken:
+		return nil, fmt.Errorf("%s is not a plugin that can run code here", name)
+	case p.Scope == plugins.ScopeAgent:
+		return nil, fmt.Errorf("%s is the agent's own plugin, which needs no trust", name)
+	case !p.NeedsTrust():
+		return nil, fmt.Errorf("%s brings no commands, MCP servers, env or hooks — there is nothing to trust", name)
+	}
+	fp, err := plugins.Fingerprint(p.Dir)
+	if err != nil {
+		return nil, err
+	}
+	t := coord.PluginTrust{ChannelID: c.ID, Plugin: name, Fingerprint: fp, TrustedBy: by}
+	if err := db.TrustProjectPlugin(t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// UntrustPluginForProject withdraws a project's trust in a plugin. Returns
+// the project and whether there was a trust to withdraw.
+func UntrustPluginForProject(db *coord.DB, ref, name, by string) (*coord.Channel, bool, error) {
+	c, err := ResolveProject(db, ref)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := canTrustIn(db, c, by); err != nil {
+		return nil, false, err
+	}
+	gone, err := db.UntrustProjectPlugin(c.ID, name)
+	return c, gone, err
+}
+
+// pluginTrustMigratedKey marks, in meta, that the agents' old trust lists
+// have been moved into project trust on this database.
+const pluginTrustMigratedKey = "plugin_trust_migrated_v39"
+
+// MigratePluginTrust moves trust by name into trust by project, once per
+// database: every plugin that some agent's plugins.yaml trusts by name, and
+// that sits in a project's folder now, becomes that project's trust at its
+// current fingerprint — for every agent, the way trust works from now on.
+//
+// Only projects of the default workspace. Those are the owner's, where the
+// names in the agents' lists were trusted. A customer workspace's repo is
+// its own code: that the host agent once trusted some plugin of the same
+// name is no decision about it, and its admins decide.
+//
+// Never overwrites a decision already in the table. Two gateways starting at
+// once both run it and reach the same rows.
+func MigratePluginTrust(db *coord.DB) ([]coord.PluginTrust, error) {
+	if done, err := db.MetaDone(pluginTrustMigratedKey); err != nil || done {
+		return nil, err
+	}
+	agents, err := db.ListAgents()
+	if err != nil {
+		return nil, err
+	}
+	trusters := map[string][]string{} // plugin name → agents trusting it
+	for _, a := range agents {
+		if a.Workspace == "" {
+			continue
+		}
+		st, err := plugins.LoadState(a.Workspace)
+		if err != nil {
+			// The loader reads an unreadable state as empty: nothing of this
+			// agent's was trusted, so nothing is lost by skipping it.
+			log.Printf("plugins: trust migration: %s: %v", a.ID, err)
+			continue
+		}
+		for _, name := range st.Trust {
+			trusters[name] = append(trusters[name], a.ID)
+		}
+	}
+	rooms, err := db.ListChannels("", "")
+	if err != nil {
+		return nil, err
+	}
+	var added []coord.PluginTrust
+	var problems []string
+	for _, c := range rooms {
+		if c.Workspace == "" || c.WorkspaceID != coord.DefaultWorkspaceID {
+			continue
+		}
+		for _, p := range plugins.Load("", c.Workspace).Plugins {
+			who := trusters[p.Name]
+			if len(who) == 0 || p.Kind != plugins.KindPlugin || p.Scope != plugins.ScopeProject || !p.NeedsTrust() {
+				continue
+			}
+			fp, err := plugins.Fingerprint(p.Dir)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s/%s: %v", c.ID, p.Name, err))
+				continue
+			}
+			sort.Strings(who)
+			t := coord.PluginTrust{ChannelID: c.ID, Plugin: p.Name, Fingerprint: fp,
+				TrustedBy: "migrated:" + strings.Join(who, ",")}
+			ok, err := db.AddProjectPluginTrust(t)
+			if err != nil {
+				return added, err
+			}
+			if ok {
+				added = append(added, t)
+			}
+		}
+	}
+	if len(problems) > 0 {
+		// Not marked done: the next start tries again once the plugin can be read.
+		return added, fmt.Errorf("could not fingerprint %s", strings.Join(problems, "; "))
+	}
+	return added, db.MarkMetaDone(pluginTrustMigratedKey)
+}

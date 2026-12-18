@@ -59,6 +59,21 @@ type Plugin struct {
 	// Untrusted is a project plugin whose commands, env and MCP servers were
 	// left out. It is still active: its skills and prompt apply.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// TrustedBy says where a plugin that needs trust got it: TrustedByProject
+	// or TrustedByAgent; empty when it has none (Untrusted) or needs none.
+	TrustedBy string `json:"trusted_by,omitempty"`
+	// TrustProject is the project room this turn's trust was checked
+	// against; empty outside every project (see trust.go).
+	TrustProject string `json:"trust_project,omitempty"`
+	// Fingerprint is the plugin's code fingerprint, computed when its
+	// project has a trust row for it to be compared with.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// TrustStale: the project trusted this plugin, but its code has changed
+	// since — it is untrusted until someone trusts it again.
+	TrustStale bool `json:"trust_stale,omitempty"`
+	// inAgentFolder: found under the agent's own workspace (its plugins/ or
+	// a repo checked out there), not in the folder of the turn's project.
+	inAgentFolder bool
 
 	// What it contributes, resolved. Filled for every status so a listing
 	// can say what a pending plugin would bring.
@@ -93,11 +108,17 @@ func Load(agentWorkspace, turnWorkspace string) *Kit {
 	if err != nil {
 		k.Errors = append(k.Errors, err.Error())
 	}
+	pt, err := projectTrustFor(turnWorkspace)
+	if err != nil {
+		k.Errors = append(k.Errors, "plugins: project trust unavailable, using the agent's own trust list: "+err.Error())
+		pt = nil
+	}
 
 	type root struct {
 		dir   string
 		scope Scope
 		bare  bool // skills, not plugins
+		agent bool // under the agent's own workspace
 	}
 	var roots []root
 	seen := map[string]bool{}
@@ -110,12 +131,13 @@ func Load(agentWorkspace, turnWorkspace string) *Kit {
 		if ws == agentWorkspace {
 			scope = ScopeAgent
 		}
+		mine := ws == agentWorkspace
 		roots = append(roots,
-			root{ws, scope, true}, // skills/ and .agents/skills, via skills.Load
-			root{filepath.Join(ws, Dir), scope, false},
+			root{ws, scope, true, mine}, // skills/ and .agents/skills, via skills.Load
+			root{filepath.Join(ws, Dir), scope, false, mine},
 			// A repo's own plugins are project plugins even inside the agent's
 			// workspace: they arrived with the code, not from the owner.
-			root{filepath.Join(ws, ProjectDir), ScopeProject, false},
+			root{filepath.Join(ws, ProjectDir), ScopeProject, false, mine},
 		)
 	}
 
@@ -164,7 +186,9 @@ func Load(agentWorkspace, turnWorkspace string) *Kit {
 			if _, err := os.Stat(filepath.Join(dir, SourceFile)); err == nil && scope == ScopeAgent {
 				scope = ScopeInstalled
 			}
-			add(open(dir, scope, st))
+			p := open(dir, scope, st)
+			p.inAgentFolder = r.agent
+			add(p)
 		}
 	}
 
@@ -172,7 +196,7 @@ func Load(agentWorkspace, turnWorkspace string) *Kit {
 		k.Plugins = append(k.Plugins, byName[name])
 	}
 	sort.Slice(k.Plugins, func(i, j int) bool { return k.Plugins[i].Name < k.Plugins[j].Name })
-	resolve(k.Plugins, st, turnWorkspace)
+	resolve(k.Plugins, st, turnWorkspace, pt)
 	k.build()
 	return k
 }
@@ -255,8 +279,9 @@ func configValues(m Manifest, set map[string]string) map[string]string {
 // machine lacks, then — repeatedly, until nothing changes — what other
 // plugins fail to provide. A plugin waiting on a pending plugin is pending
 // too, with the chain spelled out, so the fix is always findable from the one
-// you are looking at.
-func resolve(list []*Plugin, st State, turn string) {
+// you are looking at. Trust is decided by decideTrust (trust.go): pt is the
+// turn's project, nil outside one.
+func resolve(list []*Plugin, st State, turn string, pt *ProjectTrust) {
 	for _, p := range list {
 		p.Only = st.Only[p.Name]
 		if p.Status == Broken {
@@ -276,11 +301,7 @@ func resolve(list []*Plugin, st State, turn string) {
 			continue
 		}
 		p.Reasons = append(p.Reasons, unmet(p)...)
-		// A bin folder counts even when nothing in it looks runnable today:
-		// it goes on PATH all the same, and what is runnable is up to the OS.
-		if p.Scope != ScopeAgent && p.Kind == KindPlugin && !st.trusted(p.Name) && (p.runsCode() || p.BinDir != "") {
-			p.Untrusted = true
-		}
+		decideTrust(p, st, pt)
 		if len(p.Reasons) > 0 && !onlySoft(p) {
 			p.Status = Pending
 		} else {

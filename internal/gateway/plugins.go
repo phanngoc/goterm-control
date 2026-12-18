@@ -40,26 +40,31 @@ type AgentPlugins struct {
 // HubPlugin is a plugin as the hub shows it. Settings are listed with their
 // schema; a secret's value never leaves the server, only whether it is set.
 type HubPlugin struct {
-	Name        string          `json:"name"`
-	Kind        plugins.Kind    `json:"kind"`
-	Scope       plugins.Scope   `json:"scope"`
-	Status      plugins.Status  `json:"status"`
-	Reasons     []string        `json:"reasons,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Version     string          `json:"version,omitempty"`
-	Dir         string          `json:"dir"`
-	Trusted     bool            `json:"trusted"`
-	Untrusted   bool            `json:"untrusted"`
-	NeedsTrust  bool            `json:"needs_trust"`
-	Skills      []PluginSkill   `json:"skills,omitempty"`
-	Commands    []string        `json:"commands,omitempty"`
-	MCP         []string        `json:"mcp,omitempty"`
-	Hooks       []string        `json:"hooks,omitempty"` // "pre_tool bash", "post_tool *"
-	Prompt      string          `json:"prompt,omitempty"`
-	Provides    []string        `json:"provides,omitempty"`
-	Injects     []string        `json:"injects,omitempty"`
-	Source      *plugins.Source `json:"source,omitempty"`
-	Settings    []HubSetting    `json:"settings,omitempty"`
+	Name        string         `json:"name"`
+	Kind        plugins.Kind   `json:"kind"`
+	Scope       plugins.Scope  `json:"scope"`
+	Status      plugins.Status `json:"status"`
+	Reasons     []string       `json:"reasons,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Version     string         `json:"version,omitempty"`
+	Dir         string         `json:"dir"`
+	Trusted     bool           `json:"trusted"`
+	Untrusted   bool           `json:"untrusted"`
+	NeedsTrust  bool           `json:"needs_trust"`
+	// TrustedBy: "project" (the project's trust, for every agent) or
+	// "agent" (this agent's own list); TrustStale: the project trusted
+	// code this plugin no longer has. See plugins/trust.go.
+	TrustedBy  string          `json:"trusted_by,omitempty"`
+	TrustStale bool            `json:"trust_stale,omitempty"`
+	Skills     []PluginSkill   `json:"skills,omitempty"`
+	Commands   []string        `json:"commands,omitempty"`
+	MCP        []string        `json:"mcp,omitempty"`
+	Hooks      []string        `json:"hooks,omitempty"` // "pre_tool bash", "post_tool *"
+	Prompt     string          `json:"prompt,omitempty"`
+	Provides   []string        `json:"provides,omitempty"`
+	Injects    []string        `json:"injects,omitempty"`
+	Source     *plugins.Source `json:"source,omitempty"`
+	Settings   []HubSetting    `json:"settings,omitempty"`
 	// Only: the projects this agent plugin is pinned to; empty = global.
 	Only []ProjectRef `json:"only,omitempty"`
 	// Project: for a plugin that lives in a project's repo, that project. It
@@ -209,9 +214,13 @@ func hubRow(p *plugins.Plugin, st plugins.State) HubPlugin {
 		h := HubPlugin{
 			Name: p.Name, Kind: p.Kind, Scope: p.Scope, Status: p.Status, Reasons: p.Reasons,
 			Description: p.Description, Version: p.Version, Dir: p.Dir,
-			Trusted: trusted[p.Name], Untrusted: p.Untrusted,
+			// Inside a project, the agent's list by name no longer reaches a
+			// project plugin: only what decided this load counts there.
+			Trusted:    p.TrustedBy != "" || (p.TrustProject == "" && trusted[p.Name]),
+			Untrusted:  p.Untrusted,
 			NeedsTrust: p.Kind == plugins.KindPlugin && p.Scope != plugins.ScopeAgent,
-			Commands:   p.Commands, Prompt: p.PromptText, Provides: p.Provides,
+			TrustedBy:  p.TrustedBy, TrustStale: p.TrustStale,
+			Commands: p.Commands, Prompt: p.PromptText, Provides: p.Provides,
 		}
 		for _, s := range p.SkillList {
 			ps := PluginSkill{Name: s.Name, Description: s.Description, Path: s.Path}
