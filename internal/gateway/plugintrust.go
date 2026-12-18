@@ -196,10 +196,15 @@ func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.
 		return nil, err
 	}
 	// Quiet: whoever is trusting it again needs no "trust it again" line.
-	p := plugins.Load(agentWS, c.Workspace, plugins.Quiet()).Find(name)
+	// Scoped, so the machine library is looked in too: a plugin the project
+	// declares by source lives there, whether or not the flag is on yet.
+	// Every plugin the unscoped load finds, this one finds the same.
+	p := plugins.Load(agentWS, c.Workspace, plugins.Quiet(), plugins.ProjectScoped(true)).Find(name)
 	switch {
 	case p == nil:
 		return nil, fmt.Errorf("no plugin %q in %s (%s)", name, c.ID, c.Workspace)
+	case p.Dir == "":
+		return nil, fmt.Errorf("%s is not on this machine yet: %s", name, strings.Join(p.Reasons, "; "))
 	case p.Kind != plugins.KindPlugin || p.Status == plugins.Broken:
 		return nil, fmt.Errorf("%s is not a plugin that can run code here", name)
 	case p.Scope == plugins.ScopeAgent:

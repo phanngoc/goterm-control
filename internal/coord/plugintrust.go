@@ -172,14 +172,9 @@ func (db *DB) ReleasePluginTrustNotice(channelID, plugin, now string) error {
 	return err
 }
 
-// ProjectForDir is the project room a folder belongs to: the room, not
-// archived, whose folder is dir or holds it — the deepest one when projects
-// nest. Paths are compared as given and with symlinks resolved, so a turn
-// that reached the project through a link is still in it. No room: nil, nil.
-func (db *DB) ProjectForDir(dir string) (*Channel, error) {
-	if strings.TrimSpace(dir) == "" {
-		return nil, nil
-	}
+// ProjectRooms lists every project room — a room with a folder — that is
+// not archived, in every workspace.
+func (db *DB) ProjectRooms() ([]*Channel, error) {
 	rows, err := db.conn.Query(`SELECT id, name, kind, purpose, created_by, created_at, archived_at, workspace, workspace_id
 		FROM channels WHERE workspace != '' AND archived_at = ''`)
 	if err != nil {
@@ -194,7 +189,19 @@ func (db *DB) ProjectForDir(dir string) (*Channel, error) {
 		}
 		rooms = append(rooms, c)
 	}
-	if err := rows.Close(); err != nil {
+	return rooms, rows.Close()
+}
+
+// ProjectForDir is the project room a folder belongs to: the room, not
+// archived, whose folder is dir or holds it — the deepest one when projects
+// nest. Paths are compared as given and with symlinks resolved, so a turn
+// that reached the project through a link is still in it. No room: nil, nil.
+func (db *DB) ProjectForDir(dir string) (*Channel, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, nil
+	}
+	rooms, err := db.ProjectRooms()
+	if err != nil {
 		return nil, err
 	}
 	forms := pathForms(dir)

@@ -1,0 +1,174 @@
+package gateway
+
+import (
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/plugins"
+)
+
+// The machine library's installer (plugins/library.go): a plugin a project
+// declares in its bomclaw.json by source is fetched into
+// ~/.bomclaw/plugins/<name>@<ref> in the background — when the gateway starts,
+// for every project, and when a turn meets one the library lacks. The turn
+// itself never waits on a clone: it lists the plugin pending and goes on, and
+// a later turn has it.
+//
+// Fetches nobody asked for in person are anonymous (LibraryOptions.Anonymous):
+// a repository's file is not the owner, and must not get the owner's
+// credentials used on its behalf. A private source is installed by a person:
+// `bomclaw plugins install --project <room>`.
+
+// libraryRetryAfter is how long a fetch that failed is not tried again for:
+// every turn in the project asks, and a broken source must not be cloned on
+// each of them.
+const libraryRetryAfter = 15 * time.Minute
+
+// libraryFetches is how many fetches one gateway runs at once.
+const libraryFetches = 2
+
+// LibraryInstaller fetches declared plugins into the library, once each.
+type LibraryInstaller struct {
+	install func(root string, pp plugins.ProjectPlugin) plugins.LibraryResult
+	now     func() time.Time
+	slots   chan struct{}
+
+	mu     sync.Mutex
+	busy   map[string]bool      // library folder → being fetched by this process
+	failed map[string]time.Time // library folder → when its fetch last failed
+	wg     sync.WaitGroup
+}
+
+// NewLibraryInstaller is an installer that fetches anonymously.
+func NewLibraryInstaller() *LibraryInstaller {
+	return &LibraryInstaller{
+		install: func(root string, pp plugins.ProjectPlugin) plugins.LibraryResult {
+			return plugins.InstallToLibrary(root, pp, plugins.LibraryOptions{Anonymous: true})
+		},
+		now:    time.Now,
+		slots:  make(chan struct{}, libraryFetches),
+		busy:   map[string]bool{},
+		failed: map[string]time.Time{},
+	}
+}
+
+// Request fetches r's plugin in the background, unless this process is
+// already fetching it or failed to within libraryRetryAfter. Never blocks:
+// it is the library listener, called from inside a turn's plugins.Load.
+func (li *LibraryInstaller) Request(r plugins.LibraryRequest) {
+	key, ok := li.claim(r)
+	if !ok {
+		return
+	}
+	li.wg.Add(1)
+	go func() {
+		defer li.wg.Done()
+		li.run(key, r)
+	}()
+}
+
+// claim marks r's folder busy, or says it is not to be fetched now.
+func (li *LibraryInstaller) claim(r plugins.LibraryRequest) (string, bool) {
+	if r.Library == "" || r.Plugin.Source == "" {
+		return "", false
+	}
+	key := r.Library + "\x00" + plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref)
+	li.mu.Lock()
+	defer li.mu.Unlock()
+	if li.busy[key] {
+		return "", false
+	}
+	if at, ok := li.failed[key]; ok && li.now().Sub(at) < libraryRetryAfter {
+		return "", false
+	}
+	li.busy[key] = true
+	return key, true
+}
+
+func (li *LibraryInstaller) run(key string, r plugins.LibraryRequest) {
+	li.slots <- struct{}{}
+	res := li.install(r.Library, r.Plugin)
+	<-li.slots
+
+	li.mu.Lock()
+	delete(li.busy, key)
+	if res.Outcome == plugins.LibraryFailed || res.Outcome == plugins.LibraryConflict {
+		li.failed[key] = li.now()
+	} else {
+		delete(li.failed, key)
+	}
+	li.mu.Unlock()
+	logLibraryResult(r.Project, res)
+}
+
+// Wait blocks until every fetch started so far is over: for tests.
+func (li *LibraryInstaller) Wait() { li.wg.Wait() }
+
+// Sweep asks for every plugin a project room declares by source and the
+// library lacks. Run once at gateway start, in the background: a project
+// declared while the gateway was down is fetched before its first turn.
+func (li *LibraryInstaller) Sweep(db *coord.DB, library string) {
+	if db == nil || library == "" {
+		return
+	}
+	rooms, err := db.ProjectRooms()
+	if err != nil {
+		log.Printf("plugins: library sweep: %v", err)
+		return
+	}
+	for _, c := range rooms {
+		list, err := plugins.ProjectPlugins(c.Workspace)
+		if err != nil {
+			log.Printf("plugins: library sweep: %s: %v", c.ID, err)
+			continue
+		}
+		for _, pp := range list {
+			if pp.Source == "" || libraryHasFolder(library, pp) {
+				continue
+			}
+			li.Request(plugins.LibraryRequest{Library: library, Project: c.Workspace, Plugin: pp})
+		}
+	}
+}
+
+// libraryHasFolder: the library has pp's folder, whatever its source —
+// a conflict is reported by the turn that meets it, not fetched again.
+func libraryHasFolder(library string, pp plugins.ProjectPlugin) bool {
+	_, err := os.Stat(filepath.Join(library, plugins.LibraryFolder(pp.Name, pp.Ref), plugins.File))
+	return err == nil
+}
+
+func logLibraryResult(project string, res plugins.LibraryResult) {
+	name := plugins.LibraryFolder(res.Plugin.Name, res.Plugin.Ref)
+	switch res.Outcome {
+	case plugins.LibraryInstalled:
+		trust := ""
+		if res.NeedsTrust {
+			trust = " — its code waits for the project's trust"
+		}
+		log.Printf("plugins: installed %s from %s into the library (commit %.12s) for %s%s",
+			name, res.Plugin.Source, res.Commit, project, trust)
+	case plugins.LibraryFailed, plugins.LibraryConflict:
+		log.Printf("plugins: could not install %s from %s into the library for %s: %s (not retried for %s)",
+			name, res.Plugin.Source, project, res.Error, libraryRetryAfter)
+	}
+}
+
+// StartPluginLibrary makes this gateway the library's installer: turns that
+// meet a declared plugin the library lacks have it fetched, and every
+// project's declarations are swept once, now, in the background. Only with
+// plugins.project_scoped on — with it off the library is never read, and
+// fetching for it would be work nobody sees.
+func StartPluginLibrary(db *coord.DB, library string) *LibraryInstaller {
+	if library == "" {
+		return nil
+	}
+	li := NewLibraryInstaller()
+	plugins.SetLibraryListener(li.Request)
+	go li.Sweep(db, library)
+	return li
+}

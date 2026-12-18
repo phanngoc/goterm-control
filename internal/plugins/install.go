@@ -74,11 +74,53 @@ func Install(workspace string, src Source, opt InstallOptions) (*Installed, erro
 	if workspace == "" {
 		return nil, fmt.Errorf("plugins: this agent has no workspace")
 	}
+	inst, err := installInto(installSpec{
+		root: filepath.Join(workspace, Dir), src: src, name: opt.Name, replace: opt.Replace,
+		folder: func(name string) string { return name },
+	})
+	if err != nil {
+		return nil, err
+	}
+	st, err := LoadState(workspace)
+	if err != nil {
+		return nil, err
+	}
+	st.SetTrusted(inst.Name, opt.Trust)
+	if err := st.Save(workspace); err != nil {
+		return nil, err
+	}
+	inst.Trusted = opt.Trust
+	return inst, nil
+}
+
+// installSpec is where and how installInto puts a plugin.
+type installSpec struct {
+	root string // the folder plugins are installed in
+	src  Source
+	// name overrides the manifest's name; "" keeps it.
+	name string
+	// folder is the plugin's folder in root, from its name.
+	folder  func(name string) string
+	replace bool
+	anon    bool // fetch as a stranger would (LibraryOptions.Anonymous)
+}
+
+// existsError: the plugin's folder is there already and was not to be
+// replaced.
+type existsError struct{ dest, name string }
+
+func (e *existsError) Error() string {
+	return fmt.Sprintf("plugins: %s already exists (replace it with --replace, or `plugins update %s`)", e.dest, e.name)
+}
+
+// installInto fetches src and puts the plugin it holds in spec.root.
+func installInto(spec installSpec) (*Installed, error) {
+	src := spec.src
 	if src.Path != "" && !local(src.Path) {
 		return nil, fmt.Errorf("plugins: path %q must stay inside the repository", src.Path)
 	}
 
-	fetched, commit, cleanup, err := fetch(src)
+	fetched, commit, cleanup, err := fetch(src, spec.anon)
 	if err != nil {
 		return nil, err
 	}
@@ -91,19 +133,19 @@ func Install(workspace string, src Source, opt InstallOptions) (*Installed, erro
 		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
 	}
 	name := m.Name
-	if opt.Name != "" {
-		name = opt.Name
+	if spec.name != "" {
+		name = spec.name
 	}
 	if !ValidName(name) {
 		return nil, fmt.Errorf("plugins: %q is not usable — lowercase letters, digits, - and _", name)
 	}
 
-	root := filepath.Join(workspace, Dir)
-	dest := filepath.Join(root, name)
+	root := spec.root
+	dest := filepath.Join(root, spec.folder(name))
 	_, statErr := os.Stat(dest)
 	exists := statErr == nil
-	if exists && !opt.Replace {
-		return nil, fmt.Errorf("plugins: %s already exists (replace it with --replace, or `plugins update %s`)", dest, name)
+	if exists && !spec.replace {
+		return nil, &existsError{dest, name}
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
@@ -124,24 +166,19 @@ func Install(workspace string, src Source, opt InstallOptions) (*Installed, erro
 	if err := writeSource(stage, src); err != nil {
 		return nil, err
 	}
-	if opt.Name != "" && opt.Name != m.Name {
-		if err := renameManifest(stage, opt.Name); err != nil {
+	if spec.name != "" && spec.name != m.Name {
+		if err := renameManifest(stage, spec.name); err != nil {
 			return nil, err
 		}
 	}
 	if err := swapIn(stage, dest, exists); err != nil {
+		if !exists && isDir(dest) {
+			// Someone else put it there while this one was fetching.
+			return nil, &existsError{dest, name}
+		}
 		return nil, err
 	}
-
-	st, err := LoadState(workspace)
-	if err != nil {
-		return nil, err
-	}
-	st.SetTrusted(name, opt.Trust)
-	if err := st.Save(workspace); err != nil {
-		return nil, err
-	}
-	return &Installed{Name: name, Dir: dest, Source: src, Trusted: opt.Trust, Skipped: skipped, Replaced: exists}, nil
+	return &Installed{Name: name, Dir: dest, Source: src, Skipped: skipped, Replaced: exists}, nil
 }
 
 // Update re-installs a plugin from the source it was installed from.
@@ -223,20 +260,27 @@ func writeSource(dir string, s Source) error {
 	return os.WriteFile(filepath.Join(dir, SourceFile), data, 0o644)
 }
 
-// fetch makes the source available as a local folder.
-func fetch(src Source) (dir, commit string, cleanup func(), err error) {
+// fetch makes the source available as a local folder. anon fetches as a
+// stranger would: see LibraryOptions.Anonymous.
+func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error) {
 	cleanup = func() {}
 	u := strings.TrimSpace(src.URL)
 	if u == "" {
 		return "", "", cleanup, fmt.Errorf("plugins: nothing to install from")
 	}
-	localDir := isDir(u)
+	if anon && !anonymousURL(u) {
+		return "", "", cleanup, fmt.Errorf("plugins: %q is not fetched without a person: only %s URLs are — install it with `bomclaw plugins install --project`", u, strings.Join(anonymousSchemes, ", "))
+	}
+	localDir := !anon && isDir(u)
 	if localDir && src.Ref == "" {
 		abs, _ := filepath.Abs(u)
 		return abs, "", cleanup, nil
 	}
 	if !localDir && !gitURL(u) {
 		return "", "", cleanup, fmt.Errorf("plugins: %q is neither a folder nor a git URL (https://, ssh://, git@host:repo)", u)
+	}
+	if src.Ref != "" && !validRef(src.Ref) {
+		return "", "", cleanup, fmt.Errorf("plugins: %q is not a git ref", src.Ref)
 	}
 	tmp, err := os.MkdirTemp("", "bomclaw-plugin-*")
 	if err != nil {
@@ -246,22 +290,91 @@ func fetch(src Source) (dir, commit string, cleanup func(), err error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), cloneTimeout)
 	defer cancel()
-	// ext:: runs arbitrary commands, and a URL is user input.
-	args := []string{"-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet"}
+	git := func(args ...string) error {
+		// ext:: runs arbitrary commands, and a URL is user input.
+		pre := []string{"-c", "protocol.ext.allow=never"}
+		if anon {
+			pre = append(pre, "-c", "credential.helper=")
+		}
+		cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
+		if anon {
+			// Not the user's configuration nor the machine's: no credential
+			// helper hands over a stored token, no insteadOf turns the URL
+			// into one that uses the user's SSH key.
+			cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	args := []string{"clone", "--depth", "1", "--quiet"}
 	if src.Ref != "" {
 		args = append(args, "--branch", src.Ref)
 	}
-	args = append(args, "--", u, tmp)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
-	if out, err := cmd.CombinedOutput(); err != nil {
+	err = git(append(args, "--", u, tmp)...)
+	if err != nil && isCommitID(src.Ref) {
+		// A commit is not a branch or a tag: fetch it by its id.
+		if rerr := os.RemoveAll(tmp); rerr == nil {
+			err = git("init", "--quiet", tmp)
+		}
+		if err == nil {
+			err = git("-C", tmp, "fetch", "--depth", "1", "--quiet", "--", u, src.Ref)
+		}
+		if err == nil {
+			err = git("-C", tmp, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+		}
+	}
+	if err != nil {
 		cleanup()
-		return "", "", func() {}, fmt.Errorf("plugins: git clone %s: %v: %s", u, err, strings.TrimSpace(string(out)))
+		return "", "", func() {}, fmt.Errorf("plugins: git clone %s: %v", describe(Source{URL: u, Ref: src.Ref}), err)
 	}
 	if out, err := exec.Command("git", "-C", tmp, "rev-parse", "HEAD").Output(); err == nil {
 		commit = strings.TrimSpace(string(out))
 	}
 	return tmp, commit, cleanup, nil
+}
+
+// anonymousSchemes are the URLs an anonymous fetch takes. A variable so a
+// test can fetch a repository on disk.
+var anonymousSchemes = []string{"https://"}
+
+func anonymousURL(u string) bool {
+	for _, p := range anonymousSchemes {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// validRef is a ref git would take, and one that cannot be read as an
+// option or reach outside a folder name (LibraryFolder).
+func validRef(ref string) bool {
+	if ref == "" || len(ref) > 200 || strings.HasPrefix(ref, "-") || strings.HasPrefix(ref, ".") ||
+		strings.Contains(ref, "..") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".lock") {
+		return false
+	}
+	for _, r := range ref {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// isCommitID says ref is a whole commit id, SHA-1 or SHA-256.
+func isCommitID(ref string) bool {
+	if len(ref) != 40 && len(ref) != 64 {
+		return false
+	}
+	for _, r := range ref {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
 }
 
 func gitURL(u string) bool {

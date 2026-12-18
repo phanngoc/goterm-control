@@ -296,13 +296,18 @@ type projectScope struct {
 	// inProject: the turn is in a project — a room's folder, or a folder
 	// with a bomclaw.json.
 	inProject bool
+	// library is the machine library this load reads; "" for none.
+	library string
+	// conflict says, by name, why the library's folder of a declared
+	// name@ref is not used (fromLibrary).
+	conflict map[string]string
 }
 
 // scopeFor reads the turn's project declaration. Problems go to errs and
 // leave the project declaring nothing: a broken file must not turn every
 // plugin on, nor take the turn down.
 func scopeFor(turn string, pt *ProjectTrust, errs *[]string) *projectScope {
-	sc := &projectScope{turn: turn, declared: map[string]ProjectPlugin{}}
+	sc := &projectScope{turn: turn, declared: map[string]ProjectPlugin{}, conflict: map[string]string{}}
 	if pt != nil {
 		sc.inProject, sc.ref = true, pt.Project
 	}
@@ -400,8 +405,9 @@ func (sc *projectScope) leftOut(p *Plugin, st State) string {
 }
 
 // missing is a plugin the project declares and no root holds: pending, so
-// the person hears of it.
-func (sc *projectScope) missing(have map[string]*Plugin) []*Plugin {
+// the person hears of it. One declared with a source that the library lacks
+// is also added to wanted, for the library listener to fetch.
+func (sc *projectScope) missing(have map[string]*Plugin, wanted *[]LibraryRequest) []*Plugin {
 	var out []*Plugin
 	for _, name := range sc.order {
 		if have[name] != nil {
@@ -410,16 +416,37 @@ func (sc *projectScope) missing(have map[string]*Plugin) []*Plugin {
 		d := sc.declared[name]
 		why := "khai báo trong " + ProjectFile + " nhưng máy này không có plugin tên này"
 		if d.Source != "" {
-			src := d.Source
-			if d.Ref != "" {
-				src += "@" + d.Ref
-			}
-			why = "khai báo trong " + ProjectFile + " (nguồn " + src + ") nhưng chưa cài vào máy này"
+			why = sc.notInstalled(d, wanted)
 		}
 		out = append(out, &Plugin{Manifest: Manifest{Name: name}, Kind: KindPlugin, Scope: ScopeProject,
 			Status: Pending, Reasons: []string{why}, notHere: true})
 	}
 	return out
+}
+
+// notInstalled says why a plugin declared with a source is not here, and
+// asks for it when the library could have it.
+func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) string {
+	src := d.Source
+	if d.Ref != "" {
+		src += "@" + d.Ref
+	}
+	where := ProjectFile + " (nguồn " + src + ")"
+	if _, err := ParseSource(d.Source, d.Ref); err != nil {
+		return "khai báo trong " + where + " nhưng nguồn không dùng được: " + err.Error()
+	}
+	if c := sc.conflict[d.Name]; c != "" {
+		return "khai báo trong " + where + ": " + c
+	}
+	ref := sc.ref
+	if ref == "" {
+		ref = "<phòng>"
+	}
+	why := "khai báo trong " + where + " nhưng chưa cài vào máy này — `bomclaw plugins install --project " + ref + "`"
+	if sc.library != "" {
+		*wanted = append(*wanted, LibraryRequest{Library: sc.library, Project: sc.dir, Plugin: d})
+	}
+	return why
 }
 
 // libraryLine is the one line a scoped prompt spends on what it left out:

@@ -19,6 +19,8 @@ import (
 //   - a plugin from the agent's own folder — installed from a URL, or in a
 //     repo checked out there — runs code when the project trusts it, or when
 //     the agent trusts it as before: it is the agent's, not the project's.
+//   - a plugin from the machine library (library.go) runs code only when the
+//     project trusts it: the project's bomclaw.json put it there.
 //
 // Outside every project, with no lookup installed, or when the lookup fails,
 // trust is the agent's list by name, as it always was.
@@ -78,13 +80,15 @@ func SetStaleTrustListener(f func(StaleTrust)) {
 type LoadOption func(*loadOptions)
 
 type loadOptions struct {
-	quiet  bool
-	scoped *bool // nil: the process default (SetProjectScoped)
+	quiet   bool
+	scoped  *bool   // nil: the process default (SetProjectScoped)
+	library *string // nil: the process default (SetLibraryDir)
 }
 
-// Quiet is a load that tells no listener what it found stale: for a caller
-// about to act on the answer itself — trusting the plugin again — so the
-// room is not told "trust it again" a moment before it is.
+// Quiet is a load that tells no listener what it found: neither a stale
+// trust — for a caller about to act on the answer itself, trusting the plugin
+// again, so the room is not told "trust it again" a moment before it is —
+// nor a declared plugin the library lacks (SetLibraryListener).
 func Quiet() LoadOption { return func(o *loadOptions) { o.quiet = true } }
 
 // announceStale passes each newly stale project plugin to the listener.
@@ -174,8 +178,9 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 			switch {
 			case err == nil && fp == want:
 				p.TrustedBy = TrustedByProject
-			case err == nil && p.Scope == ScopeProject && !p.inAgentFolder:
-				// The project trusted this, its own plugin, and the code
+			case err == nil && (p.Library || p.Scope == ScopeProject && !p.inAgentFolder):
+				// The project trusted this, its own plugin — from its repo, or
+				// the library folder of the ref it declares — and the code
 				// moved. A plugin of the agent's that only shares the name is
 				// a different plugin, not a stale one.
 				p.TrustStale = true
@@ -185,7 +190,11 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 				p.UntrustedReason = "không tính được vân tay code: " + err.Error()
 			}
 		}
-		if p.TrustedBy == "" && (p.Scope == ScopeInstalled || p.inAgentFolder) && st.trusted(p.Name) {
+		// The agent's own list, by name, covers what is the agent's: what it
+		// installed, a repo checked out in its folder. Not the machine
+		// library, which a project's bomclaw.json filled: trusting "x" once
+		// must not trust whatever any project fetches under that name.
+		if p.TrustedBy == "" && (p.Scope == ScopeInstalled && !p.Library || p.inAgentFolder) && st.trusted(p.Name) {
 			p.TrustedBy = TrustedByAgent
 		}
 	} else if st.trusted(p.Name) {
