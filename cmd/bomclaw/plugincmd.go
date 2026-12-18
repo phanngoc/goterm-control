@@ -242,7 +242,8 @@ func projectTrustCmd(db *coord.DB, dbPath, sub, name, project, by, ws string) {
 	t, err := gateway.TrustPluginForProject(db, project, name, by, ws)
 	exitIf(err)
 	fmt.Printf("%s trusted in %s for every agent — from the next turn\n  fingerprint %s\n"+
-		"  a change to its code (plugin.yaml, bin/, what its MCP servers and hooks run) makes it untrusted again\n",
+		"  a change to any of its code (every file in its folder but skills, the prompt file and Markdown) makes it untrusted again;\n"+
+		"  code outside the folder that it runs (a repo its launcher calls) is trusted with it and is not watched\n",
 		name, t.ChannelID, t.Fingerprint)
 }
 

@@ -137,6 +137,9 @@ func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.
 	if err != nil {
 		return nil, err
 	}
+	if err := migratedBeforeDeciding(db); err != nil {
+		return nil, err
+	}
 	t := coord.PluginTrust{ChannelID: c.ID, Plugin: name, Fingerprint: fp, TrustedBy: by}
 	if err := db.TrustProjectPlugin(t); err != nil {
 		return nil, err
@@ -152,6 +155,9 @@ func UntrustPluginForProject(db *coord.DB, ref, name, by string) (*coord.Channel
 		return nil, false, err
 	}
 	if err := canTrustIn(db, c, by); err != nil {
+		return nil, false, err
+	}
+	if err := migratedBeforeDeciding(db); err != nil {
 		return nil, false, err
 	}
 	gone, err := db.UntrustProjectPlugin(c.ID, name)
@@ -230,9 +236,34 @@ func MigratePluginTrust(db *coord.DB) ([]coord.PluginTrust, error) {
 			}
 		}
 	}
-	if len(problems) > 0 {
-		// Not marked done: the next start tries again once the plugin can be read.
-		return added, fmt.Errorf("could not fingerprint %s", strings.Join(problems, "; "))
+	// Marked done even when a plugin could not be fingerprinted. Running
+	// again would re-add every row that is missing, and a row is missing
+	// because the owner untrusted it as often as because it was never there:
+	// the migration must not outlive the first decision made after it. A
+	// plugin it could not read is simply not trusted, and says so.
+	if err := db.MarkMetaDone(pluginTrustMigratedKey); err != nil {
+		return added, err
 	}
-	return added, db.MarkMetaDone(pluginTrustMigratedKey)
+	if len(problems) > 0 {
+		return added, fmt.Errorf("could not fingerprint %s — not trusted; trust it again with `bomclaw plugins trust <name> --project <room>`",
+			strings.Join(problems, "; "))
+	}
+	return added, nil
+}
+
+// migratedBeforeDeciding runs the migration, if it has not run, before a
+// trust decision changes the table, so that the decision is never undone by
+// a migration that runs after it.
+func migratedBeforeDeciding(db *coord.DB) error {
+	if _, err := MigratePluginTrust(db); err != nil {
+		log.Printf("plugins: moving trust to projects: %v", err)
+	}
+	done, err := db.MetaDone(pluginTrustMigratedKey)
+	if err != nil {
+		return err
+	}
+	if !done {
+		return errors.New("the agents' old plugin trust could not be moved to projects yet; try again")
+	}
+	return nil
 }

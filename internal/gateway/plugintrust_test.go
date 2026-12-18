@@ -280,3 +280,74 @@ func TestMigratePluginTrustKeepsWhatWasTrusted(t *testing.T) {
 		t.Error("the migration ran again and undid the project's untrust")
 	}
 }
+
+// One plugin anywhere that cannot be fingerprinted does not keep the
+// migration open: if it did, the next CLI call or gateway start would re-add
+// every row that is missing — including the one the owner just untrusted.
+func TestMigrationWithAnUnreadablePluginDoesNotUndoUntrust(t *testing.T) {
+	db := testCoordDB(t)
+	plugins.SetTrustLookup(PluginTrustLookup(db))
+	t.Cleanup(func() { plugins.SetTrustLookup(nil) })
+
+	arcade := project(t, db, "arcade")
+	codePlugin(t, arcade.Workspace, "game-studio", true)
+	other := project(t, db, "other")
+	dir := codePlugin(t, other.Workspace, "broken-fp", true)
+	bad := filepath.Join(dir, "bin", "secret")
+	writeTestFile(t, bad, "x", 0o755)
+	if err := os.Chmod(bad, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(bad, 0o644) })
+	if f, err := os.Open(bad); err == nil {
+		f.Close()
+		t.Skip("running as a user who reads mode-000 files")
+	}
+	ws := registerAgent(t, db, "bomclaw", "game-studio", "broken-fp")
+
+	if _, err := MigratePluginTrust(db); err == nil {
+		t.Fatal("the unreadable plugin was not reported")
+	}
+	if done, _ := db.MetaDone(pluginTrustMigratedKey); !done {
+		t.Fatal("migration not marked done after reporting the plugin it could not read")
+	}
+	if !trustedIn(t, ws, arcade.Workspace, "game-studio") {
+		t.Fatal("migration did not keep game-studio trusted")
+	}
+	if trustedIn(t, ws, other.Workspace, "broken-fp") {
+		t.Fatal("a plugin that could not be fingerprinted is trusted")
+	}
+
+	if _, gone, err := UntrustPluginForProject(db, "ch_arcade", "game-studio", coord.OwnerUserID); err != nil || !gone {
+		t.Fatalf("untrust: gone=%v err=%v", gone, err)
+	}
+	for i := 0; i < 2; i++ { // the next CLI call, the next gateway start
+		InstallPluginTrust(db)
+		if trustedIn(t, ws, arcade.Workspace, "game-studio") {
+			t.Fatal("the owner's untrust was undone by the migration running again")
+		}
+	}
+}
+
+// A decision made before the migration ever ran on this database runs it
+// first, so the migration cannot come after and overrule it.
+func TestUntrustBeforeMigrationRunsItFirst(t *testing.T) {
+	db := testCoordDB(t)
+	plugins.SetTrustLookup(PluginTrustLookup(db))
+	t.Cleanup(func() { plugins.SetTrustLookup(nil) })
+
+	arcade := project(t, db, "arcade")
+	codePlugin(t, arcade.Workspace, "game-studio", true)
+	ws := registerAgent(t, db, "bomclaw", "game-studio")
+
+	if _, _, err := UntrustPluginForProject(db, "ch_arcade", "game-studio", coord.OwnerUserID); err != nil {
+		t.Fatal(err)
+	}
+	if done, _ := db.MetaDone(pluginTrustMigratedKey); !done {
+		t.Fatal("untrust did not run the migration first")
+	}
+	InstallPluginTrust(db)
+	if trustedIn(t, ws, arcade.Workspace, "game-studio") {
+		t.Fatal("a migration after the untrust overruled it")
+	}
+}

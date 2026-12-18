@@ -100,9 +100,11 @@ Keep global only what helps in any room: channels, tasks, artifacts, browser.
   project, for every agent: the owner or an admin runs
   `bomclaw plugins trust <name> --project ch_<project>` in their own terminal
   (the command refuses inside an agent's turn). The trust is tied to the
-  plugin's code: a change to its `plugin.yaml`, `bin/` or what its MCP servers
-  and hooks run (a `git pull` included) makes it untrusted again, and
-  `bomclaw plugins show <name>` says so. A plugin installed from a URL is
+  plugin's code: a change to any file in its folder except `skills/`, the
+  prompt file and Markdown (a `git pull` included) makes it untrusted again,
+  and `bomclaw plugins show <name>` says so. Code outside the folder that the
+  plugin runs — a launcher calling the repo's own CLI — is trusted along with
+  it and not watched: say so when you ask for the trust. A plugin installed from a URL is
   trusted with `bomclaw plugins trust <name>`; updating it withdraws that.
   Do not trust one yourself: that is the owner's decision about running
   someone else's code.
