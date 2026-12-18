@@ -294,15 +294,22 @@ func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error
 		// ext:: runs arbitrary commands, and a URL is user input.
 		pre := []string{"-c", "protocol.ext.allow=never"}
 		if anon {
-			pre = append(pre, "-c", "credential.helper=")
+			// No credential helper — the user's, or the machine's
+			// (osxkeychain sits in the system config) — hands over a stored
+			// token, and no protocol but the anonymous ones is spoken, so an
+			// insteadOf cannot turn the URL into one that uses an SSH key.
+			// The system config is otherwise kept: on Windows it is where
+			// https finds its certificates.
+			pre = append(pre, "-c", "credential.helper=", "-c", "protocol.allow=never")
+			for _, scheme := range anonymousSchemes {
+				pre = append(pre, "-c", "protocol."+strings.TrimSuffix(scheme, "://")+".allow=always")
+			}
 		}
 		cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
 		if anon {
-			// Not the user's configuration nor the machine's: no credential
-			// helper hands over a stored token, no insteadOf turns the URL
-			// into one that uses the user's SSH key.
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+			// Not the user's own configuration: its helpers, its insteadOf.
+			cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull)
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))

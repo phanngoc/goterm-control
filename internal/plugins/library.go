@@ -257,10 +257,10 @@ func requestInstalls(list []LibraryRequest) {
 
 // LibraryOptions are how a plugin is fetched into the library.
 type LibraryOptions struct {
-	// Anonymous fetches as a stranger would: https only, and git without the
-	// user's or the machine's configuration — no credential helper handing
-	// over a stored token, no insteadOf turning the URL into one that uses
-	// the user's SSH key. For an install no person asked for — a turn, a
+	// Anonymous fetches as a stranger would: https only, git without the
+	// user's own configuration and with no credential helper at all — no
+	// stored token is handed over, and no insteadOf turns the URL into one
+	// that uses the user's SSH key. For an install no person asked for — a turn, a
 	// gateway start — because it is driven by a file in a repository, and a
 	// repository is not the owner.
 	Anonymous bool
