@@ -94,7 +94,11 @@ func (f scopeFixture) describe(k *Kit) string {
 }
 
 func (f scopeFixture) anon(s string) string {
-	return strings.NewReplacer(f.agent, "<agent>", f.project, "<project>", f.outside, "<outside>").Replace(s)
+	s = strings.NewReplacer(f.agent, "<agent>", f.project, "<project>", f.outside, "<outside>").Replace(s)
+	if filepath.Separator != '/' {
+		s = strings.ReplaceAll(s, string(filepath.Separator), "/") // one golden for Windows too
+	}
+	return s
 }
 
 // With plugins.project_scoped off — the default — the loader must answer
@@ -124,7 +128,8 @@ func TestFlagOffMatchesBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.String() != string(want) {
+	// A Windows checkout may hand the golden over with CRLF line ends.
+	if got.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
 		t.Errorf("flag off no longer loads as before.\n--- got\n%s\n--- want\n%s", got.String(), want)
 	}
 }

@@ -3,6 +3,7 @@ package plugins
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -147,12 +148,18 @@ func TestApplyEnvOwnsTheScopedFlag(t *testing.T) {
 // quoted, a room id is left as it is.
 func TestLibraryLineQuotesAFolder(t *testing.T) {
 	k := &Kit{Scoped: true, Plugins: []*Plugin{{Manifest: Manifest{Name: "publish"}, Status: Available}}}
-	for ref, want := range map[string]string{
+	cases := map[string]string{
 		"ch_trading":           "--project ch_trading`",
-		"/Users/a/my project":  "--project '/Users/a/my project'`",
-		"/Users/a/it's":        `--project '/Users/a/it'\''s'` + "`",
 		"/Users/a/plain-dir.x": "--project /Users/a/plain-dir.x`",
-	} {
+		"/Users/a/my project":  "--project " + shellQuote("/Users/a/my project") + "`",
+		"/Users/a/it's":        "--project " + shellQuote("/Users/a/it's") + "`",
+	}
+	if runtime.GOOS != "windows" {
+		cases["/Users/a/it's"] = `--project '/Users/a/it'\''s'` + "`"
+	} else {
+		cases[`C:\Users\a\plain`] = "--project " + `C:\Users\a\plain` + "`"
+	}
+	for ref, want := range cases {
 		k.Project = ref
 		if got := k.libraryLine(); !strings.Contains(got, want) {
 			t.Errorf("%q: %q lacks %q", ref, got, want)

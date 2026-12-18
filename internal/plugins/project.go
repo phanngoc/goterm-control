@@ -455,12 +455,13 @@ func (k *Kit) libraryLine() string {
 }
 
 // plainArg says a shell takes s as one word as it is: a room id, or a folder
-// path without spaces or quotes.
+// path without spaces or quotes (on Windows, its backslashes too).
 func plainArg(s string) bool {
 	for _, r := range s {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 		case strings.ContainsRune("_-./~@+:,", r):
+		case r == filepath.Separator:
 		default:
 			return false
 		}
