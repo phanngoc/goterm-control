@@ -186,3 +186,51 @@ func TestRestartGivesSpentTaskAttempts(t *testing.T) {
 		t.Fatalf("restarted task not claimable: %v", err)
 	}
 }
+
+// Cancels from before v43 are read out of task_events: a bare "canceled" is
+// a person's and comes back with its tree; a task closed with a reason, or
+// one an agent finished as cancelled, is not offered.
+func TestBackfillReadsOldCancelsFromTheEvents(t *testing.T) {
+	db := testDB(t)
+	db.CreateTask(NewTask{CreatedBy: "human", Title: "Report", AssignedTo: "a1"})
+	parent, _ := claimStart(t, db, "a1")
+	child, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "Part 1", AssignedTo: "a2",
+		Body: "Write the section Part 1 of the report: two paragraphs, cite the source, plain text."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.CancelTaskTree(parent.ID, "bomclaw")
+	closed, _ := db.CreateTask(NewTask{CreatedBy: "human", Title: "done anyway"})
+	if _, err := db.CloseTask(closed.ID, "a2", "done: posted on the PR"); err != nil {
+		t.Fatal(err)
+	}
+	// As a v42 database would hold them.
+	db.conn.Exec(`UPDATE tasks SET canceled_by = '', canceled_with = ''`)
+	db.conn.Exec(`DELETE FROM meta WHERE key = 'canceled_by_backfilled'`)
+
+	if err := db.backfillCanceledBy(); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := db.GetTask(parent.ID)
+	c, _ := db.GetTask(child.ID)
+	k, _ := db.GetTask(closed.ID)
+	if p.CanceledBy != canceledBefore43 || p.CanceledWith != "" {
+		t.Errorf("parent = %q/%q", p.CanceledBy, p.CanceledWith)
+	}
+	if c.CanceledBy != canceledBefore43 || c.CanceledWith != parent.ID {
+		t.Errorf("child = %q/%q", c.CanceledBy, c.CanceledWith)
+	}
+	if k.CanceledBy != "" {
+		t.Errorf("closed task offered for restart: %q", k.CanceledBy)
+	}
+	if ids, err := db.RestartTask(parent.ID, "ngoc"); err != nil || len(ids) != 2 {
+		t.Fatalf("restart backfilled = %v, %v", ids, err)
+	}
+	// Once per database: a later agent cancel is not read as a person's.
+	other, _ := db.CreateTask(NewTask{CreatedBy: "human", Title: "agent cancels"})
+	db.CancelTaskTree(other.ID, "a1")
+	db.backfillCanceledBy()
+	if o, _ := db.GetTask(other.ID); o.CanceledBy != "" {
+		t.Errorf("backfill ran twice: %q", o.CanceledBy)
+	}
+}
