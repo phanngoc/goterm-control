@@ -122,11 +122,19 @@ export interface Task {
   continuations: number
   max_continuations: number
   blocked_on?: 'children' | 'human' | ''
+  // What a task blocked on a person asks them, as written (`task block --ask`).
+  question?: string
   fail_reason?: 'exhausted' | 'continuations-exhausted' | 'empty-exhausted' | ''
   channel_id?: string
   // The ticket's size in the workflow (coord/ticket.go); absent for work that
   // is not a ticket.
   level?: 'epic' | 'story' | 'task'
+  // Where the ticket stands beside its state (coord/review.go): 'review' while
+  // its PR waits for a review — set by tasks.review, cleared when the task
+  // ends (done, fail, close). pr_url stays after that, as the PR that
+  // delivered it; it is always https://github.com/<owner>/<repo>/pull/<n>.
+  stage?: 'review'
+  pr_url?: string
 }
 
 export interface TaskEvent {
