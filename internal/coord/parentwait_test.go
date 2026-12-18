@@ -379,3 +379,64 @@ func TestATurnRecordClosesWithItsTurn(t *testing.T) {
 		t.Fatalf("turn record: %s", got.State)
 	}
 }
+
+// A parent gathers as many waves as it needs. Blocking is not a failed
+// attempt: before, each wave spent one of three, and the third wake found a
+// task nothing could claim — ReapExhausted failed it as stranded the moment
+// its children were done (t_78004e4d, 2026-09-26). The same for a task that
+// asks a person on its last attempt.
+func TestBlockingDoesNotSpendAnAttempt(t *testing.T) {
+	db := testDB(t)
+	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "goal"})
+	for wave := 1; wave <= 4; wave++ {
+		parent, run := claimStart(t, db, "a1")
+		if _, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "piece", AssignedTo: "a2", Body: brief, Acceptance: "1. ok"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.BlockTask(parent.ID, "a1", parent.Attempts, BlockedOnChildren, "wave"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunBlocked, BlockedOn: BlockedOnChildren}); err != nil {
+			t.Fatal(err)
+		}
+		c, _ := db.ClaimTask("a2")
+		if err := db.FinishTask(c.ID, "a2", TaskCompleted, "ok", c.Attempts); err != nil {
+			t.Fatal(err)
+		}
+		if woken, _, err := db.WakeParents(time.Now()); err != nil || len(woken) != 1 {
+			t.Fatalf("wave %d: wake %+v %v", wave, woken, err)
+		}
+		if reaped, _ := db.ReapExhausted(); len(reaped) != 0 {
+			t.Fatalf("wave %d: the woken parent was reaped as stranded", wave)
+		}
+	}
+
+	// Asking a person on the last attempt: the answer finds it claimable.
+	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a3", Title: "ask"})
+	var task *Task
+	for i := 0; i < 3; i++ {
+		var run *TaskRun
+		task, run = claimStart(t, db, "a3")
+		if i < 2 { // two failed runs first
+			if _, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunFailed, Note: "boom"}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := db.BlockTaskAsking(task.ID, "a3", task.Attempts, BlockedOnHuman, "", "which one?"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunBlocked, BlockedOn: BlockedOnHuman}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.UnblockTask(task.ID, "human", "the first"); err != nil {
+		t.Fatal(err)
+	}
+	if reaped, _ := db.ReapExhausted(); len(reaped) != 0 {
+		t.Fatal("the answered task was reaped as stranded")
+	}
+	if c, err := db.ClaimTask("a3"); err != nil || c.ID != task.ID {
+		t.Fatalf("claim after the answer: %+v %v", c, err)
+	}
+}
