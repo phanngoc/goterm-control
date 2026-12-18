@@ -505,133 +505,32 @@ function Output({ call, artifacts, taskID, channelID }: { call: Call; artifacts:
 // the agent's own directory, which is why that case says so out loud rather
 // than showing an empty field — it is the reason the output is not where
 // someone went looking for it.
-function Project({ call, detail, projects, onChanged, onOpenFiles, readOnly }: {
-  call: Call; detail: TaskDetail; projects: Channel[]; onChanged: () => void
-  onOpenFiles?: (channelID: string) => void
-  /** readOnly: a workspace member sees where the work is filed; moving it
-   *  between projects is the operator's. */
-  readOnly?: boolean
-}) {
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  // Naming a project that does not exist yet. The dropdown is where someone
-  // discovers the task is filed nowhere, so it is also where the right project
-  // turns out not to have been made — sending them to another tab to make it
-  // and back again to pick it is two navigations for one thought.
-  const [naming, setNaming] = useState(false)
-  const [name, setName] = useState('')
-  const t = detail.task
-  const finished = readOnly || ['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
-
-  const file = async (channelID: string) => {
-    setBusy(true)
-    try {
-      await call('tasks.project', { id: t.id, channel_id: channelID })
-      setErr(null)
-      onChanged()
-    } catch (e: any) {
-      setErr(String(e?.message ?? e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // A new project is a room with a folder behind it, made the same way the
-  // rooms pane makes one — then this task is filed under it straight away,
-  // which is the only reason anyone is making it from here.
-  const createAndFile = async () => {
-    if (!name.trim() || busy) return
-    setBusy(true)
-    try {
-      const c: Channel = await call('channels.create', { name: name.trim() })
-      await call('tasks.project', { id: t.id, channel_id: c.id })
-      setName(''); setNaming(false); setErr(null)
-      onChanged()
-    } catch (e: any) {
-      setErr(String(e?.message ?? e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
+// ProjectLine says which project a task belongs to, read-only: a task is
+// filed when it is handed out (the room it was asked in), so the drawer only
+// shows where its work lands, and opens that folder.
+function ProjectLine({ detail, onOpenFiles }: { detail: TaskDetail; onOpenFiles?: (channelID: string) => void }) {
+  const p = detail.project
   return (
-    <div className="rounded ring-1 ring-gray-800 bg-gray-900/40 p-2 space-y-1.5">
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-gray-600 shrink-0">dự án</span>
-        {finished ? (
-          <span className="text-gray-300">{detail.project?.name ?? 'không thuộc dự án nào'}</span>
-        ) : (
-          <select
-            value={t.channel_id ?? ''}
-            disabled={busy}
-            onChange={e => {
-              if (e.target.value === '+') { setNaming(true); return }
-              void file(e.target.value)
-            }}
-            className="px-2 py-1 bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none"
-          >
-            <option value="">— không thuộc dự án nào —</option>
-            {projects.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            <option value="+">+ dự án mới…</option>
-          </select>
-        )}
-      </div>
-
-      {naming && (
-        <div className="flex gap-2">
-          <input
-            autoFocus
-            value={name}
-            onChange={e => setName(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') void createAndFile()
-              if (e.key === 'Escape') { setNaming(false); setName('') }
-            }}
-            placeholder="tên dự án — một thư mục và một AGENTS.md sẽ được tạo"
-            className="flex-1 px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
-          />
-          <button
-            onClick={createAndFile}
-            disabled={busy || !name.trim()}
-            className="px-2.5 py-1 text-xs rounded bg-gray-100 text-gray-900 font-medium hover:bg-white disabled:opacity-40"
-          >
-            Tạo &amp; xếp vào
-          </button>
-          <button
-            onClick={() => { setNaming(false); setName('') }}
-            className="px-2 py-1 text-xs text-gray-500 hover:text-gray-300"
-          >
-            huỷ
-          </button>
-        </div>
-      )}
-
-      {detail.project?.workspace ? (
-        <div className="flex items-baseline gap-2">
-          <span className="font-mono text-[12px] text-gray-500 break-all min-w-0" title="thư mục các run chạy trong đó">
-            {detail.project.workspace}
-          </span>
-          {onOpenFiles && (
-            <button
-              onClick={() => onOpenFiles(detail.project!.id)}
-              className="shrink-0 text-[12px] text-indigo-300 hover:underline"
-            >
+    <div className="flex items-center gap-2 text-xs min-w-0">
+      <span className="text-gray-600 shrink-0">dự án</span>
+      {p ? (
+        <>
+          <span className="text-gray-200 font-medium truncate" title={p.workspace || undefined}>{p.name}</span>
+          {p.workspace && onOpenFiles && (
+            <button onClick={() => onOpenFiles(p.id)} className="shrink-0 text-[12px] text-indigo-300 hover:underline">
               Preview ▸
             </button>
           )}
-        </div>
+        </>
       ) : (
-        <div className="text-[12px] text-amber-400/80">
-          Chưa thuộc dự án nào — run chạy trong thư mục riêng của agent, không phải folder dự án.
-        </div>
+        <span className="text-gray-500" title="Run chạy trong thư mục riêng của agent, không phải folder dự án">không thuộc dự án nào</span>
       )}
-      {err && <div className="text-[12px] text-red-300">{err}</div>}
     </div>
   )
 }
 
-function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
-  call: Call; id: string; agents: string[]; projects: Channel[]; operator: boolean
+function TaskDrawer({ call, id, agents, operator, onClose, onChanged, onOpenTask, onOpenThread, onOpenChannel, onOpenFiles }: {
+  call: Call; id: string; agents: string[]; operator: boolean
   onClose: () => void; onChanged: () => void
   onOpenTask: (id: string) => void; onOpenThread?: (rootID: string) => void
   onOpenChannel?: (channelID: string) => void
@@ -780,6 +679,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
           {t && (
             <>
               <div>
+                <div className="mb-2"><ProjectLine detail={detail!} onOpenFiles={onOpenFiles} /></div>
                 <div className="flex items-center gap-2">
                   <span title={t.state} className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${taskStateStyle(t.state)}`}>
                     {ended ? END_LABEL[ended.kind] : t.state}
@@ -876,11 +776,6 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
                 </div>
               </dl>
 
-              <Project
-                call={call} detail={detail} projects={projects}
-                onChanged={() => { load(); onChanged() }} onOpenFiles={onOpenFiles}
-                readOnly={!operator}
-              />
 
               {/* Where the team talked about it, when it came out of a room.
                   The task's own session — what the agent did and the box to
@@ -1314,7 +1209,7 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
       </div>
 
       {openID && (
-        <TaskDrawer call={call} id={openID} agents={agents} projects={projects} operator={operator} onClose={() => onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
+        <TaskDrawer call={call} id={openID} agents={agents} operator={operator} onClose={() => onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
       )}
     </div>
   )
