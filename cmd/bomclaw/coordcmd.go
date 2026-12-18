@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -120,6 +121,7 @@ func runTask(args []string) {
 		// were the ones nobody was opening a goal with.
 		acceptance := fs.String("acceptance", "", "How anyone knows this is done — the bar it is judged against")
 		wakeMe := fs.Bool("wake-me", false, "Name me in the thread when it finishes, so I pick the result up and carry on (needs --thread)")
+		level, backlog := ticketFlags(fs)
 		fs.Parse(rest)
 
 		db := openCoord(*dbPath)
@@ -162,6 +164,7 @@ func runTask(args []string) {
 			CreatedBy: me, AssignedTo: *to, Title: *title, Body: *body,
 			Priority: *priority, Depth: *depth, ContextID: *context,
 			ChannelID: channelID, Acceptance: *acceptance,
+			Level: *level, Backlog: *backlog,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task new: %v\n", err)
@@ -193,6 +196,7 @@ func runTask(args []string) {
 		// the task anyway; this only removes the wait.
 		gateway.NotifyTaskCreated(db, task)
 		fmt.Println(task.ID)
+		backlogHint(task)
 
 	case "sub":
 		// A child of a task this agent holds: inherits context, one level deeper.
@@ -205,6 +209,7 @@ func runTask(args []string) {
 		inputs := fs.String("input", "", "Comma-separated artifact ids to hand down")
 		to := fs.String("to", "", "Assign to a specific agent (default: any agent may claim)")
 		priority := fs.Int("priority", 0, "Higher is claimed first")
+		level, backlog := ticketFlags(fs)
 		fs.Parse(rest)
 		if *parent == "" {
 			fmt.Fprintln(os.Stderr, "task sub: --parent is required")
@@ -239,6 +244,7 @@ func runTask(args []string) {
 		child, err := db.CreateSubTask(*parent, requireAgent(*agent), coord.NewTask{
 			AssignedTo: *to, Title: *title, Body: *body, Priority: *priority,
 			Acceptance: *acceptance, Inputs: inputIDs,
+			Level: *level, Backlog: *backlog,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task sub: %v\n", err)
@@ -246,7 +252,72 @@ func runTask(args []string) {
 		}
 		gateway.NotifyTaskCreated(db, child)
 		fmt.Println(child.ID)
+		backlogHint(child)
 		fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
+
+	case "start":
+		// Backlog → queue, through the workflow's gate: a task needs its plan
+		// and acceptance, an epic or story a child. See coord/ticket.go.
+		fs := flag.NewFlagSet("task start", flag.ExitOnError)
+		agent, dbPath := agentFlag(fs), dbFlag(fs)
+		id := fs.String("id", "", "Task id (required)")
+		fs.Parse(rest)
+		if *id == "" {
+			fmt.Fprintln(os.Stderr, "Usage: bomclaw task start --id <task>")
+			os.Exit(1)
+		}
+		db := openCoord(*dbPath)
+		defer db.Close()
+		scopedTask(db, "task start", *id)
+		by := *agent
+		if strings.TrimSpace(by) == "" {
+			by = "human"
+		}
+		if turnScope() != nil {
+			by = requireAgent(by)
+		}
+		task, err := db.StartTask(*id, by)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "task start: %v\n", err)
+			os.Exit(1)
+		}
+		gateway.NotifyTaskCreated(db, task)
+		fmt.Printf("%s → %s\n", task.ID, task.State)
+
+	case "plan":
+		// The plan is an artifact titled "plan" — artifact put underneath; a
+		// second plan is a new version, and the newest is the plan.
+		fs := flag.NewFlagSet("task plan", flag.ExitOnError)
+		agent, dbPath := agentFlag(fs), dbFlag(fs)
+		id := fs.String("id", "", "Task id (required)")
+		file := fs.String("file", "", "The plan, as markdown (default: stdin)")
+		fs.Parse(rest)
+		if *id == "" {
+			fmt.Fprintln(os.Stderr, "Usage: bomclaw task plan --id <task> --file plan.md")
+			os.Exit(1)
+		}
+		if *file != "" && turnScope() != nil {
+			fmt.Fprintln(os.Stderr, "task plan: --file is read on the sandbox's side; pipe the content in instead")
+			os.Exit(1)
+		}
+		content, err := readContent(*file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "task plan: %v\n", err)
+			os.Exit(1)
+		}
+		name := ""
+		if *file != "" {
+			name = filepath.Base(*file)
+		}
+		db := openCoord(*dbPath)
+		defer db.Close()
+		scopedTask(db, "task plan", *id)
+		a, version, err := db.PutPlan(*id, requireAgent(*agent), content, name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "task plan: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s plan v%d: %s\n", *id, version, a.ID)
 
 	case "claim":
 		fs := flag.NewFlagSet("task claim", flag.ExitOnError)
@@ -528,7 +599,7 @@ func runTask(args []string) {
 			return
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tSTATE\tFROM→TO\tAGE\tTITLE")
+		fmt.Fprintln(w, "ID\tSTATE\tLEVEL\tFROM→TO\tAGE\tTITLE")
 		for _, t := range tasks {
 			to := t.AssignedTo
 			if t.ClaimedBy != "" {
@@ -537,8 +608,8 @@ func runTask(args []string) {
 			if to == "" {
 				to = "any"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s→%s\t%s\t%s\n",
-				t.ID, t.State, t.CreatedBy, to, age(t.CreatedAt), truncate(t.Title, 50))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s→%s\t%s\t%s\n",
+				t.ID, t.State, orDash(t.Level), t.CreatedBy, to, age(t.CreatedAt), truncate(t.Title, 50))
 		}
 		w.Flush()
 
@@ -593,7 +664,7 @@ func runTask(args []string) {
 			p.ContextID, p.Total, p.Runs, age(p.LastMovedAt))
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprint(w, "STATE\tCOUNT\n")
-		for _, st := range []string{coord.TaskSubmitted, coord.TaskWorking, coord.TaskBlocked,
+		for _, st := range []string{coord.TaskBacklog, coord.TaskSubmitted, coord.TaskWorking, coord.TaskBlocked,
 			coord.TaskCompleted, coord.TaskFailed, coord.TaskCanceled, coord.TaskRejected} {
 			if n := p.ByState[st]; n > 0 {
 				fmt.Fprintf(w, "%s\t%d\n", st, n)
@@ -611,7 +682,7 @@ func runTask(args []string) {
 		w = tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		for _, o := range p.Open {
 			who := orAny(o.ClaimedBy, o.AssignedTo)
-			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", shortID(o.ID), o.State, who, truncate(o.Title, 50))
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", shortID(o.ID), o.State, orDash(o.Level), who, truncate(o.Title, 50))
 		}
 		w.Flush()
 
@@ -639,9 +710,21 @@ func runTask(args []string) {
 			state += " on " + task.BlockedOn
 		}
 		fmt.Printf("%s  [%s]  %s\n", task.ID, state, task.Title)
-		fmt.Printf("from %s → %s   attempts %d/%d   continuations %d/%d   depth %d   kind %s\n",
+		fmt.Printf("from %s → %s   attempts %d/%d   continuations %d/%d   depth %d   kind %s",
 			task.CreatedBy, orAny(task.ClaimedBy, task.AssignedTo), task.Attempts, task.MaxAttempts,
 			task.Continuations, task.MaxContinuations, task.Depth, task.Kind)
+		if task.Level != "" {
+			fmt.Printf("   level %s", task.Level)
+		}
+		fmt.Println()
+		if task.State == coord.TaskBacklog {
+			// What `task start` would say, before anyone has to run it.
+			if missing, err := db.StartMissing(task); err == nil && len(missing) > 0 {
+				fmt.Printf("backlog: before `bomclaw task start` it needs:\n  - %s\n", strings.Join(missing, "\n  - "))
+			} else if err == nil {
+				fmt.Printf("backlog: ready — bomclaw task start --id %s\n", task.ID)
+			}
+		}
 		if dir, shared := db.TaskWorkspace(task); dir != "" {
 			if shared {
 				fmt.Printf("working in: %s (shared by this context)\n", dir)
@@ -735,12 +818,34 @@ func accountSuffix(a string) string {
 	return " (account " + a + ")"
 }
 
+// ticketFlags registers --level and --backlog, shared by `task new` and
+// `task sub`.
+func ticketFlags(fs *flag.FlagSet) (level *string, backlog *bool) {
+	level = fs.String("level", "", "Ticket level: epic | story | task (adds the [Epic]/[Story]/[Task] title prefix)")
+	backlog = fs.Bool("backlog", false, "Create it in the backlog: nobody claims it until `bomclaw task start`")
+	return level, backlog
+}
+
+// backlogHint tells whoever just made a backlog ticket how it leaves the
+// backlog, on stderr so scripts reading the id from stdout are unaffected.
+func backlogHint(t *coord.Task) {
+	if t.State != coord.TaskBacklog {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "(in the backlog: nobody claims it until `bomclaw task start --id %s`)\n", t.ID)
+}
+
 func taskUsage() {
 	fmt.Fprintln(os.Stderr, `Usage: bomclaw task <command>
 
   new    --title T [--body B] [--to agent] [--acceptance A]  create work (a goal is one with criteria)
+         [--level epic|story|task] [--backlog]              a ticket; --backlog parks it until "start"
   sub    --parent ID --title T --body B [--acceptance A]    split a piece off a task you hold (max 8 open)
          [--to agent] [--input a_id,a_id]                   the body must stand alone: another agent may claim it
+         [--level epic|story|task] [--backlog]
+  plan   --id ID --file plan.md                             attach the ticket's plan (a new version each time)
+  start  --id ID                                            backlog → queue; a task needs plan + acceptance,
+                                                            an epic/story at least one child
   claim  [--json]                                           take the next claimable task
   done   --id ID [--result R] [--attempts N]                finish it
   fail   --id ID [--result R] [--attempts N]                give up on it

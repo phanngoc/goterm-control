@@ -22,6 +22,10 @@ const (
 	TaskRejected      = "rejected"
 	TaskInputRequired = "input-required" // legacy; new code uses TaskBlocked + BlockedOn
 	TaskBlocked       = "blocked"        // waiting on children or a human; not claimable
+	// TaskBacklog is a ticket written down but not started: nothing claims it
+	// (the claim query takes submitted and working only) and no sweeper moves
+	// it. `task start` (StartTask) is the only way out, besides cancel/close.
+	TaskBacklog = "backlog"
 )
 
 // Task kinds: how a task came to exist.
@@ -129,6 +133,11 @@ type Task struct {
 	// the machine is a board nobody can read once there is more than one
 	// project. Empty for work that belongs to no project.
 	ChannelID string `json:"channel_id,omitempty"`
+
+	// v39: the ticket's size in the workflow — epic, story or task — or ""
+	// for work that is not a ticket. It decides what `task start` asks for;
+	// claiming and finishing ignore it. See ticket.go.
+	Level string `json:"level,omitempty"`
 }
 
 // SessionRef names the CLI session a task's work lives in. Both CLIs keep the
@@ -167,7 +176,7 @@ const taskCols = `id, context_id, created_by, assigned_to, claimed_by, state,
 	max_attempts, depth, created_at, updated_at,
 	parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
 	max_continuations, blocked_on, fail_reason, reported_at, acceptance, channel_id,
-	fruitless_waves, question`
+	fruitless_waves, question, level`
 
 // TaskEvent is an append-only record of one state transition.
 type TaskEvent struct {
@@ -209,6 +218,13 @@ type NewTask struct {
 	// turn's trace there, and `bomclaw task create` run by that CLI is the
 	// common way a turn hands work on. The gateway's own process never has it.
 	OriginTrace string
+	// Level is the ticket's size: "", epic, story or task (any case). Set, it
+	// adds the matching title prefix when the title has none; empty, it is
+	// read from the title prefix. See normalizeLevel.
+	Level string
+	// Backlog creates the task in TaskBacklog instead of the queue: written
+	// down, not claimable until `task start`.
+	Backlog bool
 }
 
 // CreateTask records new work. It refuses to go past MaxDepth so a pair of
@@ -220,6 +236,14 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 	if n.Depth > MaxDepth {
 		return nil, fmt.Errorf("coord: task depth %d exceeds max %d — refusing to extend the chain", n.Depth, MaxDepth)
 	}
+	level, title, err := normalizeLevel(n.Level, n.Title)
+	if err != nil {
+		return nil, err
+	}
+	state, note := TaskSubmitted, "created"
+	if n.Backlog {
+		state, note = TaskBacklog, "created in the backlog"
+	}
 
 	now := time.Now()
 	t := &Task{
@@ -227,9 +251,9 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 		ContextID:        n.ContextID,
 		CreatedBy:        n.CreatedBy,
 		AssignedTo:       n.AssignedTo,
-		State:            TaskSubmitted,
+		State:            state,
 		Priority:         n.Priority,
-		Title:            n.Title,
+		Title:            title,
 		Body:             n.Body,
 		LeaseUntil:       now, // already in the past ⇒ immediately claimable
 		MaxAttempts:      3,
@@ -242,6 +266,7 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 		ChannelID:        n.ChannelID,
 		MaxContinuations: DefaultMaxContinuations,
 		Acceptance:       strings.TrimSpace(n.Acceptance),
+		Level:            level,
 	}
 	if t.ContextID == "" {
 		t.ContextID = "ctx_" + uuid.NewString()
@@ -257,22 +282,22 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 	if origin == "" {
 		origin = os.Getenv("BOMCLAW_TRACE_ID")
 	}
-	_, err := db.conn.Exec(`INSERT INTO tasks
+	_, err = db.conn.Exec(`INSERT INTO tasks
 		(id, context_id, created_by, assigned_to, claimed_by, state, priority,
 		 title, body, result, trace_id, lease_until, attempts, max_attempts, depth,
 		 created_at, updated_at,
 		 parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
-		 max_continuations, blocked_on, fail_reason, acceptance, channel_id, origin_trace)
+		 max_continuations, blocked_on, fail_reason, acceptance, channel_id, origin_trace, level)
 		VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, '', '', ?, 0, ?, ?, ?, ?,
-		        ?, ?, ?, '', '', 0, ?, '', '', ?, ?, ?)`,
+		        ?, ?, ?, '', '', 0, ?, '', '', ?, ?, ?, ?)`,
 		t.ID, t.ContextID, t.CreatedBy, t.AssignedTo, t.State, t.Priority,
 		t.Title, t.Body, ts(t.LeaseUntil), t.MaxAttempts, t.Depth,
 		ts(t.CreatedAt), ts(t.UpdatedAt),
-		t.ParentID, t.Kind, t.ScheduleID, t.MaxContinuations, t.Acceptance, t.ChannelID, origin)
+		t.ParentID, t.Kind, t.ScheduleID, t.MaxContinuations, t.Acceptance, t.ChannelID, origin, t.Level)
 	if err != nil {
 		return nil, fmt.Errorf("create task: %w", err)
 	}
-	_ = db.appendEvent(t.ID, n.CreatedBy, "", TaskSubmitted, "created")
+	_ = db.appendEvent(t.ID, n.CreatedBy, "", t.State, note)
 	return t, nil
 }
 
@@ -442,8 +467,8 @@ func (db *DB) CancelTask(taskID, byAgent string) error {
 func (db *DB) CancelTaskTree(taskID, byAgent string) ([]string, error) {
 	now := ts(time.Now())
 	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?
-		WHERE id = ? AND state IN (?, ?, ?, ?)`,
-		TaskCanceled, now, taskID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked)
+		WHERE id = ? AND state IN (?, ?, ?, ?, ?)`,
+		TaskCanceled, now, taskID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
 	if err != nil {
 		return nil, fmt.Errorf("cancel task: %w", err)
 	}
@@ -476,8 +501,8 @@ func (db *DB) CancelTaskTree(taskID, byAgent string) ([]string, error) {
 
 func (db *DB) cancelOpenChildren(parentID, now string) ([]string, error) {
 	rows, err := db.conn.Query(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?
-		WHERE parent_id = ? AND state IN (?, ?, ?, ?) RETURNING id`,
-		TaskCanceled, now, parentID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked)
+		WHERE parent_id = ? AND state IN (?, ?, ?, ?, ?) RETURNING id`,
+		TaskCanceled, now, parentID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
 	if err != nil {
 		return nil, fmt.Errorf("cancel children of %s: %w", parentID, err)
 	}
@@ -947,7 +972,7 @@ func scanTask(s scanner) (*Task, error) {
 		&lease, &t.Attempts, &t.MaxAttempts, &t.Depth, &created, &updated,
 		&t.ParentID, &t.Kind, &t.ScheduleID, &t.Checkpoint, &t.SessionRef, &t.Continuations,
 		&t.MaxContinuations, &t.BlockedOn, &t.FailReason, &t.ReportedAt, &t.Acceptance,
-		&t.ChannelID, &t.FruitlessWaves, &t.Question); err != nil {
+		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level); err != nil {
 		return nil, err
 	}
 	t.LeaseUntil = parseTS(lease)

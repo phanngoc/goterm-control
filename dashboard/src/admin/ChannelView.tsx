@@ -1069,6 +1069,7 @@ function ChannelRow({ c, active, onPick, bot }: {
 
 // Where a task stands, as a word and a color — the first thing a card says.
 const STATE_PILL: Record<string, { text: string; cls: string; live?: boolean }> = {
+  backlog: { text: 'backlog', cls: PILL_TONE.neutral },
   submitted: { text: 'chờ nhận', cls: PILL_TONE.neutral },
   working: { text: 'đang làm', cls: PILL_TONE.warn, live: true },
   blocked: { text: 'đang chờ', cls: PILL_TONE.accent },
