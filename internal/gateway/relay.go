@@ -165,6 +165,9 @@ var DetachedMethods = map[string]bool{
 	"skills.copy":    true,
 
 	"plugins.list": true,
+	// The library page; operator only, like plugins.list: it names every
+	// agent's workspace and every workspace's projects.
+	"plugins.library": true,
 
 	"tokens.list":       true,
 	"tokens.usage":      true,

@@ -522,6 +522,11 @@ export interface HubPlugin {
   trusted: boolean
   untrusted: boolean
   needs_trust: boolean
+  // "project": trusted by the project, for every agent; "agent": this
+  // agent's own list. trust_stale: the project trusted code it no longer has.
+  trusted_by?: 'project' | 'agent'
+  trust_stale?: boolean
+  untrusted_reason?: string
   skills?: PluginSkill[]
   commands?: string[]
   mcp?: string[]
@@ -541,6 +546,66 @@ export interface ProjectRef {
   channel_id?: string
   name: string
   dir: string
+}
+
+// The plugin library (plugins.library): every plugin on the machine, one row
+// per name, with every copy of it and the projects that use it.
+export interface PluginLibrary {
+  // plugins.project_scoped; false = an agent's plugins still load everywhere,
+  // and "used in" says what turns will load once it is on.
+  scoped: boolean
+  core: string[]
+  agents: LibraryAgent[]
+  plugins: LibraryPlugin[]
+  warnings?: string[]
+}
+
+export interface LibraryAgent {
+  agent_id: string
+  online: boolean
+  provider?: string
+  error?: string
+}
+
+// core: every turn; library: on the machine, loads where a project turns it
+// on; project: lives in a project's repo, loads only there.
+export type LibraryTier = 'core' | 'library' | 'project'
+
+export interface LibraryPlugin {
+  name: string
+  kind: 'plugin' | 'skill'
+  description?: string
+  tier: LibraryTier
+  bundled?: boolean     // a default of this name ships with bomclaw
+  copies: LibraryCopy[] // one per agent that holds it, one per repo that carries it
+  used_in: LibraryUse[]
+  global?: string[]     // agents that load it everywhere (flag on)
+  variants: number      // distinct contents among the copies; > 1 = drift
+}
+
+export interface LibraryCopy extends HubPlugin {
+  agent_id?: string    // empty: a project repo's copy (see project)
+  variant?: number     // 1.. by content; 0/absent: unknown
+  original?: boolean   // bundled, and still what ships
+  changes?: string[]   // how it differs from what ships: "SKILL.md", "+2 file"
+}
+
+export interface LibraryUse {
+  project: ProjectRef
+  how: 'repo' | 'declared' | 'pinned'
+  by?: string     // pinned: whose pin
+  source?: string // declared with a source
+  ref?: string
+  agents?: LibraryAgentStatus[] // what a turn of each agent there makes of it
+}
+
+export interface LibraryAgentStatus {
+  agent_id: string
+  status?: PluginStatus // absent: that turn has no plugin of this name
+  reasons?: string[]
+  untrusted?: boolean
+  trusted_by?: 'project' | 'agent'
+  untrusted_reason?: string
 }
 
 export interface PluginSkill {

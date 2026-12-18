@@ -477,6 +477,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleSkillsList(deps, params)
 		case "plugins.list":
 			return handlePluginsList(deps, params)
+		case "plugins.library":
+			return handlePluginsLibrary(deps, params)
 		case "infra.snapshot":
 			return handleInfraSnapshot(deps, params)
 		case "infra.action":
