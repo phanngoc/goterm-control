@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 42
+const schemaVersion = 43
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -904,6 +904,13 @@ func (db *DB) migrate() error {
 	for _, stmt := range depsSchema {
 		if _, err := db.conn.Exec(stmt); err != nil {
 			return fmt.Errorf("task deps: %s: %w", firstLine(stmt), err)
+		}
+	}
+	// v43: who cancelled a task, and which cancel took it down; see
+	// RestartTask in taskpause.go.
+	for _, c := range []string{"canceled_by", "canceled_with", "canceled_from"} {
+		if err := db.ensureColumn("tasks", c, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
 		}
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.

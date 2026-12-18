@@ -51,7 +51,7 @@ func handleThreadStop(ctx context.Context, deps Deps, params json.RawMessage) (j
 		// canceled first — a stopped run is otherwise refunded and queued
 		// again — and then cut by the runner's watcher.
 		if !(t.Kind == coord.KindMention && !t.HandedOff()) {
-			if _, err := deps.Coord.CancelTaskTree(t.ID, deps.AgentID); err != nil {
+			if _, err := deps.Coord.CancelTaskByPerson(t.ID, personOf(ctx)); err != nil {
 				return nil, err
 			}
 		}

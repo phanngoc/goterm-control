@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentMessage, Channel, Task, TaskDetail } from './types'
+import type { AgentMessage, Channel, Task, TaskDetail, TasksPause } from './types'
 import { ago, runLivenessStyle, taskStateStyle, truncate } from './format'
 import { useArtifactOpener } from './ArtifactView'
 import MessageMarkdown from '../components/MessageMarkdown'
@@ -129,6 +129,11 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
           {lane === 'done' ? `xong ${ago(task.updated_at)}` : ago(task.created_at)}
         </span>
       </div>
+      {task.state === 'canceled' && task.canceled_by && (
+        <div className="mt-1.5 text-[12px] text-gray-400">
+          huỷ bởi {task.canceled_by}{task.canceled_with && ' · theo task cha'}
+        </div>
+      )}
       {task.state === 'failed' && task.fail_reason && (
         <div className="mt-1.5 text-[12px] text-red-400">{FAIL_REASON[task.fail_reason] ?? task.fail_reason}</div>
       )}
@@ -146,6 +151,10 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
   )
 }
 
+// canceledByPerson is a task a person cancelled itself — the one to restart;
+// what went down with it comes back with it.
+const canceledByPerson = (t: Task) => t.state === 'canceled' && !!t.canceled_by && !t.canceled_with
+
 // Columns is the workflow, left to right. On a phone the columns scroll
 // sideways one at a time; on a wide screen they share the width.
 function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string) => void }) {
@@ -154,6 +163,9 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
     return v && DONE_WINDOWS.some(w => w.key === v) ? v : '7d'
   })
   const [droppedOpen, setDroppedOpen] = useState(false)
+  // Within Không làm: only what a person cancelled — the work a pause of
+  // judgement may want back (tasks.restart).
+  const [byPerson, setByPerson] = useState(false)
   const byID = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks])
   const kids = useMemo(() => childrenIndex(tasks), [tasks])
   const lanes = useMemo(() => {
@@ -171,7 +183,8 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
     <div className="h-full flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 lg:snap-none px-4 py-4">
       {LANES.map(lane => {
         const all = lanes.get(lane.key) ?? []
-        const rows = lane.key === 'done' ? all.filter(t => finishedWithin(t, doneWindow)) : all
+        const rows = lane.key === 'done' ? all.filter(t => finishedWithin(t, doneWindow))
+          : lane.key === 'dropped' && byPerson ? all.filter(canceledByPerson) : all
         if (lane.key === 'dropped' && !droppedOpen) {
           // Folded: a strip on a wide screen, a line on a phone — what was
           // dropped is worth a count, not a column's width.
@@ -213,6 +226,16 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
                     {rows.length}{rows.length !== all.length && <span title="trong cửa sổ đang chọn / tất cả">/{all.length}</span>}
                   </span>
                 </>
+              )}
+              {lane.key === 'dropped' && (
+                <button
+                  onClick={() => setByPerson(v => !v)}
+                  aria-pressed={byPerson}
+                  title="Chỉ hiện task một người đã huỷ — mở ra để chạy lại"
+                  className={`ml-auto px-1.5 py-0.5 text-[12px] rounded ring-1 ${byPerson ? 'ring-indigo-500/50 bg-indigo-500/10 text-indigo-300' : 'ring-gray-800 text-gray-400 hover:text-gray-200'}`}
+                >
+                  Đã huỷ ({all.filter(canceledByPerson).length})
+                </button>
               )}
               {lane.key === 'done' && (
                 <select
@@ -683,8 +706,26 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
     }
   }
 
+  const [reopened, setReopened] = useState<number | null>(null)
+  const restart = async () => {
+    setBusy(true)
+    try {
+      const r = await call('tasks.restart', { id })
+      setReopened(r?.reopened ?? 1)
+      setErr(null)
+      load()
+      onChanged()
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const t = detail?.task
   const open = t && !['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
+  // A person's cancel can be undone: the task and what went down with it.
+  const restartable = operator && t && canceledByPerson(t)
   // Granting a task more runs spends more: the operator's call.
   const resumable = operator && t && t.state === 'failed' && !!t.fail_reason
   const awaitingPerson = t?.state === 'blocked' && t.blocked_on === 'human'
@@ -739,6 +780,12 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
                     {t.kind !== 'manual' && <> · {t.kind}</>}
                   </span>
                 </div>
+                {t.state === 'canceled' && t.canceled_by && (
+                  <div className="mt-1 text-xs text-gray-400">
+                    huỷ bởi {t.canceled_by}
+                    {t.canceled_with && <> — theo task cha <button className="underline hover:text-gray-200" onClick={() => onOpenTask(t.canceled_with!)}>{t.canceled_with}</button>; chạy lại từ task đó</>}
+                  </div>
+                )}
                 {t.fail_reason && (
                   <div className="mt-1 text-xs text-red-300">{FAIL_REASON[t.fail_reason] ?? t.fail_reason}</div>
                 )}
@@ -969,7 +1016,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
           )}
         </div>
 
-        {(open || resumable) && (
+        {(open || resumable || restartable || reopened !== null) && (
           <div className="px-4 py-3 border-t border-gray-800 flex gap-2">
             {open && (
               <button
@@ -990,6 +1037,19 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
               >
                 Resume (+5)
               </button>
+            )}
+            {restartable && (
+              <button
+                onClick={restart}
+                disabled={busy}
+                className="px-3 py-1.5 text-sm rounded ring-1 ring-indigo-500/40 bg-indigo-500/10 text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+                title="Mở lại task này cùng các task con đã bị huỷ theo nó"
+              >
+                ↻ Chạy lại
+              </button>
+            )}
+            {reopened !== null && (
+              <span className="self-center text-xs text-emerald-300">đã mở lại {reopened} task</span>
             )}
           </div>
         )}
@@ -1086,6 +1146,35 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
     if (externalTurn?.kind === 'task') load()
   }, [externalTurn, load])
 
+  // The queue's pause switch. Operator only: it holds every workspace's work.
+  const [pause, setPause] = useState<TasksPause>({ paused: false })
+  const [pausing, setPausing] = useState(false)
+  const loadPause = useCallback(() => {
+    if (!operator) return
+    call('tasks.paused').then((p: TasksPause) => setPause(p || { paused: false })).catch(() => {})
+  }, [call, operator])
+  useEffect(() => {
+    loadPause()
+    const id = setInterval(loadPause, 5000)
+    return () => clearInterval(id)
+  }, [loadPause])
+  const setPaused = async (on: boolean) => {
+    if (on) {
+      const running = tasks.filter(t => t.state === 'working' && !(t.kind === 'mention' && t.continuations === 0)).length
+      if (!confirm(`Tạm dừng hàng đợi? ${running} task đang chạy sẽ dừng và quay lại hàng đợi; không task nào được nhận cho tới khi bấm Chạy tiếp.`)) return
+    }
+    setPausing(true)
+    try {
+      const p = await call('tasks.pause', { on })
+      setPause(p)
+      load()
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    } finally {
+      setPausing(false)
+    }
+  }
+
   // A member's task goes in one of their rooms: the board has to know which.
   const needsRoom = !operator && (!project || project === '-')
   const create = async () => {
@@ -1123,7 +1212,17 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
               </select>
             </>
           )}
-          <div className="ml-auto flex rounded ring-1 ring-gray-800 overflow-hidden" role="tablist" aria-label="Cách xem">
+          {operator && !pause.paused && (
+            <button
+              onClick={() => setPaused(true)}
+              disabled={pausing}
+              title="Dừng mọi task đang chạy (chúng quay lại hàng đợi) và không nhận task mới"
+              className="ml-auto px-2.5 py-1 rounded ring-1 ring-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              ⏸ Tạm dừng tất cả
+            </button>
+          )}
+          <div className={`${operator && !pause.paused ? '' : 'ml-auto '}flex rounded ring-1 ring-gray-800 overflow-hidden`} role="tablist" aria-label="Cách xem">
             {([['columns', 'Theo cột'], ['epics', 'Theo epic']] as const).map(([k, label]) => (
               <button
                 key={k} role="tab" aria-selected={view === k}
@@ -1171,6 +1270,21 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
         />
         {err && <div className="text-xs text-red-300">{err}</div>}
       </div>
+
+      {operator && pause.paused && (
+        <div className="px-4 py-2 flex items-center gap-3 text-sm bg-amber-500/10 border-b border-amber-500/30 text-amber-200">
+          <span>
+            ⏸ Hàng đợi đang tạm dừng{pause.by && <> bởi {pause.by}</>}{pause.at && <> · {ago(pause.at)}</>} — không task nào được nhận; chat trong phòng vẫn trả lời.
+          </span>
+          <button
+            onClick={() => setPaused(false)}
+            disabled={pausing}
+            className="ml-auto px-3 py-1 rounded bg-amber-400 text-gray-900 font-medium hover:bg-amber-300 disabled:opacity-50"
+          >
+            ▶ Chạy tiếp
+          </button>
+        </div>
+      )}
 
       <div className={`flex-1 min-h-0 ${view === 'epics' ? 'overflow-y-auto' : ''}`}>
         {view === 'columns'
