@@ -154,12 +154,22 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		if err := closeRun(RunBlocked, "blocked on "+t.BlockedOn); err != nil {
 			return nil, err
 		}
+		// Blocking is not a failed attempt, so it is given back — the same
+		// refund, for the same reason, as notDone below. Without it each
+		// wave of children spent one of three attempts, and the third wake
+		// put the parent back with none left: unclaimable, and failed as
+		// stranded by the next ReapExhausted the moment its children were
+		// done (t_78004e4d, 2026-09-26). A task asking a person on its last
+		// attempt met the same end when the answer came.
+		if t.Attempts > 0 {
+			t.Attempts--
+		}
 		if o.ResetSession || o.SessionRef.SessionID != "" {
 			t.SessionRef = o.SessionRef.String()
-			if _, err := tx.Exec(`UPDATE tasks SET session_ref = ?, updated_at = ? WHERE id = ?`,
-				t.SessionRef, ts(now), t.ID); err != nil {
-				return nil, fmt.Errorf("finish run: keep session: %w", err)
-			}
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET session_ref = ?, attempts = ?, updated_at = ? WHERE id = ?`,
+			t.SessionRef, t.Attempts, ts(now), t.ID); err != nil {
+			return nil, fmt.Errorf("finish run: keep session: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
@@ -296,6 +306,11 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, o.BlockedOn, now
 		if t.BlockedOn == "" {
 			t.BlockedOn = BlockedOnHuman
+		}
+		// Not a failure either (credit cap, criteria never written): the
+		// attempt is given back, as for a block the agent typed above.
+		if t.Attempts > 0 {
+			t.Attempts--
 		}
 		event(TaskWorking, TaskBlocked, "blocked on "+t.BlockedOn+": "+truncateNote(o.Note))
 
