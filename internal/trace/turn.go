@@ -125,28 +125,29 @@ func (t *Turn) Handle(ev chat.TraceEvent) {
 	}
 }
 
-// recordPlugins writes the call's plugins as an event under it. A retry
-// inside the same call that loaded the same kit is not written again; one
-// that loaded a different kit is, and the MCP report that follows is added
-// to it.
+// recordPlugins writes the call's plugins as an event under it. The kit is
+// described here, so a call nobody traces (a nil call: Handle returned
+// already) never reads the disk for it. A retry inside the same call that
+// loaded the same kit is not written again; one that loaded a different kit
+// is, and the MCP report that follows is added to it.
 func (t *Turn) recordPlugins(ev chat.TraceEvent) {
-	if ev.Loadout == nil {
+	if ev.Kit == nil {
 		return
 	}
-	b, err := json.Marshal(ev.Loadout)
+	l := ev.Kit.Loadout()
+	b, err := json.Marshal(l)
 	if err != nil || string(b) == t.loadoutJSON {
-		return
-	}
-	// A copy: the MCP report fills it in, and the kit is the client's.
-	var l plugins.Loadout
-	if err := json.Unmarshal(b, &l); err != nil {
 		return
 	}
 	at := ev.At
 	if at.IsZero() {
 		at = time.Now()
 	}
-	t.loadout, t.loadoutJSON, t.mcpOwner = &l, string(b), ev.MCPOwner
+	owner := map[string]string{}
+	for server, plugin := range ev.Kit.Owner {
+		owner[server] = plugin
+	}
+	t.loadout, t.loadoutJSON, t.mcpOwner = l, string(b), owner
 	t.plugins = t.call.Event(PluginsEvent, at, string(b))
 }
 

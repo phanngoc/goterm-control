@@ -187,17 +187,8 @@ func TestTurnRecordsPlugins(t *testing.T) {
 	call := root.Child("claude", coord.RunTypeLLM)
 	turn := NewTurn(call)
 
-	loadout := func() *plugins.Loadout {
-		return &plugins.Loadout{Plugins: []plugins.LoadedPlugin{
-			{Name: "game-studio", Kind: plugins.KindPlugin, Source: plugins.SourceRepo, Status: plugins.Active,
-				NeedsTrust: true, Trusted: true, TrustedBy: plugins.TrustedByProject,
-				Fingerprint: "sha256:abc", MCPServers: []string{"arcade"}},
-			{Name: "artifacts", Kind: plugins.KindPlugin, Source: plugins.SourceCore, Status: plugins.Active},
-		}}
-	}
-	owner := map[string]string{"arcade": "game-studio"}
-	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: loadout(), MCPOwner: owner})
-	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: loadout(), MCPOwner: owner}) // a retry
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Kit: arcadeKit()})
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Kit: arcadeKit()}) // a retry
 	turn.Handle(chat.TraceEvent{Kind: chat.TraceMCP, MCPStatus: map[string]string{"arcade": "connected"},
 		Tools: []string{"Bash", "mcp__arcade__build", "mcp__arcade__playtest"}})
 	call.End("ok", nil)
@@ -228,7 +219,12 @@ func TestTurnRecordsPlugins(t *testing.T) {
 	if err := json.Unmarshal([]byte(io[ev[0].ID].Outputs), &got); err != nil {
 		t.Fatalf("outputs are not a loadout: %v\n%s", err, io[ev[0].ID].Outputs)
 	}
-	g := got.Plugins[0]
+	var g plugins.LoadedPlugin
+	for _, p := range got.Plugins {
+		if p.Name == "game-studio" {
+			g = p
+		}
+	}
 	if g.Name != "game-studio" || g.Source != "repo" || !g.Trusted || g.Fingerprint != "sha256:abc" {
 		t.Fatalf("game-studio = %+v", g)
 	}
@@ -246,7 +242,7 @@ func TestTurnPluginsEdgeCases(t *testing.T) {
 	call := root.Child("codex", coord.RunTypeLLM)
 	turn := NewTurn(call)
 	turn.Handle(chat.TraceEvent{Kind: chat.TraceMCP, Tools: []string{"mcp__x__y"}})
-	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins}) // nil loadout
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins}) // nil kit
 	call.End("ok", nil)
 	root.End("ok", nil)
 	rec.Close()
@@ -262,8 +258,35 @@ func TestTurnPluginsEdgeCases(t *testing.T) {
 		}
 	}
 	if n != 0 {
-		t.Fatalf("%d plugins events from a nil loadout", n)
+		t.Fatalf("%d plugins events from a nil kit", n)
 	}
 	var nilTurn *Turn
-	nilTurn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Loadout: &plugins.Loadout{}})
+	nilTurn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Kit: arcadeKit()})
+}
+
+// arcadeKit is a kit as ch_arcade's turn has it: game-studio from the repo,
+// trusted by the project at a fingerprint, its MCP server started; and a
+// core plugin with no code.
+func arcadeKit() *plugins.Kit {
+	gs := &plugins.Plugin{Manifest: plugins.Manifest{Name: "game-studio"}, Kind: plugins.KindPlugin,
+		Scope: plugins.ScopeProject, Dir: "/repo/.agents/plugins/game-studio", Status: plugins.Active,
+		TrustedBy: plugins.TrustedByProject, TrustProject: "ch_arcade", Fingerprint: "sha256:abc",
+		Servers: map[string]plugins.MCPServer{"arcade": {Command: "arcade"}}}
+	art := &plugins.Plugin{Manifest: plugins.Manifest{Name: "artifacts"}, Kind: plugins.KindPlugin,
+		Scope: plugins.ScopeAgent, Dir: "/agent/plugins/artifacts", Status: plugins.Active}
+	return &plugins.Kit{Plugins: []*plugins.Plugin{art, gs}, Owner: map[string]string{"arcade": "game-studio"}}
+}
+
+// A call nobody traces gets a Turn with no call: the kit it is handed is
+// never described, so nothing reads the disk for it.
+func TestUntracedCallDoesNotDescribeTheKit(t *testing.T) {
+	dir := t.TempDir() // a plugin folder whose fingerprint would be read
+	k := &plugins.Kit{Plugins: []*plugins.Plugin{{Manifest: plugins.Manifest{Name: "x"},
+		Kind: plugins.KindPlugin, Scope: plugins.ScopeProject, Dir: dir, Status: plugins.Active,
+		Servers: map[string]plugins.MCPServer{"x": {Command: "x"}}}}}
+	turn := NewTurn(nil)
+	turn.Handle(chat.TraceEvent{Kind: chat.TracePlugins, Kit: k})
+	if turn.loadout != nil {
+		t.Fatal("an untraced call described its kit")
+	}
 }

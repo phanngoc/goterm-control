@@ -33,10 +33,6 @@ const (
 	SourceAgent = "agent"
 )
 
-// sourceCore is the core of plan §3.1. PR A (#388) brings the same list as
-// plugins.Core(); once it is on main this gives way to IsCore.
-var sourceCore = []string{"artifacts", "browser", "channels", "plugins", "projects", "wiki"}
-
 // LoadedPlugin is one plugin of a Loadout.
 type LoadedPlugin struct {
 	Name    string   `json:"name"`
@@ -46,7 +42,9 @@ type LoadedPlugin struct {
 	Reasons []string `json:"reasons,omitempty"`
 	Version string   `json:"version,omitempty"`
 	// Fingerprint is the plugin's code fingerprint — the one a project's
-	// trust is tied to — for every plugin with a manifest, trusted or not.
+	// trust is tied to — for a plugin that needs trust and was loaded (active
+	// or pending), trusted or not. A plugin that brings no code has none:
+	// Edited is what tells its versions apart.
 	Fingerprint      string `json:"fingerprint,omitempty"`
 	FingerprintError string `json:"fingerprint_error,omitempty"`
 	// NeedsTrust: it brings code that runs only once trusted. Trusted says
@@ -62,9 +60,12 @@ type LoadedPlugin struct {
 	Skills   int  `json:"skills,omitempty"`
 	Commands int  `json:"commands,omitempty"`
 	Hooks    int  `json:"hooks,omitempty"`
-	// MCPServers are the servers it declares; MCPStatus and MCPTools are
-	// what the CLI reported once it started them (SetMCP) — absent when the
-	// backend does not say, or the server was never started.
+	// MCPServers are the servers it declares; MCPStatus is what the CLI
+	// reported for each once it started them (SetMCP) — absent when the
+	// backend does not say or the server was never started (untrusted).
+	// MCPTools counts the tools of its servers that had come up by then
+	// ("connected"), nil while none of them had a settled status: a
+	// "pending" server's tools are not known yet.
 	MCPServers []string          `json:"mcp_servers,omitempty"`
 	MCPStatus  map[string]string `json:"mcp_status,omitempty"`
 	MCPTools   *int              `json:"mcp_tools,omitempty"`
@@ -89,7 +90,7 @@ func (k *Kit) Loadout() *Loadout {
 			Commands: len(p.Commands), Hooks: len(p.HookList), Dir: p.Dir,
 		}
 		lp.Trusted = lp.NeedsTrust && !p.Untrusted && p.TrustedBy != ""
-		if p.Kind == KindPlugin && p.Status != Broken && lp.Fingerprint == "" {
+		if lp.Fingerprint == "" && needsFingerprint(p) {
 			if fp, err := Fingerprint(p.Dir); err == nil {
 				lp.Fingerprint = fp
 			} else {
@@ -106,15 +107,28 @@ func (k *Kit) Loadout() *Loadout {
 	return l
 }
 
+// needsFingerprint: a trace shows a fingerprint where trust is decided by
+// one — code that needs trust, in a plugin this turn loaded. Not for a
+// plugin left out of the turn, one declared but not on this machine (no
+// folder: Fingerprint("") would read the gateway's own working directory),
+// or one that brings no code.
+func needsFingerprint(p *Plugin) bool {
+	return p.Dir != "" && !p.notHere && (p.Status == Active || p.Status == Pending) && p.NeedsTrust()
+}
+
 // Source says where the plugin came from: SourceCore, SourceLibrary,
 // SourceRepo or SourceAgent.
 func (p *Plugin) Source() string {
 	switch {
+	case p.notHere:
+		// Declared in bomclaw.json, not on this machine: by name it is
+		// looked for in the library, with a source it is installed there.
+		return SourceLibrary
 	case p.Scope == ScopeProject:
 		return SourceRepo
 	case p.Scope == ScopeInstalled:
 		return SourceLibrary
-	case p.bundled() && contains(sourceCore, p.Name):
+	case p.bundled() && IsCore(p.Name):
 		return SourceCore
 	case p.bundled():
 		return SourceLibrary
@@ -156,9 +170,16 @@ func (l *Loadout) SetMCP(status map[string]string, tools []string, owner map[str
 		return
 	}
 	byPlugin := map[string]int{}
-	has := map[string]bool{}
+	settled := map[string]bool{} // a server of the plugin has a final status
 	for server, plugin := range owner {
-		has[plugin] = true
+		st := status[server]
+		if st == "" || st == "pending" {
+			continue // not up yet: its tools are not in the list
+		}
+		settled[plugin] = true
+		if st != "connected" {
+			continue
+		}
 		// Manifests allow [a-z0-9_-] in a server's name, which the CLI
 		// keeps as is in its tools' names.
 		prefix := "mcp__" + server + "__"
@@ -170,18 +191,17 @@ func (l *Loadout) SetMCP(status map[string]string, tools []string, owner map[str
 	}
 	for i := range l.Plugins {
 		lp := &l.Plugins[i]
-		if !has[lp.Name] {
-			continue
-		}
-		n := byPlugin[lp.Name]
-		lp.MCPTools = &n
 		for _, server := range lp.MCPServers {
-			if s, ok := status[server]; ok {
+			if s, ok := status[server]; ok && owner[server] == lp.Name {
 				if lp.MCPStatus == nil {
 					lp.MCPStatus = map[string]string{}
 				}
 				lp.MCPStatus[server] = s
 			}
+		}
+		if settled[lp.Name] {
+			n := byPlugin[lp.Name]
+			lp.MCPTools = &n
 		}
 	}
 }

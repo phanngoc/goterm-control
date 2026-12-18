@@ -111,8 +111,10 @@ interface Props {
   root: TraceSummary
   isRoot: boolean
   /** the plugins event that goes with this run — the trace's last for the
-   *  root, its own for an llm run — and how many calls the trace has */
+   *  root, its own call's last for an llm run — its output length as the
+   *  tree last read it, and how many calls the trace has */
   pluginsRunId?: string
+  pluginsOutputLen?: number
   pluginCalls?: number
   insights?: TraceInsights | null
   io: TraceIO
@@ -120,13 +122,15 @@ interface Props {
   onTagSearch: (q: string) => void
 }
 
-export default function DetailPanel({ run, root, isRoot, pluginsRunId, pluginCalls = 0, insights, io, onSelectRun, onTagSearch }: Props) {
+export default function DetailPanel({ run, root, isRoot, pluginsRunId, pluginsOutputLen, pluginCalls = 0, insights, io, onSelectRun, onTagSearch }: Props) {
   const [tab, setTab] = useState<Tab>('io')
 
-  // Pending runs change under us, so ask again whenever they move.
-  useEffect(() => { io.request([run.id], run.status === 'pending') }, [run.id, run.status, run.ended_at, run.output_len]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The plugins event's output fills in once the CLI reports its MCP servers.
-  useEffect(() => { if (pluginsRunId) io.request([pluginsRunId], run.status === 'pending') }, [pluginsRunId, run.status, run.ended_at]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Pending runs change under us, so ask again whenever they move — and so
+  // does a finished event whose output was rewritten since it was cached
+  // (the plugins event, once the CLI reports its MCP servers).
+  const stale = (id: string, len?: number) => { const c = io.get(id); return !!c && len !== undefined && c.output_len !== len }
+  useEffect(() => { io.request([run.id], run.status === 'pending' || stale(run.id, run.output_len)) }, [run.id, run.status, run.ended_at, run.output_len]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pluginsRunId) io.request([pluginsRunId], stale(pluginsRunId, pluginsOutputLen)) }, [pluginsRunId, pluginsOutputLen]) // eslint-disable-line react-hooks/exhaustive-deps
   const showPlugins = !!pluginsRunId && pluginsRunId !== run.id
   const loadout = showPlugins ? parseLoadout(io.get(pluginsRunId!)?.outputs) : null
 

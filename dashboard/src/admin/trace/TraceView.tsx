@@ -95,11 +95,12 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
   const rootRun = runs?.find(r => !r.parent_run_id) ?? runs?.[0]
   const selected = (obs && runs?.find(r => r.id === obs)) || rootRun
   // What each CLI call loaded: an event under its llm run. The root shows
-  // the latest call's; an llm run its own.
+  // the latest call's; an llm run its own — the last, when a retry inside
+  // the call loaded another kit (the MCP report goes to that one).
   const pluginRuns = useMemo(() => (runs ?? []).filter(isPluginsRun), [runs])
-  const pluginsRunId = !selected ? undefined
-    : selected.id === rootRun?.id ? pluginRuns[pluginRuns.length - 1]?.id
-    : selected.run_type === 'llm' ? pluginRuns.find(p => p.parent_run_id === selected.id)?.id
+  const pluginsRun = !selected ? undefined
+    : selected.id === rootRun?.id ? pluginRuns[pluginRuns.length - 1]
+    : selected.run_type === 'llm' ? pluginRuns.filter(p => p.parent_run_id === selected.id).pop()
     : undefined
   const rootMs = data ? (data.root.duration_ms > 0 && data.root.status !== 'pending' ? data.root.duration_ms : bounds.total) : 1
   const totals = useMemo(() => totalsOf(tree, rootMs, data?.root.cost_usd ?? 0), [tree, rootMs, data?.root.cost_usd])
@@ -187,7 +188,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
 
   const right = session
     ? <SessionView call={call} root={r} onOpen={onOpenTrace} onClose={() => setSession(false)} />
-    : <DetailPanel key={selected.id} run={selected} root={r} isRoot={selected.id === rootRun.id} pluginsRunId={pluginsRunId} pluginCalls={pluginRuns.length}
+    : <DetailPanel key={selected.id} run={selected} root={r} isRoot={selected.id === rootRun.id} pluginsRunId={pluginsRun?.id} pluginsOutputLen={pluginsRun?.output_len} pluginCalls={pluginRuns.length}
         insights={insights} io={io} onSelectRun={select} onTagSearch={onTagSearch} />
 
   return (

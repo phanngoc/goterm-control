@@ -62,13 +62,14 @@ func (cb StreamCallbacks) Trace(ev TraceEvent) {
 }
 
 // TracePlugins tells OnTrace which plugins a call starts with. Nothing is
-// sent for a nil kit (no toolkit wired) or with nobody listening: the
-// loadout fingerprints every plugin, not worth doing for no one.
+// sent for a nil kit (no toolkit wired). The kit itself is sent, not its
+// Loadout: describing it reads the disk (fingerprints), which only a
+// listener that records anything should pay for (trace.Turn).
 func (cb StreamCallbacks) TracePlugins(kit *plugins.Kit) {
-	if kit == nil || cb.OnTrace == nil {
+	if kit == nil {
 		return
 	}
-	cb.Trace(TraceEvent{Kind: TracePlugins, Loadout: kit.Loadout(), MCPOwner: kit.Owner})
+	cb.Trace(TraceEvent{Kind: TracePlugins, Kit: kit})
 }
 
 // TraceKind names what a TraceEvent reports.
@@ -83,8 +84,8 @@ const (
 	TraceToolStart
 	// TraceToolEnd is that call's result.
 	TraceToolEnd
-	// TracePlugins is the toolkit the call was started with (Loadout,
-	// MCPOwner), sent once the kit is resolved, before the CLI starts.
+	// TracePlugins is the toolkit the call was started with (Kit), sent
+	// once the kit is resolved, before the CLI starts.
 	TracePlugins
 	// TraceMCP is what the CLI said of that toolkit once it came up: each
 	// MCP server's status (MCPStatus) and every tool it offers (Tools).
@@ -121,10 +122,9 @@ type TraceEvent struct {
 	// (end_turn, tool_use, max_tokens).
 	StopReason string
 
-	// Loadout is the call's plugins and MCPOwner which plugin each MCP
-	// server came from (TracePlugins).
-	Loadout  *plugins.Loadout
-	MCPOwner map[string]string
+	// Kit is the call's toolkit (TracePlugins). Read it, never change it:
+	// the call runs on it.
+	Kit *plugins.Kit
 	// MCPStatus maps an MCP server to the status the CLI reported for it,
 	// and Tools lists the tools the CLI offers the model (TraceMCP).
 	MCPStatus map[string]string

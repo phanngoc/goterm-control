@@ -164,8 +164,8 @@ func TestTraceReportsPluginsAndMCP(t *testing.T) {
 	if len(evs) != 2 || evs[0].Kind != chat.TracePlugins || evs[1].Kind != chat.TraceMCP {
 		t.Fatalf("events = %+v, want plugins then one MCP report", evs)
 	}
-	if l := evs[0].Loadout; l == nil || len(l.Plugins) != 1 || l.Plugins[0].Name != "wiki" ||
-		evs[0].MCPOwner["bomclaw-wiki"] != "wiki" || evs[0].At.IsZero() {
+	if k := evs[0].Kit; k == nil || len(k.Plugins) != 1 || k.Find("wiki") == nil ||
+		k.Owner["bomclaw-wiki"] != "wiki" || evs[0].At.IsZero() {
 		t.Fatalf("plugins event = %+v", evs[0])
 	}
 	m := evs[1]

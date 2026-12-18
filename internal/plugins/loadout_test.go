@@ -33,7 +33,8 @@ func TestLoadoutSources(t *testing.T) {
 	plugin(t, filepath.Join(agent, Dir), "my-tool", "name: my-tool\ndescription: mine\n")
 	fetched := plugin(t, filepath.Join(agent, Dir), "fetched", "name: fetched\ndescription: from git\n")
 	writeFile(t, filepath.Join(fetched, SourceFile), "url: https://example.com/fetched.git\n", 0o644)
-	plugin(t, filepath.Join(project, ProjectDir), "repo-kit", "name: repo-kit\ndescription: came with the repo\n")
+	repoKit := plugin(t, filepath.Join(project, ProjectDir), "repo-kit", "name: repo-kit\ndescription: came with the repo\n")
+	writeFile(t, filepath.Join(repoKit, "bin", cmdFile("kit")), "#!/bin/sh\necho kit\n", 0o755)
 	skill(t, filepath.Join(agent, "skills"), "agent-note", "Use when noting.")
 
 	l := Load(agent, project).Loadout()
@@ -49,13 +50,32 @@ func TestLoadoutSources(t *testing.T) {
 			t.Errorf("%s: source %q, want %q", name, got, want)
 		}
 	}
-	// Every plugin with a manifest is fingerprinted, trusted by a project or
-	// not: the trace is where a person compares versions.
-	if fp := loaded(t, l, "my-tool").Fingerprint; !strings.HasPrefix(fp, FingerprintPrefix) {
-		t.Errorf("my-tool fingerprint = %q", fp)
+	// Code that needs trust is fingerprinted, trusted or not — the trace is
+	// where a person compares it with the trust. A plugin with no code that
+	// needs trust is not: nothing is decided by its fingerprint.
+	if g := loaded(t, l, "repo-kit"); !strings.HasPrefix(g.Fingerprint, FingerprintPrefix) || !g.NeedsTrust || g.Trusted {
+		t.Errorf("repo-kit = %+v", g)
 	}
-	if fp := loaded(t, l, "agent-note").Fingerprint; fp != "" {
-		t.Errorf("a bare skill has no manifest to fingerprint, got %q", fp)
+	for _, name := range []string{"my-tool", "agent-note", "artifacts", "fetched"} {
+		if fp := loaded(t, l, name).Fingerprint; fp != "" {
+			t.Errorf("%s needs no trust but was fingerprinted: %q", name, fp)
+		}
+	}
+}
+
+// A plugin bomclaw.json declares and this machine does not have has no
+// folder: it is not fingerprinted (Fingerprint("") would read the gateway's
+// working directory) and it comes from the library, not the repo.
+func TestLoadoutDeclaredButMissing(t *testing.T) {
+	agent, project := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(project, ProjectFile),
+		`{"plugins":["named-only",{"name":"far","source":"github:a/b#far","ref":"v2"}]}`, 0o644)
+	l := Load(agent, project, ProjectScoped(true)).Loadout()
+	for _, name := range []string{"named-only", "far"} {
+		p := loaded(t, l, name)
+		if p.Source != SourceLibrary || p.Status != Pending || p.Fingerprint != "" || p.FingerprintError != "" || p.Dir != "" {
+			t.Errorf("%s = %+v", name, p)
+		}
 	}
 }
 
@@ -169,10 +189,33 @@ mcp:
   odd_server: {command: "odd"}
   dead: {command: "dead"}
 `)
+	plugin(t, filepath.Join(agent, Dir), "slow", `
+name: slow
+description: d
+mcp:
+  slow-server: {command: "slow"}
+`)
+	plugin(t, filepath.Join(agent, Dir), "mixed", `
+name: mixed
+description: d
+mcp:
+  mixed-up: {command: "up"}
+  mixed-late: {command: "late"}
+`)
 	k := Load(agent, "")
 	l := k.Loadout()
-	l.SetMCP(map[string]string{"bomclaw-wiki": "connected", "odd_server": "connected", "dead": "failed"},
-		[]string{"Bash", "mcp__bomclaw-wiki__wiki_list", "mcp__bomclaw-wiki__wiki_read", "mcp__odd_server__ping"}, k.Owner)
+	l.SetMCP(map[string]string{"bomclaw-wiki": "connected", "odd_server": "connected", "dead": "failed",
+		"slow-server": "pending", "mixed-up": "connected", "mixed-late": "pending"},
+		[]string{"Bash", "mcp__bomclaw-wiki__wiki_list", "mcp__bomclaw-wiki__wiki_read", "mcp__odd_server__ping",
+			"mcp__mixed-up__a"}, k.Owner)
+
+	// Still coming up at init: its tools are not known, which is not zero.
+	if s := loaded(t, l, "slow"); s.MCPTools != nil || s.MCPStatus["slow-server"] != "pending" {
+		t.Errorf("slow = %+v (tools %v)", s, s.MCPTools)
+	}
+	if m := loaded(t, l, "mixed"); m.MCPTools == nil || *m.MCPTools != 1 || m.MCPStatus["mixed-late"] != "pending" {
+		t.Errorf("mixed = %+v (tools %v)", m, m.MCPTools)
+	}
 
 	w := loaded(t, l, "wiki")
 	if w.MCPTools == nil || *w.MCPTools != 2 || w.MCPStatus["bomclaw-wiki"] != "connected" {

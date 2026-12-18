@@ -25,6 +25,10 @@ const SOURCE: Record<string, { label: string; cls: string; title: string }> = {
 
 const MCP_DOT: Record<string, string> = { connected: 'bg-emerald-400', failed: 'bg-red-400', pending: 'bg-amber-400' }
 
+const STATUS_VI: Record<string, string> = {
+  pending: 'đang chờ', disabled: 'đã tắt', broken: 'hỏng', elsewhere: 'ghim nơi khác', available: 'chưa bật',
+}
+
 function shortFp(fp: string) {
   const hex = fp.startsWith('sha256:') ? fp.slice(7) : fp
   return hex.slice(0, 12)
@@ -39,20 +43,29 @@ function Trust({ p }: { p: LoadedPlugin }) {
   return <span className="text-amber-300" title={p.untrusted_reason || 'Lệnh, env và MCP server của plugin bị tắt cho tới khi được trust'}>untrusted</span>
 }
 
+function mcpTitle(p: LoadedPlugin, s: string, st?: string) {
+  if (p.needs_trust && !p.trusted) return `${s}: tắt vì plugin chưa được trust`
+  if (st === 'pending') return `${s}: chưa lên lúc CLI khởi động — số tool chưa tính`
+  if (st) return `${s}: ${st}`
+  return `${s}: CLI không báo (backend không nói, hoặc lượt dừng trước khi CLI lên)`
+}
+
 function Mcp({ p }: { p: LoadedPlugin }) {
   const servers = p.mcp_servers ?? []
   if (servers.length === 0) return <span className="text-gray-600">—</span>
+  const late = servers.some(s => p.mcp_status?.[s] === 'pending')
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
       {servers.map(s => {
         const st = p.mcp_status?.[s]
         return (
-          <span key={s} className="inline-flex items-center gap-1 font-mono" title={st ? `${s}: ${st}` : `${s}: CLI không báo (chưa chạy, hoặc backend không nói)`}>
+          <span key={s} className="inline-flex items-center gap-1 font-mono" title={mcpTitle(p, s, st)}>
             <span className={`h-1.5 w-1.5 rounded-full ${st ? MCP_DOT[st] ?? 'bg-gray-400' : 'bg-gray-700'}`} />{s}
           </span>
         )
       })}
-      {p.mcp_tools !== undefined && <span className="text-gray-500">{p.mcp_tools} tool</span>}
+      {p.mcp_tools !== undefined && <span className="text-gray-500">{p.mcp_tools}{late ? '+' : ''} tool</span>}
+      {p.mcp_tools === undefined && late && <span className="text-amber-300/80">chưa lên lúc init</span>}
     </span>
   )
 }
@@ -73,7 +86,7 @@ function Row({ p }: { p: LoadedPlugin }) {
         <span className="text-gray-100" title={p.dir}>{p.name}</span>
         {p.version && <span className="ml-1 text-gray-600 font-mono">v{p.version}</span>}
         {p.kind === 'skill' && <span className="ml-1 text-[11px] text-gray-500">skill</span>}
-        {p.edited && <span className="ml-1 text-[11px] px-1 rounded ring-1 ring-amber-500/30 text-amber-300" title="Bản của agent đã khác bản đi kèm bomclaw">edited</span>}
+        {p.edited && <span className="ml-1 text-[11px] px-1 rounded ring-1 ring-amber-500/30 text-amber-300" title="SKILL.md của agent khác bản đi kèm bomclaw hiện tại: agent đã sửa, hoặc được cài từ một bản cũ hơn">khác bản gốc</span>}
       </td>
       <td className="py-1.5 pr-3"><span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${src.cls}`} title={src.title}>{src.label}</span></td>
       <td className="py-1.5 pr-3 whitespace-nowrap"><Trust p={p} /></td>
@@ -127,7 +140,7 @@ export default function PluginsView({ loadout }: { loadout: PluginLoadout }) {
             {off.map(p => (
               <li key={p.name}>
                 <span className="text-gray-200">{p.name}</span>
-                <span className="ml-1.5 text-[11px] px-1 rounded ring-1 ring-gray-700 text-gray-400">{p.status}</span>
+                <span className="ml-1.5 text-[11px] px-1 rounded ring-1 ring-gray-700 text-gray-400" title={p.status}>{STATUS_VI[p.status] ?? p.status}</span>
                 <span className="ml-1.5 text-[11px] text-gray-600">{SOURCE[p.source]?.label ?? p.source}</span>
                 {(p.reasons?.length ?? 0) > 0 && <span className="block text-gray-500 pl-2">{p.reasons!.join('; ')}</span>}
               </li>

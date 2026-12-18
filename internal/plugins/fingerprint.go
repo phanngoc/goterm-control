@@ -166,6 +166,13 @@ func (fp *fingerprinter) add(rel, path string) error {
 	if err != nil {
 		return fmt.Errorf("fingerprint: %w", err)
 	}
+	if !info.Mode().IsRegular() {
+		// A device, FIFO or socket — a repo can carry a link to one. Read,
+		// /dev/zero never ends and a FIFO's open never returns, with a turn
+		// waiting on it. Its kind is recorded instead: adding one is a change.
+		fp.files[rel] = fileSum{sum: "special:" + info.Mode().Type().String()}
+		return nil
+	}
 	fp.bytes += info.Size()
 	if fp.bytes > fingerprintMaxBytes {
 		return fmt.Errorf("fingerprint: more than %d MB of code", fingerprintMaxBytes>>20)
