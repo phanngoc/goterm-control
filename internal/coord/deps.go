@@ -35,21 +35,42 @@ var depsSchema = []string{
 
 // depsReady is the claim's condition: nothing this task waits for is still
 // short of completed. A task with no dependencies costs one index probe that
-// finds no row.
-const depsReady = ` AND NOT EXISTS (SELECT 1 FROM task_deps d JOIN tasks n ON n.id = d.needs_id
-				WHERE d.task_id = tasks.id AND n.state != '` + TaskCompleted + `')`
+// finds no row. A dependency whose row is gone holds the ticket too — the
+// same meaning StuckDeps gives it, so show never says "will not run" about a
+// ticket the claim would hand out.
+const depsReady = ` AND NOT EXISTS (SELECT 1 FROM task_deps d LEFT JOIN tasks n ON n.id = d.needs_id
+				WHERE d.task_id = tasks.id AND (n.id IS NULL OR n.state != '` + TaskCompleted + `'))`
 
-// maxDepChain bounds the cycle walk. The graph is acyclic by construction, so
-// this only guards against a hand-edited database looping the CTE forever.
-const maxDepChain = 200
+// wedgedCTE names every queued ticket that nobody will ever claim as things
+// stand: it waits for one that failed, was closed or rejected, or is gone —
+// or, through a chain of queued tickets, for one of those. WakeParents counts
+// such a child as done for this wave; without that, a parent blocked on its
+// children would wait for B forever once its sibling A failed, and nobody
+// would be told.
+//
+// The seed reads task_deps whole. It holds only --after edges, so it stays
+// small, and the sweep that uses this runs a few times a minute.
+const wedgedCTE = `WITH RECURSIVE wedged(id) AS (
+		SELECT d.task_id FROM task_deps d
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+		  LEFT JOIN tasks n ON n.id = d.needs_id
+		 WHERE n.id IS NULL OR n.state IN ('` + TaskFailed + `', '` + TaskCanceled + `', '` + TaskRejected + `')
+		UNION
+		SELECT d.task_id FROM wedged w
+		  JOIN task_deps d ON d.needs_id = w.id
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+	) `
 
-// TaskDep is one edge: TaskID waits for NeedsID. State and Title are the
-// other end's — NeedsID's from TaskDeps, TaskID's from TaskDependents.
+// TaskDep is one edge: TaskID waits for NeedsID. State, Title and ChannelID
+// are the other end's — NeedsID's from TaskDeps, TaskID's from
+// TaskDependents. ChannelID is there so a turn scoped to one workspace can
+// tell which ends it may see.
 type TaskDep struct {
-	TaskID  string `json:"task_id"`
-	NeedsID string `json:"needs_id"`
-	State   string `json:"state"`
-	Title   string `json:"title"`
+	TaskID    string `json:"task_id"`
+	NeedsID   string `json:"needs_id"`
+	State     string `json:"state"`
+	Title     string `json:"title"`
+	ChannelID string `json:"channel_id,omitempty"`
 }
 
 // StuckDeps are the dependencies that will not complete by themselves: failed,
@@ -108,19 +129,20 @@ func addDepsTx(tx *sql.Tx, taskID, byAgent string, needs []string) ([]string, er
 			return nil, fmt.Errorf("coord: %s is %s and will never complete — a task after it would never run", n, state)
 		}
 		// A cycle: n already waits, directly or through others, for taskID.
-		// Walk up from n along "waits for" and see whether taskID is on the way.
-		var path string
-		err = tx.QueryRow(`WITH RECURSIVE up(id, path, depth) AS (
-				SELECT ?, ?, 0
+		// Walk up from n along "waits for". The CTE's only column is the id,
+		// so UNION keeps each task once: the walk costs the graph's edges,
+		// not its paths (a ladder of diamonds has 2^depth of those), and it
+		// ends on a hand-made loop too.
+		var hit int
+		err = tx.QueryRow(`WITH RECURSIVE up(id) AS (
+				SELECT ?
 				UNION
-				SELECT d.needs_id, up.path || ' → ' || d.needs_id, up.depth + 1
-				FROM task_deps d JOIN up ON d.task_id = up.id
-				WHERE up.depth < ?
+				SELECT d.needs_id FROM task_deps d JOIN up ON d.task_id = up.id
 			)
-			SELECT path FROM up WHERE id = ? LIMIT 1`, n, n, maxDepChain, taskID).Scan(&path)
+			SELECT 1 FROM up WHERE id = ? LIMIT 1`, n, taskID).Scan(&hit)
 		if err == nil {
 			return nil, fmt.Errorf("coord: that would make a cycle — %s already comes after %s (%s), so %s cannot come after %s",
-				n, taskID, path, taskID, n)
+				n, taskID, depPath(tx, n, taskID), taskID, n)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("coord: cycle check: %w", err)
@@ -184,13 +206,20 @@ func (db *DB) DropTaskDeps(taskID, byAgent string, needs []string) error {
 	if len(needs) == 0 {
 		return fmt.Errorf("coord: name the tasks %s should no longer wait for", taskID)
 	}
-	t, err := db.GetTask(taskID)
+	tx, err := db.conn.Begin()
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var state string
+	if err := tx.QueryRow(`SELECT state FROM tasks WHERE id = ?`, taskID).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("coord: no task %s", taskID)
+	} else if err != nil {
 		return err
 	}
 	var dropped []string
 	for _, n := range needs {
-		res, err := db.conn.Exec(`DELETE FROM task_deps WHERE task_id = ? AND needs_id = ?`, taskID, n)
+		res, err := tx.Exec(`DELETE FROM task_deps WHERE task_id = ? AND needs_id = ?`, taskID, n)
 		if err != nil {
 			return fmt.Errorf("coord: drop %s from %s: %w", n, taskID, err)
 		}
@@ -201,14 +230,17 @@ func (db *DB) DropTaskDeps(taskID, byAgent string, needs []string) error {
 	if len(dropped) == 0 {
 		return fmt.Errorf("coord: %s does not wait for %s", taskID, strings.Join(needs, ", "))
 	}
-	_ = db.appendEvent(taskID, byAgent, "", t.State, "no longer after "+strings.Join(dropped, ", "))
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("coord: drop dependencies of %s: %w", taskID, err)
+	}
+	_ = db.appendEvent(taskID, byAgent, "", state, "no longer after "+strings.Join(dropped, ", "))
 	return nil
 }
 
 // TaskDeps lists what taskID waits for, each with its state and title, in the
 // order they were added. A dependency whose task is gone has State "".
 func (db *DB) TaskDeps(taskID string) ([]TaskDep, error) {
-	return db.queryDeps(`SELECT d.task_id, d.needs_id, COALESCE(n.state, ''), COALESCE(n.title, '')
+	return db.queryDeps(`SELECT d.task_id, d.needs_id, COALESCE(n.state, ''), COALESCE(n.title, ''), COALESCE(n.channel_id, '')
 		FROM task_deps d LEFT JOIN tasks n ON n.id = d.needs_id
 		WHERE d.task_id = ? ORDER BY d.created_at, d.needs_id`, taskID)
 }
@@ -216,7 +248,7 @@ func (db *DB) TaskDeps(taskID string) ([]TaskDep, error) {
 // TaskDependents lists the tasks waiting for needsID, each with its own state
 // and title.
 func (db *DB) TaskDependents(needsID string) ([]TaskDep, error) {
-	return db.queryDeps(`SELECT d.task_id, d.needs_id, t.state, t.title
+	return db.queryDeps(`SELECT d.task_id, d.needs_id, t.state, t.title, t.channel_id
 		FROM task_deps d JOIN tasks t ON t.id = d.task_id
 		WHERE d.needs_id = ? ORDER BY t.created_at`, needsID)
 }
@@ -230,7 +262,7 @@ func (db *DB) queryDeps(q, id string) ([]TaskDep, error) {
 	var out []TaskDep
 	for rows.Next() {
 		var d TaskDep
-		if err := rows.Scan(&d.TaskID, &d.NeedsID, &d.State, &d.Title); err != nil {
+		if err := rows.Scan(&d.TaskID, &d.NeedsID, &d.State, &d.Title, &d.ChannelID); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -259,4 +291,37 @@ func (db *DB) ReadyDependents(needsID string) ([]WokenParent, error) {
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+// depPath is one way from -> ... -> to along "waits for", for the cycle
+// refusal's message: a breadth-first walk that visits each task once.
+func depPath(tx *sql.Tx, from, to string) string {
+	prev := map[string]string{from: ""}
+	queue := []string{from}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == to {
+			var p []string
+			for at := to; at != ""; at = prev[at] {
+				p = append([]string{at}, p...)
+			}
+			return strings.Join(p, " → ")
+		}
+		rows, err := tx.Query(`SELECT needs_id FROM task_deps WHERE task_id = ?`, cur)
+		if err != nil {
+			return from + " → … → " + to
+		}
+		for rows.Next() {
+			var n string
+			if rows.Scan(&n) == nil {
+				if _, seen := prev[n]; !seen {
+					prev[n] = cur
+					queue = append(queue, n)
+				}
+			}
+		}
+		rows.Close()
+	}
+	return from + " → … → " + to
 }

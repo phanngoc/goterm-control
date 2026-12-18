@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -288,8 +289,11 @@ func runTask(args []string) {
 		db := openCoord(*dbPath)
 		defer db.Close()
 		scopedTask(db, "task after", *id)
+		// Both lists are scoped: a turn may not make its ticket wait on one it
+		// cannot see, nor lift a wait the host put on it for one outside its
+		// workspace — that is a person's call, like cancel and answer.
 		onIDs, dropIDs := splitIDs(*on), splitIDs(*drop)
-		for _, n := range onIDs {
+		for _, n := range append(append([]string{}, onIDs...), dropIDs...) {
 			scopedTask(db, "task after", n)
 		}
 		me := requireAgent(*agent)
@@ -811,6 +815,10 @@ func runTask(args []string) {
 		}
 		if waiting, err := db.TaskDependents(task.ID); err == nil && len(waiting) > 0 {
 			for _, d := range waiting {
+				if !depVisible(db, d.ChannelID) {
+					fmt.Printf("chờ ticket này: %s (%s)\n", hiddenTicket, d.State)
+					continue
+				}
 				fmt.Printf("chờ ticket này: %s (%s) %s\n", d.TaskID, d.State, truncate(d.Title, 60))
 			}
 		}
@@ -870,9 +878,10 @@ func runTask(args []string) {
 		}
 		if len(events) > 0 {
 			fmt.Println("\nhistory:")
+			hide := scopedTaskIDs(db)
 			for _, e := range events {
 				fmt.Printf("  %s  %-10s %s %s\n",
-					e.CreatedAt.Local().Format("15:04:05"), e.ToState, e.AgentID, e.Note)
+					e.CreatedAt.Local().Format("15:04:05"), e.ToState, e.AgentID, hide(e.Note))
 			}
 		}
 
@@ -932,18 +941,77 @@ func afterHint(db *coord.DB, t *coord.Task) {
 	printDeps(os.Stderr, db, t.ID, deps, "  ")
 }
 
+// hiddenTicket stands in for a dependency's id and title when the turn is
+// scoped to a workspace the ticket is not in. Its state still shows: it is
+// why this ticket waits, and it says nothing about what the other one is.
+const hiddenTicket = "(một ticket ngoài workspace này)"
+
+// depVisible reports whether this turn may see a ticket in channelID. Outside
+// a scoped turn everything is visible; inside one, only its workspace's rooms
+// — the same rule scopedTask applies to an id typed on the command line. A
+// ticket whose row is gone has no room and is shown: there is nothing left
+// to leak, and its id is what `--drop` needs.
+func depVisible(db *coord.DB, channelID string) bool {
+	sc := turnScope()
+	if sc == nil || channelID == "" {
+		return true
+	}
+	return channelInScope(db, sc, channelID)
+}
+
+var taskIDPattern = regexp.MustCompile(`t_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// scopedTaskIDs returns a filter for text shown to a turn: every task id in
+// it that names a ticket outside the turn's workspace becomes hiddenTicket.
+// History notes carry ids ("after t_…", "no longer after t_…"), including of
+// an edge since dropped, so they cannot be filtered by the current edges.
+// Outside a turn it returns the text as it is.
+func scopedTaskIDs(db *coord.DB) func(string) string {
+	sc := turnScope()
+	if sc == nil {
+		return func(s string) string { return s }
+	}
+	seen := map[string]bool{}
+	return func(s string) string {
+		return taskIDPattern.ReplaceAllStringFunc(s, func(id string) string {
+			ok, known := seen[id]
+			if !known {
+				t, err := db.GetTask(id)
+				ok = err == nil && channelInScope(db, sc, t.ChannelID)
+				seen[id] = ok
+			}
+			if ok {
+				return id
+			}
+			return hiddenTicket
+		})
+	}
+}
+
 // printDeps writes a ticket's dependencies, one per line ("sau: <id> (state)
 // title"), then a warning for each that will not complete by itself — failed
-// or closed — with the commands that get the ticket moving again.
+// or closed — with the commands that get the ticket moving again. In a turn
+// scoped to a workspace, a dependency outside it shows only its state, and
+// its warning sends the turn to a person rather than to `--drop`, which
+// would be refused.
 func printDeps(w io.Writer, db *coord.DB, taskID string, deps []coord.TaskDep, indent string) {
 	for _, d := range deps {
 		state := d.State
 		if state == "" {
 			state = "missing"
 		}
+		if !depVisible(db, d.ChannelID) {
+			fmt.Fprintf(w, "%ssau: %s (%s)\n", indent, hiddenTicket, state)
+			continue
+		}
 		fmt.Fprintf(w, "%ssau: %s (%s) %s\n", indent, d.NeedsID, state, truncate(d.Title, 60))
 	}
 	for _, d := range coord.StuckDeps(deps) {
+		if !depVisible(db, d.ChannelID) {
+			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã %s — chỉ người trong workspace của ticket đó gỡ được phụ thuộc này; hỏi họ, hoặc đóng ticket này\n",
+				indent, hiddenTicket, d.State)
+			continue
+		}
 		switch d.State {
 		case coord.TaskFailed:
 			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã failed — chạy lại nó (bomclaw task resume --id %s) hoặc bỏ phụ thuộc (bomclaw task after --id %s --drop %s)\n",

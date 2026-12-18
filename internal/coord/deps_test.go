@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustTask(t *testing.T, db *DB, n NewTask) *Task {
@@ -293,5 +294,145 @@ func benchClaim(b *testing.B, waiting bool) {
 		if _, err := db.ClaimTask("bomclaw"); !errors.Is(err, ErrNoTask) {
 			b.Fatal(err)
 		}
+	}
+}
+
+// A child queued behind a sibling that failed is done for this wave: the
+// parent wakes, and its summary says what the child waits for. Before, the
+// parent stayed blocked on children forever and nobody was told.
+func TestWakeParentsPastAWedgedChild(t *testing.T) {
+	db := testDB(t)
+	mustTask(t, db, NewTask{Title: "Goal", AssignedTo: "a1"})
+	parent, prun := claimStart(t, db, "a1")
+	sub := func(title string, after ...string) *Task {
+		t.Helper()
+		c, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: title, After: after,
+			Body: "A child of the goal, long enough to stand on its own for whoever claims it."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a := sub("A")
+	b := sub("B", a.ID)
+	c := sub("C", b.ID) // waits on A only through B
+	if err := db.BlockTask(parent.ID, "a1", parent.Attempts, BlockedOnChildren, "A, then B, then C"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.FinishRun(prun.ID, RunOutcome{Liveness: RunBlocked, BlockedOn: BlockedOnChildren}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+
+	// A running: B and C wait for it as they should, and so does the parent.
+	at, arun := claimStart(t, db, "a2")
+	if at.ID != a.ID {
+		t.Fatalf("claimed %s, want A", at.Title)
+	}
+	if woken, _, err := db.WakeParents(now); err != nil || len(woken) != 0 {
+		t.Fatalf("parent woke while A runs: %v %v", woken, err)
+	}
+
+	_ = arun
+	// The agent gives up on A (`task fail`): A is failed for good.
+	if err := db.FinishTask(a.ID, "a2", TaskFailed, "A broke", at.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	woken, _, err := db.WakeParents(now)
+	if err != nil || len(woken) != 1 || woken[0].TaskID != parent.ID {
+		t.Fatalf("parent not woken past B and C: %+v %v", woken, err)
+	}
+	p, _ := db.GetTask(parent.ID)
+	for _, want := range []string{
+		"[failed] A",
+		"[submitted] B", "waits for " + a.ID + " (failed)",
+		"[submitted] C", "waits for " + b.ID + " (submitted)",
+		"--drop",
+	} {
+		if !strings.Contains(p.Checkpoint, want) {
+			t.Errorf("checkpoint missing %q:\n%s", want, p.Checkpoint)
+		}
+	}
+	events, _ := db.TaskEvents(parent.ID)
+	if last := events[len(events)-1].Note; !strings.Contains(last, "2 waiting on one that will not complete") {
+		t.Errorf("wake event: %q", last)
+	}
+	// Nothing ran that should not have.
+	for _, id := range []string{b.ID, c.ID} {
+		if x, _ := db.GetTask(id); x.State != TaskSubmitted {
+			t.Errorf("%s is %s", x.Title, x.State)
+		}
+	}
+}
+
+// A child waiting on something that can still complete — here a ticket
+// outside the tree, still queued — is open work: the parent keeps waiting.
+func TestWakeParentsWaitsForALiveDependency(t *testing.T) {
+	db := testDB(t)
+	mustTask(t, db, NewTask{Title: "Goal", AssignedTo: "a1"})
+	parent, prun := claimStart(t, db, "a1")
+	x := mustTask(t, db, NewTask{Title: "X elsewhere", AssignedTo: "nobody"})
+	if _, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "B", After: []string{x.ID},
+		Body: "A child of the goal, long enough to stand on its own for whoever claims it."}); err != nil {
+		t.Fatal(err)
+	}
+	db.BlockTask(parent.ID, "a1", parent.Attempts, BlockedOnChildren, "")
+	db.FinishRun(prun.ID, RunOutcome{Liveness: RunBlocked, BlockedOn: BlockedOnChildren})
+	if woken, _, err := db.WakeParents(time.Now()); err != nil || len(woken) != 0 {
+		t.Fatalf("parent woke with B still able to run: %v %v", woken, err)
+	}
+}
+
+// A dependency whose row is gone holds the ticket, as show says it does.
+func TestAfterMissingDependencyHolds(t *testing.T) {
+	db := testDB(t)
+	a := mustTask(t, db, NewTask{Title: "A", AssignedTo: "nobody"})
+	b := mustTask(t, db, NewTask{Title: "B", After: []string{a.ID}})
+	if _, err := db.conn.Exec(`DELETE FROM tasks WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := db.ClaimTask("bomclaw"); !errors.Is(err, ErrNoTask) {
+		t.Fatalf("B claimed with its dependency gone: %+v, %v", c, err)
+	}
+	deps, _ := db.TaskDeps(b.ID)
+	if stuck := StuckDeps(deps); len(stuck) != 1 || stuck[0].State != "" {
+		t.Fatalf("stuck: %+v", stuck)
+	}
+	if err := db.DropTaskDeps(b.ID, "bomclaw", []string{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := db.ClaimTask("bomclaw"); err != nil || c.ID != b.ID {
+		t.Fatalf("B after dropping the missing dependency: %+v, %v", c, err)
+	}
+}
+
+// The cycle check visits each ticket once. A ladder of diamonds — every
+// rung after both tickets of the rung below — has 2^depth paths; walking
+// paths took 15 s for 18 rungs while holding the write lock (review of
+// #387). Walking tickets, 30 rungs take milliseconds.
+func TestCycleCheckIsLinearOnDiamonds(t *testing.T) {
+	db := testDB(t)
+	start := time.Now()
+	below := []string{
+		mustTask(t, db, NewTask{Title: "L0a", AssignedTo: "nobody"}).ID,
+		mustTask(t, db, NewTask{Title: "L0b", AssignedTo: "nobody"}).ID,
+	}
+	for i := 1; i <= 30; i++ {
+		below = []string{
+			mustTask(t, db, NewTask{Title: fmt.Sprintf("L%da", i), AssignedTo: "nobody", After: below}).ID,
+			mustTask(t, db, NewTask{Title: fmt.Sprintf("L%db", i), AssignedTo: "nobody", After: below}).ID,
+		}
+	}
+	top := below[0]
+	var bottom string
+	if err := db.conn.QueryRow(`SELECT id FROM tasks WHERE title = 'L0a'`).Scan(&bottom); err != nil {
+		t.Fatal(err)
+	}
+	err := db.AddTaskDeps(bottom, "bomclaw", []string{top})
+	if err == nil || !strings.Contains(err.Error(), "cycle") || !strings.Contains(err.Error(), top+" → ") {
+		t.Fatalf("bottom after top: %v, want a cycle refusal naming the way round", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("62 tickets on a diamond ladder took %s", d)
 	}
 }
