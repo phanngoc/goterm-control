@@ -13,6 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/bop"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/gateway"
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // `bomclaw ch` is the agents' shared room.
@@ -209,9 +210,8 @@ func runChannel(args []string) {
 		// the work to land. --no-workspace opts out for a room that is only a
 		// room, the way #general is.
 		var (
-			c       *coord.Channel
-			err     error
-			existed bool // a project already: what it declares is its own
+			c   *coord.Channel
+			err error
 		)
 		switch {
 		case sc != nil:
@@ -235,11 +235,6 @@ func runChannel(args []string) {
 		case *plain:
 			c, err = db.CreateChannel("", name, coord.ChannelPublic, *purpose, me, list)
 		default:
-			if id, e := db.ChannelIDIn(coord.DefaultWorkspaceID, name); e == nil {
-				if old, e := db.GetChannel(id); e == nil && old.Workspace != "" {
-					existed = true
-				}
-			}
 			c, err = db.CreateProjectWith(coord.DefaultWorkspaceID, name, *purpose, me, *projectsDir, list, opt)
 		}
 		if err != nil {
@@ -259,7 +254,7 @@ func runChannel(args []string) {
 				fmt.Printf("preview:   none yet. Once there is something to look at: bomclaw preview init %s (skill: preview)\n", c.ID)
 			}
 			if tpl, ok := coord.ProjectTemplateByID(*template); ok {
-				printTemplatePlugins(c.Workspace, tpl.ID, existed)
+				printTemplatePlugins(c.Workspace, tpl.ID)
 			}
 		}
 
@@ -619,12 +614,12 @@ pick up what you are doing without being told. Only an @mention wakes anybody
 
 // printTemplatePlugins says what a template turned on, read back from the
 // file: that list, not the template's, is what the project's turns load.
-func printTemplatePlugins(dir, template string, existed bool) {
-	if existed {
-		fmt.Printf("plugins:   template %s not applied: the project already existed\n", template)
-		return
+func printTemplatePlugins(dir, template string) {
+	list, err := plugins.ProjectPlugins(dir)
+	names := make([]string, len(list))
+	for i, p := range list {
+		names[i] = p.Name
 	}
-	names, err := coord.DeclaredPlugins(dir)
 	switch {
 	case err != nil:
 		fmt.Printf("plugins:   %v\n", err)

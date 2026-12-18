@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // declaredPlugins reads a project's bomclaw.json "plugins" as names. ok is
@@ -20,14 +22,12 @@ func declaredPlugins(t *testing.T, dir string) (names []string, ok bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mf struct {
-		Plugins []json.RawMessage `json:"plugins"`
+	list, err := plugins.ProjectPluginsFromBytes(raw)
+	if err != nil {
+		t.Fatalf("bomclaw.json: %v\n%s", err, raw)
 	}
-	if err := json.Unmarshal(raw, &mf); err != nil {
-		t.Fatalf("bomclaw.json is not JSON: %v\n%s", err, raw)
-	}
-	for _, p := range mf.Plugins {
-		names = append(names, pluginEntryName(p))
+	for _, p := range list {
+		names = append(names, p.Name)
 	}
 	return names, true
 }
@@ -252,21 +252,32 @@ func TestTemplateRefusesABrokenManifest(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(folder, ProjectManifest)); string(raw) != broken {
 		t.Fatalf("the file was rewritten: %q", raw)
 	}
+	// Checked before the room is made: nothing is left half-made, and the
+	// message names the file, not where the host keeps it.
+	noRoom(t, db, DefaultWorkspaceID, "Shop")
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("the error shows a host path: %v", err)
+	}
 }
 
-// Making a project that already exists gives it back untouched, template
-// or not: a second call must not change what the project declares.
-func TestTemplateIsNotAppliedToAnExistingProject(t *testing.T) {
+// A template only sets up a new project. Asked for one on a project that
+// exists, it says so instead of returning the project as if it had applied:
+// what that project declares by now is its own, changed in its Plugins panel.
+// Without a template, making it again still gives it back.
+func TestTemplateOnAnExistingProjectIsRefused(t *testing.T) {
 	db := testDB(t)
 	registerTestAgents(t, db, "bomclaw")
 	dir := t.TempDir()
 	c := mustProject(t, db, dir, "Shop")
-	again := createWith(t, db, dir, "Shop", "webapp")
-	if again.ID != c.ID {
-		t.Fatalf("a second project: %s vs %s", again.ID, c.ID)
+	_, err := db.CreateProjectWith(DefaultWorkspaceID, "Shop", "", "bomclaw", dir, nil, ProjectOptions{Template: "webapp"})
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err = %v, want one saying the project already exists", err)
 	}
 	if got, ok := declaredPlugins(t, c.Workspace); ok {
 		t.Fatalf("an existing project's folder was changed: %v", got)
+	}
+	if again := createWith(t, db, dir, "Shop", ""); again.ID != c.ID {
+		t.Fatalf("a second project: %s vs %s", again.ID, c.ID)
 	}
 }
 

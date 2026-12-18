@@ -67,6 +67,15 @@ func TestChNewTemplateCLI(t *testing.T) {
 		t.Errorf("ch new --template docs: exit %d\n%s", code, out)
 	}
 
+	// A template only sets up a new project: on one that exists it is refused,
+	// and the project's bomclaw.json stays as it was.
+	if _, errOut, code := runCLI(t, dbPath, "ch", "new", "notes", "--template", "webapp", "--projects-dir", projects); code == 0 || !strings.Contains(errOut, "already exists") {
+		t.Errorf("template on an existing project: exit %d: %s", code, errOut)
+	}
+	if got, ok := cliManifestPlugins(t, filepath.Join(projects, "notes")); ok {
+		t.Errorf("an existing project got plugins: %v", got)
+	}
+
 	// Refusals make nothing.
 	if _, errOut, code := runCLI(t, dbPath, "ch", "new", "x", "--template", "website", "--projects-dir", projects); code == 0 || !strings.Contains(errOut, "game, webapp, docs") {
 		t.Errorf("unknown template: exit %d: %s", code, errOut)

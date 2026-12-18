@@ -1,13 +1,13 @@
 package coord
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // Project templates (plans/plugin-theo-du-an.md §4.3).
@@ -21,7 +21,7 @@ import (
 
 // ProjectManifest is the project file the plugins are written into, the same
 // file preview, deploy and connectors are declared in.
-const ProjectManifest = "bomclaw.json"
+const ProjectManifest = plugins.ProjectFile
 
 // ProjectTemplate is one kind of project a person can start from.
 type ProjectTemplate struct {
@@ -73,6 +73,42 @@ func ProjectTemplateIDs() []string {
 	return ids
 }
 
+// templateManifest is the bomclaw.json a template leaves in a new project's
+// folder: the file there (if any) with the template's plugins added, as
+// people wrote it otherwise. nil when the template adds nothing. Computed
+// before the room exists, so a file that cannot take them refuses the project
+// with nothing half-made; and never through a link, which renaming over would
+// silently turn into a copy of whatever it pointed at.
+func (db *DB) templateManifest(p *projectPlace, t *ProjectTemplate) (*pendingFile, error) {
+	names := db.templatePlugins(t)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	name := filepath.Join(p.rel, ProjectManifest)
+	var raw []byte
+	perm := os.FileMode(0o644)
+	st, err := p.fs.Lstat(name)
+	switch {
+	case err == nil && !st.Mode().IsRegular():
+		return nil, fmt.Errorf("template %s: %s is a link or not a file; a template does not replace it", t.ID, ProjectManifest)
+	case err == nil:
+		if raw, err = p.fs.ReadFile(name); err != nil {
+			return nil, fmt.Errorf("template %s: read %s: %w", t.ID, ProjectManifest, p.clean(err))
+		}
+		perm = st.Mode().Perm()
+	case !os.IsNotExist(err):
+		return nil, fmt.Errorf("template %s: %s: %w", t.ID, ProjectManifest, p.clean(err))
+	}
+	out, changed, err := plugins.AddProjectPlugins(raw, names)
+	if err != nil {
+		return nil, fmt.Errorf("template %s: %w", t.ID, err)
+	}
+	if !changed {
+		return nil, nil
+	}
+	return &pendingFile{name: name, data: out, perm: perm}, nil
+}
+
 // ProjectOptions is what a project can be made with beyond its name.
 type ProjectOptions struct {
 	// Template is a ProjectTemplate id; "" makes the project as before.
@@ -106,6 +142,11 @@ func (db *DB) templatePlugins(t *ProjectTemplate) []string {
 // pluginInstalled says some agent on this machine has a plugin by that name,
 // where a turn's toolkit looks for one: its workspace's plugins/, or the
 // .agents/plugins of the code in it. Hosted agents have no workspace here.
+//
+// "Some agent", not the one that will run the project's turns: which agent
+// that is, and for a customer's workspace which kit its turns get, is not
+// known when the project is made (plan §6). An agent without the plugin then
+// lists it as pending, which says what to install rather than hiding it.
 func (db *DB) pluginInstalled(name string) bool {
 	agents, err := db.ListAgents()
 	if err != nil {
@@ -123,127 +164,4 @@ func (db *DB) pluginInstalled(name string) bool {
 		}
 	}
 	return false
-}
-
-// seedProjectPlugins adds names to a project's bomclaw.json "plugins". What
-// the file already says stays: every other key, every entry already listed
-// (one carrying a source keeps it), and nothing is listed twice. A file that
-// is not a JSON object is someone's, in a state this does not understand, and
-// is left alone with an error.
-func seedProjectPlugins(dir string, names []string) error {
-	if len(names) == 0 {
-		return nil
-	}
-	path := filepath.Join(dir, ProjectManifest)
-	doc := map[string]json.RawMessage{}
-	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-			if err == nil {
-				err = errors.New("null")
-			}
-			return fmt.Errorf("%s is not a JSON object, not touching it: %w", path, err)
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	var list []json.RawMessage
-	if cur, ok := doc["plugins"]; ok && string(cur) != "null" {
-		if err := json.Unmarshal(cur, &list); err != nil {
-			return fmt.Errorf("%s: \"plugins\" is not a list, not touching it: %w", path, err)
-		}
-	}
-	have := map[string]bool{}
-	for _, e := range list {
-		have[pluginEntryName(e)] = true
-	}
-	added := false
-	for _, n := range names {
-		if have[n] {
-			continue
-		}
-		b, _ := json.Marshal(n)
-		list = append(list, b)
-		have[n], added = true, true
-	}
-	if !added {
-		return nil
-	}
-	b, err := json.Marshal(list)
-	if err != nil {
-		return err
-	}
-	doc["plugins"] = b
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, append(out, '\n'))
-}
-
-// DeclaredPlugins is the names a project's bomclaw.json lists in "plugins",
-// in order. No file, or no key: none.
-func DeclaredPlugins(dir string) ([]string, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, ProjectManifest))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var mf struct {
-		Plugins []json.RawMessage `json:"plugins"`
-	}
-	if err := json.Unmarshal(raw, &mf); err != nil {
-		return nil, fmt.Errorf("%s: %w", ProjectManifest, err)
-	}
-	var out []string
-	for _, e := range mf.Plugins {
-		if n := pluginEntryName(e); n != "" {
-			out = append(out, n)
-		}
-	}
-	return out, nil
-}
-
-// pluginEntryName is the name of one "plugins" entry: "preview", or
-// {"name": "x", "source": …}. "" for anything else.
-func pluginEntryName(raw json.RawMessage) string {
-	var name string
-	if json.Unmarshal(raw, &name) == nil {
-		return name
-	}
-	var obj struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(raw, &obj) == nil {
-		return obj.Name
-	}
-	return ""
-}
-
-// writeFileAtomic replaces a file whole, so a gateway reading it for a turn
-// never sees half of it.
-func writeFileAtomic(path string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if st, err := os.Stat(path); err == nil {
-		mode = st.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".bomclaw-json-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

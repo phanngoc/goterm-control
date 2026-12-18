@@ -61,6 +61,11 @@ func TestChannelCreateWithTemplate(t *testing.T) {
 		}
 	}
 
+	// The dialog with an existing project's name and a template says so,
+	// rather than closing as if the template had been applied.
+	if _, err := f.as(f.op, "channels.create", map[string]any{"name": "plain-operator", "template": "webapp"}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("template on an existing project: %v", err)
+	}
 	if _, err := f.as(f.op, "channels.create", map[string]any{"name": "x", "template": "website"}); err == nil || !strings.Contains(err.Error(), "webapp") {
 		t.Errorf("unknown template: %v", err)
 	}
