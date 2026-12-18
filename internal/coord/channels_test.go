@@ -420,6 +420,52 @@ func TestHumanReplyWakesTheThread(t *testing.T) {
 	}
 }
 
+// A notice signed by a system voice ("plugins", "bop") is not an agent in
+// the thread: a person answering under it wakes nobody, and the name is not
+// pulled into the room with a mention no one will read.
+func TestReplyUnderASystemNoticeWakesNobody(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw")
+	root, _, err := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, AuthorKind: MemberAgent, AuthorID: "plugins",
+		Body: "game-studio đổi code, cần trust lại", Mirror: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, wake, err := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, ThreadRoot: root.ID,
+		AuthorKind: MemberUser, AuthorID: OwnerUserID, Body: "đã trust lại",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wake) != 0 {
+		t.Fatalf("a reply under a notice woke %v", wake)
+	}
+	var n int
+	db.conn.QueryRow(`SELECT COUNT(*) FROM channel_members WHERE member_id = 'plugins'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("the notice's signature became a member of the room")
+	}
+	if u, _ := db.UnreadMentions(MemberAgent, "plugins", 10); len(u) != 0 {
+		t.Fatalf("a mention for an agent that does not exist: %v", u)
+	}
+
+	// A registered agent that spoke in the same thread is still followed.
+	if _, _, err := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, ThreadRoot: root.ID, AuthorID: "bomclaw", Body: "đã kiểm, chạy lại rồi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, wake, _ := db.PostMessage(NewChannelMessage{
+		ChannelID: GeneralChannelID, ThreadRoot: root.ID,
+		AuthorKind: MemberUser, AuthorID: OwnerUserID, Body: "cảm ơn",
+	}); len(wake) != 1 || wake[0] != "bomclaw" {
+		t.Fatalf("follow-up woke %v, want [bomclaw]", wake)
+	}
+}
+
 // TestAgentReplyDoesNotWakeTheThread guards the loop the mention rule exists to
 // prevent: three agents in one room answering each other's answers forever.
 func TestAgentReplyDoesNotWakeTheThread(t *testing.T) {

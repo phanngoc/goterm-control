@@ -39,8 +39,9 @@ type ProjectTrust struct {
 type TrustRecord struct {
 	By string    // who trusted it, as a person reads it
 	At time.Time // when
-	// Notified is the changed fingerprint the project's room has already
-	// been told about; the listener is not called for it again.
+	// Notified is the changed fingerprint the project's room was told about
+	// since this trust, "" while it has not been: once told, the listener is
+	// not called again until the plugin is trusted again.
 	Notified string
 }
 
@@ -62,9 +63,9 @@ var staleListener atomic.Pointer[func(StaleTrust)]
 // SetStaleTrustListener installs what this process does when a load finds
 // a project plugin whose code changed since it was trusted — the gateway
 // tells the project's room, once (gateway/plugintrust.go). It is called from
-// inside Load, at most once per plugin per load, and only while the
-// project's record (TrustRecord.Notified) does not already cover that code.
-// nil removes it.
+// inside Load, at most once per plugin per load, only for a plugin the load
+// turned off, and only while the project's record says the room has not been
+// told since this trust (TrustRecord.Notified). nil removes it.
 func SetStaleTrustListener(f func(StaleTrust)) {
 	if f == nil {
 		staleListener.Store(nil)
@@ -92,12 +93,14 @@ func announceStale(list []*Plugin, pt *ProjectTrust) {
 		return
 	}
 	for _, p := range list {
-		if !p.TrustStale || p.Fingerprint == "" {
+		// Only a plugin this load actually turned off: one the agent's own
+		// trust still runs has nothing to announce.
+		if !p.TrustStale || !p.Untrusted || p.Fingerprint == "" {
 			continue
 		}
 		rec := pt.About[p.Name]
-		if rec.Notified == p.Fingerprint {
-			continue
+		if rec.Notified != "" {
+			continue // told since this trust: any later change asks the same
 		}
 		(*f)(StaleTrust{Project: pt.Project, Plugin: p.Name, Dir: p.Dir,
 			Trusted: pt.Plugins[p.Name], Now: p.Fingerprint,

@@ -427,17 +427,25 @@ func TestStaleTrustAnnouncedOnce(t *testing.T) {
 		}
 	}
 
+	// The notice is a record: it mentions nobody, wakes nobody.
+	var mentions int
+	db.Conn().QueryRow(`SELECT COUNT(*) FROM channel_mentions WHERE message_id = ?`, notes[0].ID).Scan(&mentions)
+	if mentions != 0 || strings.Contains(notes[0].Body, "@") {
+		t.Fatalf("notice mentions %d members: %q", mentions, notes[0].Body)
+	}
+
+	// Another pull before anyone trusted it again: the room already knows.
 	pull("v3")
 	turns()
-	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
-		t.Fatalf("after a second change: %d notices, want 2", n)
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 1 {
+		t.Fatalf("after a second change: %d notices, want still 1", n)
 	}
 
 	// Trusting it again says nothing, and the next turn has it.
 	if _, err := TrustPluginForProject(db, arcade.Workspace, "game-studio", coord.OwnerUserID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 1 {
 		t.Fatalf("trusting again posted: %d notices", n)
 	}
 	for i, ws := range agents {
@@ -450,14 +458,111 @@ func TestStaleTrustAnnouncedOnce(t *testing.T) {
 		}
 	}
 	turns()
-	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 1 {
 		t.Fatalf("turns on trusted code posted: %d notices", n)
 	}
 
 	// The next pull is news again — even back to code once announced.
 	pull("v2")
 	turns()
-	if n := len(staleNotices(t, db, "ch_arcade")); n != 3 {
-		t.Fatalf("after a change following the new trust: %d notices, want 3", n)
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+		t.Fatalf("after a change following the new trust: %d notices, want 2", n)
+	}
+}
+
+// Two copies of a trusted project plugin that differ — two worktrees of the
+// repo inside the project's folder — load in turn: the room hears once, not
+// once per load (review of #386, I1).
+func TestStaleTrustTwoCopiesAnnouncedOnce(t *testing.T) {
+	db := testCoordDB(t)
+	InstallPluginTrust(db)
+	t.Cleanup(func() { plugins.SetTrustLookup(nil); plugins.SetStaleTrustListener(nil) })
+	p := project(t, db, "arcade")
+	codePlugin(t, p.Workspace, "gs", true)
+	if _, err := TrustPluginForProject(db, "ch_arcade", "gs", coord.OwnerUserID, ""); err != nil {
+		t.Fatal(err)
+	}
+	wtA, wtB := filepath.Join(p.Workspace, "wt-a"), filepath.Join(p.Workspace, "wt-b")
+	codePlugin(t, wtA, "gs", true)
+	codePlugin(t, wtB, "gs", true)
+	writeTestFile(t, filepath.Join(wtA, plugins.ProjectDir, "gs", "bin", "gs"), "#!/bin/sh\necho A\n", 0o755)
+	writeTestFile(t, filepath.Join(wtB, plugins.ProjectDir, "gs", "bin", "gs"), "#!/bin/sh\necho B\n", 0o755)
+	ws := registerAgent(t, db, "bomclaw")
+	for i := 0; i < 3; i++ {
+		if a, b := plugins.Load(ws, wtA).Find("gs"), plugins.Load(ws, wtB).Find("gs"); !a.Untrusted || !b.Untrusted {
+			t.Fatalf("stale copies ran: a=%v b=%v", !a.Untrusted, !b.Untrusted)
+		}
+	}
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 1 {
+		t.Fatalf("6 loads over 2 stale copies: %d notices, want 1", n)
+	}
+}
+
+// A plugin the agents installed and trust themselves still runs, though the
+// project trusted another plugin of that name: nothing is off, so the room
+// hears nothing (review of #386, I2).
+func TestAgentTrustedNamesakeIsNotAnnounced(t *testing.T) {
+	db := testCoordDB(t)
+	InstallPluginTrust(db)
+	t.Cleanup(func() { plugins.SetTrustLookup(nil); plugins.SetStaleTrustListener(nil) })
+	p := project(t, db, "arcade")
+	if err := db.TrustProjectPlugin(coord.PluginTrust{ChannelID: "ch_arcade", Plugin: "inst", Fingerprint: "sha256:other", TrustedBy: coord.OwnerUserID}); err != nil {
+		t.Fatal(err)
+	}
+	install := func(ws, body string) {
+		dir := filepath.Join(ws, plugins.Dir, "inst")
+		writeTestFile(t, filepath.Join(dir, plugins.File), "name: inst\ndescription: x\n", 0o644)
+		writeTestFile(t, filepath.Join(dir, plugins.SourceFile), "url: https://example.invalid/inst\n", 0o644)
+		writeTestFile(t, filepath.Join(dir, "bin", "inst"), body, 0o755)
+	}
+	b2 := registerAgent(t, db, "bomclaw2", "inst")
+	b3 := registerAgent(t, db, "bomclaw3", "inst")
+	install(b2, "#!/bin/sh\necho v1\n")
+	install(b3, "#!/bin/sh\necho v2\n")
+	for i := 0; i < 3; i++ {
+		for _, ws := range []string{b2, b3} {
+			if pl := plugins.Load(ws, p.Workspace).Find("inst"); pl.Untrusted || pl.TrustedBy != plugins.TrustedByAgent || pl.TrustStale {
+				t.Fatalf("untrusted=%v by=%q stale=%v", pl.Untrusted, pl.TrustedBy, pl.TrustStale)
+			}
+		}
+	}
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 0 {
+		t.Fatalf("%d notices about a plugin that still runs", n)
+	}
+}
+
+// The person who trusted the plugin is named, not pinged: on a workspace
+// whose owner has a username the notice still mentions nobody, and the reason
+// reads their name (review of #386, M1).
+func TestStaleTrustNoticeNamesWithoutMentioning(t *testing.T) {
+	db := testCoordDB(t)
+	if _, err := db.Conn().Exec(`UPDATE accounts SET username = 'ngoc' WHERE id = ?`, coord.OwnerUserID); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := db.AccountByID(coord.OwnerUserID); err != nil || a.Username != "ngoc" {
+		if _, err := db.CreateAccount(coord.NewAccount{ID: coord.OwnerUserID, Username: "ngoc", PasswordHash: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	InstallPluginTrust(db)
+	t.Cleanup(func() { plugins.SetTrustLookup(nil); plugins.SetStaleTrustListener(nil) })
+	p := project(t, db, "arcade")
+	codePlugin(t, p.Workspace, "gs", true)
+	if _, err := TrustPluginForProject(db, "ch_arcade", "gs", coord.OwnerUserID, ""); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(p.Workspace, plugins.ProjectDir, "gs", "bin", "gs"), "#!/bin/sh\necho v2\n", 0o755)
+	pl := plugins.Load(registerAgent(t, db, "bomclaw"), p.Workspace).Find("gs")
+	if !strings.Contains(pl.UntrustedReason, "(ngoc)") {
+		t.Fatalf("reason = %q", pl.UntrustedReason)
+	}
+	n := staleNotices(t, db, "ch_arcade")
+	if len(n) != 1 {
+		t.Fatalf("notices = %d", len(n))
+	}
+	var mentions int
+	db.Conn().QueryRow(`SELECT COUNT(*) FROM channel_mentions WHERE message_id = ?`, n[0].ID).Scan(&mentions)
+	if mentions != 0 || strings.Contains(n[0].Body, "@ngoc") {
+		t.Fatalf("notice pings the truster: %d mention rows, body %q", mentions, n[0].Body)
 	}
 }

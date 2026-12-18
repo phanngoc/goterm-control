@@ -20,9 +20,10 @@ import (
 // when they said it: the fingerprint (plugins.Fingerprint) is checked on
 // every turn, and a plugin whose code changed is back to untrusted.
 //
-// notified_fingerprint (v41) is the changed fingerprint the project's room
-// has already been told about, so a plugin that went stale is announced
-// once, not on every turn (ClaimPluginTrustNotice).
+// notified_fingerprint (v41) is the changed code the project's room was told
+// about since this trust, empty while it has not been told: a trust that went
+// stale is announced once, not on every turn and not once per copy of the
+// code (ClaimPluginTrustNotice). Trusting again clears it.
 const pluginTrustSchema = `
 CREATE TABLE IF NOT EXISTS project_plugin_trust (
 	channel_id  TEXT NOT NULL,
@@ -41,7 +42,7 @@ type PluginTrust struct {
 	Fingerprint string    `json:"fingerprint"`
 	TrustedBy   string    `json:"trusted_by"`
 	TrustedAt   time.Time `json:"trusted_at"`
-	// NotifiedFingerprint is the changed code the room was last told needs
+	// NotifiedFingerprint is the changed code the room was told needs
 	// trusting again; "" when nothing has been announced since this trust.
 	NotifiedFingerprint string `json:"notified_fingerprint,omitempty"`
 }
@@ -132,19 +133,30 @@ func (db *DB) queryPluginTrust(where string, args ...any) ([]PluginTrust, error)
 	return out, rows.Err()
 }
 
-// ClaimPluginTrustNotice takes the one announcement owed for a plugin whose
-// code changed: the project trusted it at fingerprint trusted, it is now at
-// now. True for exactly one caller per (project, plugin, now), however many
-// gateways load it at once — the claim is a single conditional UPDATE. False
-// when the room was already told, or when the trust has since been renewed
-// (the row no longer holds trusted), or when now is the trusted code again.
+// ClaimPluginTrustNotice takes the one announcement owed for a trust the
+// code moved away from: the project trusted the plugin at fingerprint
+// trusted, a load found it at now. True for exactly one caller per trust,
+// however many gateways load it at once — the claim is a single conditional
+// UPDATE. False when the room was already told since this trust, when the
+// trust has since been renewed (the row no longer holds trusted), or when
+// now is the trusted code again.
+//
+// Once per trust, not once per fingerprint: two copies of the plugin that
+// differ (two worktrees of the repo, a plugin being edited) would otherwise
+// take turns announcing themselves on every load, and after the first notice
+// any later change asks for the same thing — trust it again. Trusting again
+// (TrustProjectPlugin) clears the record, so the next change is news.
+//
+// A process that dies between the claim and the post leaves the trust
+// claimed and unannounced until it is trusted again; the plugin still shows
+// why it is untrusted in `bomclaw plugins show`.
 func (db *DB) ClaimPluginTrustNotice(channelID, plugin, trusted, now string) (bool, error) {
 	if now == "" || now == trusted {
 		return false, nil
 	}
 	res, err := db.conn.Exec(`UPDATE project_plugin_trust SET notified_fingerprint = ?
-		WHERE channel_id = ? AND plugin = ? AND fingerprint = ? AND notified_fingerprint != ?`,
-		now, channelID, plugin, trusted, now)
+		WHERE channel_id = ? AND plugin = ? AND fingerprint = ? AND notified_fingerprint = ''`,
+		now, channelID, plugin, trusted)
 	if err != nil {
 		return false, err
 	}

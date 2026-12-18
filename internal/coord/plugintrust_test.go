@@ -131,9 +131,9 @@ func TestProjectForDirIgnoresCaseWhereTheFileSystemDoes(t *testing.T) {
 	}
 }
 
-// A plugin whose code changed is announced once per new fingerprint: the
-// claim goes to one caller, a renewed trust forgets the announcement, and a
-// claim handed back can be taken again.
+// A trust the code moved away from is announced once: the claim goes to one
+// caller, later changes and other copies of the code stay quiet, a claim
+// handed back can be taken again, and a renewed trust starts over.
 func TestPluginTrustNotice(t *testing.T) {
 	db := testDB(t)
 	if err := db.TrustProjectPlugin(PluginTrust{ChannelID: "ch_a", Plugin: "gs", Fingerprint: "sha256:1", TrustedBy: "owner"}); err != nil {
@@ -161,16 +161,27 @@ func TestPluginTrustNotice(t *testing.T) {
 	if rows, _ := db.ProjectPluginTrust("ch_a"); rows[0].NotifiedFingerprint != "sha256:2" {
 		t.Fatalf("notified = %q", rows[0].NotifiedFingerprint)
 	}
-	// The code moves again: news again.
-	if !claim("sha256:1", "sha256:3") {
-		t.Fatal("a second change was not announced")
+	// The code moves again, or a second copy of it (another worktree) loads
+	// in turn with the first: the room already knows to trust it again.
+	for i := 0; i < 3; i++ {
+		if claim("sha256:1", "sha256:3") || claim("sha256:1", "sha256:2") {
+			t.Fatalf("round %d: a stale trust was announced again", i+1)
+		}
 	}
-	// Handed back (the post failed): the next load takes it.
-	if err := db.ReleasePluginTrustNotice("ch_a", "gs", "sha256:3"); err != nil {
+	// Handed back (the post failed): the next load takes it, whatever code
+	// it found.
+	if err := db.ReleasePluginTrustNotice("ch_a", "gs", "sha256:2"); err != nil {
 		t.Fatal(err)
 	}
 	if !claim("sha256:1", "sha256:3") {
 		t.Fatal("a released claim could not be taken again")
+	}
+	// Releasing someone else's claim does nothing.
+	if err := db.ReleasePluginTrustNotice("ch_a", "gs", "sha256:2"); err != nil {
+		t.Fatal(err)
+	}
+	if claim("sha256:1", "sha256:2") {
+		t.Fatal("a release for other code freed the claim")
 	}
 
 	// Trusted again at the new code: what a stale loader saw is no longer

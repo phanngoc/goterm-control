@@ -13,7 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
-// Project plugin trust (coord v40), the glue between the shared database and
+// Project plugin trust (coord v40, v41), the glue between the shared database and
 // the plugin loader: plugins.Load asks about a folder, this answers from
 // project_plugin_trust. See internal/plugins/trust.go for the rule.
 
@@ -29,22 +29,28 @@ func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
 			return nil, err
 		}
 		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}, About: map[string]plugins.TrustRecord{}}
+		labels := map[string]string{} // one account read per person, not per plugin
 		for _, r := range rows {
+			by, ok := labels[r.TrustedBy]
+			if !ok {
+				by = trustedByLabel(db, r.TrustedBy)
+				labels[r.TrustedBy] = by
+			}
 			pt.Plugins[r.Plugin] = r.Fingerprint
-			pt.About[r.Plugin] = plugins.TrustRecord{By: trustedByLabel(db, r.TrustedBy), At: r.TrustedAt,
-				Notified: r.NotifiedFingerprint}
+			pt.About[r.Plugin] = plugins.TrustRecord{By: by, At: r.TrustedAt, Notified: r.NotifiedFingerprint}
 		}
 		return pt, nil
 	}
 }
 
-// trustedByLabel is who trusted a plugin, as the room reads it.
+// trustedByLabel is who trusted a plugin, as the room reads it: a name, not
+// an @mention — the notice must not ping whoever trusted it months ago.
 func trustedByLabel(db *coord.DB, by string) string {
 	if from, ok := strings.CutPrefix(by, "migrated:"); ok {
 		return "trust cũ của " + from
 	}
 	if a, err := db.AccountByID(by); err == nil && a.Username != "" {
-		return "@" + a.Username
+		return a.Username
 	}
 	return by
 }
@@ -54,9 +60,13 @@ func trustedByLabel(db *coord.DB, by string) string {
 const PluginsAuthor = "plugins"
 
 // AnnounceStaleTrust is the stale-trust listener: it tells the project's room,
-// once per changed fingerprint, that a plugin it trusted changed code and is
-// off until trusted again. Several gateways load the same plugin at once; the
-// claim in the shared database lets exactly one of them speak.
+// once per trust, that a plugin it trusted changed code and is off until
+// trusted again. Several gateways load the same plugin at once; the claim in
+// the shared database lets exactly one of them speak.
+//
+// The line is posted as a record (Mirror), the way a business rule's is: it
+// mentions nobody and wakes nobody, and an error from PostMessage then means
+// the line was not written, so handing the claim back cannot post it twice.
 func AnnounceStaleTrust(db *coord.DB) func(plugins.StaleTrust) {
 	return func(s plugins.StaleTrust) {
 		ok, err := db.ClaimPluginTrustNotice(s.Project, s.Plugin, s.Trusted, s.Now)
@@ -69,7 +79,7 @@ func AnnounceStaleTrust(db *coord.DB) func(plugins.StaleTrust) {
 		}
 		if _, _, err := db.PostMessage(coord.NewChannelMessage{
 			ChannelID: s.Project, AuthorKind: coord.MemberAgent, AuthorID: PluginsAuthor,
-			Body: StaleTrustMessage(s),
+			Body: StaleTrustMessage(s), Mirror: true,
 		}); err != nil {
 			log.Printf("plugins: %s in %s changed code; telling the room: %v", s.Plugin, s.Project, err)
 			// Hand the claim back: the next load tries again.

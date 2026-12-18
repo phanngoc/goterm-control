@@ -379,6 +379,10 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 		fmt.Printf("  ! %s\n", r)
 	}
 	switch {
+	case p.Untrusted && p.UntrustedReason != "" && !p.TrustStale:
+		// Its code could not be read, so trusting it would fail the same way.
+		fmt.Printf("  ! %s\n    make the plugin's folder readable (%s), then `bomclaw plugins trust %s --project %s`\n",
+			p.UntrustedReason, p.Dir, p.Name, p.TrustProject)
 	case p.Untrusted && p.UntrustedReason != "":
 		fmt.Printf("  ! %s: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n"+
 			"    until then its commands, env and MCP servers are off for every agent in %s\n",

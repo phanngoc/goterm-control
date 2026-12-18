@@ -268,7 +268,7 @@ func TestStaleTrustReasonAndListener(t *testing.T) {
 	trustedAt := time.Date(2026, 12, 18, 9, 30, 0, 0, time.Local)
 	pt := &ProjectTrust{Project: "ch_arcade",
 		Plugins: map[string]string{"game-studio": mustFingerprint(t, link)},
-		About:   map[string]TrustRecord{"game-studio": {By: "@ngocp", At: trustedAt}}}
+		About:   map[string]TrustRecord{"game-studio": {By: "ngocp", At: trustedAt}}}
 	withTrust(t, map[string]*ProjectTrust{project: pt})
 	var heard []StaleTrust
 	SetStaleTrustListener(func(s StaleTrust) { heard = append(heard, s) })
@@ -282,7 +282,7 @@ func TestStaleTrustReasonAndListener(t *testing.T) {
 	rewrite(t, bin, "#!/bin/sh\nexec node arcade-v2.js \"$@\"\n")
 	k := Load(agent, project)
 	p := k.Find("game-studio")
-	want := "code đổi từ lần trust 18/12/2026 (@ngocp) — cần trust lại"
+	want := "code đổi từ lần trust 18/12/2026 (ngocp) — cần trust lại"
 	if !p.Untrusted || p.UntrustedReason != want {
 		t.Fatalf("untrusted=%v reason=%q, want %q", p.Untrusted, p.UntrustedReason, want)
 	}
@@ -302,18 +302,28 @@ func TestStaleTrustReasonAndListener(t *testing.T) {
 	}
 
 	// The room has been told about this code: loads stay silent.
-	pt.About["game-studio"] = TrustRecord{By: "@ngocp", At: trustedAt, Notified: s.Now}
+	pt.About["game-studio"] = TrustRecord{By: "ngocp", At: trustedAt, Notified: s.Now}
 	for i := 0; i < 3; i++ {
 		Load(agent, project)
 	}
 	if len(heard) != 1 {
 		t.Fatalf("listener heard %d times after the room was told", len(heard))
 	}
-	// The code moves again: that is news.
+	// The code moves again: the room already knows to trust it again.
 	rewrite(t, bin, "#!/bin/sh\nexec node arcade-v3.js \"$@\"\n")
+	if p := Load(agent, project).Find("game-studio"); !p.Untrusted || len(heard) != 1 {
+		t.Fatalf("second change: untrusted=%v heard=%d", p.Untrusted, len(heard))
+	}
+	// Trusted again at v3 (the record starts over), then changed: news.
+	pt.Plugins["game-studio"] = mustFingerprint(t, link)
+	pt.About["game-studio"] = TrustRecord{By: "ngocp", At: trustedAt}
+	if p := Load(agent, project).Find("game-studio"); p.Untrusted || len(heard) != 1 {
+		t.Fatalf("trusted again: untrusted=%v heard=%d", p.Untrusted, len(heard))
+	}
+	rewrite(t, bin, "#!/bin/sh\nexec node arcade-v4.js \"$@\"\n")
 	Load(agent, project)
-	if len(heard) != 2 || heard[1].Now == s.Now {
-		t.Fatalf("second change: heard %d, %+v", len(heard), heard)
+	if len(heard) != 2 || heard[1].Trusted != pt.Plugins["game-studio"] {
+		t.Fatalf("change after a new trust: heard %d, %+v", len(heard), heard)
 	}
 
 	// Without the record's story the reason is vaguer, never missing.
