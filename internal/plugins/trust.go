@@ -78,7 +78,8 @@ func SetStaleTrustListener(f func(StaleTrust)) {
 type LoadOption func(*loadOptions)
 
 type loadOptions struct {
-	quiet bool
+	quiet  bool
+	scoped *bool // nil: the process default (SetProjectScoped)
 }
 
 // Quiet is a load that tells no listener what it found stale: for a caller

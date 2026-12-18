@@ -1,0 +1,233 @@
+=== turn: project
+artifacts plugin agent active untrusted=false reasons=[] skills=1
+bare-howto skill agent active untrusted=false reasons=[] skills=1
+business plugin agent active untrusted=false reasons=[] skills=0
+channels plugin agent active untrusted=false reasons=[] skills=1
+chart-kit plugin project active untrusted=false reasons=[] skills=1
+ext-kit plugin installed active untrusted=true reasons=[] skills=0
+film-kit plugin agent active untrusted=false reasons=[] skills=1
+game-kit plugin project active untrusted=true reasons=[] skills=0
+my-notes plugin agent active untrusted=false reasons=[] skills=1
+preview plugin agent active untrusted=false reasons=[] skills=1
+publish plugin agent active untrusted=false reasons=[] skills=1
+scratch plugin agent active untrusted=false reasons=[] skills=1
+wiki plugin agent active untrusted=false reasons=[] skills=0
+servers=[bomclaw bomclaw-business bomclaw-wiki] path=0 errors=[]
+--- prompt
+
+## Your skills
+
+Folders of instructions you have. The line below each name says when it applies — when one does, READ its file before starting, because it holds the details this summary does not.
+
+- **artifacts** — Use when a run makes a file.
+  `<agent>/plugins/artifacts/skills/artifacts/SKILL.md`
+- **bare-howto** — Use when a howto.
+  `<agent>/skills/bare-howto/SKILL.md`
+- **channels** — Use when coordinating.
+  `<agent>/plugins/channels/skills/channels/SKILL.md`
+- **chart** — Use when charting.
+  `<project>/plugins/chart-kit/skills/chart/SKILL.md`
+- **film-make** — Use when making a film.
+  `<agent>/plugins/film-kit/skills/film-make/SKILL.md`
+- **my-notes** — Use when noting.
+  `<agent>/plugins/my-notes/skills/my-notes/SKILL.md`
+- **preview** — Use when a project has a page.
+  `<agent>/plugins/preview/skills/preview/SKILL.md`
+- **publish** — Use when asked to deploy.
+  `<agent>/plugins/publish/skills/publish/SKILL.md`
+- **scratch** — Use when scratching.
+  `<agent>/plugins/scratch/skills/scratch/SKILL.md`
+
+## Your plugins
+
+Commands listed below are on your PATH; tools from a plugin's MCP servers appear among your own tools.
+
+- **business** — Business objects.
+  MCP servers: bomclaw-business
+- **publish** — Publish to PROD.
+  MCP servers: bomclaw
+- **wiki** — The room's wiki.
+  MCP servers: bomclaw-wiki
+
+=== turn: project subfolder
+artifacts plugin agent active untrusted=false reasons=[] skills=1
+bare-howto skill agent active untrusted=false reasons=[] skills=1
+business plugin agent active untrusted=false reasons=[] skills=0
+channels plugin agent active untrusted=false reasons=[] skills=1
+ext-kit plugin installed active untrusted=true reasons=[] skills=0
+film-kit plugin agent active untrusted=false reasons=[] skills=1
+my-notes plugin agent active untrusted=false reasons=[] skills=1
+preview plugin agent active untrusted=false reasons=[] skills=1
+publish plugin agent active untrusted=false reasons=[] skills=1
+scratch plugin agent active untrusted=false reasons=[] skills=1
+wiki plugin agent active untrusted=false reasons=[] skills=0
+servers=[bomclaw bomclaw-business bomclaw-wiki] path=0 errors=[]
+--- prompt
+
+## Your skills
+
+Folders of instructions you have. The line below each name says when it applies — when one does, READ its file before starting, because it holds the details this summary does not.
+
+- **artifacts** — Use when a run makes a file.
+  `<agent>/plugins/artifacts/skills/artifacts/SKILL.md`
+- **bare-howto** — Use when a howto.
+  `<agent>/skills/bare-howto/SKILL.md`
+- **channels** — Use when coordinating.
+  `<agent>/plugins/channels/skills/channels/SKILL.md`
+- **film-make** — Use when making a film.
+  `<agent>/plugins/film-kit/skills/film-make/SKILL.md`
+- **my-notes** — Use when noting.
+  `<agent>/plugins/my-notes/skills/my-notes/SKILL.md`
+- **preview** — Use when a project has a page.
+  `<agent>/plugins/preview/skills/preview/SKILL.md`
+- **publish** — Use when asked to deploy.
+  `<agent>/plugins/publish/skills/publish/SKILL.md`
+- **scratch** — Use when scratching.
+  `<agent>/plugins/scratch/skills/scratch/SKILL.md`
+
+## Your plugins
+
+Commands listed below are on your PATH; tools from a plugin's MCP servers appear among your own tools.
+
+- **business** — Business objects.
+  MCP servers: bomclaw-business
+- **publish** — Publish to PROD.
+  MCP servers: bomclaw
+- **wiki** — The room's wiki.
+  MCP servers: bomclaw-wiki
+
+=== turn: outside
+artifacts plugin agent active untrusted=false reasons=[] skills=1
+bare-howto skill agent active untrusted=false reasons=[] skills=1
+business plugin agent active untrusted=false reasons=[] skills=0
+channels plugin agent active untrusted=false reasons=[] skills=1
+ext-kit plugin installed active untrusted=true reasons=[] skills=0
+film-kit plugin agent elsewhere untrusted=false reasons=["only in trading"] skills=1
+my-notes plugin agent active untrusted=false reasons=[] skills=1
+preview plugin agent active untrusted=false reasons=[] skills=1
+publish plugin agent active untrusted=false reasons=[] skills=1
+scratch plugin agent active untrusted=false reasons=[] skills=1
+wiki plugin agent active untrusted=false reasons=[] skills=0
+servers=[bomclaw bomclaw-business bomclaw-wiki] path=0 errors=[]
+--- prompt
+
+## Your skills
+
+Folders of instructions you have. The line below each name says when it applies — when one does, READ its file before starting, because it holds the details this summary does not.
+
+- **artifacts** — Use when a run makes a file.
+  `<agent>/plugins/artifacts/skills/artifacts/SKILL.md`
+- **bare-howto** — Use when a howto.
+  `<agent>/skills/bare-howto/SKILL.md`
+- **channels** — Use when coordinating.
+  `<agent>/plugins/channels/skills/channels/SKILL.md`
+- **my-notes** — Use when noting.
+  `<agent>/plugins/my-notes/skills/my-notes/SKILL.md`
+- **preview** — Use when a project has a page.
+  `<agent>/plugins/preview/skills/preview/SKILL.md`
+- **publish** — Use when asked to deploy.
+  `<agent>/plugins/publish/skills/publish/SKILL.md`
+- **scratch** — Use when scratching.
+  `<agent>/plugins/scratch/skills/scratch/SKILL.md`
+
+## Your plugins
+
+Commands listed below are on your PATH; tools from a plugin's MCP servers appear among your own tools.
+
+- **business** — Business objects.
+  MCP servers: bomclaw-business
+- **publish** — Publish to PROD.
+  MCP servers: bomclaw
+- **wiki** — The room's wiki.
+  MCP servers: bomclaw-wiki
+
+=== turn: agent workspace
+artifacts plugin agent active untrusted=false reasons=[] skills=1
+bare-howto skill agent active untrusted=false reasons=[] skills=1
+business plugin agent active untrusted=false reasons=[] skills=0
+channels plugin agent active untrusted=false reasons=[] skills=1
+ext-kit plugin installed active untrusted=true reasons=[] skills=0
+film-kit plugin agent elsewhere untrusted=false reasons=["only in trading"] skills=1
+my-notes plugin agent active untrusted=false reasons=[] skills=1
+preview plugin agent active untrusted=false reasons=[] skills=1
+publish plugin agent active untrusted=false reasons=[] skills=1
+scratch plugin agent active untrusted=false reasons=[] skills=1
+wiki plugin agent active untrusted=false reasons=[] skills=0
+servers=[bomclaw bomclaw-business bomclaw-wiki] path=0 errors=[]
+--- prompt
+
+## Your skills
+
+Folders of instructions you have. The line below each name says when it applies — when one does, READ its file before starting, because it holds the details this summary does not.
+
+- **artifacts** — Use when a run makes a file.
+  `<agent>/plugins/artifacts/skills/artifacts/SKILL.md`
+- **bare-howto** — Use when a howto.
+  `<agent>/skills/bare-howto/SKILL.md`
+- **channels** — Use when coordinating.
+  `<agent>/plugins/channels/skills/channels/SKILL.md`
+- **my-notes** — Use when noting.
+  `<agent>/plugins/my-notes/skills/my-notes/SKILL.md`
+- **preview** — Use when a project has a page.
+  `<agent>/plugins/preview/skills/preview/SKILL.md`
+- **publish** — Use when asked to deploy.
+  `<agent>/plugins/publish/skills/publish/SKILL.md`
+- **scratch** — Use when scratching.
+  `<agent>/plugins/scratch/skills/scratch/SKILL.md`
+
+## Your plugins
+
+Commands listed below are on your PATH; tools from a plugin's MCP servers appear among your own tools.
+
+- **business** — Business objects.
+  MCP servers: bomclaw-business
+- **publish** — Publish to PROD.
+  MCP servers: bomclaw
+- **wiki** — The room's wiki.
+  MCP servers: bomclaw-wiki
+
+=== turn: no folder
+artifacts plugin agent active untrusted=false reasons=[] skills=1
+bare-howto skill agent active untrusted=false reasons=[] skills=1
+business plugin agent active untrusted=false reasons=[] skills=0
+channels plugin agent active untrusted=false reasons=[] skills=1
+ext-kit plugin installed active untrusted=true reasons=[] skills=0
+film-kit plugin agent elsewhere untrusted=false reasons=["only in trading"] skills=1
+my-notes plugin agent active untrusted=false reasons=[] skills=1
+preview plugin agent active untrusted=false reasons=[] skills=1
+publish plugin agent active untrusted=false reasons=[] skills=1
+scratch plugin agent active untrusted=false reasons=[] skills=1
+wiki plugin agent active untrusted=false reasons=[] skills=0
+servers=[bomclaw bomclaw-business bomclaw-wiki] path=0 errors=[]
+--- prompt
+
+## Your skills
+
+Folders of instructions you have. The line below each name says when it applies — when one does, READ its file before starting, because it holds the details this summary does not.
+
+- **artifacts** — Use when a run makes a file.
+  `<agent>/plugins/artifacts/skills/artifacts/SKILL.md`
+- **bare-howto** — Use when a howto.
+  `<agent>/skills/bare-howto/SKILL.md`
+- **channels** — Use when coordinating.
+  `<agent>/plugins/channels/skills/channels/SKILL.md`
+- **my-notes** — Use when noting.
+  `<agent>/plugins/my-notes/skills/my-notes/SKILL.md`
+- **preview** — Use when a project has a page.
+  `<agent>/plugins/preview/skills/preview/SKILL.md`
+- **publish** — Use when asked to deploy.
+  `<agent>/plugins/publish/skills/publish/SKILL.md`
+- **scratch** — Use when scratching.
+  `<agent>/plugins/scratch/skills/scratch/SKILL.md`
+
+## Your plugins
+
+Commands listed below are on your PATH; tools from a plugin's MCP servers appear among your own tools.
+
+- **business** — Business objects.
+  MCP servers: bomclaw-business
+- **publish** — Publish to PROD.
+  MCP servers: bomclaw
+- **wiki** — The room's wiki.
+  MCP servers: bomclaw-wiki
+

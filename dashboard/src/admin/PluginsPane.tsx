@@ -24,6 +24,7 @@ const STATUS_STYLE: Record<PluginStatus, string> = {
   disabled: 'ring-gray-700 text-gray-500',
   broken: 'ring-red-500/30 bg-red-500/10 text-red-300',
   elsewhere: 'ring-gray-700 text-gray-500',
+  available: 'ring-gray-700 text-gray-500',
 }
 
 const STATUS_LABEL: Record<PluginStatus, string> = {
@@ -32,6 +33,7 @@ const STATUS_LABEL: Record<PluginStatus, string> = {
   disabled: 'đã tắt',
   broken: 'hỏng',
   elsewhere: 'ngoài phạm vi',
+  available: 'trong thư viện',
 }
 
 const SCOPE_TITLE: Record<HubPlugin['scope'], string> = {

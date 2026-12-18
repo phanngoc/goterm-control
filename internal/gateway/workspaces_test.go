@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,7 +33,11 @@ func newWSFixture(t *testing.T) *wsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cdb.Close() })
+	// A handler rings agents after answering; wait for those rings before
+	// closing the database, or one still reading it recreates coord.db-shm
+	// in the folder TempDir is removing (Deps.Background).
+	bg := new(sync.WaitGroup)
+	t.Cleanup(func() { bg.Wait(); cdb.Close() })
 	if err := cdb.RegisterAgent(coord.Agent{ID: "bomclaw"}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +56,7 @@ func newWSFixture(t *testing.T) *wsFixture {
 		t.Fatal(err)
 	}
 	f := &wsFixture{
-		deps: Deps{Coord: cdb, AgentID: "bomclaw", ProjectsDir: t.TempDir()},
+		deps: Deps{Coord: cdb, AgentID: "bomclaw", ProjectsDir: t.TempDir(), Background: bg},
 		acme: acme, beta: beta,
 		an:   &auth.Identity{AccountID: an.ID, Username: "an", WorkspaceID: acme.ID, Role: coord.RoleOwner},
 		binh: &auth.Identity{AccountID: binh.ID, Username: "binh", WorkspaceID: acme.ID, Role: coord.RoleMember},

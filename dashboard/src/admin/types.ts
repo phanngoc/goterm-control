@@ -487,7 +487,7 @@ export interface PluginSource {
   installed_at: string
 }
 
-export type PluginStatus = 'active' | 'pending' | 'disabled' | 'broken' | 'elsewhere'
+export type PluginStatus = 'active' | 'pending' | 'disabled' | 'broken' | 'elsewhere' | 'available'
 
 export interface HubPlugin {
   name: string

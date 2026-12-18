@@ -377,6 +377,13 @@ func runGateway(args []string) {
 		}
 	}
 
+	// Which plugins a turn loads: all of the agent's (off), or what the
+	// turn's project asks for (on). Set before anything loads a kit.
+	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
+	if cfg.Plugins.ProjectScoped {
+		log.Printf("plugins: project_scoped — a turn loads core, its project's plugins and the agent's global ones")
+	}
+
 	// The toolkit this agent starts with. Seeded once into its workspace and
 	// never overwritten: an agent revises its own copies, and re-seeding on
 	// every start would undo that silently, on a schedule nobody chose.
@@ -671,9 +678,10 @@ func runGateway(args []string) {
 			Memory: tgBot.Memory(),
 		})
 		// A parent whose children all finished goes back in the queue pinned
-		// to whoever held it; ring that agent so it resumes at once.
+		// to whoever held it, and a ticket whose dependencies all completed
+		// becomes claimable; ring that agent so it starts at once.
 		runner.SetWakeListener(func(w coord.WokenParent) {
-			gateway.NotifyAgents(coordDB, w.AssignedTo, cfg.Agent.ID, "about parent "+w.TaskID)
+			gateway.NotifyAgents(coordDB, w.AssignedTo, cfg.Agent.ID, "about "+w.TaskID)
 		})
 		// A goal that stops for a person has to say so. Nothing did: the
 		// reporter only delivers terminal states, and `blocked` is not one, so
