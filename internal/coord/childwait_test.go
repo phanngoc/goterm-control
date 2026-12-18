@@ -164,7 +164,7 @@ func TestReplyWithOnlyBacklogChildrenAsksAPerson(t *testing.T) {
 // A task with criteria that only replied is called back to type `task done`
 // — refused while its children run, up to twenty times (review of #394, M1).
 // With children still moving it waits for them instead; with progress
-// written, or only backlog left, it is called back as before.
+// written, or no children, it is called back as before.
 func TestReplyOnlyAdvanceWaitsOnMovingChildren(t *testing.T) {
 	db := testDB(t)
 	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "story", Level: "story", Acceptance: "1. x"})
@@ -188,12 +188,19 @@ func TestReplyOnlyAdvanceWaitsOnMovingChildren(t *testing.T) {
 		t.Fatalf("advance with progress: %+v %v", got, err)
 	}
 
-	// Only backlog: called back, to start or close it.
+	// Only backlog: a person is asked (TestReplyOnlyWithTheBacklogAsks).
 	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a4", Title: "parked", Acceptance: "1. x"})
 	r, run3 := claimStart(t, db, "a4")
 	db.CreateSubTask(r.ID, "a4", NewTask{Title: "later", Backlog: true, Level: "task", Body: brief})
-	if got, err := db.FinishRun(run3.ID, RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "x"}); err != nil || got.State != TaskSubmitted {
+	if got, err := db.FinishRun(run3.ID, RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "x"}); err != nil || got.BlockedOn != BlockedOnHuman {
 		t.Fatalf("reply-only advance with only backlog: %+v %v", got, err)
+	}
+
+	// No children at all: called back to type `task done`, as before.
+	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a5", Title: "alone", Acceptance: "1. x"})
+	_, run4 := claimStart(t, db, "a5")
+	if got, err := db.FinishRun(run4.ID, RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "x"}); err != nil || got.State != TaskSubmitted {
+		t.Fatalf("reply-only advance alone: %+v %v", got, err)
 	}
 }
 
@@ -296,5 +303,153 @@ func TestWaitingByReplyKeepsItsAttempts(t *testing.T) {
 	db.CreateSubTask(p.ID, "a3", NewTask{Title: "later", Backlog: true, Level: "task", Body: brief})
 	if got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "x"}); err != nil || got.BlockedOn != BlockedOnHuman || got.Attempts != 0 {
 		t.Fatalf("asked: %+v %v", got, err)
+	}
+}
+
+// A child queued --after a ticket in the backlog does not move by itself
+// either, and a parent whose children only wait on the backlog asks a person
+// rather than wait silently (review of #394 round 2, m1).
+func TestQueuedBehindTheBacklogIsParked(t *testing.T) {
+	db := testDB(t)
+	parent := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"})
+	p := claimAs(t, db, "a1", parent.ID)
+	b, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "B", AssignedTo: "a2", Body: brief, Backlog: true})
+	c, err := db.CreateSubTask(p.ID, "a1", NewTask{Title: "C", AssignedTo: "a2", Body: brief, After: []string{b.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// And one --after C: the chain reaches the backlog too.
+	d, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "D", AssignedTo: "a2", Body: brief, After: []string{c.ID}})
+	w, err := db.WaitOnChildren(p.ID)
+	if err != nil || len(w.Moving) != 0 || len(w.Backlog) != 1 || len(w.Parked) != 2 || !w.Stuck() {
+		t.Fatalf("wait: moving %d backlog %d parked %d, %v", len(w.Moving), len(w.Backlog), len(w.Parked), err)
+	}
+	err = db.FinishTask(p.ID, "a1", TaskCompleted, "x", p.Attempts)
+	if err == nil || strings.Contains(err.Error(), "--on children") || !strings.Contains(err.Error(), "task start") {
+		t.Fatalf("refusal: %v", err)
+	}
+
+	run, _ := db.StartRun(p.ID, "a1", p.Attempts, "")
+	got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "my part is done"})
+	if err != nil || got.State != TaskBlocked || got.BlockedOn != BlockedOnHuman {
+		t.Fatalf("reply: %+v %v", got, err)
+	}
+	for _, id := range []string{b.ID, c.ID, d.ID} {
+		if !strings.Contains(got.Question, id) {
+			t.Errorf("question lacks %s: %q", id, got.Question)
+		}
+	}
+	if !strings.HasPrefix(got.Question, BacklogQuestionPrefix) {
+		t.Errorf("question: %q", got.Question)
+	}
+}
+
+// One level down: a child story parked on its own backlog child moves no more
+// than that child does.
+func TestAStoryWaitingOnTheBacklogIsParked(t *testing.T) {
+	db := testDB(t)
+	parent := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"})
+	p := claimAs(t, db, "a1", parent.ID)
+	s, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "S", Level: "story", AssignedTo: "a2", Body: brief, Acceptance: "1. x"})
+	if _, err := db.CreateSubTask(s.ID, "a2", NewTask{Title: "T", AssignedTo: "a2", Body: brief, Backlog: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := db.GetTask(s.ID); st.State != TaskBlocked || st.BlockedOn != BlockedOnChildren {
+		t.Fatalf("story: %s/%s", st.State, st.BlockedOn)
+	}
+	if w, _ := db.WaitOnChildren(p.ID); len(w.Parked) != 1 || !w.Stuck() {
+		t.Fatalf("wait: %+v", w)
+	}
+	run, _ := db.StartRun(p.ID, "a1", p.Attempts, "")
+	if got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "handed to the story"}); err != nil || got.BlockedOn != BlockedOnHuman {
+		t.Fatalf("reply: %+v %v", got, err)
+	}
+
+	// With a child of the story that does move, the story moves.
+	if _, err := db.CreateSubTask(s.ID, "a2", NewTask{Title: "U", AssignedTo: "a2", Body: brief}); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := db.WaitOnChildren(p.ID); len(w.Moving) != 1 || w.Stuck() {
+		t.Fatalf("wait with a moving grandchild: %+v", w)
+	}
+}
+
+// A task with criteria that replies with only the backlog holding it is asked
+// about it at once, as a plain reply is — not called back twenty times to be
+// refused `task done` and failed (round 2, m2).
+func TestReplyOnlyWithTheBacklogAsks(t *testing.T) {
+	db := testDB(t)
+	story := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "S", Level: "story", Acceptance: "1. x"})
+	s := claimAs(t, db, "a1", story.ID)
+	t1, _ := db.CreateSubTask(s.ID, "a1", NewTask{Title: "T1", AssignedTo: "a2", Body: brief, Backlog: true})
+	run, _ := db.StartRun(s.ID, "a1", s.Attempts, "")
+	got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "planned; tickets in backlog"})
+	if err != nil || got.State != TaskBlocked || got.BlockedOn != BlockedOnHuman || !strings.Contains(got.Question, t1.ID) {
+		t.Fatalf("reply-only with only backlog: %+v %v", got, err)
+	}
+	if got.Continuations != 0 || got.Attempts != 0 {
+		t.Errorf("asking spent a continuation or an attempt: %d %d", got.Continuations, got.Attempts)
+	}
+}
+
+// Asked about its backlog, the person starts (or closes) the ticket on the
+// board instead of answering: that is the answer. The parent goes back to
+// waiting on its children, question gone, and is woken when they finish
+// (round 2, m3).
+func TestStartingTheBacklogAnswersTheQuestion(t *testing.T) {
+	db := testDB(t)
+	parent := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"})
+	p := claimAs(t, db, "a1", parent.ID)
+	b, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "B", AssignedTo: "a2", Body: brief, Backlog: true})
+	run, _ := db.StartRun(p.ID, "a1", p.Attempts, "")
+	if got, _ := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "mine done"}); got.BlockedOn != BlockedOnHuman {
+		t.Fatalf("not asked: %+v", got)
+	}
+	if _, err := db.StartTask(b.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.GetTask(p.ID)
+	if got.State != TaskBlocked || got.BlockedOn != BlockedOnChildren || got.Question != "" {
+		t.Fatalf("after the start: %s/%s q=%q", got.State, got.BlockedOn, got.Question)
+	}
+	if waiting, _ := db.WaitingOnPerson(10); len(waiting) != 0 {
+		t.Errorf("still in the inbox: %+v", waiting)
+	}
+	bc := claimAs(t, db, "a2", b.ID)
+	if err := db.FinishTask(bc.ID, "a2", TaskCompleted, "ok", bc.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	if woken, _, _ := db.WakeParents(time.Now()); len(woken) != 1 || woken[0].TaskID != p.ID {
+		t.Fatalf("wake: %+v", woken)
+	}
+
+	// Closing it answers too — and two levels up, through a parked story.
+	top := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a3", Title: "Top"})
+	tp := claimAs(t, db, "a3", top.ID)
+	s, _ := db.CreateSubTask(tp.ID, "a3", NewTask{Title: "S", Level: "story", AssignedTo: "a4", Body: brief, Acceptance: "1. x"})
+	x, _ := db.CreateSubTask(s.ID, "a4", NewTask{Title: "X", AssignedTo: "a4", Body: brief, Backlog: true})
+	run2, _ := db.StartRun(tp.ID, "a3", tp.Attempts, "")
+	if got, _ := db.FinishRun(run2.ID, RunOutcome{Liveness: RunCompleted, Result: "to the story"}); got.BlockedOn != BlockedOnHuman {
+		t.Fatalf("top not asked: %+v", got)
+	}
+	if _, err := db.CloseTask(x.ID, "owner", "not needed"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetTask(tp.ID); got.BlockedOn != BlockedOnChildren || got.Question != "" {
+		t.Fatalf("top after the close: %s/%s q=%q", got.State, got.BlockedOn, got.Question)
+	}
+
+	// A question that is not about the backlog is left alone.
+	other := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a5", Title: "Other"})
+	o := claimAs(t, db, "a5", other.ID)
+	y, _ := db.CreateSubTask(o.ID, "a5", NewTask{Title: "Y", AssignedTo: "a5", Body: brief, Backlog: true})
+	if err := db.BlockTaskAsking(o.ID, "a5", o.Attempts, BlockedOnHuman, "", "which colour?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StartTask(y.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetTask(o.ID); got.BlockedOn != BlockedOnHuman || got.Question != "which colour?" {
+		t.Fatalf("an unrelated question was cleared: %s q=%q", got.BlockedOn, got.Question)
 	}
 }

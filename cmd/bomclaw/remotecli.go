@@ -266,15 +266,21 @@ func runRemote(args []string) bool {
 	case "artifact get":
 		out, rest = takeFlag(rest, "out")
 	case "task review":
-		// A bare PR number names its repo by the folder it was typed in —
-		// the sandbox's, which the host cannot see. Pinned here as
-		// owner/name#N; left as it is when this folder has no GitHub origin,
-		// and the host then tries the project's primary repo.
-		if pr, r := takeFlag(rest, "pr"); pr != "" {
-			if repo := gitOriginRepo("."); repo != "" && isBarePR(pr) {
-				pr = repo + "#" + strings.TrimPrefix(strings.TrimSpace(pr), "#")
+		// A bare PR number picks among the project's repos by the folder it
+		// was typed in — the sandbox's, which the host cannot see. Its
+		// origin is read here and sent as --origin (owner/name only: the
+		// URL may carry a token).
+		if pr, _ := hasFlag(rest, "pr"); isBarePR(pr) {
+			if _, set := hasFlag(rest, "origin"); !set {
+				repo, present := gitOrigin(".")
+				if present && repo == "" {
+					fmt.Fprintln(os.Stderr, "task review: this folder's git origin is not a GitHub repo, so a PR number names nothing — give the PR's link")
+					os.Exit(1)
+				}
+				if repo != "" {
+					rest = append(rest, "--origin", repo)
+				}
 			}
-			rest = append(r, "--pr", pr)
 		}
 	}
 	if len(req.Stdin) > opsMaxContent {

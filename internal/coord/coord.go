@@ -931,8 +931,10 @@ func (db *DB) migrate() error {
 	// A review ends with the task, by whatever path it ends: done, fail,
 	// close, cancel, reject, a reaper. One trigger rather than a clause in
 	// each of those writes — and it holds for a binary that predates the
-	// stage, too, while a deploy has both running.
-	if _, err := db.conn.Exec(`CREATE TRIGGER IF NOT EXISTS tasks_stage_ends
+	// stage, too, while a deploy has both running. Versioned in its name:
+	// IF NOT EXISTS would keep an old body forever, so a changed one is a new
+	// name (and a DROP of the old).
+	if _, err := db.conn.Exec(`CREATE TRIGGER IF NOT EXISTS tasks_stage_ends_v1
 		AFTER UPDATE OF state ON tasks
 		WHEN NEW.stage != '' AND NEW.state IN ('` + TaskCompleted + `', '` + TaskFailed + `', '` + TaskCanceled + `', '` + TaskRejected + `')
 		BEGIN UPDATE tasks SET stage = '' WHERE id = NEW.id; END`); err != nil {

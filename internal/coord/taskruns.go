@@ -254,8 +254,9 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	// the same reason (FinishTask); this is the run that ended on a reply
 	// without typing it. What it does instead depends on the children
 	// (ChildWait): with some still moving it waits for them, as `task block
-	// --on children` would; with only backlog left nothing would ever wake
-	// it, so it asks a person to start or close them.
+	// --on children` would; when all that holds it waits on the backlog
+	// (ChildWait.Stuck) nothing would ever wake it, so it asks a person to
+	// start or close those tickets.
 	var waits ChildWait
 	if o.Liveness == RunCompleted || (o.Liveness == RunAdvanced && o.ReplyOnly) {
 		if waits, err = db.childWaitQ(tx, t.ID); err != nil {
@@ -285,23 +286,30 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(waits.Holding())))
 	}
 	askAboutBacklog := func() {
+		stuck := append(append([]Task{}, waits.Backlog...), waits.Parked...)
 		var ids []string
-		for i, c := range waits.Backlog {
+		for i, c := range stuck {
 			if i == 3 {
-				ids = append(ids, fmt.Sprintf("… +%d", len(waits.Backlog)-i))
+				ids = append(ids, fmt.Sprintf("… +%d", len(stuck)-i))
 				break
 			}
-			ids = append(ids, fmt.Sprintf("%s (%s)", c.ID, truncateRunes(c.Title, 40)))
+			how := "backlog"
+			if c.State != TaskBacklog {
+				how = "chờ ticket backlog"
+			}
+			ids = append(ids, fmt.Sprintf("%s (%s, %s)", c.ID, truncateRunes(c.Title, 40), how))
 		}
 		refund()
 		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnHuman, now
-		t.Question = fmt.Sprintf("Còn %d con ở backlog chưa ai start: %s. Start chúng, hay đóng để %s xong?",
-			len(waits.Backlog), strings.Join(ids, ", "), t.ID)
+		t.Question = fmt.Sprintf("%s còn %d con không tự chạy được: %s. Start ticket ở backlog thì %s tự chạy tiếp "+
+			"khi chúng xong; đóng chúng thì nó xong được. Hay trả lời ở đây.",
+			BacklogQuestionPrefix, len(stuck), strings.Join(ids, ", "), t.ID)
 		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
-			"The run ended with a reply while %d child task(s) sat in the backlog. They hold this task "+
-				"(it is not done before them) but nothing starts them, so a person is asked: start them "+
-				"(bomclaw task start --id <child>) and wait, or close them and finish.", len(waits.Backlog))))
-		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) in the backlog", len(waits.Backlog)))
+			"The run ended with a reply while %d child task(s) waited on the backlog (in it, or queued "+
+				"behind a ticket that is). They hold this task (it is not done before them) but nothing "+
+				"starts them, so a person is asked: start them (bomclaw task start --id <ticket>) and wait, "+
+				"or close them and finish.", len(stuck))))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) waiting on the backlog", len(stuck)))
 	}
 
 	liveness := o.Liveness
@@ -311,7 +319,7 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		case len(waits.Moving) > 0:
 			liveness = RunBlocked
 			waitOnChildren()
-		case len(waits.Backlog) > 0:
+		case waits.Stuck():
 			liveness = RunBlocked
 			askAboutBacklog()
 		default:
@@ -330,11 +338,17 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		// A task with criteria that only replied is called back until it
 		// types `task done` (classify). With children still moving, calling
 		// it back only to be refused is a run spent on nothing — up to
-		// MaxContinuations of them: it waits for them instead. Anything else
-		// (backlog only) it is called back to settle, as before.
+		// MaxContinuations of them: it waits for them instead. With only the
+		// backlog holding it, every call back is refused the same way, so a
+		// person is asked, as for a plain reply.
 		if o.ReplyOnly && len(waits.Moving) > 0 {
 			liveness = RunBlocked
 			waitOnChildren()
+			break
+		}
+		if o.ReplyOnly && waits.Stuck() {
+			liveness = RunBlocked
+			askAboutBacklog()
 			break
 		}
 		_ = notDone(fmt.Sprintf("advanced (continuation %d)", t.Continuations+1))
@@ -417,7 +431,7 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	}
 	t.UpdatedAt = now
 	if isTerminal(t.State) {
-		t.Stage = "" // tasks_stage_ends did the same to the row
+		t.Stage = "" // tasks_stage_ends_v1 did the same to the row
 	}
 	return t, nil
 }

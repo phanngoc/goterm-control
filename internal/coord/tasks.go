@@ -484,8 +484,8 @@ func (db *DB) RenewLease(taskID, agentID string) error {
 // sweep woke it counting them as finished — and are closed with it. Giving up
 // (fail, reject) is still allowed: that is not a claim the work is finished.
 //
-// A terminal state also ends a review (stage); the trigger tasks_stage_ends
-// does that for every path that finishes a task. See review.go.
+// A terminal state also ends a review (stage); the trigger
+// tasks_stage_ends_v1 does that for every path that finishes a task. See review.go.
 func (db *DB) FinishTask(taskID, agentID, state, result string, attempts int) error {
 	return db.finishTask(taskID, agentID, state, result, attempts, true)
 }
@@ -530,7 +530,7 @@ func (db *DB) completeParent(taskID, agentID, result string, attempts int) error
 		return err
 	}
 	if hold := w.Holding(); len(hold) > 0 {
-		return &OpenChildrenError{TaskID: taskID, Open: hold}
+		return &OpenChildrenError{TaskID: taskID, Open: hold, Wait: w}
 	}
 	now := ts(time.Now())
 	res, err := tx.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
@@ -620,6 +620,9 @@ func (db *DB) cancelTree(taskID, byAgent, person string) ([]string, error) {
 		canceled = append(canceled, next...)
 		frontier = next
 	}
+	// A ticket closed on the board may be what a waiting ancestor was asked
+	// about; see releaseBacklogWaits.
+	db.releaseBacklogWaits(taskID, byAgent)
 	return canceled, nil
 }
 

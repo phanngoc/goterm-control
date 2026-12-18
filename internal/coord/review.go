@@ -14,7 +14,7 @@ import (
 // query, the sweeps and every report keep reading the state they always did.
 // It is a stage beside the state, with the PR it is about, which the board and
 // `task show` read. A task that ends — done, fail, close, cancel — leaves the
-// stage (trigger tasks_stage_ends); the PR stays, as the record of what
+// stage (trigger tasks_stage_ends_v1); the PR stays, as the record of what
 // delivered it.
 //
 // The PR is always kept as a full link, https://github.com/<owner>/<name>/pull/<n>
@@ -81,10 +81,14 @@ func prLink(repo string, n int) string {
 
 // ResolvePR turns what `task review --pr` was given into the link to keep
 // (NormalizePRURL): a link as it is; "owner/name#123" against that repo; a
-// bare "123" or "#123" against originRepo — the GitHub repo of `git remote
-// origin` in the folder the command was typed in, which the caller reads —
-// or, when there is none, the project's primary GitHub repo. With neither it
-// is refused: a number alone does not say which repo.
+// bare "123" or "#123" against a repo of the task's project. originRepo is
+// the GitHub repo of `git remote origin` in the folder the command was typed
+// in ("" for none — the caller refuses an origin that is not GitHub): it
+// picks among the project's repos when it is one of them, and decides alone
+// only for a task with no project repos. Otherwise the project's primary repo
+// is used — a run's folder may well sit in an unrelated repo (runs/ is inside
+// goterm-shared). With no repo at all a number is refused: it does not say
+// which repo.
 func (db *DB) ResolvePR(channelID, originRepo, pr string) (string, error) {
 	pr = strings.TrimSpace(pr)
 	if pr == "" {
@@ -112,17 +116,30 @@ func (db *DB) ResolvePR(channelID, originRepo, pr string) (string, error) {
 	if !ok {
 		return "", notPR
 	}
-	repo := originRepo
-	if repo == "" && channelID != "" {
-		// Primary first (ListRepos' order).
+	var project []string // GitHub repos of the task's project, primary first
+	if channelID != "" {
 		if repos, err := db.ListRepos(channelID); err == nil {
 			for _, r := range repos {
 				if r.Provider == "" || r.Provider == "github" {
-					repo = r.Repo
-					break
+					project = append(project, r.Repo)
 				}
 			}
 		}
+	}
+	repo := ""
+	switch {
+	case originRepo != "" && len(project) == 0:
+		repo = originRepo
+	case originRepo != "":
+		repo = project[0]
+		for _, r := range project {
+			if strings.EqualFold(r, originRepo) {
+				repo = r
+				break
+			}
+		}
+	case len(project) > 0:
+		repo = project[0]
 	}
 	if repo == "" {
 		return "", fmt.Errorf("coord: PR %d of which repo? This folder has no GitHub `git remote origin` and the "+

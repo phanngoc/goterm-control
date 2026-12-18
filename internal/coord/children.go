@@ -218,24 +218,18 @@ func (db *DB) Children(parentID string) ([]Task, error) {
 // never reported on its own (PendingReports takes root tasks) — so a parent
 // that finishes first leaves that work running for nobody.
 //
-// Open lists the children that hold it (ChildWait.Holding): running, queued or
-// parked in the backlog. A child wedged behind a dependency that will not
-// complete is not among them — see ChildWait.
+// Open lists the children that hold it (ChildWait.Holding). A child wedged
+// behind a dependency that will not complete is not among them — see
+// ChildWait. Wait says which of them move by themselves, which only says
+// what the ways out are.
 type OpenChildrenError struct {
 	TaskID string
 	Open   []Task
+	Wait   ChildWait
 }
 
 func (e *OpenChildrenError) Error() string {
 	var items []string
-	moving, backlog := 0, 0
-	for _, c := range e.Open {
-		if c.State == TaskBacklog {
-			backlog++
-		} else {
-			moving++
-		}
-	}
 	for i, c := range e.Open {
 		if i == 5 {
 			items = append(items, fmt.Sprintf("… và %d con nữa", len(e.Open)-i))
@@ -243,14 +237,15 @@ func (e *OpenChildrenError) Error() string {
 		}
 		items = append(items, fmt.Sprintf("%s [%s] %s", c.ID, c.State, truncateRunes(c.Title, 60)))
 	}
-	// Only the ways out that lead somewhere. Waiting on children that are all
-	// in the backlog waits for nothing: no sweep starts them.
+	// Only the ways out that lead somewhere. Waiting on children that all
+	// wait for the backlog waits for nothing: no sweep starts a backlog
+	// ticket.
 	var ways []string
-	if moving > 0 {
+	if len(e.Wait.Moving) > 0 {
 		ways = append(ways, fmt.Sprintf("chờ chúng (bomclaw task block --id %s --on children)", e.TaskID))
 	}
-	if backlog > 0 {
-		ways = append(ways, "start con đang ở backlog (bomclaw task start --id <con>)")
+	if len(e.Wait.Backlog)+len(e.Wait.Parked) > 0 {
+		ways = append(ways, "start ticket đang ở backlog (bomclaw task start --id <ticket>)")
 	}
 	ways = append(ways, "đóng con không cần nữa (bomclaw task close --id <con> --reason …)")
 	return fmt.Sprintf("coord: %s còn %d con chưa xong: %s — %s",
@@ -265,12 +260,16 @@ func (e *OpenChildrenError) Error() string {
 // a child the sweep counts as finished, or a wait no sweep will ever end.
 type ChildWait struct {
 	// Moving will reach an end by themselves: queued, running, or waiting on
-	// their own children or on a person who is asked.
+	// their own children (that move) or on a person who is asked.
 	Moving []Task
 	// Backlog is parked until someone starts it. It holds the parent — the
 	// work is not done — but no sweep moves it, so waiting on it alone waits
 	// for nothing unless a person knows.
 	Backlog []Task
+	// Parked is not in the backlog itself but waits on it: queued --after a
+	// ticket that is (gatedCTE), or waiting on children of its own that are
+	// all backlog or parked. It holds the parent the way Backlog does.
+	Parked []Task
 	// Wedged is queued behind a dependency that failed, was closed or is gone
 	// (wedgedCTE). It will never run, so it does not hold the parent:
 	// WakeParents counts it as finished, and a parent that then finishes
@@ -280,10 +279,74 @@ type ChildWait struct {
 
 // Holding is every child that keeps the parent from being done.
 func (w ChildWait) Holding() []Task {
-	out := make([]Task, 0, len(w.Moving)+len(w.Backlog))
+	out := make([]Task, 0, len(w.Moving)+len(w.Backlog)+len(w.Parked))
 	out = append(out, w.Moving...)
-	return append(out, w.Backlog...)
+	out = append(out, w.Backlog...)
+	return append(out, w.Parked...)
 }
+
+// Stuck is true when children hold the parent and none of them moves: only a
+// person starting (or closing) a backlog ticket ends the wait.
+func (w ChildWait) Stuck() bool {
+	return len(w.Moving) == 0 && len(w.Backlog)+len(w.Parked) > 0
+}
+
+// BacklogQuestionPrefix opens the question FinishRun asks a person when all
+// that holds a task waits on the backlog. Starting or closing one of those
+// tickets on the board is an answer too (releaseBacklogWaits), and this is
+// how that question is told from any other.
+const BacklogQuestionPrefix = "Chờ ticket backlog:"
+
+// releaseBacklogWaits runs when a ticket leaves the backlog or is closed.
+// Every ancestor of it that was asked about its backlog (BacklogQuestionPrefix)
+// and is no longer stuck goes back to waiting on its children, question
+// cleared: WakeParents ends that wait like any other, rather than the task
+// waiting for a reply to a question the board has already answered. Best
+// effort — the start or close itself has happened.
+func (db *DB) releaseBacklogWaits(taskID, byAgent string) {
+	id := taskID
+	for depth := 0; depth <= MaxDepth; depth++ {
+		var parent string
+		if err := db.conn.QueryRow(`SELECT parent_id FROM tasks WHERE id = ?`, id).Scan(&parent); err != nil || parent == "" {
+			return
+		}
+		id = parent
+		p, err := db.GetTask(parent)
+		if err != nil {
+			return
+		}
+		if p.State != TaskBlocked || p.BlockedOn != BlockedOnHuman || !strings.HasPrefix(p.Question, BacklogQuestionPrefix) {
+			continue
+		}
+		w, err := db.WaitOnChildren(parent)
+		if err != nil || w.Stuck() {
+			continue
+		}
+		res, err := db.conn.Exec(`UPDATE tasks SET blocked_on = ?, question = '', reminded_at = '', updated_at = ?
+			WHERE id = ? AND state = ? AND blocked_on = ? AND question = ?`,
+			BlockedOnChildren, ts(time.Now()), parent, TaskBlocked, BlockedOnHuman, p.Question)
+		if err != nil {
+			return
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			_ = db.appendEvent(parent, byAgent, TaskBlocked, TaskBlocked,
+				"blocked on children: "+taskID+" moved the backlog it was asked about; it waits for its children again")
+		}
+	}
+}
+
+// gatedCTE names every queued ticket that waits — directly or along a chain
+// of --after — on a ticket in the backlog. Unlike wedgedCTE it will run, but
+// only once a person starts that ticket; nothing else moves it.
+const gatedCTE = `WITH RECURSIVE gated(id) AS (
+		SELECT d.task_id FROM task_deps d
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+		  JOIN tasks n ON n.id = d.needs_id AND n.state = '` + TaskBacklog + `'
+		UNION
+		SELECT d.task_id FROM gated g
+		  JOIN task_deps d ON d.needs_id = g.id
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+	) `
 
 // queryer is a connection or a transaction.
 type queryer interface {
@@ -302,27 +365,41 @@ func (db *DB) WaitOnChildren(parentID string) (ChildWait, error) {
 
 // childWaitQ is WaitOnChildren on a connection or a transaction.
 func (db *DB) childWaitQ(q queryer, parentID string) (ChildWait, error) {
+	return db.childWaitDepth(q, parentID, 0)
+}
+
+// childIDs is which of parentID's children the recursive CTE cte names in
+// its table name (wedgedCTE → "wedged", gatedCTE → "gated").
+func childIDs(q queryer, cte, name, parentID string) (map[string]bool, error) {
+	rows, err := q.Query(cte+`SELECT x.id FROM tasks x WHERE x.parent_id = ? AND x.id IN (SELECT id FROM `+name+`)`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
+func (db *DB) childWaitDepth(q queryer, parentID string, depth int) (ChildWait, error) {
 	var w ChildWait
 	open, err := db.openChildrenQ(q, parentID)
 	if err != nil || len(open) == 0 {
 		return w, err
 	}
-	rows, err := q.Query(wedgedCTE+`SELECT w.id FROM wedged w JOIN tasks t ON t.id = w.id WHERE t.parent_id = ?`, parentID)
+	wedged, err := childIDs(q, wedgedCTE, "wedged", parentID)
 	if err != nil {
 		return w, fmt.Errorf("wedged children of %s: %w", parentID, err)
 	}
-	wedged := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return w, err
-		}
-		wedged[id] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return w, err
+	gated, err := childIDs(q, gatedCTE, "gated", parentID)
+	if err != nil {
+		return w, fmt.Errorf("gated children of %s: %w", parentID, err)
 	}
 	for _, c := range open {
 		switch {
@@ -330,6 +407,20 @@ func (db *DB) childWaitQ(q queryer, parentID string) (ChildWait, error) {
 			w.Wedged = append(w.Wedged, c)
 		case c.State == TaskBacklog:
 			w.Backlog = append(w.Backlog, c)
+		case gated[c.ID]:
+			w.Parked = append(w.Parked, c)
+		case c.State == TaskBlocked && c.BlockedOn == BlockedOnChildren && depth < MaxDepth:
+			// A story waiting on children that themselves only wait for the
+			// backlog moves no more than they do.
+			sub, err := db.childWaitDepth(q, c.ID, depth+1)
+			if err != nil {
+				return w, err
+			}
+			if sub.Stuck() {
+				w.Parked = append(w.Parked, c)
+			} else {
+				w.Moving = append(w.Moving, c)
+			}
 		default:
 			w.Moving = append(w.Moving, c)
 		}

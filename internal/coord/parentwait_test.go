@@ -340,11 +340,19 @@ func TestResolvePR(t *testing.T) {
 	if _, err := db.AddRepo(ch.ID, "phanngoc/goterm-control", "", "", "", "bomclaw", true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.AddRepo(ch.ID, "phanngoc/goterm-docs", "", "", "", "bomclaw", false); err != nil {
+		t.Fatal(err)
+	}
 	bare, _ := db.CreateProject("bare", "no repo", "bomclaw", t.TempDir(), nil)
 	for _, c := range []struct{ ch, origin, in, want string }{
+		{ch.ID, "phanngoc/goterm-docs", "5", "https://github.com/phanngoc/goterm-docs/pull/5"}, // a project repo: it
 		{ch.ID, "", "123", "https://github.com/phanngoc/goterm-control/pull/123"},
 		{ch.ID, "", " #7 ", "https://github.com/phanngoc/goterm-control/pull/7"},
-		{ch.ID, "me/fork", "7", "https://github.com/me/fork/pull/7"}, // the folder's origin first
+		// The folder's origin picks among the project's repos, and only
+		// decides alone for a task with none: a run's folder sits in
+		// goterm-shared, which is nobody's PR repo.
+		{ch.ID, "me/fork", "7", "https://github.com/phanngoc/goterm-control/pull/7"},
+		{ch.ID, "PhanNgoc/goterm-control", "6", "https://github.com/phanngoc/goterm-control/pull/6"},
 		{bare.ID, "me/fork", "8", "https://github.com/me/fork/pull/8"},
 		{"", "me/fork", "#9", "https://github.com/me/fork/pull/9"},
 		{ch.ID, "", "other/repo#5", "https://github.com/other/repo/pull/5"},
@@ -364,6 +372,7 @@ func TestResolvePR(t *testing.T) {
 		{ch.ID, "https://github.com/o/n/pull/1\nX"}, {ch.ID, "https://u:p@github.com/o/n/pull/1"},
 		{ch.ID, "https://github.com:8443/o/n/pull/1"}, {ch.ID, "https://github.com/o/n/issues/1"},
 		{ch.ID, "https://github.com.evil.example/o/n/pull/1"}, {ch.ID, strings.Repeat("9", 600)},
+		{ch.ID, "https://github.com/../x/pull/1"}, {ch.ID, "https://github.com/o/./pull/1"}, {ch.ID, "../x#1"},
 	} {
 		if got, err := db.ResolvePR(c.ch, "", c.in); err == nil {
 			t.Errorf("ResolvePR(%q) = %q, want refused", c.in, got)

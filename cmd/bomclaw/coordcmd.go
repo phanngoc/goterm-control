@@ -392,8 +392,9 @@ func runTask(args []string) {
 		fs := flag.NewFlagSet("task review", flag.ExitOnError)
 		agent, dbPath := agentFlag(fs), dbFlag(fs)
 		id := fs.String("id", "", "Task id (required)")
-		pr := fs.String("pr", "", "The PR in review: its link, owner/name#N, or its number (repo of this folder's git remote origin, else the project's primary repo)")
+		pr := fs.String("pr", "", "The PR in review: its link, owner/name#N, or its number (the project's repo this folder's git origin is, else its primary repo)")
 		clear := fs.Bool("clear", false, "Take it out of review without finishing it (changes asked for, PR closed)")
+		originFlag := fs.String("origin", "", "owner/name of the GitHub origin a bare --pr number was typed under (a sandbox's client sets it; on the host it is read from git)")
 		fs.Parse(rest)
 		if *id == "" || (*pr == "") == !*clear {
 			fmt.Fprintln(os.Stderr, "Usage: bomclaw task review --id <task> (--pr <url|owner/name#N|N> | --clear)")
@@ -416,13 +417,24 @@ func runTask(args []string) {
 		if *clear {
 			task, err = db.ClearTaskReview(*id, by)
 		} else {
-			// A bare number names its repo by the folder it was typed in:
-			// `git remote origin` here. Not for a sandboxed turn's command,
-			// which runs in the gateway's folder — its client pinned the
-			// number to the sandbox's repo already (runRemote).
-			origin := ""
-			if turnScope() == nil {
-				origin = gitOriginRepo(".")
+			// A bare number picks among the project's repos by the folder it
+			// was typed in: `git remote origin` here (coord.ResolvePR). Not
+			// for a sandboxed turn's command, which runs in the gateway's
+			// folder — its client read the sandbox's origin and passed it as
+			// --origin (runRemote).
+			origin := strings.TrimSpace(*originFlag)
+			if origin != "" {
+				if _, err := coord.ParseGitHubRepo(origin); err != nil {
+					fmt.Fprintf(os.Stderr, "task review: --origin: %v\n", err)
+					os.Exit(1)
+				}
+			} else if turnScope() == nil && isBarePR(*pr) {
+				repo, present := gitOrigin(".")
+				if present && repo == "" {
+					fmt.Fprintln(os.Stderr, "task review: this folder's git origin is not a GitHub repo, so a PR number names nothing — give the PR's link")
+					os.Exit(1)
+				}
+				origin = repo
 			}
 			var link string
 			channel := ""
@@ -958,18 +970,21 @@ func runTask(args []string) {
 	}
 }
 
-// gitOriginRepo is owner/name of the GitHub repo `git remote origin` points
-// at in dir, or "" — not a git folder, no origin, not GitHub.
-func gitOriginRepo(dir string) string {
+// gitOrigin reads `git remote origin` in dir: owner/name when it is a GitHub
+// repo, and whether there is an origin at all — present with no repo is an
+// origin elsewhere (GitLab, a form ParseGitHubRepo does not read), which a
+// caller refuses rather than guess. The URL itself is never returned: it may
+// carry a token.
+func gitOrigin(dir string) (repo string, present bool) {
 	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return "", false
 	}
-	repo, err := coord.ParseGitHubRepo(strings.TrimSpace(string(out)))
+	repo, err = coord.ParseGitHubRepo(strings.TrimSpace(string(out)))
 	if err != nil {
-		return ""
+		return "", true
 	}
-	return repo
+	return repo, true
 }
 
 // stageLine is a task's workflow stage and PR, for `task show` and `task review`.

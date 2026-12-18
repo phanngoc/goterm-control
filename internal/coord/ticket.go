@@ -194,6 +194,7 @@ func (db *DB) StartTask(taskID, byAgent string) (*Task, error) {
 		return nil, fmt.Errorf("coord: %s moved on before it could be started — check its state", taskID)
 	}
 	_ = db.appendEvent(taskID, byAgent, TaskBacklog, TaskSubmitted, "started by "+byAgent)
+	db.releaseBacklogWaits(taskID, byAgent)
 	return db.GetTask(taskID)
 }
 
