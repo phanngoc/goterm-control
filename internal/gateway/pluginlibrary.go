@@ -34,8 +34,7 @@ const libraryFetches = 2
 // LibraryInstaller fetches declared plugins into the library, once each.
 type LibraryInstaller struct {
 	install func(root string, pp plugins.ProjectPlugin) plugins.LibraryResult
-	// owners says the folder of a bomclaw.json is a project of the owner's
-	// workspace. Only those fill the library unattended: it is the whole
+	// owners says a folder is in a project of the owner's workspace. Only those fill the library unattended: it is the whole
 	// machine's, read by the owner's turns, and a guest workspace's
 	// declaration must not choose what they read, nor have this process
 	// fetch for it outside the workspace's sandbox and its internet policy
@@ -47,7 +46,10 @@ type LibraryInstaller struct {
 	mu     sync.Mutex
 	busy   map[string]bool      // library folder → being fetched by this process
 	failed map[string]time.Time // library folder → when its fetch last failed
-	wg     sync.WaitGroup
+	// refused is by project and folder: a folder owners turned down for one
+	// project is still fetched for another (review #396 M5).
+	refused map[string]time.Time
+	wg      sync.WaitGroup
 }
 
 // NewLibraryInstaller is an installer that fetches anonymously.
@@ -56,60 +58,83 @@ func NewLibraryInstaller() *LibraryInstaller {
 		install: func(root string, pp plugins.ProjectPlugin) plugins.LibraryResult {
 			return plugins.InstallToLibrary(root, pp, plugins.LibraryOptions{Anonymous: true})
 		},
-		now:    time.Now,
-		slots:  make(chan struct{}, libraryFetches),
-		busy:   map[string]bool{},
-		failed: map[string]time.Time{},
+		now:     time.Now,
+		slots:   make(chan struct{}, libraryFetches),
+		busy:    map[string]bool{},
+		failed:  map[string]time.Time{},
+		refused: map[string]time.Time{},
 	}
 }
 
 // Request fetches r's plugin in the background, unless this process is
-// already fetching it or failed to within libraryRetryAfter. Never blocks:
-// it is the library listener, called from inside a turn's plugins.Load.
+// already fetching it or failed to within libraryRetryAfter, or r's project
+// is not the owner's. Never blocks: it is the library listener, called from
+// inside a turn's plugins.Load.
 func (li *LibraryInstaller) Request(r plugins.LibraryRequest) {
-	key, ok := li.claim(r)
+	if r.Library == "" || r.Plugin.Source == "" {
+		return
+	}
+	key := r.Library + "\x00" + plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref)
+	li.mu.Lock()
+	ok := li.wanted(r, key)
+	li.mu.Unlock()
 	if !ok {
 		return
 	}
 	li.wg.Add(1)
 	go func() {
 		defer li.wg.Done()
-		li.run(key, r)
+		// Whose project it is is a database read: off the turn's path, and
+		// before the folder is marked busy, so that a refused request holds
+		// up no one else's fetch of it.
+		if li.owners != nil && !li.owners(r.Project) {
+			li.refuse(r, key)
+			return
+		}
+		if li.claim(r, key) {
+			li.run(key, r)
+		}
 	}()
 }
 
-// claim marks r's folder busy, or says it is not to be fetched now.
-func (li *LibraryInstaller) claim(r plugins.LibraryRequest) (string, bool) {
-	if r.Library == "" || r.Plugin.Source == "" {
-		return "", false
-	}
-	key := r.Library + "\x00" + plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref)
-	li.mu.Lock()
-	defer li.mu.Unlock()
+// wanted says r's folder is to be fetched now. li.mu is held.
+func (li *LibraryInstaller) wanted(r plugins.LibraryRequest, key string) bool {
 	if li.busy[key] {
-		return "", false
+		return false
 	}
 	if at, ok := li.failed[key]; ok && li.now().Sub(at) < libraryRetryAfter {
-		return "", false
+		return false
+	}
+	at, ok := li.refused[r.Project+"\x00"+key]
+	return !ok || li.now().Sub(at) >= libraryRetryAfter
+}
+
+// claim marks r's folder busy, unless it is not to be fetched now.
+func (li *LibraryInstaller) claim(r plugins.LibraryRequest, key string) bool {
+	li.mu.Lock()
+	defer li.mu.Unlock()
+	if !li.wanted(r, key) {
+		return false
 	}
 	li.busy[key] = true
-	return key, true
+	return true
+}
+
+// refuse remembers that r's project may not fill the library — asked again
+// after libraryRetryAfter, like a failure — and says so once.
+func (li *LibraryInstaller) refuse(r plugins.LibraryRequest, key string) {
+	li.mu.Lock()
+	pk := r.Project + "\x00" + key
+	_, told := li.refused[pk]
+	li.refused[pk] = li.now()
+	li.mu.Unlock()
+	if !told {
+		log.Printf("plugins: not fetching %s for %s: only the owner's projects fill the library unattended — `bomclaw plugins install --project` in a terminal",
+			plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref), r.Project)
+	}
 }
 
 func (li *LibraryInstaller) run(key string, r plugins.LibraryRequest) {
-	if li.owners != nil && !li.owners(r.Project) {
-		// Asked again only after libraryRetryAfter, like a failure.
-		li.mu.Lock()
-		delete(li.busy, key)
-		_, told := li.failed[key]
-		li.failed[key] = li.now()
-		li.mu.Unlock()
-		if !told {
-			log.Printf("plugins: not fetching %s for %s: only the owner's projects fill the library unattended — `bomclaw plugins install --project` in a terminal",
-				plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref), r.Project)
-		}
-		return
-	}
 	li.slots <- struct{}{}
 	res := li.install(r.Library, r.Plugin)
 	<-li.slots

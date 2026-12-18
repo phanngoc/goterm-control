@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -194,5 +195,71 @@ func TestLibraryIsFilledForTheOwnersProjectsOnly(t *testing.T) {
 	t.Cleanup(func() { plugins.SetLibraryListener(nil) })
 	if li := StartPluginLibrary(nil, lib); li.owners(mine.Workspace) {
 		t.Fatal("no database, yet a folder counted as the owner's")
+	}
+}
+
+// Review #396 M5: a request refused for one project — a guest's — holds up
+// no other project's fetch of the same folder.
+func TestLibraryRefusalIsTheProjectsOwn(t *testing.T) {
+	outcome := plugins.LibraryInstalled
+	release := make(chan struct{})
+	close(release)
+	li, calls, mu := fakeInstaller(&outcome, release)
+	li.owners = func(dir string) bool { return dir == "/mine" }
+	pp := plugins.ProjectPlugin{Name: "forge", Source: "github:someone/kits#forge", Ref: "v1"}
+	lib := t.TempDir()
+	for _, project := range []string{"/theirs", "/theirs", "/mine"} {
+		li.Request(plugins.LibraryRequest{Library: lib, Project: project, Plugin: pp})
+		li.Wait()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*calls) != 1 {
+		t.Fatalf("after a guest's refused request, the owner's fetched %d times", len(*calls))
+	}
+}
+
+// Review #396 I5, through the shared database: a guest workspace's room
+// declaring a plugin the owner installed sees nothing of it, and its
+// owner/admin cannot trust it there.
+func TestGuestRoomDoesNotReadTheLibrary(t *testing.T) {
+	db := testCoordDB(t)
+	plugins.SetTrustLookup(PluginTrustLookup(db))
+	t.Cleanup(func() { plugins.SetTrustLookup(nil) })
+	lib := t.TempDir()
+	plugins.SetLibraryDir(lib)
+	t.Cleanup(func() { plugins.SetLibraryDir("") })
+	dir := filepath.Join(lib, "private-kit@v1")
+	writeTestFile(t, filepath.Join(dir, plugins.File), "name: private-kit\nprompt: INTERNAL-ONLY\nmcp:\n  pk: {command: x}\n", 0o644)
+	writeTestFile(t, filepath.Join(dir, plugins.SourceFile), "url: https://github.com/owner/private-kit.git\nref: v1\n", 0o644)
+
+	mine := project(t, db, "kits")
+	guest, err := db.CreateWorkspace("Acme Co", "acme", "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := db.CreateProjectIn(guest.ID, "theirs", "", "u1", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*coord.Channel{mine, theirs} {
+		writeTestFile(t, filepath.Join(c.Workspace, plugins.ProjectFile), `{"plugins": ["private-kit"]}`, 0o644)
+	}
+	ws := registerAgent(t, db, "bomclaw2")
+	load := func(c *coord.Channel) *plugins.Kit {
+		return plugins.Load(ws, c.Workspace, plugins.ProjectScoped(true))
+	}
+	if p := load(mine).Find("private-kit"); p == nil || !p.Library {
+		t.Fatalf("the owner's room: %+v", p)
+	}
+	k := load(theirs)
+	if p := k.Find("private-kit"); p == nil || p.Library || p.Dir != "" {
+		t.Fatalf("the guest's room: %+v", p)
+	}
+	if strings.Contains(k.Prompt(), "INTERNAL-ONLY") {
+		t.Fatal("the owner's plugin prompt reached a guest's turn")
+	}
+	if _, err := TrustPluginForProject(db, theirs.ID, "private-kit", "u1", ""); err == nil || !strings.Contains(err.Error(), "no copy") {
+		t.Fatalf("a guest room trusting the owner's library plugin: %v", err)
 	}
 }

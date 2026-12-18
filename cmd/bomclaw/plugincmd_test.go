@@ -264,9 +264,15 @@ func TestPluginsInstallForProjectCLI(t *testing.T) {
 		t.Fatalf("scoped list row = %q\n%s", row, out)
 	}
 
-	out, _, code = runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)
-	if code != 0 || !strings.Contains(out, "present") {
-		t.Fatalf("second install: exit %d\n%s", code, out)
+	out, errOut, code = runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)
+	if code != 0 || !strings.Contains(out, "present") || strings.Contains(errOut, "no room of the owner's") {
+		t.Fatalf("second install: exit %d\n%s\n%s", code, out, errOut)
+	}
+	// A folder that is no room: installed, but its turns will not read it.
+	loose := t.TempDir()
+	write(filepath.Join(loose, plugins.ProjectFile), `{"plugins": [{"name": "forge", "source": "file://`+filepath.ToSlash(repo)+`#kits/forge", "ref": "v1.0.0"}]}`, 0o644)
+	if out, errOut, code := runCLIEnv(t, dbPath, env, "plugins", "install", "--project", loose); code != 0 || !strings.Contains(errOut, "no room of the owner's workspace") {
+		t.Fatalf("a folder that is no room: exit %d\n%s\n%s", code, out, errOut)
 	}
 
 	// A source that cannot be used: exit 1, and the reason.

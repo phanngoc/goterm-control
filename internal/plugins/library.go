@@ -244,11 +244,18 @@ func orUnknown(s string) string {
 	return s
 }
 
+// ReadsLibrary says whether a turn in dir reads the machine library: dir is
+// in a room of the owner's workspace, by the installed trust lookup.
+func ReadsLibrary(dir string) bool {
+	pt, err := projectTrustFor(absOrEmpty(dir))
+	return err == nil && pt != nil && pt.Owner
+}
+
 // LibraryRequest is a plugin a project declares with a source that the
 // machine library does not have: what the library listener receives.
 type LibraryRequest struct {
 	Library string        // the library's folder
-	Project string        // the folder of the bomclaw.json that declares it
+	Project string        // the turn's folder, or the room's for a sweep: whose project it is
 	Plugin  ProjectPlugin // as declared
 }
 
@@ -437,17 +444,47 @@ func lockLibraryFolder(root, folder string) (func(), error) {
 		if !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
-		st, serr := os.Stat(path)
-		if serr != nil || time.Since(st.ModTime()) < libraryLockStale {
+		if !breakStaleLock(path, token) {
 			return nil, errLibraryBusy
 		}
-		os.Remove(path) // left by a process that died mid-fetch
 	}
 	return nil, errLibraryBusy
 }
 
+// breakStaleLock removes the lock at path when it is older than any install
+// may take — left by a process that died mid-fetch — and says whether it did.
+func breakStaleLock(path, token string) bool {
+	seen, err := os.Lstat(path)
+	if err != nil || time.Since(seen.ModTime()) < libraryLockStale {
+		return false
+	}
+	return takeStaleLock(path, seen, token)
+}
+
+// takeStaleLock removes the lock at path if it is still the file seen. Two
+// processes may find the same stale lock, and one may have broken it and
+// taken a fresh one before the other acts: each moves what is at path aside
+// under its own name first — only one can — and removes it only when it is
+// the very file it found stale; a fresh one is put back (review #396 M2/N1).
+func takeStaleLock(path string, seen os.FileInfo, token string) bool {
+	os.SameFile(seen, seen) // Windows: read its file id now, while path still names it
+	aside := path + ".stale-" + strings.Fields(token)[2]
+	if err := os.Rename(path, aside); err != nil {
+		return false // another process moved it first
+	}
+	// The same file, and not a fresh one that was given its number again.
+	if moved, err := os.Lstat(aside); err == nil && os.SameFile(seen, moved) && moved.ModTime().Equal(seen.ModTime()) {
+		os.Remove(aside)
+		return true
+	}
+	os.Link(aside, path) // back where it was, unless yet another is there by now
+	os.Remove(aside)
+	return false
+}
+
 // CleanLibrary removes what a process that died mid-install left in the
-// library — a staging folder (.install-*) or a lock — once it is older than
+// library — a staging folder (.install-*), a lock, or one moved aside to be
+// broken — once it is older than
 // any install may take. Load passes them by; nothing else would remove them.
 func CleanLibrary(root string) []string {
 	entries, err := os.ReadDir(root)
@@ -457,7 +494,8 @@ func CleanLibrary(root string) []string {
 	var gone []string
 	for _, e := range entries {
 		n := e.Name()
-		if !strings.HasPrefix(n, ".install-") && !(strings.HasPrefix(n, ".") && strings.HasSuffix(n, ".lock")) {
+		lock := strings.HasPrefix(n, ".") && (strings.HasSuffix(n, ".lock") || strings.Contains(n, ".lock.stale-"))
+		if !strings.HasPrefix(n, ".install-") && !lock {
 			continue
 		}
 		info, err := e.Info()

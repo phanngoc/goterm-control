@@ -260,12 +260,34 @@ func Copy(fromWorkspace, toWorkspace, name string) (*Installed, error) {
 // ReadSource returns where an installed plugin came from.
 func ReadSource(dir string) (Source, error) {
 	var s Source
-	data, err := os.ReadFile(filepath.Join(dir, SourceFile))
+	// A few lines, read on every scoped turn and every library listing: not
+	// through a link, not a FIFO or a device, not without end (review #396
+	// N3).
+	path := filepath.Join(dir, SourceFile)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return s, err
 	}
+	if !info.Mode().IsRegular() {
+		return s, fmt.Errorf("%s is not a regular file", SourceFile)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return s, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSourceFile+1))
+	if err != nil {
+		return s, err
+	}
+	if len(data) > maxSourceFile {
+		return s, fmt.Errorf("%s is over %d bytes", SourceFile, maxSourceFile)
+	}
 	return s, yaml.Unmarshal(data, &s)
 }
+
+// maxSourceFile bounds what ReadSource reads.
+const maxSourceFile = 64 << 10
 
 func writeSource(dir string, s Source) error {
 	data, err := yaml.Marshal(s)
@@ -369,23 +391,31 @@ func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error
 // anonymousEnv is the environment of an anonymous git: the process's,
 // less everything that would let git or curl act as the user — the home it
 // reads .gitconfig and .netrc from (curl sends a .netrc login to whatever
-// host asks, credential helper or not), the configuration passed in the
-// environment, and the programs it would ask for a password.
+// host asks, credential helper or not), and every GIT_* variable: the
+// configuration passed in the environment, the programs it would ask for a
+// password, a client certificate (GIT_SSL_CERT/KEY), and GIT_ALLOW_PROTOCOL,
+// which overrides protocol.allow and would let an insteadOf reach ssh or a
+// file again (review #396 M6). Only the certificates git is to believe are
+// kept, and the protocols are set again from anonymousSchemes.
 func anonymousEnv(env []string, home string) []string {
-	out := make([]string, 0, len(env)+3)
+	out := make([]string, 0, len(env)+4)
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		switch {
-		case strings.EqualFold(k, "HOME"), strings.EqualFold(k, "XDG_CONFIG_HOME"),
-			strings.EqualFold(k, "USERPROFILE"), strings.EqualFold(k, "HOMEDRIVE"), strings.EqualFold(k, "HOMEPATH"),
-			strings.EqualFold(k, "NETRC"), strings.EqualFold(k, "CURL_HOME"),
-			strings.EqualFold(k, "GIT_ASKPASS"), strings.EqualFold(k, "SSH_ASKPASS"),
-			strings.HasPrefix(strings.ToUpper(k), "GIT_CONFIG"), strings.HasPrefix(strings.ToUpper(k), "GIT_SSH"):
+		switch u := strings.ToUpper(k); {
+		case u == "GIT_SSL_CAINFO", u == "GIT_SSL_CAPATH":
+			// whom to believe, not who this is
+		case strings.HasPrefix(u, "GIT_"),
+			u == "HOME", u == "XDG_CONFIG_HOME", u == "USERPROFILE", u == "HOMEDRIVE", u == "HOMEPATH",
+			u == "NETRC", u == "CURL_HOME", u == "SSH_ASKPASS":
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "HOME="+home, "GIT_CONFIG_GLOBAL="+os.DevNull)
+	protocols := make([]string, 0, len(anonymousSchemes))
+	for _, scheme := range anonymousSchemes {
+		protocols = append(protocols, strings.TrimSuffix(scheme, "://"))
+	}
+	out = append(out, "HOME="+home, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ALLOW_PROTOCOL="+strings.Join(protocols, ":"))
 	if runtime.GOOS == "windows" {
 		out = append(out, "USERPROFILE="+home)
 	}

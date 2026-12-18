@@ -153,9 +153,17 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	if scoped {
 		sc = scopeFor(turnWorkspace, pt, &k.Errors)
 		k.Scoped, k.Project = true, sc.ref
-		sc.library = LibraryDir()
+		lib := LibraryDir()
 		if o.library != nil {
-			sc.library = *o.library
+			lib = *o.library
+		}
+		// The library is the owner's: read in their rooms only — not in a
+		// guest workspace's, not in a folder that is no room, not when the
+		// lookup failed (review #396 I5).
+		if pt != nil && pt.Owner {
+			sc.library = lib
+		} else if lib != "" {
+			sc.notOwners = true
 		}
 	}
 

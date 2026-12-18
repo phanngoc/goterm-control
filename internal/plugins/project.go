@@ -298,6 +298,9 @@ type projectScope struct {
 	inProject bool
 	// library is the machine library this load reads; "" for none.
 	library string
+	// notOwners: the machine has a library, but this turn is not in a room
+	// of the owner's and does not read it.
+	notOwners bool
 	// conflict says, by name, why the library's folder of a declared
 	// name@ref is not used (fromLibrary).
 	conflict map[string]string
@@ -475,6 +478,10 @@ func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) 
 	if c := sc.conflict[d.Name]; c != "" {
 		return "khai báo trong " + where + ": " + c
 	}
+	if sc.notOwners {
+		// Nothing about what the library holds: it is not this turn's to see.
+		return "khai báo trong " + where + " nhưng thư viện plugin của máy chỉ phục vụ phòng của chủ máy (workspace mặc định), lượt ở đây không đọc nó — đưa plugin vào repo của dự án (" + ProjectDir + "/" + d.Name + ")"
+	}
 	ref := sc.ref
 	if ref == "" {
 		ref = "<phòng>"
@@ -483,7 +490,9 @@ func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) 
 	}
 	why := "khai báo trong " + where + " nhưng chưa cài vào máy này — `bomclaw plugins install --project " + ref + "`"
 	if sc.library != "" {
-		*wanted = append(*wanted, LibraryRequest{Library: sc.library, Project: sc.dir, Plugin: d})
+		// The turn's folder, as the sweep gives the room's: the room is what
+		// the installer checks, and a bomclaw.json above it is in none.
+		*wanted = append(*wanted, LibraryRequest{Library: sc.library, Project: sc.turn, Plugin: d})
 	}
 	return why
 }

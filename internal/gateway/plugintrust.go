@@ -28,7 +28,8 @@ func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
 		if err != nil {
 			return nil, err
 		}
-		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}, About: map[string]plugins.TrustRecord{}}
+		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}, About: map[string]plugins.TrustRecord{},
+			Owner: c.WorkspaceID == coord.DefaultWorkspaceID}
 		labels := map[string]string{} // one account read per person, not per plugin
 		for _, r := range rows {
 			by, ok := labels[r.TrustedBy]
@@ -204,7 +205,7 @@ func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.
 	case p == nil:
 		return nil, fmt.Errorf("no plugin %q in %s (%s)", name, c.ID, c.Workspace)
 	case p.Dir == "":
-		return nil, fmt.Errorf("%s is not on this machine yet: %s", name, strings.Join(p.Reasons, "; "))
+		return nil, fmt.Errorf("%s has no copy this project's turns load: %s", name, strings.Join(p.Reasons, "; "))
 	case p.Kind != plugins.KindPlugin || p.Status == plugins.Broken:
 		return nil, fmt.Errorf("%s is not a plugin that can run code here", name)
 	case p.Scope == plugins.ScopeAgent:

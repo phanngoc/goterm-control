@@ -20,8 +20,10 @@ import (
 //     repo checked out there — runs code when the project trusts it, or when
 //     the agent trusts it as before: it is the agent's, not the project's.
 //   - a plugin from the machine library (library.go) runs code only when the
-//     project trusts it: the project's bomclaw.json put it there. Outside a
-//     project, or when the lookup fails, it runs none.
+//     project trusts it: the project's bomclaw.json put it there. The library
+//     is read in the owner's rooms only (ProjectTrust.Owner): outside a
+//     project, in a guest workspace's, or when the lookup fails, it is not
+//     there at all.
 //
 // Outside every project, with no lookup installed, or when the lookup fails,
 // trust is the agent's list by name, as it always was — the library aside.
@@ -36,6 +38,11 @@ type ProjectTrust struct {
 	// has been told since. Optional: without it a stale trust is still
 	// untrusted, only its reason is vaguer.
 	About map[string]TrustRecord
+	// Owner says the project is one of the machine owner's — a room of the
+	// default workspace. Only its turns read the machine library: the owner
+	// fills it, private sources included, and a guest workspace's turn must
+	// not see what they installed (review #396 I5).
+	Owner bool
 }
 
 // TrustRecord is the story of one project trust, for people.

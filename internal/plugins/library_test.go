@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -60,6 +61,17 @@ func scopedWith(lib string) []LoadOption {
 	return []LoadOption{ProjectScoped(true), Library(lib)}
 }
 
+// ownerRooms makes every folder a room of the owner's workspace, as the
+// shared database answers for the owner's projects: only their turns read
+// the machine library.
+func ownerRooms(t *testing.T) {
+	t.Helper()
+	SetTrustLookup(func(dir string) (*ProjectTrust, error) {
+		return &ProjectTrust{Project: "ch_" + filepath.Base(dir), Plugins: map[string]string{}, Owner: true}, nil
+	})
+	t.Cleanup(func() { SetTrustLookup(nil) })
+}
+
 func TestLibraryFolderAndSource(t *testing.T) {
 	for _, c := range []struct{ name, ref, want string }{
 		{"forge", "v1.2.0", "forge@v1.2.0"},
@@ -102,6 +114,7 @@ func TestLibraryFolderAndSource(t *testing.T) {
 // since it brings code — from ~/.bomclaw/plugins/<name>@<ref>. The next
 // install does not fetch again; a new ref is a new folder.
 func TestDeclaredSourceInstallsOnceIntoTheLibrary(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, "v1"))
@@ -164,6 +177,7 @@ func TestDeclaredSourceInstallsOnceIntoTheLibrary(t *testing.T) {
 // A project pinned to a ref gets that ref or nothing — never another ref of
 // the same name that happens to be there.
 func TestDeclaredRefIsNotSwappedForAnother(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, "v1"))
@@ -177,6 +191,7 @@ func TestDeclaredRefIsNotSwappedForAnother(t *testing.T) {
 }
 
 func TestDeclaredCommitRef(t *testing.T) {
+	ownerRooms(t)
 	url, commit := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, commit))
@@ -205,7 +220,7 @@ func TestLibraryPluginRunsOnTheProjectsTrust(t *testing.T) {
 	if err := st.Save(agent); err != nil {
 		t.Fatal(err)
 	}
-	pt := &ProjectTrust{Project: "ch_kits", Plugins: map[string]string{}}
+	pt := &ProjectTrust{Project: "ch_kits", Plugins: map[string]string{}, Owner: true}
 	withTrust(t, map[string]*ProjectTrust{project: pt})
 	if p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge"); !p.Untrusted {
 		t.Fatalf("the agent's trust by name ran library code: trusted_by=%s", p.TrustedBy)
@@ -229,6 +244,7 @@ func TestLibraryPluginRunsOnTheProjectsTrust(t *testing.T) {
 // On a name, the project's repo and the agent's own copy beat the library
 // (plan §3.3) — an agent that revised a plugin keeps its revision.
 func TestLibraryLosesANameToTheAgentAndTheRepo(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, "v1"))
@@ -249,6 +265,7 @@ func TestLibraryLosesANameToTheAgentAndTheRepo(t *testing.T) {
 // says so (review #388 M3): the agent runs something other than what the
 // project asked for.
 func TestAgentCopyOfAnotherSourceIsNoted(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, "v1"))
@@ -306,6 +323,7 @@ func TestAgentCopyOfAnotherSourceIsNoted(t *testing.T) {
 // The library folder of a declared name@ref that came from somewhere else
 // is not the plugin the project asked for: not used, not replaced.
 func TestLibraryConflictIsReportedNotReplaced(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	other, _ := kitRepo(t)
 	lib, agent, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
@@ -334,6 +352,7 @@ func TestLibraryConflictIsReportedNotReplaced(t *testing.T) {
 // available — the turn knows it is there — and a name declared without a
 // source takes the library's copy installed last.
 func TestLibraryUndeclaredIsAvailable(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, a, forgeAt(url, "v1"))
@@ -385,6 +404,7 @@ func TestFlagOffIgnoresTheLibrary(t *testing.T) {
 // listener for it, and goes on: once per load, not when Quiet, not when no
 // library is set, not once it is there.
 func TestLibraryListenerIsAskedForWhatIsMissing(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, project, forgeAt(url, "v1"), "ghost")
@@ -402,9 +422,22 @@ func TestLibraryListenerIsAskedForWhatIsMissing(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("asked again: %+v", got)
 	}
+	// A turn below the bomclaw.json asks with its own folder — what the
+	// installer checks is a room's — not the file's, which may be above
+	// every room (review #396 N2).
+	sub := filepath.Join(project, "app")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	Load(agent, sub, scopedWith(lib)...)
+	if len(got) != 1 || got[0].Project != sub {
+		t.Fatalf("from a subfolder: %+v", got)
+	}
+	got = nil
 	InstallDeclared(project, lib, LibraryOptions{})
 	Load(agent, project, scopedWith(lib)...)
-	if len(got) != 1 {
+	if len(got) != 0 {
 		t.Fatalf("asked for what is installed: %+v", got)
 	}
 }
@@ -473,6 +506,7 @@ func TestLibraryLockLetsOneFetch(t *testing.T) {
 }
 
 func TestInstallDeclaredNameOnlyAndNoFile(t *testing.T) {
+	ownerRooms(t)
 	lib, project := t.TempDir(), t.TempDir()
 	if res, err := InstallDeclared(project, lib, LibraryOptions{}); err != nil || len(res) != 0 {
 		t.Fatalf("no bomclaw.json: %+v %v", res, err)
@@ -538,29 +572,83 @@ func TestLibraryInstallRefusesALinkedManifest(t *testing.T) {
 	}
 }
 
-// Review #396 I1: a folder with a bomclaw.json that is no room — or a trust
-// lookup that failed — leaves a library plugin's code off, whatever the
-// agent trusts by name. (bomclaw3's probe P1.)
-func TestLibraryCodeNeedsAProjectTrustOutsideARoom(t *testing.T) {
+// Review #396 I1 and I5: the library is read in the owner's rooms only. In
+// a folder that is no room, when the trust lookup fails, and in a guest
+// workspace's room, a turn sees nothing the owner installed — not its code
+// on the agent's trust by name (I1, bomclaw3's probe P1), not its skills by
+// a name-only declaration, not the owner's source in a conflict line (I5) —
+// and asks for no fetch. The agent's own copy of the name still loads.
+func TestLibraryIsReadInTheOwnersRoomsOnly(t *testing.T) {
 	url, _ := kitRepo(t)
-	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
-	declare(t, project, forgeAt(url, "v1"))
-	InstallDeclared(project, lib, LibraryOptions{})
+	lib, agent, mine := t.TempDir(), t.TempDir(), t.TempDir()
+	declare(t, mine, forgeAt(url, "v1"))
+	if res, _ := InstallDeclared(mine, lib, LibraryOptions{}); res[0].Outcome != LibraryInstalled {
+		t.Fatalf("install: %+v", res[0])
+	}
 	var st State
 	st.SetTrusted("forge", true)
 	if err := st.Save(agent); err != nil {
 		t.Fatal(err)
 	}
-	k := Load(agent, project, scopedWith(lib)...) // no lookup: no room
-	p := mustFind(t, k, "forge")
-	if _, server := k.Servers["forge"]; !p.Untrusted || server || p.TrustedBy != "" {
-		t.Fatalf("the agent's trust by name ran library code: untrusted=%v by=%q server=%v", p.Untrusted, p.TrustedBy, server)
+	var asked []LibraryRequest
+	SetLibraryListener(func(r LibraryRequest) { asked = append(asked, r) })
+	t.Cleanup(func() { SetLibraryListener(nil) })
+
+	// The owner's room reads it — the baseline the cases below differ from.
+	withTrust(t, map[string]*ProjectTrust{mine: {Project: "ch_mine", Plugins: map[string]string{}, Owner: true}})
+	if p := mustFind(t, Load(agent, mine, scopedWith(lib)...), "forge"); !p.Library || p.Status != Active {
+		t.Fatalf("the owner's room: library=%v %s %v", p.Library, p.Status, p.Reasons)
 	}
-	// The agent's own installed copy of that name still runs on its trust.
-	mine := plugin(t, filepath.Join(agent, Dir), "forge", "description: mine\nmcp:\n  forge: {command: x}\n")
-	writeFile(t, filepath.Join(mine, SourceFile), "url: https://example.com/forge.git\n", 0o644)
-	if p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge"); p.Library || p.Untrusted {
-		t.Fatalf("the agent's own copy: library=%v untrusted=%v", p.Library, p.Untrusted)
+
+	lookups := map[string]TrustLookup{
+		"no room":       func(string) (*ProjectTrust, error) { return nil, nil },
+		"lookup failed": func(string) (*ProjectTrust, error) { return nil, errors.New("database is locked") },
+		"guest room": func(string) (*ProjectTrust, error) {
+			return &ProjectTrust{Project: "ch_acme--theirs", Plugins: map[string]string{}}, nil
+		},
+	}
+	for name, lookup := range lookups {
+		SetTrustLookup(lookup)
+		for _, c := range []struct {
+			decl     any
+			ownersOK bool // the line may name the owner's source: the guest wrote it
+		}{
+			{forgeAt(url, "v1"), true}, // the owner's very source
+			{"forge", false},           // by name: whatever the machine has
+			{map[string]string{"name": "forge", "source": "https://example.com/other.git", "ref": "v1"}, false}, // same folder, other source
+		} {
+			theirs := t.TempDir()
+			declare(t, theirs, c.decl)
+			asked = nil
+			k := Load(agent, theirs, scopedWith(lib)...)
+			p := mustFind(t, k, "forge")
+			_, server := k.Servers["forge"]
+			why := strings.Join(p.Reasons, ";")
+			if p.Library || p.Dir != "" || server || p.Status == Active {
+				t.Errorf("%s, %v: library=%v dir=%q server=%v %s", name, c.decl, p.Library, p.Dir, server, p.Status)
+			}
+			if strings.Contains(k.Prompt(), "forging") || strings.Contains(k.Prompt(), lib) {
+				t.Errorf("%s, %v: the owner's plugin is in the prompt", name, c.decl)
+			}
+			if !c.ownersOK && strings.Contains(why, "kits/forge") {
+				t.Errorf("%s, %v: the owner's source is in the line: %s", name, c.decl, why)
+			}
+			if len(asked) != 0 {
+				t.Errorf("%s, %v: asked for a fetch: %+v", name, c.decl, asked)
+			}
+		}
+		// The agent's own installed copy of the name: its, on its trust.
+		own := t.TempDir()
+		ownAgent := t.TempDir()
+		if err := st.Save(ownAgent); err != nil {
+			t.Fatal(err)
+		}
+		copyDir := plugin(t, filepath.Join(ownAgent, Dir), "forge", "description: mine\nmcp:\n  forge: {command: x}\n")
+		writeFile(t, filepath.Join(copyDir, SourceFile), "url: https://example.com/forge.git\n", 0o644)
+		declare(t, own, "forge")
+		if p := mustFind(t, Load(ownAgent, own, scopedWith(lib)...), "forge"); p.Library || p.Untrusted {
+			t.Errorf("%s: the agent's own copy: library=%v untrusted=%v", name, p.Library, p.Untrusted)
+		}
 	}
 }
 
@@ -619,6 +707,7 @@ func TestAnonymousFetchSendsNoNetrcLogin(t *testing.T) {
 // system folds case. The turn says so, instead of "not installed — install
 // it" while install answers conflict; and it does not ask for a fetch.
 func TestLibraryRefCaseIsOneFolderOnAFoldingDisk(t *testing.T) {
+	ownerRooms(t)
 	url, _ := kitRepo(t)
 	lib, agent, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	declare(t, a, forgeAt(url, "v1"))
@@ -684,10 +773,10 @@ func TestDeclaredPluginsIsWhatATurnReads(t *testing.T) {
 func TestCleanLibrary(t *testing.T) {
 	lib := t.TempDir()
 	old := time.Now().Add(-libraryLockStale - time.Minute)
-	for _, n := range []string{".install-forge-1", ".forge@v1.lock"} {
+	for _, n := range []string{".install-forge-1", ".forge@v1.lock", ".forge@v2.lock.stale-00aa"} {
 		p := filepath.Join(lib, n)
 		writeFile(t, filepath.Join(p, "x"), "", 0o644)
-		if n == ".forge@v1.lock" {
+		if strings.Contains(n, ".lock") {
 			os.RemoveAll(p)
 			writeFile(t, p, "1 then\n", 0o644)
 		}
@@ -697,12 +786,105 @@ func TestCleanLibrary(t *testing.T) {
 	plugin(t, lib, "forge@v1", "name: forge\n")
 	os.Chtimes(filepath.Join(lib, "forge@v1"), old, old)
 	gone := CleanLibrary(lib)
-	if strings.Join(gone, ",") != ".forge@v1.lock,.install-forge-1" {
+	if strings.Join(gone, ",") != ".forge@v1.lock,.forge@v2.lock.stale-00aa,.install-forge-1" {
 		t.Fatalf("removed %v", gone)
 	}
 	for _, keep := range []string{".install-forge-2", "forge@v1"} {
 		if _, err := os.Stat(filepath.Join(lib, keep)); err != nil {
 			t.Errorf("%s was removed", keep)
 		}
+	}
+}
+
+// Review #396 M2/N1: a stale lock is broken; a fresh one is not; and a lock
+// found stale that someone broke and took again since is put back, not
+// removed — even with the same contents.
+func TestLibraryBreaksOnlyTheStaleLock(t *testing.T) {
+	lib := t.TempDir()
+	path := filepath.Join(lib, ".forge@v1.lock")
+	old := time.Now().Add(-libraryLockStale - time.Minute)
+	const me = "1 now 00aa\n"
+
+	writeFile(t, path, "7 then dead\n", 0o644)
+	if breakStaleLock(path, me) {
+		t.Fatal("broke a fresh lock")
+	}
+	os.Chtimes(path, old, old)
+	if !breakStaleLock(path, me) {
+		t.Fatal("did not break a stale lock")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("the stale lock is still there: %v", err)
+	}
+
+	// Found stale, then broken and taken by another before this one acts.
+	writeFile(t, path, "", 0o644)
+	os.Chtimes(path, old, old)
+	seen, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(path)
+	writeFile(t, path, "", 0o644) // the other's, written as empty as the dead one's
+	if takeStaleLock(path, seen, me) {
+		t.Fatal("took the lock another process holds")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the other's lock was not put back: %v", err)
+	}
+	if left, _ := filepath.Glob(path + ".stale-*"); len(left) != 0 {
+		t.Fatalf("left %v", left)
+	}
+}
+
+// Review #396 M6: an anonymous git gets no GIT_* of the process's — not
+// GIT_ALLOW_PROTOCOL, which would open file:// or ssh again, not a client
+// certificate — but the certificates it is to believe, and its own.
+func TestAnonymousEnvKeepsNoGitVariable(t *testing.T) {
+	saved := anonymousSchemes
+	anonymousSchemes = []string{"https://"}
+	t.Cleanup(func() { anonymousSchemes = saved })
+	out := anonymousEnv([]string{
+		"PATH=/bin", "HOME=/home/me", "NETRC=/n", "CURL_HOME=/c", "XDG_CONFIG_HOME=/x",
+		"GIT_ALLOW_PROTOCOL=file:https", "GIT_SSL_CERT=/cert", "GIT_SSL_KEY=/key", "Git_AskPass=/ask",
+		"GIT_CONFIG_COUNT=1", "GIT_SSH_COMMAND=ssh -i k", "GIT_SSL_CAINFO=/ca", "GIT_SSL_CAPATH=/cas",
+	}, "/empty")
+	got := map[string][]string{}
+	for _, kv := range out {
+		k, v, _ := strings.Cut(kv, "=")
+		got[k] = append(got[k], v)
+	}
+	for _, gone := range []string{"NETRC", "CURL_HOME", "XDG_CONFIG_HOME", "GIT_SSL_CERT", "GIT_SSL_KEY", "Git_AskPass", "GIT_CONFIG_COUNT", "GIT_SSH_COMMAND"} {
+		if v, ok := got[gone]; ok {
+			t.Errorf("%s=%v passed through", gone, v)
+		}
+	}
+	for k, want := range map[string]string{"PATH": "/bin", "HOME": "/empty", "GIT_ALLOW_PROTOCOL": "https",
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_SSL_CAINFO": "/ca", "GIT_SSL_CAPATH": "/cas"} {
+		if v := got[k]; len(v) != 1 || v[0] != want {
+			t.Errorf("%s = %v, want [%s]", k, v, want)
+		}
+	}
+}
+
+// Review #396 N3: source.yaml is read on every scoped turn — not through a
+// link, not without end.
+func TestReadSourceReadsAFileOnly(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "real.yaml"), "url: https://example.com/x.git\n", 0o644)
+	if err := os.Symlink(filepath.Join(dir, "real.yaml"), filepath.Join(dir, SourceFile)); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if _, err := ReadSource(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("read through a link: %v", err)
+	}
+	os.Remove(filepath.Join(dir, SourceFile))
+	writeFile(t, filepath.Join(dir, SourceFile), "url: https://example.com/x.git\n#"+strings.Repeat("x", maxSourceFile)+"\n", 0o644)
+	if _, err := ReadSource(dir); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("read a huge source file: %v", err)
+	}
+	writeFile(t, filepath.Join(dir, SourceFile), "url: https://example.com/x.git\nref: v1\n", 0o644)
+	if s, err := ReadSource(dir); err != nil || s.Ref != "v1" {
+		t.Fatalf("ReadSource = %+v, %v", s, err)
 	}
 }

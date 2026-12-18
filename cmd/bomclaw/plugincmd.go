@@ -415,6 +415,9 @@ func installForProject(dir, label string, asJSON bool) {
 	if failed && opt.Anonymous {
 		fmt.Fprintf(os.Stderr, "note: from an agent's turn the fetch is anonymous (https, no stored credentials): a private or SSH source is installed by a person — `bomclaw plugins install --project %s` in their own terminal\n", label)
 	}
+	if !plugins.ReadsLibrary(dir) {
+		fmt.Fprintf(os.Stderr, "note: %s is no room of the owner's workspace: turns there do not read the machine library\n", label)
+	}
 	if !plugins.ProjectScopedDefault() {
 		fmt.Fprintln(os.Stderr, "note: plugins.project_scoped is off: turns read the library once it is on")
 	}
