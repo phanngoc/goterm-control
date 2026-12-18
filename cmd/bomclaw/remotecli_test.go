@@ -631,3 +631,45 @@ func firstMessage(t *testing.T, db *coord.DB, channelID string) string {
 	}
 	return msgs[len(msgs)-1].ID
 }
+
+// Dependencies across workspaces: a turn sees that its ticket waits, and on
+// what state, but not the id or title of a ticket in another workspace — and
+// it cannot lift a wait the host put on it for one (review of #387, I2).
+func TestRemoteDepsStayInTheWorkspace(t *testing.T) {
+	f := newRemoteFixture(t)
+	mk := func(n coord.NewTask) *coord.Task {
+		t.Helper()
+		n.CreatedBy, n.AssignedTo = "host", "nobody"
+		task, err := f.db.CreateTask(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	// G is the turn's; H, in the rival's room, waits for G. G2 is the
+	// turn's too, and the host made it wait for the rival's own ticket.
+	g := mk(coord.NewTask{Title: "acme ticket", ChannelID: f.shop.ID})
+	h := mk(coord.NewTask{Title: "INTERNAL: renegotiate", ChannelID: f.rival.ID, After: []string{g.ID}})
+	g2 := mk(coord.NewTask{Title: "acme after rival", ChannelID: f.shop.ID, After: []string{f.rivTask.ID}})
+
+	for _, id := range []string{g.ID, g2.ID} {
+		out := f.mustRun("", "task", "show", "--id", id)
+		for _, leak := range []string{h.ID, "INTERNAL", f.rivTask.ID, "rival work"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("show %s leaks %q:\n%s", id, leak, out)
+			}
+		}
+		if !strings.Contains(out, "ngoài workspace này") {
+			t.Errorf("show %s should still say there is a dependency:\n%s", id, out)
+		}
+	}
+	f.mustFail("not reachable from this turn", "task", "after", "--id", g2.ID, "--drop", f.rivTask.ID)
+	f.mustFail("not reachable from this turn", "task", "after", "--id", g.ID, "--on", f.rivTask.ID)
+	if deps, _ := f.db.TaskDeps(g2.ID); len(deps) != 1 || deps[0].NeedsID != f.rivTask.ID {
+		t.Fatalf("the host's dependency changed: %+v", deps)
+	}
+	// Outside a turn, the host sees both ends in full.
+	if out, _, _ := runCLI(t, f.dbPath, "task", "show", "--id", g2.ID); !strings.Contains(out, "sau: "+f.rivTask.ID+" (submitted) rival work") {
+		t.Errorf("host show of G2:\n%s", out)
+	}
+}

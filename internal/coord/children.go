@@ -186,6 +186,12 @@ type WokenParent struct {
 // children have all reached a terminal state to the queue, with the children's
 // results appended to its checkpoint so the next run can gather them.
 //
+// A child queued behind a dependency that will never complete (wedgedCTE) —
+// B --after its sibling A, and A failed — counts as done for this wave. It
+// would otherwise hold the parent forever, since B does not run by itself;
+// the summary says what B waits for, so the parent decides: resume A, drop
+// the dependency, or close B.
+//
 // It is a sweep rather than a hook inside each child's finish, because children
 // end by many paths — FinishRun, CancelTask, ReapExhausted, a person on the
 // dashboard — and one query that asks "is anything still open?" covers them
@@ -194,9 +200,10 @@ type WokenParent struct {
 // held it last (soft affinity, §5.4) so that agent's --resume finds the
 // conversation that created the children.
 func (db *DB) WakeParents(now time.Time) (woken []WokenParent, stalled []Task, err error) {
-	rows, err := db.conn.Query(`SELECT `+taskCols+` FROM tasks p
+	rows, err := db.conn.Query(wedgedCTE+`SELECT `+taskCols+` FROM tasks p
 		WHERE p.state = ? AND p.blocked_on = ?
-		  AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?))`,
+		  AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?)
+		                  AND c.id NOT IN (SELECT id FROM wedged))`,
 		TaskBlocked, BlockedOnChildren, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
 	if err != nil {
 		return nil, nil, fmt.Errorf("wake parents: %w", err)
@@ -286,8 +293,12 @@ func (db *DB) WakeParents(now time.Time) (woken []WokenParent, stalled []Task, e
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue // another sweep got there first
 		}
-		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskSubmitted,
-			fmt.Sprintf("%s: %d child task(s) finished", ChildrenDoneEvent, len(children)))
+		note := fmt.Sprintf("%s: %d child task(s) finished", ChildrenDoneEvent, len(children))
+		if n := queuedChildren(children); n > 0 {
+			note = fmt.Sprintf("%s: %d child task(s) finished, %d waiting on one that will not complete",
+				ChildrenDoneEvent, len(children)-n, n)
+		}
+		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskSubmitted, note)
 		woken = append(woken, WokenParent{TaskID: p.ID, AssignedTo: assigned})
 	}
 	return woken, stalled, nil
@@ -318,6 +329,18 @@ func remainingLine(p *ContextProgress, parentID string) string {
 // child completing before the goal stops and asks a person. Two: one is an
 // ordinary bad round, two in a row is a pattern.
 const MaxFruitlessWaves = 2
+
+// queuedChildren counts the children still in the queue at a wake — which,
+// at a wake, are only the wedged ones (see WakeParents).
+func queuedChildren(children []Task) int {
+	n := 0
+	for _, c := range children {
+		if c.State == TaskSubmitted {
+			n++
+		}
+	}
+	return n
+}
 
 // completedChildren counts the children that actually finished their work, as
 // opposed to failing, being cancelled or being rejected.
@@ -363,6 +386,9 @@ func (db *DB) childrenSummary(children []Task) string {
 			fmt.Fprintf(&b, " — %s", c.FailReason)
 		}
 		b.WriteString("\n")
+		if c.State == TaskSubmitted {
+			b.WriteString(db.wedgedLine(c.ID))
+		}
 		if r := strings.TrimSpace(c.Result); r != "" {
 			fmt.Fprintf(&b, "   → %s\n", strings.ReplaceAll(truncateRunes(r, ChildResultRunes), "\n", "\n     "))
 		}
@@ -421,4 +447,32 @@ func truncateRunes(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+// wedgedLine tells the parent why a child is still queued at a wake: what it
+// waits for that has not completed, and the ways out. Only wedged children
+// are queued at a wake (WakeParents), so every dependency listed here either
+// will not complete or waits on one that will not.
+func (db *DB) wedgedLine(childID string) string {
+	deps, err := db.TaskDeps(childID)
+	if err != nil {
+		return fmt.Sprintf("   (dependencies unavailable: %v)\n", err)
+	}
+	var waits []string
+	for _, d := range deps {
+		if d.State == TaskCompleted {
+			continue
+		}
+		state := d.State
+		if state == "" {
+			state = "missing"
+		}
+		waits = append(waits, fmt.Sprintf("%s (%s)", d.NeedsID, state))
+	}
+	if len(waits) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("   ⏸ not run: waits for %s, which will not complete by itself — "+
+		"resume it (bomclaw task resume), drop it (bomclaw task after --id %s --drop <id>), or close this one\n",
+		strings.Join(waits, ", "), childID)
 }

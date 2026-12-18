@@ -224,6 +224,9 @@ func (r *Runner) SetReminderListener(fn func(coord.Task)) {
 	}
 }
 
+// SetWakeListener registers who is told that a task is back in the queue for
+// an agent: a parent whose children all finished, or a ticket whose
+// dependencies all completed.
 func (r *Runner) SetWakeListener(fn func(coord.WokenParent)) {
 	if r != nil {
 		r.onWake = fn
@@ -408,6 +411,27 @@ func (r *Runner) wakeParents() {
 	for _, sgoal := range stalled {
 		log.Printf("taskrunner: %s stopped and is waiting on a person", sgoal.ID)
 		r.stuck(sgoal)
+	}
+}
+
+// wakeDependents rings whoever runs the tickets that waited for id (`task
+// new --after`) and now wait for nothing. They were claimable the moment id
+// completed; this only saves them the wait for the next poll. A dependency
+// completed another way (a person, a check) is found by that poll instead.
+func (r *Runner) wakeDependents(id string) {
+	ready, err := r.db.ReadyDependents(id)
+	if err != nil {
+		log.Printf("taskrunner: tickets after %s: %v", id, err)
+		return
+	}
+	for _, w := range ready {
+		log.Printf("taskrunner: %s: %s completed — ready for %s", w.TaskID, id, orAny(w.AssignedTo, "any agent"))
+		if w.AssignedTo == "" || w.AssignedTo == r.cfg.AgentID {
+			r.Poke()
+		}
+		if r.onWake != nil {
+			go r.onWake(w)
+		}
 	}
 }
 
@@ -824,6 +848,10 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	// does not wait for the next tick.
 	if task.ParentID != "" {
 		r.wakeParents()
+	}
+	// Likewise a ticket made --after this one: ring it now.
+	if final != nil && final.State == coord.TaskCompleted {
+		r.wakeDependents(task.ID)
 	}
 	switch {
 	case errors.Is(finishErr, coord.ErrLostLease):
