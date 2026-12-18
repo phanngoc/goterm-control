@@ -6,7 +6,7 @@ import type { Me } from './Root'
 import { isOperator } from './lib/session'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
-import { parseRoute, pathFor, isRefinement, isLegacyAdmin, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
+import { parseRoute, pathFor, isRefinement, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
 
 // Monaco is several MB; only the editor's own page and dialog load it.
 const ProjectEditor = lazy(() => import('./admin/ProjectEditor'))
@@ -105,9 +105,12 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     })
     const here = location.pathname
     if (path === here) return
-    // The bare address is only ever a way in to Messages, so it is replaced
-    // rather than left behind for Back to bounce off.
-    history[here === '/' || isLegacyAdmin(here) || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
+    // An address that is only another spelling of this view (/app/, /app/status,
+    // /app/skills, a trailing slash, the old /admin/…) is replaced, keeping its
+    // query and fragment, rather than left behind for Back to bounce off.
+    const alias = pathFor(parseRoute(here)) === path
+    const keep = alias ? location.search + location.hash : ''
+    history[alias || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path + keep)
   }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath, infraTab])
 
   const operator = isOperator(me)
