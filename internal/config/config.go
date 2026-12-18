@@ -62,6 +62,20 @@ type Config struct {
 	// internal/fsguard).
 	Router  RouterConfig  `yaml:"router"`
 	Sandbox SandboxConfig `yaml:"sandbox"`
+
+	// Plugins: how a turn picks its plugins (internal/plugins).
+	Plugins PluginsConfig `yaml:"plugins"`
+}
+
+// PluginsConfig configures internal/plugins.
+type PluginsConfig struct {
+	// ProjectScoped: a turn loads the core plugins, what its project's repo
+	// brings, what its bomclaw.json "plugins" declares and what the agent
+	// marked global — the rest is listed as available, not loaded
+	// (plans/plugin-theo-du-an.md §3). Off by default: every plugin of the
+	// agent loads in every turn, as before. Turning it off again is the way
+	// back.
+	ProjectScoped bool `yaml:"project_scoped"`
 }
 
 // RouterConfig configures internal/router.

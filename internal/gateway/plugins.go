@@ -150,7 +150,7 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 		// A pinned plugin is "elsewhere" from nowhere, which is where the hub
 		// looks from. Show it as it is where it applies — a pin is a place,
 		// not a fault — and say where that is.
-		if p.Status == plugins.Elsewhere && len(p.Only) > 0 {
+		if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
 			if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
 				p = q
 			}
@@ -343,7 +343,12 @@ func handlePluginsMutate(deps Deps, method string, params json.RawMessage) (json
 			st.SetTrusted(p.Name, *p.Trusted)
 		}
 		if p.Projects != nil {
+			// No project is the hub's "global (mọi nơi)": every turn, also
+			// once plugins.project_scoped is on — the CLI's `scope --global`.
 			st.SetOnly(p.Name, pinTo)
+			if len(pinTo) == 0 {
+				st.SetGlobal(p.Name, true)
+			}
 		}
 		if err := st.Save(ws); err != nil {
 			return nil, err

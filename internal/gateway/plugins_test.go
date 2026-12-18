@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 func pluginsCall(t *testing.T, deps Deps, method string, params any) (json.RawMessage, error) {
@@ -241,6 +244,17 @@ func TestPluginsHubShowsPerProjectPlugins(t *testing.T) {
 	}
 	if g := findHub(t, mine(), "game-kit"); len(g.Only) != 0 {
 		t.Fatalf("not global again: %+v", g)
+	}
+	// The hub's "global (mọi nơi)" is the CLI's `scope --global`: it also
+	// holds with plugins.project_scoped on, and a pin takes it off again.
+	if st, _ := plugins.LoadState(wsA); !slices.Contains(st.Global, "game-kit") {
+		t.Fatalf("hub global left no global mark: %+v", st)
+	}
+	if _, err := pluginsCall(t, deps, "plugins.set", map[string]any{"agent_id": "bomclaw", "name": "game-kit", "projects": yes}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := plugins.LoadState(wsA); slices.Contains(st.Global, "game-kit") || len(st.Only["game-kit"]) != 1 {
+		t.Fatalf("a hub pin kept the global mark: %+v", st)
 	}
 	if _, err := pluginsCall(t, deps, "plugins.set", map[string]any{"agent_id": "bomclaw", "name": "game-kit", "projects": []string{"ch_general"}}); err == nil {
 		t.Error("pinned to a room with no folder")

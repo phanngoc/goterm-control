@@ -32,7 +32,11 @@ const pluginsUsage = `Usage: bomclaw plugins <command> [flags]
   update <name>              Re-fetch an installed plugin from its source (--trust)
   uninstall <name>           Remove a plugin and forget its switches and settings
   migrate                    Move skill folders from skills/ into plugins/ (also runs at gateway start)
-  enable|disable <name>      Turn a plugin (or a bare skill) on or off
+  enable|disable <name>      Turn a plugin (or a bare skill) on or off for this
+                             agent. With --project <room id|folder>: add it to,
+                             or drop it from, that project's bomclaw.json
+                             "plugins" — for every agent, read once
+                             plugins.project_scoped is on
   trust|untrust <name>       Let a plugin run commands/MCP, or stop it. With
                              --project <room id|folder>: for that project and
                              every agent in it, at the plugin's current code
@@ -40,12 +44,18 @@ const pluginsUsage = `Usage: bomclaw plugins <command> [flags]
                              agent's turn); without: this agent's list by name
   config <name> [k=v ...]    Show settings, or set them (k= clears one)
   scope <name> [project ...] Pin a plugin to projects (channel id or folder);
-                             --global, or no project, makes it global again
+                             --global: every turn has it, project_scoped or
+                             not; no project and no --global: the default —
+                             every turn while plugins.project_scoped is off,
+                             only projects that enable it once it is on
 
 Flags: --workspace <dir> (the agent's; default $BOMCLAW_AGENT_WORKSPACE, then config)
        --project <dir|room id> (the turn's folder; default the current directory)
        --by <account>    (trust --project: who decides; default the owner)
        --json            (list/show as JSON)
+       --scoped          (list/show/prompt as with plugins.project_scoped on;
+                         default: $BOMCLAW_PLUGINS_PROJECT_SCOPED in a turn,
+                         else the config's plugins.project_scoped)
 
 Changes apply from the agent's next turn; nothing restarts.`
 
@@ -63,6 +73,7 @@ func runPlugins(args []string) {
 	global := fs.Bool("global", false, "scope: make the plugin global again")
 	dbPath := fs.String("db", coord.DefaultPath(), "shared coordination database: project trust, channel ids")
 	by := fs.String("by", coord.OwnerUserID, "trust/untrust --project: the account deciding")
+	scoped := fs.Bool("scoped", false, "load as with plugins.project_scoped on")
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, pluginsUsage) }
 
 	sub, rest := "list", args
@@ -93,9 +104,13 @@ func runPlugins(args []string) {
 		}
 	}
 
+	// plugins.project_scoped, as the agent's turns have it.
+	plugins.SetProjectScoped(*scoped || cliProjectScoped(*configPath))
+
 	projectTrust := (sub == "trust" || sub == "untrust") && *project != ""
+	projectEnable := (sub == "enable" || sub == "disable") && *project != ""
 	var ws string
-	if projectTrust {
+	if projectTrust || projectEnable {
 		// The project's decision, for every agent: no agent's folder needed,
 		// though one is used to find a plugin it installed.
 		ws = optionalWorkspace(*workspace, *configPath)
@@ -105,7 +120,7 @@ func runPlugins(args []string) {
 	turn := *project
 	if turn == "" {
 		turn, _ = os.Getwd()
-	} else if st, err := os.Stat(turn); (err != nil || !st.IsDir()) && db != nil && !projectTrust {
+	} else if st, err := os.Stat(turn); (err != nil || !st.IsDir()) && db != nil && !projectTrust && !projectEnable {
 		c, err := gateway.ResolveProject(db, turn)
 		exitIf(err)
 		turn = c.Workspace
@@ -163,6 +178,15 @@ func runPlugins(args []string) {
 		}
 	case "enable", "disable":
 		need(1)
+		if *project != "" {
+			out, notes, err := enableForProject(db, *project, pos[0], sub == "enable", ws)
+			exitIf(err)
+			fmt.Println(out)
+			for _, n := range notes {
+				fmt.Fprintln(os.Stderr, "note: "+n)
+			}
+			return
+		}
 		updateState(ws, func(st *plugins.State) { st.SetEnabled(pos[0], sub == "enable") })
 		fmt.Printf("%s %sd — from the next turn\n", pos[0], sub)
 	case "trust", "untrust":
@@ -204,10 +228,18 @@ func runPlugins(args []string) {
 				dirs = append(dirs, dir)
 			}
 		}
-		updateState(ws, func(st *plugins.State) { st.SetOnly(pos[0], dirs) })
-		if len(dirs) == 0 {
+		updateState(ws, func(st *plugins.State) {
+			st.SetOnly(pos[0], dirs)
+			st.SetGlobal(pos[0], *global)
+		})
+		switch {
+		case len(dirs) == 0 && !*global && plugins.ProjectScopedDefault():
+			fmt.Printf("%s: only in projects that enable it (bomclaw.json \"plugins\") — from the next turn\n", pos[0])
+		case len(dirs) == 0 && !*global:
+			fmt.Printf("%s is global — every turn has it, from the next turn (once plugins.project_scoped is on, only projects that enable it: add --global to keep it in every turn)\n", pos[0])
+		case len(dirs) == 0:
 			fmt.Printf("%s is global — every turn has it, from the next turn\n", pos[0])
-		} else {
+		default:
 			fmt.Printf("%s only in %s — from the next turn\n", pos[0], strings.Join(dirs, ", "))
 		}
 	case "help", "-h", "--help":
@@ -216,6 +248,84 @@ func runPlugins(args []string) {
 		fs.Usage()
 		os.Exit(1)
 	}
+}
+
+// cliProjectScoped is plugins.project_scoped for this command: inside an
+// agent's turn, what the gateway put in the turn's environment (the config
+// is not in the project's folder the turn runs in); elsewhere, the config.
+func cliProjectScoped(configPath string) bool {
+	if v, ok := os.LookupEnv(plugins.ScopedEnv); ok {
+		return v == "1" || v == "true"
+	}
+	if os.Getenv(plugins.WorkspaceEnv) != "" {
+		return false // a turn of a gateway with the flag off
+	}
+	if cfg, err := config.Load(configPath); err == nil {
+		return cfg.Plugins.ProjectScoped
+	}
+	return false
+}
+
+// enableForProject turns a plugin on or off for a project — its room id, or
+// its folder — in the project's bomclaw.json, for every agent. An agent may
+// do this itself: turning a plugin on gives it nothing it was not given, as
+// a third-party plugin's code still waits for the project's trust.
+// Returns the line to print and notes for stderr.
+func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (string, []string, error) {
+	dir, label := ref, ref
+	if st, err := os.Stat(ref); err != nil || !st.IsDir() {
+		if db == nil {
+			return "", nil, fmt.Errorf("%q is not a folder, and without the shared database a room id cannot be looked up", ref)
+		}
+		c, err := gateway.ResolveProject(db, ref)
+		if err != nil {
+			return "", nil, err
+		}
+		// A turn edits the bomclaw.json of its own workspace's rooms only:
+		// the file is read by every agent that works there.
+		if sc := turnScope(); sc != nil && !channelInScope(db, sc, c.ID) {
+			return "", nil, fmt.Errorf("%s is not reachable from this turn", ref)
+		}
+		dir, label = c.Workspace, c.ID
+	}
+	dir, _ = filepath.Abs(dir)
+	if plugins.IsCore(name) {
+		return fmt.Sprintf("%s is a core plugin: every turn loads it, there is nothing to turn on or off per project", name), nil, nil
+	}
+	p := plugins.Load(ws, dir, plugins.ProjectScoped(true), plugins.Quiet()).Find(name)
+	var notes []string
+	if p != nil && p.InProjectRepo() {
+		if on {
+			return fmt.Sprintf("%s comes with %s's repo (%s): being there turns it on, it needs no entry", name, label, p.Dir), nil, nil
+		}
+		notes = append(notes, fmt.Sprintf("%s comes with %s's repo (%s) and stays on while it is there — remove it from the repo, or `bomclaw plugins disable %s` for this agent only", name, label, p.Dir, name))
+	}
+	changed, err := plugins.SetProjectPlugin(dir, name, on)
+	if err != nil {
+		return "", nil, err
+	}
+	file := plugins.ProjectFileFor(dir)
+	var out string
+	switch {
+	case on && changed:
+		out = fmt.Sprintf("%s enabled for %s (%s) — every agent, from the next turn", name, label, file)
+	case on:
+		out = fmt.Sprintf("%s is already enabled for %s — nothing changed", name, label)
+	case changed:
+		out = fmt.Sprintf("%s disabled for %s (%s) — every agent, from the next turn", name, label, file)
+	default:
+		out = fmt.Sprintf("%s was not enabled for %s — nothing changed", name, label)
+	}
+	if on && p == nil && ws != "" {
+		notes = append(notes, fmt.Sprintf("this agent has no plugin named %s: the project lists it as pending until one is installed", name))
+	}
+	if on && p != nil && p.NeedsTrust() {
+		notes = append(notes, fmt.Sprintf("%s is someone else's code: its commands, env and MCP servers run once %s trusts it — `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)", name, label, name, label))
+	}
+	if changed && !plugins.ProjectScopedDefault() {
+		notes = append(notes, "plugins.project_scoped is off: turns still load every plugin of the agent, and this list takes effect once it is on")
+	}
+	return out, notes, nil
 }
 
 // projectTrustCmd records or withdraws a project's trust in a plugin. A

@@ -72,6 +72,9 @@ Every decision is logged in `.bomclaw/hooks.log` in your workspace.
 - **disabled**: switched off with `bomclaw plugins disable`.
 - **broken**: the manifest did not parse. The reason is the parse error.
 - **elsewhere**: pinned to projects this turn is not in (`only in …`).
+- **available** (only with `plugins.project_scoped` on): on this machine, not
+  loaded here — not core, not in the project's repo, not in its
+  `bomclaw.json` `"plugins"`, not global. The prompt names these in one line.
 
 ## Global or per project
 
@@ -87,6 +90,12 @@ for one project's work belongs to that project:
   `bomclaw plugins scope <name> ch_<project>` (several projects allowed;
   `--global` undoes it). The dashboard's Plugins pane has the same switch
   (*phạm vi*).
+- **A plugin a project uses** (preview, publish, connectors, business…):
+  `bomclaw plugins enable <name> --project ch_<project>` adds it to the
+  project's `bomclaw.json` `"plugins"`, for every agent (`disable` drops it).
+  Once `plugins.project_scoped` is on, a turn loads only the core six
+  (artifacts, browser, channels, plugins, projects, wiki), the project's own,
+  what it declares, and what you made `--global`.
 
 Keep global only what helps in any room: channels, tasks, artifacts, browser.
 
