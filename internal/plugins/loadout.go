@@ -2,8 +2,6 @@ package plugins
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -146,20 +144,34 @@ func (p *Plugin) bundled() bool {
 }
 
 // editedDefault compares a bundled plugin's SKILL.md with the bundled one,
-// as the plugins hub does for its Edited mark.
+// as the plugins hub does for its Edited mark. It reads only what the loader
+// took as the plugin's own skill (a broken plugin has none worth reading),
+// only if it is a regular file, and no more than it takes to tell: a link
+// to /dev/zero or a FIFO there must not stall the turn the trace is for.
 func (p *Plugin) editedDefault() bool {
-	if !p.bundled() {
+	if p.Status == Broken || !p.bundled() {
 		return false
 	}
 	orig, err := skills.Default(p.Name)
 	if err != nil {
 		return false // MCP-only: nothing an agent revises
 	}
-	body, err := os.ReadFile(filepath.Join(p.Dir, skills.File))
+	path := ""
+	for _, s := range p.SkillList {
+		if s.Dir == p.Dir && s.Path != "" {
+			path = s.Path
+		}
+	}
+	if path == "" {
+		return false
+	}
+	// Twice the bundled text and some: a copy that long is edited whatever
+	// the rest says.
+	body, truncated, err := readRegular(path, int64(2*len(orig)+4096))
 	if err != nil {
 		return false
 	}
-	return !bytes.Equal(bytes.TrimSpace(body), bytes.TrimSpace(orig))
+	return truncated || !bytes.Equal(bytes.TrimSpace(body), bytes.TrimSpace(orig))
 }
 
 // SetMCP records what the CLI said when it came up: each server's status

@@ -298,7 +298,12 @@ func fileHash(path string, info os.FileInfo) (string, error) {
 	if v, ok := fileHashes.Load(key); ok && id != "" {
 		return v.(string), nil
 	}
-	f, err := os.Open(path)
+	f, opened, err := openRegular(path)
+	if opened != nil && !opened.Mode().IsRegular() {
+		// It stopped being a file since the stat (add checked): its kind,
+		// as add records it, and nothing cached.
+		return "special:" + opened.Mode().Type().String(), nil
+	}
 	if err != nil {
 		return "", err
 	}

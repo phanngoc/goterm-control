@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { tokens } from '../format'
 import { CopyButton } from './IOView'
 import PluginsView, { PluginsOrIO, parseLoadout } from './PluginsView'
@@ -130,7 +130,18 @@ export default function DetailPanel({ run, root, isRoot, pluginsRunId, pluginsOu
   // (the plugins event, once the CLI reports its MCP servers).
   const stale = (id: string, len?: number) => { const c = io.get(id); return !!c && len !== undefined && c.output_len !== len }
   useEffect(() => { io.request([run.id], run.status === 'pending' || stale(run.id, run.output_len)) }, [run.id, run.status, run.ended_at, run.output_len]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (pluginsRunId) io.request([pluginsRunId], stale(pluginsRunId, pluginsOutputLen)) }, [pluginsRunId, pluginsOutputLen]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The plugins row can move on while its first fetch is still in flight
+  // (MCP report lands mid-request): look again when the cache fills
+  // (io.version), but refetch at most once per length seen, so a row whose
+  // length never matches (pruned meanwhile) cannot spin.
+  const refetched = useRef('')
+  useEffect(() => {
+    if (!pluginsRunId) return
+    const key = `${pluginsRunId}:${pluginsOutputLen}`
+    const fresh = stale(pluginsRunId, pluginsOutputLen) && refetched.current !== key
+    if (fresh) refetched.current = key
+    io.request([pluginsRunId], fresh)
+  }, [pluginsRunId, pluginsOutputLen, io.version]) // eslint-disable-line react-hooks/exhaustive-deps
   const showPlugins = !!pluginsRunId && pluginsRunId !== run.id
   const loadout = showPlugins ? parseLoadout(io.get(pluginsRunId!)?.outputs) : null
 

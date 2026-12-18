@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ngocp/goterm-control/internal/skills"
 )
 
 // fingerprintWithin is Fingerprint, failing the test instead of hanging it.
@@ -92,5 +94,94 @@ func TestLoadoutWithDevZeroComesBack(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("Loadout still running after 3s")
 		}
+	}
+}
+
+// artifactsKit is an agent's copy of the bundled artifacts plugin whose
+// SKILL.md is whatever link sets up, described without Load (which reads
+// SKILL.md itself — its own guard is #400's).
+func artifactsKit(t *testing.T, status Status, link func(skillPath string) error, listed bool) *Kit {
+	t.Helper()
+	manifest, err := skills.DefaultManifest("artifacts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), Dir, "artifacts")
+	writeFile(t, filepath.Join(dir, File), string(manifest), 0o644)
+	path := filepath.Join(dir, skills.File)
+	if err := link(path); err != nil {
+		t.Skipf("cannot make the file here: %v", err)
+	}
+	p := &Plugin{Manifest: Manifest{Name: "artifacts"}, Kind: KindPlugin, Scope: ScopeAgent, Dir: dir, Status: status}
+	if listed {
+		p.SkillList = []skills.Skill{{Name: "artifacts", Dir: dir, Path: path}}
+	}
+	return &Kit{Plugins: []*Plugin{p}}
+}
+
+func loadoutWithin(t *testing.T, k *Kit, d time.Duration) *Loadout {
+	t.Helper()
+	done := make(chan *Loadout, 1)
+	go func() { done <- k.Loadout() }()
+	select {
+	case l := <-done:
+		return l
+	case <-time.After(d):
+		t.Fatalf("Loadout still running after %s", d)
+		return nil
+	}
+}
+
+// Review 2 of #392: the "edited" check read SKILL.md with os.ReadFile —
+// a FIFO never opens, /dev/zero grows the heap without end. It reads only a
+// regular file the loader listed, a bounded amount, and nothing of a broken
+// plugin.
+func TestLoadoutEditedReadsNoSpecialFile(t *testing.T) {
+	fifo := func(p string) error { return syscall.Mkfifo(p, 0o644) }
+	zero := func(p string) error { return os.Symlink("/dev/zero", p) }
+	for name, k := range map[string]func() *Kit{
+		"broken, FIFO":        func() *Kit { return artifactsKit(t, Broken, fifo, false) },
+		"broken, /dev/zero":   func() *Kit { return artifactsKit(t, Broken, zero, false) },
+		"listed but FIFO":     func() *Kit { return artifactsKit(t, Active, fifo, true) },
+		"listed but dev/zero": func() *Kit { return artifactsKit(t, Active, zero, true) },
+		"not listed, FIFO":    func() *Kit { return artifactsKit(t, Active, fifo, false) },
+	} {
+		if l := loadoutWithin(t, k(), 3*time.Second); l.Plugins[0].Edited {
+			t.Errorf("%s: marked edited from a file that is not one", name)
+		}
+	}
+	// A regular SKILL.md far bigger than the bundled one is edited, and is
+	// not read whole to say so.
+	big := func(p string) error { return os.WriteFile(p, make([]byte, 64<<20), 0o644) }
+	if l := loadoutWithin(t, artifactsKit(t, Active, big, true), 3*time.Second); !l.Plugins[0].Edited {
+		t.Error("a 64 MB SKILL.md is not the bundled one")
+	}
+}
+
+// Stat said a regular file, and by the time it is opened it is a FIFO:
+// hashing must not wait for a writer.
+func TestFileHashDoesNotWaitOnAFIFOThatWasAFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "run")
+	writeFile(t, path, "#!/bin/sh\n", 0o755)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Skipf("no FIFOs here: %v", err)
+	}
+	done := make(chan string, 1)
+	go func() { sum, _ := fileHash(path, info); done <- sum }()
+	select {
+	case sum := <-done:
+		if !strings.HasPrefix(sum, "special:") {
+			t.Errorf("a FIFO hashed as %q", sum)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("fileHash waited on a FIFO")
 	}
 }

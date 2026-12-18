@@ -237,3 +237,24 @@ func TestLoadoutNilKit(t *testing.T) {
 		t.Fatalf("nil kit gave %+v", l)
 	}
 }
+
+// Two plugins name the same MCP server and only one of them got to start
+// it (the other is untrusted): what the CLI says of that server is the
+// starter's, not pinned on the other as well.
+func TestLoadoutSetMCPSharedServerName(t *testing.T) {
+	agent, project := t.TempDir(), t.TempDir()
+	plugin(t, filepath.Join(agent, Dir), "mine", "name: mine\ndescription: d\nmcp:\n  shared: {command: mine}\n")
+	plugin(t, filepath.Join(project, ProjectDir), "theirs", "name: theirs\ndescription: d\nmcp:\n  shared: {command: theirs}\n")
+	k := Load(agent, project)
+	if k.Owner["shared"] != "mine" || !mustFind(t, k, "theirs").Untrusted {
+		t.Fatalf("setup: owner %v, theirs untrusted=%v", k.Owner, mustFind(t, k, "theirs").Untrusted)
+	}
+	l := k.Loadout()
+	l.SetMCP(map[string]string{"shared": "connected"}, []string{"mcp__shared__x"}, k.Owner)
+	if m := loaded(t, l, "mine"); m.MCPStatus["shared"] != "connected" || m.MCPTools == nil || *m.MCPTools != 1 {
+		t.Errorf("mine = %+v", m)
+	}
+	if th := loaded(t, l, "theirs"); len(th.MCPStatus) != 0 || th.MCPTools != nil {
+		t.Errorf("theirs never started the server but got %+v (tools %v)", th.MCPStatus, th.MCPTools)
+	}
+}
