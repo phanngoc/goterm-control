@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
+	"github.com/ngocp/goterm-control/internal/vault"
 )
 
 // Project plugin trust (coord v40, v41), the glue between the shared database and
@@ -39,8 +41,77 @@ func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
 			pt.Plugins[r.Plugin] = r.Fingerprint
 			pt.About[r.Plugin] = plugins.TrustRecord{By: by, At: r.TrustedAt, Notified: r.NotifiedFingerprint}
 		}
+		pt.Config = projectPluginSettings(db, c.ID)
 		return pt, nil
 	}
+}
+
+// projectPluginSettings reads a project's plugin settings for a load,
+// secrets opened. A setting that cannot be read is left out and logged: the
+// plugin then runs on the agent's value or its default, as it did before the
+// project set one, and the trust that came with the same lookup still holds.
+func projectPluginSettings(db *coord.DB, channelID string) map[string]map[string]string {
+	rows, err := db.ProjectPluginConfig(channelID)
+	if err != nil {
+		log.Printf("plugins: settings of %s: %v", channelID, err)
+		return nil
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for _, r := range rows {
+		v := r.Value
+		if r.Secret {
+			if v, err = openPluginSecret(db, r); err != nil {
+				log.Printf("plugins: %s setting %s of %s: %v", channelID, r.Key, r.Plugin, err)
+				continue
+			}
+		}
+		if out[r.Plugin] == nil {
+			out[r.Plugin] = map[string]string{}
+		}
+		out[r.Plugin][r.Key] = v
+	}
+	return out
+}
+
+// pluginKeyrings holds one vault keyring per database path: the key is read
+// once per process, not on every turn's load.
+var pluginKeyrings sync.Map // coord path → *vault.Keyring
+
+func pluginKeyring(db *coord.DB) (*vault.Keyring, error) {
+	if k, ok := pluginKeyrings.Load(db.Path()); ok {
+		return k.(*vault.Keyring), nil
+	}
+	k, err := vault.KeyringBeside(db.Path())
+	if err != nil {
+		return nil, fmt.Errorf("vault key: %w", err)
+	}
+	pluginKeyrings.Store(db.Path(), k)
+	return k, nil
+}
+
+// pluginSecretContext binds a sealed setting to its row: a value copied onto
+// another project, plugin or key does not open there.
+func pluginSecretContext(channelID, plugin, key string) string {
+	return "plugin-config:" + channelID + "/" + plugin + "/" + key
+}
+
+func sealPluginSecret(db *coord.DB, channelID, plugin, key, value string) (string, error) {
+	k, err := pluginKeyring(db)
+	if err != nil {
+		return "", err
+	}
+	return k.Seal(pluginSecretContext(channelID, plugin, key), value)
+}
+
+func openPluginSecret(db *coord.DB, r coord.PluginSetting) (string, error) {
+	k, err := pluginKeyring(db)
+	if err != nil {
+		return "", err
+	}
+	return k.Open(pluginSecretContext(r.ChannelID, r.Plugin, r.Key), r.Value)
 }
 
 // trustedByLabel is who trusted a plugin, as the room reads it: a name, not

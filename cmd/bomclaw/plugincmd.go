@@ -267,9 +267,8 @@ func cliProjectScoped(configPath string) bool {
 }
 
 // enableForProject turns a plugin on or off for a project — its room id, or
-// its folder — in the project's bomclaw.json, for every agent. An agent may
-// do this itself: turning a plugin on gives it nothing it was not given, as
-// a third-party plugin's code still waits for the project's trust.
+// its folder — in the project's bomclaw.json, for every agent
+// (gateway.EnablePluginForProject, which the dashboard's panel calls too).
 // Returns the line to print and notes for stderr.
 func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (string, []string, error) {
 	dir, label := ref, ref
@@ -288,44 +287,15 @@ func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (strin
 		}
 		dir, label = c.Workspace, c.ID
 	}
-	dir, _ = filepath.Abs(dir)
-	if plugins.IsCore(name) {
-		return fmt.Sprintf("%s is a core plugin: every turn loads it, there is nothing to turn on or off per project", name), nil, nil
+	var agents []string
+	if ws != "" {
+		agents = []string{ws}
 	}
-	p := plugins.Load(ws, dir, plugins.ProjectScoped(true), plugins.Quiet()).Find(name)
-	var notes []string
-	if p != nil && p.InProjectRepo() {
-		if on {
-			return fmt.Sprintf("%s comes with %s's repo (%s): being there turns it on, it needs no entry", name, label, p.Dir), nil, nil
-		}
-		notes = append(notes, fmt.Sprintf("%s comes with %s's repo (%s) and stays on while it is there — remove it from the repo, or `bomclaw plugins disable %s` for this agent only", name, label, p.Dir, name))
-	}
-	changed, err := plugins.SetProjectPlugin(dir, name, on)
+	ch, err := gateway.EnablePluginForProject(dir, label, name, on, agents)
 	if err != nil {
 		return "", nil, err
 	}
-	file := plugins.ProjectFileFor(dir)
-	var out string
-	switch {
-	case on && changed:
-		out = fmt.Sprintf("%s enabled for %s (%s) — every agent, from the next turn", name, label, file)
-	case on:
-		out = fmt.Sprintf("%s is already enabled for %s — nothing changed", name, label)
-	case changed:
-		out = fmt.Sprintf("%s disabled for %s (%s) — every agent, from the next turn", name, label, file)
-	default:
-		out = fmt.Sprintf("%s was not enabled for %s — nothing changed", name, label)
-	}
-	if on && p == nil && ws != "" {
-		notes = append(notes, fmt.Sprintf("this agent has no plugin named %s: the project lists it as pending until one is installed", name))
-	}
-	if on && p != nil && p.NeedsTrust() {
-		notes = append(notes, fmt.Sprintf("%s is someone else's code: its commands, env and MCP servers run once %s trusts it — `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)", name, label, name, label))
-	}
-	if changed && !plugins.ProjectScopedDefault() {
-		notes = append(notes, "plugins.project_scoped is off: turns still load every plugin of the agent, and this list takes effect once it is on")
-	}
-	return out, notes, nil
+	return ch.Message, ch.Notes, nil
 }
 
 // projectTrustCmd records or withdraws a project's trust in a plugin. A

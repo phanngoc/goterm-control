@@ -107,6 +107,7 @@ func runDashboard(args []string) {
 	// The plugins hub shows each project's plugins as its turns load them,
 	// so it reads project trust, and plugins.project_scoped, as they do.
 	gateway.InstallPluginTrust(coordDB)
+	installMCPToolCounts()
 	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
 	// Where the dashboard is reached, so a command line that saves a wiki page
 	// (bomclaw wiki put) can print the link a person opens it at. The

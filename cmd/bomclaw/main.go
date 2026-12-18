@@ -447,6 +447,7 @@ func runGateway(args []string) {
 			// Plugin trust is per project from here on, for every agent
 			// (coord v39); the old per-agent lists move over once.
 			gateway.InstallPluginTrust(coordDB)
+			installMCPToolCounts()
 			// A run that died with the last gateway left a line in the room
 			// saying it was still working. Nothing else ever corrects it, and
 			// startup is the one moment clearing it is unambiguously safe.

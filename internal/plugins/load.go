@@ -208,7 +208,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			if _, err := os.Stat(filepath.Join(dir, SourceFile)); err == nil && scope == ScopeAgent {
 				scope = ScopeInstalled
 			}
-			p := open(dir, scope, st)
+			p := open(dir, scope, st, pt)
 			p.inAgentFolder, p.inTurnFolder = r.agent, r.turn
 			add(p)
 		}
@@ -240,8 +240,9 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	return k
 }
 
-// open reads one plugin folder and everything it would contribute.
-func open(dir string, scope Scope, st State) *Plugin {
+// open reads one plugin folder and everything it would contribute. pt is
+// the turn's project, whose settings beat the agent's own; nil outside one.
+func open(dir string, scope Scope, st State, pt *ProjectTrust) *Plugin {
 	m, err := ParseManifest(dir)
 	p := &Plugin{Manifest: m, Kind: KindPlugin, Scope: scope, Dir: dir}
 	if err != nil {
@@ -252,7 +253,7 @@ func open(dir string, scope Scope, st State) *Plugin {
 		return p
 	}
 
-	p.Values = configValues(m, st.Config[m.Name])
+	p.Values = configValues(m, settingsFor(m.Name, st, pt))
 	expand := expander(dir, m.Name, p.Values, nil)
 
 	if list, err := skills.LoadDir(filepath.Join(dir, m.Skills)); err == nil {
@@ -295,8 +296,31 @@ func open(dir string, scope Scope, st State) *Plugin {
 	return p
 }
 
-// configValues applies the schema: the agent's setting, else the gateway
-// environment variable the field names, else the default.
+// settingsFor is what has been set for a plugin: the project's values over
+// the agent's own. The agent's plugins.yaml is the fallback, for a personal
+// plugin or a setting the project left alone.
+func settingsFor(name string, st State, pt *ProjectTrust) map[string]string {
+	project := map[string]string(nil)
+	if pt != nil {
+		project = pt.Config[name]
+	}
+	if len(project) == 0 {
+		return st.Config[name]
+	}
+	out := make(map[string]string, len(st.Config[name])+len(project))
+	for k, v := range st.Config[name] {
+		out[k] = v
+	}
+	for k, v := range project {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// configValues applies the schema: what was set (settingsFor), else the
+// gateway environment variable the field names, else the default.
 func configValues(m Manifest, set map[string]string) map[string]string {
 	out := map[string]string{}
 	for key, f := range m.Config {
