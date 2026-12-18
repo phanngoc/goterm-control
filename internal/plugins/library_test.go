@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -115,6 +116,9 @@ func TestDeclaredSourceInstallsOnceIntoTheLibrary(t *testing.T) {
 	r := res[0]
 	if r.Outcome != LibraryInstalled || r.Dir != filepath.Join(lib, "forge@v1") || len(r.Commit) != 40 || !r.NeedsTrust {
 		t.Fatalf("install: %+v", r)
+	}
+	if st, err := os.Stat(r.Dir); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o755) {
+		t.Errorf("the library folder is not readable by every agent: %v %v", st.Mode(), err)
 	}
 
 	k := Load(agent, project, scopedWith(lib)...)

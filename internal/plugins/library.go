@@ -358,6 +358,11 @@ func InstallToLibrary(root string, pp ProjectPlugin, opt LibraryOptions) Library
 	case err != nil:
 		return fail(LibraryFailed, err)
 	}
+	// Every agent on the machine reads it; the staging folder it was renamed
+	// from was made private.
+	if err := os.Chmod(inst.Dir, 0o755); err != nil {
+		return fail(LibraryFailed, err)
+	}
 	res.Outcome, res.Commit = LibraryInstalled, inst.Source.Commit
 	if p := open(res.Dir, ScopeInstalled, State{}); p.Status != Broken {
 		res.NeedsTrust = p.NeedsTrust()
