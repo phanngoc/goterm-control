@@ -314,6 +314,8 @@ func pluginList(k *plugins.Kit, asJSON bool) {
 		note := brings(p)
 		if len(p.Reasons) > 0 && p.Status != plugins.Active {
 			note = strings.Join(p.Reasons, "; ")
+		} else if p.Untrusted && p.UntrustedReason != "" {
+			note = p.UntrustedReason
 		}
 		status := string(p.Status)
 		if p.Untrusted {
@@ -377,8 +379,10 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 		fmt.Printf("  ! %s\n", r)
 	}
 	switch {
-	case p.Untrusted && p.TrustStale:
-		fmt.Printf("  ! %s trusted an earlier version of this plugin; its code has changed since, so its commands, env and MCP servers are off until it is trusted again: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", p.TrustProject, p.Name, p.TrustProject)
+	case p.Untrusted && p.UntrustedReason != "":
+		fmt.Printf("  ! %s: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n"+
+			"    until then its commands, env and MCP servers are off for every agent in %s\n",
+			p.UntrustedReason, p.Name, p.TrustProject, p.TrustProject)
 	case p.Untrusted && p.TrustProject != "":
 		fmt.Printf("  ! %s plugin: its commands, env and MCP servers are off until %s trusts it: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", p.Scope, p.TrustProject, p.Name, p.TrustProject)
 	case p.Untrusted:

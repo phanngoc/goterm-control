@@ -19,6 +19,10 @@ import (
 // here is the owner's yes for this project's copy of the plugin as it was
 // when they said it: the fingerprint (plugins.Fingerprint) is checked on
 // every turn, and a plugin whose code changed is back to untrusted.
+//
+// notified_fingerprint (v41) is the changed fingerprint the project's room
+// has already been told about, so a plugin that went stale is announced
+// once, not on every turn (ClaimPluginTrustNotice).
 const pluginTrustSchema = `
 CREATE TABLE IF NOT EXISTS project_plugin_trust (
 	channel_id  TEXT NOT NULL,
@@ -37,6 +41,9 @@ type PluginTrust struct {
 	Fingerprint string    `json:"fingerprint"`
 	TrustedBy   string    `json:"trusted_by"`
 	TrustedAt   time.Time `json:"trusted_at"`
+	// NotifiedFingerprint is the changed code the room was last told needs
+	// trusting again; "" when nothing has been announced since this trust.
+	NotifiedFingerprint string `json:"notified_fingerprint,omitempty"`
 }
 
 func (t PluginTrust) valid() error {
@@ -46,7 +53,9 @@ func (t PluginTrust) valid() error {
 	return nil
 }
 
-// TrustProjectPlugin records (or replaces) a project's trust in a plugin.
+// TrustProjectPlugin records (or replaces) a project's trust in a plugin. A
+// new trust forgets what was announced about the old one: the next change
+// to the code is news again.
 func (db *DB) TrustProjectPlugin(t PluginTrust) error {
 	if err := t.valid(); err != nil {
 		return err
@@ -57,7 +66,8 @@ func (db *DB) TrustProjectPlugin(t PluginTrust) error {
 	_, err := db.conn.Exec(`INSERT INTO project_plugin_trust (channel_id, plugin, fingerprint, trusted_by, trusted_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(channel_id, plugin) DO UPDATE SET
-			fingerprint = excluded.fingerprint, trusted_by = excluded.trusted_by, trusted_at = excluded.trusted_at`,
+			fingerprint = excluded.fingerprint, trusted_by = excluded.trusted_by, trusted_at = excluded.trusted_at,
+			notified_fingerprint = ''`,
 		t.ChannelID, t.Plugin, t.Fingerprint, t.TrustedBy, ts(t.TrustedAt))
 	return err
 }
@@ -103,7 +113,7 @@ func (db *DB) AllProjectPluginTrust() ([]PluginTrust, error) {
 }
 
 func (db *DB) queryPluginTrust(where string, args ...any) ([]PluginTrust, error) {
-	rows, err := db.conn.Query(`SELECT channel_id, plugin, fingerprint, trusted_by, trusted_at
+	rows, err := db.conn.Query(`SELECT channel_id, plugin, fingerprint, trusted_by, trusted_at, notified_fingerprint
 		FROM project_plugin_trust `+where+` ORDER BY channel_id, plugin`, args...)
 	if err != nil {
 		return nil, err
@@ -113,13 +123,41 @@ func (db *DB) queryPluginTrust(where string, args ...any) ([]PluginTrust, error)
 	for rows.Next() {
 		var t PluginTrust
 		var at string
-		if err := rows.Scan(&t.ChannelID, &t.Plugin, &t.Fingerprint, &t.TrustedBy, &at); err != nil {
+		if err := rows.Scan(&t.ChannelID, &t.Plugin, &t.Fingerprint, &t.TrustedBy, &at, &t.NotifiedFingerprint); err != nil {
 			return nil, err
 		}
 		t.TrustedAt = parseTS(at)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// ClaimPluginTrustNotice takes the one announcement owed for a plugin whose
+// code changed: the project trusted it at fingerprint trusted, it is now at
+// now. True for exactly one caller per (project, plugin, now), however many
+// gateways load it at once — the claim is a single conditional UPDATE. False
+// when the room was already told, or when the trust has since been renewed
+// (the row no longer holds trusted), or when now is the trusted code again.
+func (db *DB) ClaimPluginTrustNotice(channelID, plugin, trusted, now string) (bool, error) {
+	if now == "" || now == trusted {
+		return false, nil
+	}
+	res, err := db.conn.Exec(`UPDATE project_plugin_trust SET notified_fingerprint = ?
+		WHERE channel_id = ? AND plugin = ? AND fingerprint = ? AND notified_fingerprint != ?`,
+		now, channelID, plugin, trusted, now)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// ReleasePluginTrustNotice hands a claimed announcement back, for when it
+// could not be posted: the next load claims it again.
+func (db *DB) ReleasePluginTrustNotice(channelID, plugin, now string) error {
+	_, err := db.conn.Exec(`UPDATE project_plugin_trust SET notified_fingerprint = ''
+		WHERE channel_id = ? AND plugin = ? AND notified_fingerprint = ?`, channelID, plugin, now)
+	return err
 }
 
 // ProjectForDir is the project room a folder belongs to: the room, not

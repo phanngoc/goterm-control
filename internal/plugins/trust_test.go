@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // withTrust installs a lookup answering for the given project folders, as
@@ -255,5 +256,69 @@ func TestTrustStaleOnlyForTheProjectsOwnPlugin(t *testing.T) {
 		Plugins: map[string]string{"game-studio": "sha256:older"}}})
 	if p := mustFind(t, Load(agent, project), "game-studio"); !p.TrustStale || !p.Untrusted {
 		t.Fatalf("project plugin %s: stale=%v untrusted=%v", link, p.TrustStale, p.Untrusted)
+	}
+}
+
+// A trust the code moved away from says why, in words a person reads, and
+// is handed to the listener — once per load, only while the project's record
+// does not already cover that code, never from a Quiet load.
+func TestStaleTrustReasonAndListener(t *testing.T) {
+	project, agent := t.TempDir(), t.TempDir()
+	link := gameStudio(t, project)
+	trustedAt := time.Date(2026, 12, 18, 9, 30, 0, 0, time.Local)
+	pt := &ProjectTrust{Project: "ch_arcade",
+		Plugins: map[string]string{"game-studio": mustFingerprint(t, link)},
+		About:   map[string]TrustRecord{"game-studio": {By: "@ngocp", At: trustedAt}}}
+	withTrust(t, map[string]*ProjectTrust{project: pt})
+	var heard []StaleTrust
+	SetStaleTrustListener(func(s StaleTrust) { heard = append(heard, s) })
+	t.Cleanup(func() { SetStaleTrustListener(nil) })
+
+	if p := Load(agent, project).Find("game-studio"); p.Untrusted || p.UntrustedReason != "" || len(heard) != 0 {
+		t.Fatalf("trusted code: untrusted=%v reason=%q heard=%d", p.Untrusted, p.UntrustedReason, len(heard))
+	}
+
+	bin := filepath.Join(link, "bin", cmdFile("arcade"))
+	rewrite(t, bin, "#!/bin/sh\nexec node arcade-v2.js \"$@\"\n")
+	k := Load(agent, project)
+	p := k.Find("game-studio")
+	want := "code đổi từ lần trust 18/12/2026 (@ngocp) — cần trust lại"
+	if !p.Untrusted || p.UntrustedReason != want {
+		t.Fatalf("untrusted=%v reason=%q, want %q", p.Untrusted, p.UntrustedReason, want)
+	}
+	if len(heard) != 1 {
+		t.Fatalf("listener heard %d times, want 1", len(heard))
+	}
+	s := heard[0]
+	if s.Project != "ch_arcade" || s.Plugin != "game-studio" || s.Trusted != pt.Plugins["game-studio"] ||
+		s.Now != p.Fingerprint || s.Now == s.Trusted || s.Reason != want {
+		t.Fatalf("event = %+v", s)
+	}
+
+	// Quiet: the caller is about to trust it again.
+	Load(agent, project, Quiet())
+	if len(heard) != 1 {
+		t.Fatal("a Quiet load told the listener")
+	}
+
+	// The room has been told about this code: loads stay silent.
+	pt.About["game-studio"] = TrustRecord{By: "@ngocp", At: trustedAt, Notified: s.Now}
+	for i := 0; i < 3; i++ {
+		Load(agent, project)
+	}
+	if len(heard) != 1 {
+		t.Fatalf("listener heard %d times after the room was told", len(heard))
+	}
+	// The code moves again: that is news.
+	rewrite(t, bin, "#!/bin/sh\nexec node arcade-v3.js \"$@\"\n")
+	Load(agent, project)
+	if len(heard) != 2 || heard[1].Now == s.Now {
+		t.Fatalf("second change: heard %d, %+v", len(heard), heard)
+	}
+
+	// Without the record's story the reason is vaguer, never missing.
+	pt.About = nil
+	if p := Load(agent, project, Quiet()).Find("game-studio"); p.UntrustedReason != "code đổi từ lần trust trước — cần trust lại" {
+		t.Fatalf("reason without a record = %q", p.UntrustedReason)
 	}
 }

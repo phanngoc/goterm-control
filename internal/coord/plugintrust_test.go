@@ -130,3 +130,64 @@ func TestProjectForDirIgnoresCaseWhereTheFileSystemDoes(t *testing.T) {
 		t.Fatalf("a longer name matched: %s", c.ID)
 	}
 }
+
+// A plugin whose code changed is announced once per new fingerprint: the
+// claim goes to one caller, a renewed trust forgets the announcement, and a
+// claim handed back can be taken again.
+func TestPluginTrustNotice(t *testing.T) {
+	db := testDB(t)
+	if err := db.TrustProjectPlugin(PluginTrust{ChannelID: "ch_a", Plugin: "gs", Fingerprint: "sha256:1", TrustedBy: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(trusted, now string) bool {
+		t.Helper()
+		ok, err := db.ClaimPluginTrustNotice("ch_a", "gs", trusted, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if claim("sha256:1", "sha256:1") {
+		t.Fatal("claimed a notice for the trusted code itself")
+	}
+	if !claim("sha256:1", "sha256:2") {
+		t.Fatal("first claim for a changed fingerprint refused")
+	}
+	for i := 0; i < 3; i++ {
+		if claim("sha256:1", "sha256:2") {
+			t.Fatalf("claim %d for the same fingerprint granted again", i+2)
+		}
+	}
+	if rows, _ := db.ProjectPluginTrust("ch_a"); rows[0].NotifiedFingerprint != "sha256:2" {
+		t.Fatalf("notified = %q", rows[0].NotifiedFingerprint)
+	}
+	// The code moves again: news again.
+	if !claim("sha256:1", "sha256:3") {
+		t.Fatal("a second change was not announced")
+	}
+	// Handed back (the post failed): the next load takes it.
+	if err := db.ReleasePluginTrustNotice("ch_a", "gs", "sha256:3"); err != nil {
+		t.Fatal(err)
+	}
+	if !claim("sha256:1", "sha256:3") {
+		t.Fatal("a released claim could not be taken again")
+	}
+
+	// Trusted again at the new code: what a stale loader saw is no longer
+	// the trust, so it may not speak, and the announcement is forgotten.
+	if err := db.TrustProjectPlugin(PluginTrust{ChannelID: "ch_a", Plugin: "gs", Fingerprint: "sha256:3", TrustedBy: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := db.ProjectPluginTrust("ch_a"); rows[0].NotifiedFingerprint != "" {
+		t.Fatalf("a renewed trust kept notified = %q", rows[0].NotifiedFingerprint)
+	}
+	if claim("sha256:1", "sha256:4") {
+		t.Fatal("a claim against the old trust was granted after it was renewed")
+	}
+	if !claim("sha256:3", "sha256:2") {
+		t.Fatal("going back to code announced under the old trust was not news under the new one")
+	}
+	if ok, err := db.ClaimPluginTrustNotice("ch_none", "gs", "sha256:1", "sha256:2"); err != nil || ok {
+		t.Fatalf("claim without a trust row: %v %v", ok, err)
+	}
+}

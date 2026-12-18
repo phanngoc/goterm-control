@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -349,5 +351,113 @@ func TestUntrustBeforeMigrationRunsItFirst(t *testing.T) {
 	InstallPluginTrust(db)
 	if trustedIn(t, ws, arcade.Workspace, "game-studio") {
 		t.Fatal("a migration after the untrust overruled it")
+	}
+}
+
+// staleNotices are the lines the plugin system wrote in a room.
+func staleNotices(t *testing.T, db *coord.DB, room string) []coord.ChannelMessage {
+	t.Helper()
+	msgs, err := db.ChannelMessages(room, 500, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []coord.ChannelMessage
+	for _, m := range msgs {
+		if m.AuthorKind == coord.MemberAgent && m.AuthorID == PluginsAuthor {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// A trusted plugin whose code changes — a `git pull` in the vendored repo —
+// goes back to untrusted with a reason, and the project's room is told once
+// per new code: not on every turn, not once per agent or gateway, not while
+// someone is trusting it again. Trusted again, it runs from the next turn.
+func TestStaleTrustAnnouncedOnce(t *testing.T) {
+	db := testCoordDB(t)
+	InstallPluginTrust(db)
+	t.Cleanup(func() { plugins.SetTrustLookup(nil); plugins.SetStaleTrustListener(nil) })
+	arcade := project(t, db, "arcade")
+	linkedGameStudio(t, arcade.Workspace)
+	agents := []string{registerAgent(t, db, "bomclaw"), registerAgent(t, db, "bomclaw2"), registerAgent(t, db, "bomclaw3")}
+	if _, err := TrustPluginForProject(db, "ch_arcade", "game-studio", coord.OwnerUserID, ""); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(arcade.Workspace, "platform", plugins.ProjectDir, "game-studio", "bin", "game-studio")
+	pull := func(version string) { writeTestFile(t, bin, "#!/bin/sh\necho game-studio "+version+"\n", 0o755) }
+	// Every agent's turns, several at once as three gateways would, and the
+	// hub listing the room.
+	turns := func() {
+		var wg sync.WaitGroup
+		for round := 0; round < 3; round++ {
+			for _, ws := range agents {
+				wg.Add(1)
+				go func(ws string) { defer wg.Done(); plugins.Load(ws, arcade.Workspace) }(ws)
+			}
+		}
+		wg.Wait()
+		hubPlugins(agents[0], projectRooms(Deps{Coord: db}))
+	}
+	turns()
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 0 {
+		t.Fatalf("%d notices while the code is the trusted code", n)
+	}
+
+	pull("v2")
+	turns()
+	notes := staleNotices(t, db, "ch_arcade")
+	if len(notes) != 1 {
+		t.Fatalf("after one change: %d notices, want 1", len(notes))
+	}
+	if body := notes[0].Body; !strings.Contains(body, "game-studio đổi code, cần trust lại: `bomclaw plugins trust game-studio --project ch_arcade`") ||
+		!strings.Contains(body, "Code đổi từ lần trust ") || !strings.Contains(body, "(owner)") {
+		t.Fatalf("notice = %q", body)
+	}
+	for _, ws := range agents {
+		p := plugins.Load(ws, arcade.Workspace).Find("game-studio")
+		if !p.Untrusted || !strings.HasPrefix(p.UntrustedReason, "code đổi từ lần trust ") || !strings.HasSuffix(p.UntrustedReason, "— cần trust lại") {
+			t.Fatalf("untrusted=%v reason=%q", p.Untrusted, p.UntrustedReason)
+		}
+	}
+	rows, _ := hubPlugins(agents[1], projectRooms(Deps{Coord: db}))
+	for _, h := range rows {
+		if h.Name == "game-studio" && h.Project != nil && (!h.Untrusted || h.UntrustedReason == "") {
+			t.Errorf("hub row: untrusted=%v reason=%q", h.Untrusted, h.UntrustedReason)
+		}
+	}
+
+	pull("v3")
+	turns()
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+		t.Fatalf("after a second change: %d notices, want 2", n)
+	}
+
+	// Trusting it again says nothing, and the next turn has it.
+	if _, err := TrustPluginForProject(db, arcade.Workspace, "game-studio", coord.OwnerUserID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+		t.Fatalf("trusting again posted: %d notices", n)
+	}
+	for i, ws := range agents {
+		k := plugins.Load(ws, arcade.Workspace)
+		if p := k.Find("game-studio"); p.Untrusted || p.TrustedBy != plugins.TrustedByProject || p.UntrustedReason != "" {
+			t.Fatalf("agent %d after trusting again: untrusted=%v by=%q reason=%q", i+1, p.Untrusted, p.TrustedBy, p.UntrustedReason)
+		}
+		if _, ok := k.Servers["game-studio"]; !ok {
+			t.Fatalf("agent %d after trusting again: no MCP server", i+1)
+		}
+	}
+	turns()
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 2 {
+		t.Fatalf("turns on trusted code posted: %d notices", n)
+	}
+
+	// The next pull is news again — even back to code once announced.
+	pull("v2")
+	turns()
+	if n := len(staleNotices(t, db, "ch_arcade")); n != 3 {
+		t.Fatalf("after a change following the new trust: %d notices, want 3", n)
 	}
 }
