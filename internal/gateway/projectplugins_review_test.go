@@ -117,7 +117,7 @@ func TestProjectPluginsNoFoldersForMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{arcade.Workspace, ws["bomclaw"], ws["bomclaw2"]} {
-		if strings.Contains(string(raw), dir) {
+		if names(raw, dir) {
 			t.Errorf("a member's list names a folder of the machine: %s", grab(string(raw), dir))
 		}
 	}
@@ -126,7 +126,7 @@ func TestProjectPluginsNoFoldersForMembers(t *testing.T) {
 	}
 	// The operator still sees where.
 	raw, _ = callAs(t, deps, context.Background(), "projects.plugins.list", map[string]string{"channel_id": arcade.ID})
-	if !strings.Contains(string(raw), arcade.Workspace) {
+	if !names(raw, arcade.Workspace) {
 		t.Error("the operator's list does not say where the project is")
 	}
 	for _, c := range []struct {
@@ -142,7 +142,7 @@ func TestProjectPluginsNoFoldersForMembers(t *testing.T) {
 		if v.Dir != "" {
 			t.Errorf("dir shown: %s", v.Dir)
 		}
-		if strings.Contains(string(raw), arcade.Workspace) {
+		if names(raw, arcade.Workspace) {
 			t.Errorf("set %s=%v: a room manager (workspace member) sees the machine folder: %s", c.name, c.on, grab(string(raw), arcade.Workspace))
 		}
 	}
@@ -185,6 +185,14 @@ func TestProjectPluginsTrustIsTheCodeShown(t *testing.T) {
 	if rows, _ := deps.Coord.ProjectPluginTrust(arcade.ID); len(rows) != 1 || rows[0].Fingerprint != now {
 		t.Fatalf("trust rows = %+v, want one at %s", rows, now)
 	}
+}
+
+// names says a JSON answer holds the folder dir, as written or as JSON
+// writes it (C:\\Users\\… on Windows).
+func names(raw []byte, dir string) bool {
+	quoted, _ := json.Marshal(dir)
+	return strings.Contains(string(raw), dir) || strings.Contains(string(raw), strings.Trim(string(quoted), `"`)) ||
+		strings.Contains(string(raw), filepath.ToSlash(dir))
 }
 
 func grab(s, needle string) string {

@@ -210,7 +210,7 @@ func TestProjectPluginsListNeedsTheRoom(t *testing.T) {
 	if v.Dir != "" || v.CanTrust || v.CanManage {
 		t.Errorf("a member's view: dir %q can_trust %v can_manage %v", v.Dir, v.CanTrust, v.CanManage)
 	}
-	if strings.Contains(string(raw), arcade.Workspace) {
+	if names(raw, arcade.Workspace) {
 		t.Errorf("a member's view holds the project's folder on the machine: %s", raw)
 	}
 }

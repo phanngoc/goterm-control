@@ -325,12 +325,28 @@ func pathScrubber(c *coord.Channel, agents []coord.Agent, id *auth.Identity) fun
 		if real, err := filepath.EvalSymlinks(dir); err == nil && real != forms[0] {
 			forms = append(forms, real)
 		}
+		// Windows: C:\p, followed by \ or / — and C:/p as some tools write it.
+		seps := []string{string(filepath.Separator)}
+		if filepath.Separator != '/' {
+			seps = append(seps, "/")
+			for _, d := range forms {
+				if s := filepath.ToSlash(d); s != d {
+					forms = append(forms, s)
+				}
+			}
+		}
 		for _, d := range forms {
-			sep := string(filepath.Separator)
+			for _, sep := range seps {
+				if label == "" {
+					reps = append(reps, rep{d + sep, ""})
+				} else {
+					reps = append(reps, rep{d + sep, label + sep})
+				}
+			}
 			if label == "" {
-				reps = append(reps, rep{d + sep, ""}, rep{d, "."})
+				reps = append(reps, rep{d, "."})
 			} else {
-				reps = append(reps, rep{d + sep, label + sep}, rep{d, label})
+				reps = append(reps, rep{d, label})
 			}
 		}
 	}
@@ -413,7 +429,7 @@ func (v *ProjectPluginsView) scrub(f func(string) string) {
 		if r.Install != nil {
 			src := *r.Install
 			src.URL, src.Path = f(src.URL), f(src.Path)
-			if filepath.IsAbs(src.URL) {
+			if filepath.IsAbs(src.URL) || strings.HasPrefix(src.URL, "/") || strings.HasPrefix(src.URL, `\`) {
 				src.URL = filepath.Base(src.URL) // a local folder no known root holds
 			}
 			r.Install = &src
