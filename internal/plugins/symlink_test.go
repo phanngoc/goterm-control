@@ -3,6 +3,7 @@ package plugins
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -183,6 +184,14 @@ func TestProjectPluginFolderStaysInTheProject(t *testing.T) {
 		t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
 	}
 
+	// An absolute link is refused even into the project: a repo carrying a
+	// path that names this machine is not linking a plugin it vendors.
+	vendored := plugin(t, filepath.Join(proj, "vendor"), "abs", "name: abs\nprompt: vendored\n")
+	symlink(t, vendored, filepath.Join(proj, ProjectDir, "abs"))
+	if p := mustFind(t, Load(ws, proj, Quiet()), "abs"); p.Status != Broken || !hasReason(p, "must be relative") {
+		t.Errorf("absolute link into the project: status %s, reasons %q", p.Status, p.Reasons)
+	}
+
 	// The agent's own plugins are the owner's: a link from there goes
 	// wherever the owner pointed it.
 	symlink(t, other, filepath.Join(ws, Dir, "theirs"))
@@ -219,5 +228,81 @@ func TestBareProjectSkillLinkedOutIsNotRead(t *testing.T) {
 	symlink(t, filepath.Join(outside, "lib"), filepath.Join(proj, ".agents", "skills"))
 	if out := Load(ws, proj, Quiet()).Prompt(); strings.Contains(out, marker) {
 		t.Fatalf("a skills folder linked out of the repo reached the prompt:\n%s", out)
+	}
+}
+
+// The plugin folder is pinned once and everything is read through that one
+// handle: a folder swapped for a link out of the project halfway through a
+// load — after its manifest was read, before its prompt and skills — still
+// yields only what was in the folder when the load began.
+func TestPluginFolderSwappedMidLoadIsNotFollowed(t *testing.T) {
+	const marker = "SWAPPED-IN-5e21"
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(proj, ProjectDir), "swap", "name: swap\nprompt_file: p.md\n")
+	writeFile(t, filepath.Join(dir, "p.md"), "the project's own prompt", 0o644)
+	theirs := plugin(t, outside, "swap", "name: swap\nprompt_file: p.md\n")
+	writeFile(t, filepath.Join(theirs, "p.md"), marker, 0o644)
+	writeFile(t, filepath.Join(theirs, "SKILL.md"), "---\nname: swap\ndescription: "+marker+"\n---\n", 0o644)
+	if err := os.Symlink(theirs, filepath.Join(proj, "probe")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	swapped := false
+	afterManifest = func(d string) {
+		if d != dir || swapped {
+			return
+		}
+		swapped = true
+		if err := os.Rename(dir, filepath.Join(proj, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(theirs, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterManifest = nil }()
+
+	k := Load(ws, proj, Quiet())
+	if !swapped {
+		t.Fatal("the hook never ran")
+	}
+	if out := k.Prompt(); strings.Contains(out, marker) {
+		t.Fatalf("a folder swapped mid-load was read:\n%s", out)
+	}
+	if p := mustFind(t, k, "swap"); p.PromptText != "the project's own prompt" {
+		t.Errorf("prompt %q, status %s, reasons %q", p.PromptText, p.Status, p.Reasons)
+	}
+}
+
+// A file the gateway may not read is missing, not foreign: the plugin runs
+// without it, and the reason says what happened.
+func TestUnreadablePromptFileIsNotCalledOutside(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("mode 000 does not stop this reader")
+	}
+	ws, proj := t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(proj, ProjectDir), "shut", "name: shut\nprompt_file: p.md\n")
+	writeFile(t, filepath.Join(dir, "p.md"), "hidden", 0o000)
+	p := mustFind(t, Load(ws, proj, Quiet()), "shut")
+	if p.Status != Active || hasReason(p, "outside") || !hasReason(p, "prompt_file:", "permission denied") {
+		t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+	}
+}
+
+// A dangling link out of the folder is refused like any other link out —
+// whether its target exists is not the plugin's to learn, and no host path
+// appears in the reason.
+func TestDanglingLinkOutIsOutside(t *testing.T) {
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(proj, ProjectDir), "dangle", "name: dangle\nprompt_file: p.md\n")
+	symlink(t, filepath.Join(outside, "nothing-here"), filepath.Join(dir, "p.md"))
+	p := mustFind(t, Load(ws, proj, Quiet()), "dangle")
+	if p.Status != Broken || !hasReason(p, "prompt_file p.md", "outside the plugin folder") {
+		t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+	}
+	for _, r := range p.Reasons {
+		if strings.Contains(r, outside) {
+			t.Errorf("a reason names the link's target: %q", r)
+		}
 	}
 }

@@ -5,13 +5,15 @@
 // decided by whoever wrote the repo or the folder, so a link in them must not
 // reach anything the folder's author could not have put there themselves.
 //
-// So a file is opened through os.Root: a link inside the folder is followed
-// only while it stays inside, and one that leaves — relative or absolute —
-// is refused, checked at every step of the open so swapping a link in between
-// a check and the read does not help. The folder itself may be a link and is
-// followed: a project links a plugin that lives in a repo it vendors (ch_arcade's
-// game-studio points into its platform checkout), and what is inside that
-// plugin is then judged against where the plugin really is.
+// So a folder is pinned once, as an os.Root, and everything in it is read
+// through that handle: a link inside is followed only while it stays inside,
+// one that leaves — relative or absolute, whether its target exists or not —
+// is refused, at every step of every open. Swapping a link, or the folder
+// itself, while a reader is busy does not move it somewhere else. The folder
+// may itself be a link and is followed when it is pinned: a project links a
+// plugin that lives in a repo it vendors (ch_arcade's game-studio points into
+// its platform checkout), and what is inside that plugin is then judged
+// against where the plugin really is.
 //
 // Only regular files are opened, and without blocking: a FIFO dropped into a
 // plugin would otherwise hang the gateway building the prompt.
@@ -24,6 +26,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 var (
@@ -34,54 +37,34 @@ var (
 	ErrNotFile = errors.New("is not a regular file")
 )
 
-// Check reports whether path, every link in it followed, lies inside dir
-// (itself followed when it is a link). A path that does not exist returns
-// its fs.ErrNotExist error, so a caller can tell "absent" from "refused".
-func Check(dir, path string) error {
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return err
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return err
-	}
-	// IsLocal(".") is true: the folder itself is inside.
-	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
-		return ErrOutside
-	}
-	return nil
-}
+// escapes is the text of os.Root's refusal to leave its folder. The error
+// itself is unexported; if its wording ever changes, TestReadFileStaysInside
+// fails, and until then a refusal is still a refusal — it is only reported
+// with os.Root's words instead of ErrOutside.
+const escapes = "path escapes from parent"
 
-// Open opens rel, a path inside dir, for reading. It fails with ErrOutside
-// when rel or a link on the way leaves dir, with ErrNotFile when what it
-// names is not a regular file, and with an fs.ErrNotExist error when there is
-// nothing there. The caller closes the file.
+// Open opens rel, a path inside dir, for reading. See OpenIn.
 func Open(dir, rel string) (*os.File, fs.FileInfo, error) {
-	if rel == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
-		return nil, nil, fmt.Errorf("%s %w", rel, ErrOutside)
-	}
-	// The usual refusal — a link out of the folder — worded plainly. os.Root
-	// below is what enforces it, races included.
-	if err := Check(dir, filepath.Join(dir, rel)); err != nil {
-		if errors.Is(err, ErrOutside) {
-			return nil, nil, fmt.Errorf("%s %w", rel, ErrOutside)
-		}
-		return nil, nil, err
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer root.Close()
+	return OpenIn(root, rel)
+}
+
+// OpenIn opens rel, a path inside root, for reading. It fails with
+// ErrOutside when rel or a link on the way leaves root, with ErrNotFile when
+// what it names is not a regular file; any other error — nothing there, no
+// permission — is os.Root's own, naming rel and never a link's target. The
+// caller closes the file.
+func OpenIn(root *os.Root, rel string) (*os.File, fs.FileInfo, error) {
+	if !local(rel) {
+		return nil, nil, fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrOutside)
+	}
 	f, err := root.OpenFile(rel, os.O_RDONLY|nonblock, 0)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, err
-		}
-		// An absolute link back into the folder, or one changed since
-		// Check: os.Root refused to leave, whatever the path says now.
-		return nil, nil, fmt.Errorf("%s %w: %v", rel, ErrOutside, err)
+		return nil, nil, classify(rel, err)
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -90,16 +73,26 @@ func Open(dir, rel string) (*os.File, fs.FileInfo, error) {
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, nil, fmt.Errorf("%s %w", rel, ErrNotFile)
+		return nil, nil, fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrNotFile)
 	}
 	return f, info, nil
 }
 
-// ReadFile reads rel inside dir as Open allows, at most max bytes of it
+// ReadFile reads rel inside dir. See ReadFileIn.
+func ReadFile(dir, rel string, max int64) (data []byte, size int64, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer root.Close()
+	return ReadFileIn(root, rel, max)
+}
+
+// ReadFileIn reads rel inside root as OpenIn allows, at most max bytes of it
 // (max <= 0: all of it). size is the file's full size, so a caller that
 // bounds a file can say how big the one it refused was.
-func ReadFile(dir, rel string, max int64) (data []byte, size int64, err error) {
-	f, info, err := Open(dir, rel)
+func ReadFileIn(root *os.Root, rel string, max int64) (data []byte, size int64, err error) {
+	f, info, err := OpenIn(root, rel)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -110,4 +103,55 @@ func ReadFile(dir, rel string, max int64) (data []byte, size int64, err error) {
 	}
 	data, err = io.ReadAll(r)
 	return data, info.Size(), err
+}
+
+// Sub pins the folder rel inside root as a root of its own. A link on the way
+// is followed only while it stays inside root, so a project's plugin folder
+// that links into the project opens, and one that links out of it fails with
+// ErrOutside — before anything in it is looked at.
+func Sub(root *os.Root, rel string) (*os.Root, error) {
+	if !local(rel) {
+		return nil, fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrOutside)
+	}
+	r, err := root.OpenRoot(rel)
+	if err != nil {
+		return nil, classify(rel, err)
+	}
+	return r, nil
+}
+
+// List returns the entries of the folder rel inside root, sorted by name.
+// The entries themselves are not followed: a link is listed as a link.
+func List(root *os.Root, rel string) ([]fs.DirEntry, error) {
+	if !local(rel) {
+		return nil, fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrOutside)
+	}
+	f, err := root.OpenFile(rel, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return nil, classify(rel, err)
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
+
+// classify turns os.Root's refusal to leave its folder into ErrOutside and
+// leaves every other error as it was: a file the gateway may not read is
+// unreadable, not foreign.
+func classify(rel string, err error) error {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if e.Error() == escapes {
+			return fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrOutside)
+		}
+	}
+	return err
+}
+
+// local: a relative path that does not climb out ("." is the folder itself).
+func local(rel string) bool {
+	return rel != "" && !filepath.IsAbs(rel) && filepath.IsLocal(rel)
 }

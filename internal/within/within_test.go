@@ -2,6 +2,7 @@ package within
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,6 +41,8 @@ func TestReadFileStaysInside(t *testing.T) {
 	link(t, filepath.Join(plug, "inside.md"), filepath.Join(plug, "abs_in.md"))
 	link(t, "../../out", filepath.Join(plug, "outdir"))
 	link(t, filepath.Join(base, "real", "plug"), filepath.Join(base, "linked"))
+	link(t, "../../out/nothing-here", filepath.Join(plug, "dangling_out.md"))
+	link(t, filepath.Join(base, "out", "nothing-here"), filepath.Join(plug, "dangling_abs.md"))
 
 	for _, dir := range []string{plug, filepath.Join(base, "linked")} {
 		for _, rel := range []string{"inside.md", "rel_in.md", "sub/up_in.md"} {
@@ -50,7 +53,7 @@ func TestReadFileStaysInside(t *testing.T) {
 		}
 		// An absolute link is refused even when it points back inside: a
 		// path that names the host is not the plugin's to name.
-		for _, rel := range []string{"escape.md", "abs_out.md", "abs_in.md", "outdir/secret.txt", "../out/secret.txt", "/etc/passwd", ""} {
+		for _, rel := range []string{"escape.md", "abs_out.md", "abs_in.md", "outdir/secret.txt", "../out/secret.txt", "/etc/passwd", "", "dangling_out.md", "dangling_abs.md"} {
 			data, _, err := ReadFile(dir, rel, 0)
 			if !errors.Is(err, ErrOutside) || len(data) != 0 {
 				t.Errorf("%s %q: %q %v, want ErrOutside", dir, rel, data, err)
@@ -69,24 +72,49 @@ func TestReadFileStaysInside(t *testing.T) {
 	}
 }
 
-func TestCheck(t *testing.T) {
+func TestSubPinsAFolderInsideTheRoot(t *testing.T) {
 	base := t.TempDir()
 	proj := filepath.Join(base, "proj")
 	write(t, filepath.Join(proj, "platform", "plug", "plugin.yaml"), "name: plug")
 	write(t, filepath.Join(base, "other", "plugin.yaml"), "name: other")
 	link(t, filepath.Join("..", "platform", "plug"), filepath.Join(proj, "plugins", "in"))
 	link(t, filepath.Join(base, "other"), filepath.Join(proj, "plugins", "out"))
+	link(t, filepath.Join("..", "..", "gone"), filepath.Join(proj, "plugins", "dangling"))
 
-	if err := Check(proj, filepath.Join(proj, "plugins", "in")); err != nil {
-		t.Errorf("a link into the project: %v", err)
+	root, err := os.OpenRoot(proj)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := Check(proj, proj); err != nil {
-		t.Errorf("the folder itself: %v", err)
+	defer root.Close()
+	in, err := Sub(root, filepath.Join("plugins", "in"))
+	if err != nil {
+		t.Fatalf("a link into the project: %v", err)
 	}
-	if err := Check(proj, filepath.Join(proj, "plugins", "out")); !errors.Is(err, ErrOutside) {
-		t.Errorf("a link out of the project: %v", err)
+	if data, _, err := ReadFileIn(in, "plugin.yaml", 0); err != nil || string(data) != "name: plug" {
+		t.Errorf("read through the pinned folder: %q %v", data, err)
 	}
-	if err := Check(proj, filepath.Join(proj, "nope")); !errors.Is(err, fs.ErrNotExist) {
+	in.Close()
+	for _, rel := range []string{"plugins/out", "plugins/dangling", "..", "/etc"} {
+		if _, err := Sub(root, filepath.FromSlash(rel)); !errors.Is(err, ErrOutside) {
+			t.Errorf("%s: %v, want ErrOutside", rel, err)
+		}
+	}
+	if _, err := Sub(root, "nope"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing: %v", err)
+	}
+
+	entries, err := List(root, "plugins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+		if e.IsDir() {
+			t.Errorf("%s: a link was listed as a folder", e.Name())
+		}
+	}
+	if fmt.Sprint(names) != "[dangling in out]" {
+		t.Errorf("list = %v", names)
 	}
 }

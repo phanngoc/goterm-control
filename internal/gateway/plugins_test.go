@@ -162,6 +162,26 @@ func TestPluginsHubBrowsesAPluginsFiles(t *testing.T) {
 	}
 }
 
+// A repo plugin folder in the agent's workspace that links out of it was not
+// read by the loader; the hub does not read it either.
+func TestPluginsHubDoesNotBrowseAFolderLinkedOut(t *testing.T) {
+	deps, wsA, _ := hubFixture(t)
+	outside := t.TempDir()
+	writePlugin(t, filepath.Join(outside, "theirs"), "name: theirs\n")
+	if err := os.MkdirAll(filepath.Join(wsA, ".agents", "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "theirs"), filepath.Join(wsA, ".agents", "plugins", "theirs")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	for _, path := range []string{"", "plugin.yaml"} {
+		raw, _ := json.Marshal(map[string]any{"agent_id": "bomclaw", "name": "theirs", "path": path})
+		if out, err := handlePluginFiles(deps, raw); err == nil {
+			t.Errorf("path %q: the hub read a folder the loader refused: %s", path, out)
+		}
+	}
+}
+
 // Skills are managed from the plugins hub now: each plugin lists its skills
 // with the edited mark, and a removed default is offered back.
 func TestPluginsHubManagesSkills(t *testing.T) {

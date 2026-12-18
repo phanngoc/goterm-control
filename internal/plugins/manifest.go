@@ -31,6 +31,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -188,8 +189,19 @@ type MCPServer struct {
 // folder: a plugin.yaml that is a link out of it reads somebody else's file,
 // and a parse error would quote it (see within).
 func ParseManifest(dir string) (Manifest, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer root.Close()
+	return parseManifest(root, dir)
+}
+
+// parseManifest is ParseManifest through a folder already pinned: root,
+// whose path as named is dir.
+func parseManifest(root *os.Root, dir string) (Manifest, error) {
 	path := filepath.Join(dir, File)
-	data, size, err := within.ReadFile(dir, File, MaxManifestBytes+1)
+	data, size, err := within.ReadFileIn(root, File, MaxManifestBytes+1)
 	if err != nil {
 		return Manifest{}, outsideErr(File, err)
 	}

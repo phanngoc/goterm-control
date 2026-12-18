@@ -89,6 +89,9 @@ type Plugin struct {
 	inTurnFolder bool
 	// notHere: declared by the project, found nowhere (project.go).
 	notHere bool
+	// Outside: a project's plugin folder that is a link out of the project.
+	// Nothing in it was read, and nothing in it may be — Dir is the link.
+	Outside bool `json:"outside,omitempty"`
 
 	// What it contributes, resolved. Filled for every status so a listing
 	// can say what a pending plugin would bring.
@@ -165,6 +168,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		)
 	}
 
+	pins := &pinner{projects: map[string]*os.Root{}}
 	byName := map[string]*Plugin{}
 	var order []string
 	add := func(p *Plugin) {
@@ -203,35 +207,42 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			continue
 		}
 		for _, e := range entries {
-			if !isPluginDir(r.dir, e) {
+			// A folder, or a link that may be one: a project links a plugin
+			// that lives in a repo it vendors instead of keeping a copy that
+			// drifts (ch_arcade's game-studio points into its platform
+			// checkout).
+			if strings.HasPrefix(e.Name(), ".") || !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
 			dir := filepath.Join(r.dir, e.Name())
-			if _, err := os.Stat(filepath.Join(dir, File)); err != nil {
+			pr, err := pins.pin(r.ws, dir, r.scope == ScopeProject)
+			if errors.Is(err, within.ErrOutside) {
+				// Somebody else's plugin: nothing in it is read, not even
+				// whether it is one.
+				add(&Plugin{Manifest: Manifest{Name: e.Name()}, Kind: KindPlugin, Scope: r.scope, Dir: dir,
+					Status: Broken, Outside: true, Reasons: []string{"the plugin folder leads outside the project (" +
+						filepath.Base(r.ws) + ") — a link to it must be relative and stay inside; not read"},
+					inAgentFolder: r.agent, inTurnFolder: r.turn})
+				continue
+			}
+			if err != nil {
+				continue // gone, or no folder: nothing to open
+			}
+			if _, err := pr.Lstat(File); err != nil {
+				pr.Close()
 				continue // a folder with no manifest is just a folder
 			}
-			// A project's plugin folder may be a link — into the project: a
-			// repo vendoring a plugin it checks out. One that leaves the
-			// project is somebody else's plugin, and nothing in it is read.
-			// The agent's own plugins/ is the owner's, linked wherever.
-			if r.scope == ScopeProject {
-				if err := within.Check(r.ws, dir); errors.Is(err, within.ErrOutside) {
-					add(&Plugin{Manifest: Manifest{Name: e.Name()}, Kind: KindPlugin, Scope: r.scope, Dir: dir,
-						Status: Broken, Reasons: []string{"the plugin folder leads outside the project (" +
-							filepath.Base(r.ws) + "); not read"},
-						inAgentFolder: r.agent, inTurnFolder: r.turn})
-					continue
-				}
-			}
 			scope := r.scope
-			if _, err := os.Stat(filepath.Join(dir, SourceFile)); err == nil && scope == ScopeAgent {
+			if _, err := pr.Lstat(SourceFile); err == nil && scope == ScopeAgent {
 				scope = ScopeInstalled
 			}
-			p := open(dir, scope, st)
+			p := open(pr, dir, scope, st)
+			pr.Close()
 			p.inAgentFolder, p.inTurnFolder = r.agent, r.turn
 			add(p)
 		}
 	}
+	pins.close()
 
 	// plugins.project_scoped: the process's setting, unless this load says.
 	scoped := ProjectScopedDefault()
@@ -259,9 +270,50 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	return k
 }
 
-// open reads one plugin folder and everything it would contribute.
-func open(dir string, scope Scope, st State) *Plugin {
-	m, err := ParseManifest(dir)
+// pinner pins plugin folders for one Load, and the project folders they are
+// pinned from.
+type pinner struct {
+	projects map[string]*os.Root
+}
+
+// pin opens the plugin folder dir once; everything open reads goes through
+// the handle it returns, so the folder cannot be swapped for another halfway
+// through. A project's plugin folder is pinned from the project's own folder
+// (ws): a link on the way is followed while it stays in the project — a repo
+// vendoring a plugin it checks out — and one that leaves is ErrOutside, as is
+// an absolute one (os.Root takes none: a path naming this machine is not a
+// repo's to carry). The agent's own plugins are the owner's, pinned wherever
+// their links lead.
+func (pn *pinner) pin(ws, dir string, project bool) (*os.Root, error) {
+	if !project {
+		return os.OpenRoot(dir)
+	}
+	proj, ok := pn.projects[ws]
+	if !ok {
+		var err error
+		if proj, err = os.OpenRoot(ws); err != nil {
+			return nil, err
+		}
+		pn.projects[ws] = proj
+	}
+	rel, err := filepath.Rel(ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	return within.Sub(proj, rel)
+}
+
+func (pn *pinner) close() {
+	for _, r := range pn.projects {
+		r.Close()
+	}
+}
+
+// open reads one plugin folder, pinned as root, and everything it would
+// contribute. dir is the folder's path as found, for what is shown and run
+// (${plugin_dir}, bin/ on PATH, the fingerprint).
+func open(root *os.Root, dir string, scope Scope, st State) *Plugin {
+	m, err := parseManifest(root, dir)
 	p := &Plugin{Manifest: m, Kind: KindPlugin, Scope: scope, Dir: dir}
 	if err != nil {
 		if p.Name == "" {
@@ -271,6 +323,9 @@ func open(dir string, scope Scope, st State) *Plugin {
 		return p
 	}
 
+	if afterManifest != nil {
+		afterManifest(dir)
+	}
 	p.Values = configValues(m, st.Config[m.Name])
 	expand := expander(dir, m.Name, p.Values, nil)
 
@@ -284,13 +339,13 @@ func open(dir string, scope Scope, st State) *Plugin {
 			refused = append(refused, outsideErr(f.Rel, f.Err).Error())
 		}
 	}
-	list, out, err := skills.LoadIn(dir, m.Skills)
+	list, out, err := skills.LoadFrom(root, dir, m.Skills)
 	refuse(out)
 	if err == nil {
 		p.SkillList = list
 	}
 	// A SKILL.md at the plugin's root is the plugin's own skill.
-	if s, ok, out := skills.ReadIn(dir, "."); ok {
+	if s, ok, out := skills.ReadFrom(root, dir, "."); ok {
 		p.SkillList = skills.Merge(p.SkillList, []skills.Skill{s})
 	} else {
 		refuse(out)
@@ -312,7 +367,7 @@ func open(dir string, scope Scope, st State) *Plugin {
 
 	text := m.Prompt
 	if m.PromptFile != "" {
-		b, _, err := within.ReadFile(dir, m.PromptFile, maxPromptFileBytes)
+		b, _, err := within.ReadFileIn(root, m.PromptFile, maxPromptFileBytes)
 		switch {
 		case err == nil:
 			text = string(b)
@@ -331,6 +386,11 @@ func open(dir string, scope Scope, st State) *Plugin {
 	}
 	return p
 }
+
+// afterManifest, when a test sets it, runs between reading a plugin's
+// manifest and reading the rest of it — where a folder swapped mid-load
+// would show.
+var afterManifest func(dir string)
 
 // maxPromptFileBytes bounds what is read of a prompt_file; MaxPromptRunes of
 // it are kept.
@@ -524,20 +584,6 @@ func expandServer(s MCPServer, expand func(string) string) MCPServer {
 		}
 	}
 	return out
-}
-
-// isPluginDir is a folder entry worth opening — a symlink to one counts:
-// a project links a plugin that lives in a repo it vendors (ch_arcade's
-// game-studio is a link into its arcade-platform checkout) instead of keeping
-// a copy that drifts.
-func isPluginDir(parent string, e os.DirEntry) bool {
-	if strings.HasPrefix(e.Name(), ".") {
-		return false
-	}
-	if e.IsDir() {
-		return true
-	}
-	return e.Type()&os.ModeSymlink != 0 && isDir(filepath.Join(parent, e.Name()))
 }
 
 func isDir(path string) bool {
