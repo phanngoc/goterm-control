@@ -25,7 +25,9 @@ check('a state places a task in its workflow column', () => {
     [{ state: 'backlog' }, 'backlog'],
     [{ state: 'submitted' }, 'ready'],
     [{ state: 'working' }, 'doing'],
-    [{ state: 'working', stage: 'review' }, 'review'],
+    // Running right now is doing, even with its PR in review.
+    [{ state: 'working', stage: 'review' }, 'doing'],
+    [{ state: 'working', checkpoint: 'chờ review PR #399 (t_c391cf8c); khi thức: đọc review' }, 'doing'],
     [{ state: 'blocked', blocked_on: 'children' }, 'waiting'],
     [{ state: 'blocked', blocked_on: 'human' }, 'waiting'],
     [{ state: 'input-required' }, 'waiting'],
@@ -65,7 +67,10 @@ check('the review checkpoint stands in for stage on an older server', () => {
   assert.ok(!inReview(T({ state: 'working', checkpoint: 'Review PR #389 cho bomclaw2: approve' })))
   assert.ok(!inReview(T({ state: 'working', checkpoint: 'reviewed the plan, coding next' })))
   assert.ok(!inReview(T({ state: 'working' })))
-  assert.equal(laneOf(T({ state: 'working', checkpoint: 'review: PR #5' })), 'review')
+  // …but the lane is Đang làm while an agent runs it: woken from review, it
+  // is working on what the review said.
+  assert.equal(laneOf(T({ state: 'working', checkpoint: 'review: PR #5' })), 'doing')
+  assert.equal(laneOf(T({ state: 'submitted', checkpoint: 'review: PR #5' })), 'review')
   // A server with stage: pr_url set and no stage is a review that ended
   // (changes asked for), whatever the checkpoint still says.
   const url = 'https://github.com/o/r/pull/5'

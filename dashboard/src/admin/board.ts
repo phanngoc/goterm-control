@@ -77,6 +77,11 @@ export function laneOf(t: Task): LaneKey {
   if (FINISHED.has(t.state)) return 'dropped'
   if (t.state === 'backlog') return 'backlog'
   if (t.state === 'blocked' && t.blocked_on === 'human') return 'waiting'
+  // An agent running it right now is doing it, whatever its PR waits on: a
+  // ticket woken from review is working on what the review said, and the
+  // board used to show it under Review with Đang làm empty. Its PR link
+  // stays on the card.
+  if (t.state === 'working') return 'doing'
   if (inReview(t)) return 'review'
   if (t.state === 'blocked' || t.state === 'input-required') return 'waiting'
   if (t.state === 'submitted') return 'ready'
