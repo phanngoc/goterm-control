@@ -240,8 +240,8 @@ func TestLevelBackfillIsRerunnable(t *testing.T) {
 		}
 		var v string
 		_ = db.conn.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&v)
-		if v != "39" {
-			t.Errorf("schema_version %s, want 39", v)
+		if v != fmt.Sprint(schemaVersion) {
+			t.Errorf("schema_version %s, want %d", v, schemaVersion)
 		}
 		db.Close()
 	}

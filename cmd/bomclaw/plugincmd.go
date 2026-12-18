@@ -10,8 +10,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/gateway"
 	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
@@ -31,13 +33,18 @@ const pluginsUsage = `Usage: bomclaw plugins <command> [flags]
   uninstall <name>           Remove a plugin and forget its switches and settings
   migrate                    Move skill folders from skills/ into plugins/ (also runs at gateway start)
   enable|disable <name>      Turn a plugin (or a bare skill) on or off
-  trust|untrust <name>       Let a project's plugin run commands/MCP, or stop it
+  trust|untrust <name>       Let a plugin run commands/MCP, or stop it. With
+                             --project <room id|folder>: for that project and
+                             every agent in it, at the plugin's current code
+                             (owner/admin, from your own terminal, not an
+                             agent's turn); without: this agent's list by name
   config <name> [k=v ...]    Show settings, or set them (k= clears one)
   scope <name> [project ...] Pin a plugin to projects (channel id or folder);
                              --global, or no project, makes it global again
 
 Flags: --workspace <dir> (the agent's; default $BOMCLAW_AGENT_WORKSPACE, then config)
-       --project <dir>   (the turn's folder; default the current directory)
+       --project <dir|room id> (the turn's folder; default the current directory)
+       --by <account>    (trust --project: who decides; default the owner)
        --json            (list/show as JSON)
 
 Changes apply from the agent's next turn; nothing restarts.`
@@ -54,7 +61,8 @@ func runPlugins(args []string) {
 	replace := fs.Bool("replace", false, "install: overwrite an existing plugin of that name")
 	trust := fs.Bool("trust", false, "install/update: let its commands, env and MCP servers run")
 	global := fs.Bool("global", false, "scope: make the plugin global again")
-	dbPath := fs.String("db", coord.DefaultPath(), "scope: shared coordination database, to resolve channel ids")
+	dbPath := fs.String("db", coord.DefaultPath(), "shared coordination database: project trust, channel ids")
+	by := fs.String("by", coord.OwnerUserID, "trust/untrust --project: the account deciding")
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, pluginsUsage) }
 
 	sub, rest := "list", args
@@ -71,10 +79,36 @@ func runPlugins(args []string) {
 		}
 	}
 
-	ws := pluginWorkspace(*workspace, *configPath)
+	// Project trust lives in the shared database: with it open, every load
+	// below decides trust the way the agent's turns do. Without it (no
+	// database on this machine yet) trust is each agent's list, as before.
+	var db *coord.DB
+	if _, err := os.Stat(*dbPath); err == nil {
+		if db, err = coord.Open(*dbPath); err == nil {
+			defer db.Close()
+			gateway.InstallPluginTrust(db)
+		} else {
+			fmt.Fprintf(os.Stderr, "warning: %v — project trust is not read\n", err)
+			db = nil
+		}
+	}
+
+	projectTrust := (sub == "trust" || sub == "untrust") && *project != ""
+	var ws string
+	if projectTrust {
+		// The project's decision, for every agent: no agent's folder needed,
+		// though one is used to find a plugin it installed.
+		ws = optionalWorkspace(*workspace, *configPath)
+	} else {
+		ws = pluginWorkspace(*workspace, *configPath)
+	}
 	turn := *project
 	if turn == "" {
 		turn, _ = os.Getwd()
+	} else if st, err := os.Stat(turn); (err != nil || !st.IsDir()) && db != nil && !projectTrust {
+		c, err := gateway.ResolveProject(db, turn)
+		exitIf(err)
+		turn = c.Workspace
 	}
 	need := func(n int) {
 		if len(pos) < n {
@@ -133,8 +167,17 @@ func runPlugins(args []string) {
 		fmt.Printf("%s %sd — from the next turn\n", pos[0], sub)
 	case "trust", "untrust":
 		need(1)
+		if projectTrust {
+			projectTrustCmd(db, *dbPath, sub, pos[0], *project, *by, ws)
+			return
+		}
 		updateState(ws, func(st *plugins.State) { st.SetTrusted(pos[0], sub == "trust") })
-		fmt.Printf("%s %sed — from the next turn\n", pos[0], sub)
+		fmt.Printf("%s %sed for this agent — from the next turn\n", pos[0], sub)
+		if p := plugins.Load(ws, turn).Find(pos[0]); p != nil && p.Scope == plugins.ScopeProject && p.TrustProject != "" {
+			fmt.Fprintf(os.Stderr, "note: in %s, %s is a project plugin and trust there is per project, not by name:\n"+
+				"  bomclaw plugins %s %s --project %s   (owner/admin, in your own terminal)\n",
+				p.TrustProject, p.Name, sub, p.Name, p.TrustProject)
+		}
 	case "config":
 		need(1)
 		if len(pos) == 1 {
@@ -173,6 +216,56 @@ func runPlugins(args []string) {
 		fs.Usage()
 		os.Exit(1)
 	}
+}
+
+// projectTrustCmd records or withdraws a project's trust in a plugin. A
+// person's decision: from inside an agent's turn it is refused, as
+// `bomclaw approve yes` is — an agent that could trust code for itself would
+// not be asking anyone.
+func projectTrustCmd(db *coord.DB, dbPath, sub, name, project, by, ws string) {
+	if inAgentTurn() {
+		exitIf(fmt.Errorf("trusting a plugin for a project is the owner's or an admin's decision, and cannot be made from inside an agent's turn — ask them to run `bomclaw plugins %s %s --project %s` in their own terminal", sub, name, project))
+	}
+	if db == nil {
+		exitIf(fmt.Errorf("project trust is kept in the shared database, and %s cannot be opened", dbPath))
+	}
+	if sub == "untrust" {
+		c, gone, err := gateway.UntrustPluginForProject(db, project, name, by)
+		exitIf(err)
+		if !gone {
+			fmt.Printf("%s was not trusted in %s — nothing changed\n", name, c.ID)
+			return
+		}
+		fmt.Printf("%s untrusted in %s for every agent — from the next turn\n", name, c.ID)
+		return
+	}
+	t, err := gateway.TrustPluginForProject(db, project, name, by, ws)
+	exitIf(err)
+	fmt.Printf("%s trusted in %s for every agent — from the next turn\n  fingerprint %s\n"+
+		"  a change to any of its code (every file in its folder but skills, the prompt file and Markdown) makes it untrusted again;\n"+
+		"  code outside the folder that it runs (a repo its launcher calls) is trusted with it and is not watched\n",
+		name, t.ChannelID, t.Fingerprint)
+}
+
+// inAgentTurn says this command runs inside an agent's turn or task, from
+// the variables the gateway puts in every turn's environment.
+func inAgentTurn() bool {
+	return os.Getenv("BOMCLAW_AGENT_ID") != "" || os.Getenv("BOMCLAW_TASK_ID") != "" || os.Getenv(approvals.PolicyEnv) != ""
+}
+
+// optionalWorkspace is pluginWorkspace for a command that can do without
+// one: "" instead of an exit when none is known.
+func optionalWorkspace(flagValue, configPath string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if ws := os.Getenv(plugins.WorkspaceEnv); ws != "" {
+		return ws
+	}
+	if cfg, err := config.Load(configPath); err == nil {
+		return cfg.Claude.Workspace
+	}
+	return ""
 }
 
 // pluginWorkspace finds the agent's workspace: the flag, then the variable
@@ -283,8 +376,17 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 	for _, r := range p.Reasons {
 		fmt.Printf("  ! %s\n", r)
 	}
-	if p.Untrusted {
+	switch {
+	case p.Untrusted && p.TrustStale:
+		fmt.Printf("  ! %s trusted an earlier version of this plugin; its code has changed since, so its commands, env and MCP servers are off until it is trusted again: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", p.TrustProject, p.Name, p.TrustProject)
+	case p.Untrusted && p.TrustProject != "":
+		fmt.Printf("  ! %s plugin: its commands, env and MCP servers are off until %s trusts it: `bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", p.Scope, p.TrustProject, p.Name, p.TrustProject)
+	case p.Untrusted:
 		fmt.Printf("  ! %s plugin: its commands, env and MCP servers are off until `bomclaw plugins trust %s`\n", p.Scope, p.Name)
+	case p.TrustedBy == plugins.TrustedByProject:
+		fmt.Printf("  trusted by %s for every agent (%s)\n", p.TrustProject, p.Fingerprint)
+	case p.TrustedBy == plugins.TrustedByAgent:
+		fmt.Printf("  trusted by this agent (its own list, by name)\n")
 	}
 	section := func(title string, lines []string) {
 		if len(lines) > 0 {

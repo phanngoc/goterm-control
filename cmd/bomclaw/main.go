@@ -437,6 +437,9 @@ func runGateway(args []string) {
 			defer coordDB.Close()
 			log.Printf("coord: shared database at %s (agent=%s)", coordDB.Path(), cfg.Agent.ID)
 			deploy.Lookup = secrets.New(secrets.PathBeside(coordDB.Path())).Lookup
+			// Plugin trust is per project from here on, for every agent
+			// (coord v39); the old per-agent lists move over once.
+			gateway.InstallPluginTrust(coordDB)
 			// A run that died with the last gateway left a line in the room
 			// saying it was still working. Nothing else ever corrects it, and
 			// startup is the one moment clearing it is unambiguously safe.
