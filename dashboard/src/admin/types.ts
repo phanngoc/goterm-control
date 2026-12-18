@@ -130,8 +130,9 @@ export interface Task {
   // is not a ticket.
   level?: 'epic' | 'story' | 'task'
   // Where the ticket stands beside its state (coord/review.go): 'review' while
-  // its PR waits for a review — set by tasks.review, cleared when it is done.
-  // pr_url stays after that, as the PR that delivered it.
+  // its PR waits for a review — set by tasks.review, cleared when the task
+  // ends (done, fail, close). pr_url stays after that, as the PR that
+  // delivered it; it is always https://github.com/<owner>/<repo>/pull/<n>.
   stage?: 'review'
   pr_url?: string
 }

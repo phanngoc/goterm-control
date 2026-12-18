@@ -86,7 +86,12 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
     <div
       role="button" tabIndex={0} data-task={task.id}
       onClick={onOpen}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } }}
+      // Only the card's own keys: Enter on the PR link inside it bubbles here
+      // too, and must open the PR, not the drawer.
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() }
+      }}
       className="w-full text-left rounded-lg bg-gray-900 ring-1 ring-gray-800 hover:ring-gray-700 focus:outline-none focus-visible:ring-indigo-500/60 p-3 transition-colors cursor-pointer"
     >
       <div className="flex items-center gap-1.5 flex-wrap">
@@ -276,7 +281,15 @@ function TreeRow({ node, depth, open, toggle, onOpenTask }: {
             </button>
           </div>
           <div className="mt-1 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] text-gray-500">
-            {node.progress && <ProgressBar p={node.progress} unit={t.level === 'epic' ? 'story' : 'con'} className="w-full sm:w-64" />}
+            {node.progress && (
+              <ProgressBar
+                p={node.progress}
+                // "story" only when that is all it holds: an epic can file a
+                // [Task] straight under it too.
+                unit={t.level === 'epic' && node.children.every(c => c.task.level === 'story') ? 'story' : 'con'}
+                className="w-full sm:w-64"
+              />
+            )}
             {node.leaves && (
               <span className="tabular-nums" title="các task lá dưới mọi story">
                 {node.leaves.done}/{node.leaves.total} task xong

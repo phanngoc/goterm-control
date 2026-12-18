@@ -55,6 +55,11 @@ check('the review checkpoint stands in for stage on an older server', () => {
   assert.ok(!inReview(T({ state: 'working', checkpoint: 'reviewed the plan, coding next' })))
   assert.ok(!inReview(T({ state: 'working' })))
   assert.equal(laneOf(T({ state: 'working', checkpoint: 'review: PR #5' })), 'review')
+  // A server with stage: pr_url set and no stage is a review that ended
+  // (changes asked for), whatever the checkpoint still says.
+  const url = 'https://github.com/o/r/pull/5'
+  assert.ok(!inReview(T({ state: 'submitted', pr_url: url, checkpoint: 'review: PR #5' })))
+  assert.equal(laneOf(T({ state: 'submitted', pr_url: url, checkpoint: 'review: PR #5' })), 'ready')
 })
 
 check('a card links its PR', () => {
@@ -65,6 +70,8 @@ check('a card links its PR', () => {
   assert.deepEqual(prOf(T({ checkpoint: `opened ${url} for review` })), { label: 'PR #392', url })
   assert.deepEqual(prOf(T({ result: `merged in ${url}.` })), { label: 'PR #392', url })
   assert.deepEqual(prOf(T({ checkpoint: 'review: PR #12' })), { label: 'PR #12' })
+  // A link labelled "PR" opens github only.
+  assert.deepEqual(prOf(T({ checkpoint: 'review: https://evil.example/o/r/pull/7' })), { label: 'PR #7' })
   // pr_url wins over whatever the agent wrote.
   assert.equal(prOf(T({ pr_url: url, checkpoint: 'https://github.com/o/r/pull/1' }))?.label, 'PR #392')
   assert.equal(prOf(T({ checkpoint: 'no PR here' })), null)
@@ -99,6 +106,9 @@ check('the epic tree nests stories and tasks with exact counts', () => {
   const t2 = T({ level: 'task', title: '[Task] b', parent_id: s2.id, state: 'completed' })
   const t3 = T({ level: 'task', title: '[Task] c', parent_id: s2.id, state: 'working', stage: 'review' })
   const t4 = T({ level: 'task', title: '[Task] d', parent_id: s2.id, state: 'backlog' })
+  // The reviews a task hands off are part of that task, not tasks of the epic.
+  const rv3 = T({ title: 'Review PR #7', parent_id: t3.id, state: 'completed' })
+  const rv4 = T({ level: 'task', title: '[Task] Review PR #8', parent_id: t4.id, state: 'completed' })
   const orphanStory = T({ level: 'story', title: '[Story] old parent', parent_id: 't_gone' })
   const lone = T({ level: 'task', title: '[Task] alone' })
   const plain = T({ title: 'not a ticket' })
@@ -107,7 +117,7 @@ check('the epic tree nests stories and tasks with exact counts', () => {
   const mid = T({ title: 'step', parent_id: top.id })
   const deep = T({ level: 'task', title: '[Task] deep', parent_id: mid.id })
   // The list is newest first, as tasks.list returns it.
-  const list = [epic, s1, s2, t1, t2, t3, t4, orphanStory, lone, plain, top, mid, deep].reverse()
+  const list = [epic, s1, s2, t1, t2, t3, t4, rv3, rv4, orphanStory, lone, plain, top, mid, deep].reverse()
 
   const { roots, loose } = buildTree(list)
   assert.deepEqual(roots.map(r => r.task.title), ['goal', '[Story] old parent', '[Epic] E'])
@@ -117,7 +127,8 @@ check('the epic tree nests stories and tasks with exact counts', () => {
   assert.deepEqual([e.leaves!.done, e.leaves!.total], [2, 4], 'leaves are the tasks under its stories')
   const st2 = e.children[1]
   assert.deepEqual([st2.progress!.done, st2.progress!.total], [1, 3])
-  assert.equal(st2.leaves, null, 'a story of tasks needs no second count')
+  assert.equal(st2.leaves, null, 'a story of tasks needs no second count, reviews under them or not')
+  assert.deepEqual(st2.children[1].progress && [st2.children[1].progress.done, st2.children[1].progress.total], [1, 1], 'a task still counts its own sub-tasks')
   assert.equal(roots.find(r => r.task.id === orphanStory.id)!.orphan, true)
   assert.equal(e.orphan, false)
   assert.deepEqual(loose.map(t => t.title), ['[Task] alone'])

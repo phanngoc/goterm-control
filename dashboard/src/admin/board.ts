@@ -60,7 +60,10 @@ const PULL_URL = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/
 /** inReview: a PR of this ticket is waiting on a reviewer. */
 export function inReview(t: Task): boolean {
   if (t.stage === 'review') return true
-  if (t.stage) return false
+  // A server that keeps the stage also keeps the PR it was given: once a
+  // ticket has pr_url, an empty stage is an answer (its review ended), not a
+  // field this server lacks.
+  if (t.stage || t.pr_url) return false
   return REVIEW_CHECKPOINT.test(t.checkpoint ?? '')
 }
 
@@ -96,8 +99,10 @@ export function prOf(t: Task): { label: string; url?: string } | null {
   }
   const r = t.checkpoint?.match(REVIEW_CHECKPOINT)
   if (r) {
-    if (r[3]) return { label: `PR #${r[4]}`, url: r[3] }
-    return { label: `PR #${r[1] ?? r[2]}` }
+    // A github link was found above; any other host is shown, not linked —
+    // the label says "PR", so it must not open somewhere else (#394 keeps
+    // pr_url to github.com for the same reason).
+    return { label: `PR #${r[1] ?? r[2] ?? r[4]}` }
   }
   return null
 }
@@ -193,9 +198,13 @@ export function buildTree(tasks: Task[]): { roots: TreeNode[]; loose: Task[] } {
     seen.add(t.id)
     const direct = (kids.get(t.id) ?? []).filter(c => !seen.has(c.id))
     const children = direct.map(c => node(c, seen))
+    // The work under a parent, counted in [Task] tickets: a review or a
+    // deploy a task hands off is part of that task, not one more task of the
+    // epic, so the count stops at a [Task]. Below a branch with no levels,
+    // its leaves stand in.
     const leaves: Task[] = []
     const collect = (n: TreeNode) => {
-      if (n.children.length === 0) leaves.push(n.task)
+      if (n.task.level === 'task' || n.children.length === 0) leaves.push(n.task)
       else n.children.forEach(collect)
     }
     children.forEach(collect)
@@ -204,7 +213,7 @@ export function buildTree(tasks: Task[]): { roots: TreeNode[]; loose: Task[] } {
       children,
       progress: direct.length ? progressOf(direct) : null,
       // Only worth saying when it differs from the direct count.
-      leaves: children.some(c => c.children.length > 0) ? progressOf(leaves) : null,
+      leaves: children.some(c => c.task.level !== 'task' && c.children.length > 0) ? progressOf(leaves) : null,
       orphan: !!t.parent_id && !byID.has(t.parent_id),
     }
   }
