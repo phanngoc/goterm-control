@@ -261,7 +261,9 @@ func TestRemoteTasksStayInTheWorkspace(t *testing.T) {
 	bid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "trang giỏ hàng", "--level", "task",
 		"--backlog", "--acceptance", "1. giỏ hàng chạy"))
 	f.mustFail("cannot start yet", "task", "start", "--id", bid)
-	f.mustFail("no such file", "task", "plan", "--id", bid, "--file", "missing.md")
+	// The OS words it differently ("no such file", "cannot find the file"):
+	// what matters is that the client refuses before sending anything.
+	f.mustFail("task plan: open missing.md", "task", "plan", "--id", bid, "--file", "missing.md")
 	f.mustRun("# Plan\n- làm giỏ hàng", "task", "plan", "--id", bid)
 	// --file is read on the sandbox's side and travels as stdin.
 	if err := os.WriteFile(filepath.Join(f.dir, "plan.md"), []byte("# Plan v2"), 0o644); err != nil {
