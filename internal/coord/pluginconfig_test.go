@@ -40,3 +40,18 @@ func TestProjectPluginConfigRoundTrip(t *testing.T) {
 		t.Fatalf("ch_b was touched: %+v", list)
 	}
 }
+
+// Several settings are saved together or not at all.
+func TestProjectPluginConfigsAllOrNothing(t *testing.T) {
+	db := testDB(t)
+	err := db.SetProjectPluginConfigs([]PluginSetting{
+		{ChannelID: "ch_a", Plugin: "p", Key: "a", Value: "1"},
+		{ChannelID: "ch_a", Plugin: "p", Key: "", Value: "2"},
+	})
+	if err == nil {
+		t.Fatal("a batch with a setting without a key was accepted")
+	}
+	if list, _ := db.ProjectPluginConfig("ch_a"); len(list) != 0 {
+		t.Fatalf("half a batch was written: %+v", list)
+	}
+}

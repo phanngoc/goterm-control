@@ -46,23 +46,44 @@ type PluginSetting struct {
 // SetProjectPluginConfig stores (or replaces) a project's value for a
 // plugin setting; an empty value clears it.
 func (db *DB) SetProjectPluginConfig(s PluginSetting) error {
-	if strings.TrimSpace(s.ChannelID) == "" || strings.TrimSpace(s.Plugin) == "" || strings.TrimSpace(s.Key) == "" {
-		return fmt.Errorf("plugin setting: channel, plugin and key are required")
+	return db.SetProjectPluginConfigs([]PluginSetting{s})
+}
+
+// SetProjectPluginConfigs stores several settings at once: all of them or,
+// on an error, none — a form saved halfway is a plugin running on a mix of
+// old and new values.
+func (db *DB) SetProjectPluginConfigs(list []PluginSetting) error {
+	for _, s := range list {
+		if strings.TrimSpace(s.ChannelID) == "" || strings.TrimSpace(s.Plugin) == "" || strings.TrimSpace(s.Key) == "" {
+			return fmt.Errorf("plugin setting: channel, plugin and key are required")
+		}
 	}
-	if s.Value == "" {
-		_, err := db.conn.Exec(`DELETE FROM project_plugin_config WHERE channel_id = ? AND plugin = ? AND key = ?`,
-			s.ChannelID, s.Plugin, s.Key)
+	tx, err := db.conn.Begin()
+	if err != nil {
 		return err
 	}
-	if s.SetAt.IsZero() {
-		s.SetAt = time.Now()
+	defer tx.Rollback()
+	now := time.Now()
+	for _, s := range list {
+		if s.Value == "" {
+			if _, err := tx.Exec(`DELETE FROM project_plugin_config WHERE channel_id = ? AND plugin = ? AND key = ?`,
+				s.ChannelID, s.Plugin, s.Key); err != nil {
+				return err
+			}
+			continue
+		}
+		if s.SetAt.IsZero() {
+			s.SetAt = now
+		}
+		if _, err := tx.Exec(`INSERT INTO project_plugin_config (channel_id, plugin, key, value, secret, set_by, set_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(channel_id, plugin, key) DO UPDATE SET
+				value = excluded.value, secret = excluded.secret, set_by = excluded.set_by, set_at = excluded.set_at`,
+			s.ChannelID, s.Plugin, s.Key, s.Value, boolInt(s.Secret), s.SetBy, ts(s.SetAt)); err != nil {
+			return err
+		}
 	}
-	_, err := db.conn.Exec(`INSERT INTO project_plugin_config (channel_id, plugin, key, value, secret, set_by, set_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(channel_id, plugin, key) DO UPDATE SET
-			value = excluded.value, secret = excluded.secret, set_by = excluded.set_by, set_at = excluded.set_at`,
-		s.ChannelID, s.Plugin, s.Key, s.Value, boolInt(s.Secret), s.SetBy, ts(s.SetAt))
-	return err
+	return tx.Commit()
 }
 
 // ProjectPluginConfig lists one project's plugin settings, by plugin and key.

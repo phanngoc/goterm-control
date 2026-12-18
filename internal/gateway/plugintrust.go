@@ -50,7 +50,7 @@ func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
 // secrets opened. A setting that cannot be read is left out and logged: the
 // plugin then runs on the agent's value or its default, as it did before the
 // project set one, and the trust that came with the same lookup still holds.
-func projectPluginSettings(db *coord.DB, channelID string) map[string]map[string]string {
+func projectPluginSettings(db *coord.DB, channelID string) map[string]map[string]plugins.ConfigValue {
 	rows, err := db.ProjectPluginConfig(channelID)
 	if err != nil {
 		log.Printf("plugins: settings of %s: %v", channelID, err)
@@ -59,7 +59,7 @@ func projectPluginSettings(db *coord.DB, channelID string) map[string]map[string
 	if len(rows) == 0 {
 		return nil
 	}
-	out := map[string]map[string]string{}
+	out := map[string]map[string]plugins.ConfigValue{}
 	for _, r := range rows {
 		v := r.Value
 		if r.Secret {
@@ -69,9 +69,9 @@ func projectPluginSettings(db *coord.DB, channelID string) map[string]map[string
 			}
 		}
 		if out[r.Plugin] == nil {
-			out[r.Plugin] = map[string]string{}
+			out[r.Plugin] = map[string]plugins.ConfigValue{}
 		}
-		out[r.Plugin][r.Key] = v
+		out[r.Plugin][r.Key] = plugins.ConfigValue{Value: v, Secret: r.Secret}
 	}
 	return out
 }
@@ -254,11 +254,23 @@ func orNoRole(r string) string {
 	return r
 }
 
+// ErrTrustCodeChanged refuses a trust in code other than the code the person
+// was shown: the plugin changed between the panel listing it and the click.
+var ErrTrustCodeChanged = errors.New("the plugin's code changed since it was shown — look at it again before trusting it")
+
 // TrustPluginForProject records that the project ref trusts its plugin name
 // as it is now, for every agent: one row, the plugin's current fingerprint.
 // by is the account deciding. The plugin is looked for in the project's
 // folder, then among agentWS's installed plugins ("" = the project only).
 func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.PluginTrust, error) {
+	return TrustPluginForProjectAt(db, ref, name, by, agentWS, "")
+}
+
+// TrustPluginForProjectAt is TrustPluginForProject held to the code the
+// person saw: shown is the fingerprint they were shown, and a plugin whose
+// code is no longer that is refused with ErrTrustCodeChanged. "" trusts the
+// code as it is (the CLI, where the person is looking at it).
+func TrustPluginForProjectAt(db *coord.DB, ref, name, by, agentWS, shown string) (*coord.PluginTrust, error) {
 	c, err := ResolveProject(db, ref)
 	if err != nil {
 		return nil, err
@@ -281,6 +293,9 @@ func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.
 	fp, err := plugins.Fingerprint(p.Dir)
 	if err != nil {
 		return nil, err
+	}
+	if shown != "" && fp != shown {
+		return nil, fmt.Errorf("%w (shown %s, now %s)", ErrTrustCodeChanged, shortFingerprint(shown), shortFingerprint(fp))
 	}
 	if err := migratedBeforeDeciding(db); err != nil {
 		return nil, err
@@ -411,4 +426,13 @@ func migratedBeforeDeciding(db *coord.DB) error {
 		return errors.New("the agents' old plugin trust could not be moved to projects yet; try again")
 	}
 	return nil
+}
+
+// shortFingerprint is enough of a fingerprint to tell two apart in a message.
+func shortFingerprint(fp string) string {
+	fp = strings.TrimPrefix(fp, plugins.FingerprintPrefix)
+	if len(fp) > 12 {
+		fp = fp[:12]
+	}
+	return fp
 }

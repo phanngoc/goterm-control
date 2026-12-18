@@ -277,8 +277,14 @@ func TestProjectPluginsTrustRefusesMember(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	raw, err := callAs(t, deps, context.Background(), "projects.plugins.list", map[string]string{"channel_id": arcade.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := decodeView(t, raw).row(t, "game-studio").Fingerprint
 	trust := func(ctx context.Context, on bool) (json.RawMessage, error) {
-		return callAs(t, deps, ctx, "projects.plugins.trust", map[string]any{"channel_id": arcade.ID, "name": "game-studio", "trusted": on})
+		return callAs(t, deps, ctx, "projects.plugins.trust",
+			map[string]any{"channel_id": arcade.ID, "name": "game-studio", "trusted": on, "fingerprint": shown})
 	}
 	if _, err := trust(asAccount("u_member", coord.RoleMember), true); !errors.Is(err, ErrNotProjectAdmin) {
 		t.Errorf("a member trusted game-studio: %v", err)
@@ -287,7 +293,7 @@ func TestProjectPluginsTrustRefusesMember(t *testing.T) {
 		t.Fatalf("a refused trust was recorded: %+v", list)
 	}
 
-	raw, err := trust(asAccount("u_admin", coord.RoleAdmin), true)
+	raw, err = trust(asAccount("u_admin", coord.RoleAdmin), true)
 	if err != nil {
 		t.Fatal(err)
 	}

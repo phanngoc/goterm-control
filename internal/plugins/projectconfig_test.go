@@ -37,7 +37,8 @@ mcp:
 	}
 	withTrust(t, map[string]*ProjectTrust{project: {
 		Project: "ch_p", Plugins: map[string]string{"tracker": fp},
-		Config: map[string]map[string]string{"tracker": {"base_url": "https://project", "token": "s3cret-project"}},
+		Config: map[string]map[string]ConfigValue{"tracker": {
+			"base_url": {Value: "https://project"}, "token": {Value: "s3cret-project", Secret: true}}},
 	}})
 
 	for i, ws := range agents {
@@ -63,5 +64,30 @@ mcp:
 	// A project plugin with no project value falls back to the default.
 	if got := mustFind(t, Load(agents[1], project), "tracker").Values["region"]; got != "" {
 		t.Errorf("region = %q for an agent that never set it", got)
+	}
+}
+
+// A reason never carries a secret's value, wherever the value came from: a
+// reason is shown in listings and in the prompt's waiting line.
+func TestSecretOutsideItsEnumIsNotQuoted(t *testing.T) {
+	ws := t.TempDir()
+	plugin(t, filepath.Join(ws, Dir), "vault", `
+name: vault
+description: Keys.
+config:
+  key: {description: k, secret: true, enum: [a, b]}
+`)
+	st := State{}
+	st.SetConfig("vault", "key", "hunter2-secret")
+	if err := st.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	k := Load(ws, "")
+	p := mustFind(t, k, "vault")
+	if p.Status != Pending || len(p.Reasons) == 0 {
+		t.Fatalf("vault = %s %v, want pending on its enum", p.Status, p.Reasons)
+	}
+	if strings.Contains(strings.Join(p.Reasons, " "), "hunter2-secret") || strings.Contains(k.Prompt(), "hunter2-secret") {
+		t.Errorf("the secret is quoted: %v", p.Reasons)
 	}
 }

@@ -214,6 +214,9 @@ type projectPluginParams struct {
 	Enabled   *bool             `json:"enabled,omitempty"`
 	Trusted   *bool             `json:"trusted,omitempty"`
 	Values    map[string]string `json:"values,omitempty"`
+	// Fingerprint (trust): the code the person was shown, from list. A trust
+	// is held to it — code that changed since is refused, not trusted unseen.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 func handleProjectPlugins(ctx context.Context, deps Deps, method string, params json.RawMessage) (json.RawMessage, error) {
@@ -232,9 +235,24 @@ func handleProjectPlugins(ctx context.Context, deps Deps, method string, params 
 	if err != nil {
 		return nil, err
 	}
-	by := callerAccount(ctx)
-	var change *ProjectPluginChange
+	id := auth.IdentityFrom(ctx)
+	scrub := pathScrubber(c, agents, id)
+	v, err := answerProjectPlugins(deps.Coord, c, agents, id, callerAccount(ctx), method, p)
+	if err != nil {
+		if scrub != nil {
+			return nil, scrubbedError{msg: scrub(err.Error()), err: err}
+		}
+		return nil, err
+	}
+	if scrub != nil {
+		v.scrub(scrub)
+	}
+	return json.Marshal(v)
+}
 
+func answerProjectPlugins(db *coord.DB, c *coord.Channel, agents []coord.Agent, id *auth.Identity, by, method string,
+	p projectPluginParams) (*ProjectPluginsView, error) {
+	var change *ProjectPluginChange
 	switch method {
 	case "projects.plugins.list":
 	case "projects.plugins.set":
@@ -250,25 +268,120 @@ func handleProjectPlugins(ctx context.Context, deps Deps, method string, params 
 		if p.Name == "" || p.Trusted == nil {
 			return nil, fmt.Errorf("name and trusted are required")
 		}
+		// Who may decide, before any work is done on their behalf.
+		if err := canTrustIn(db, c, by); err != nil {
+			return nil, err
+		}
+		var err error
 		if *p.Trusted {
-			_, err = TrustPluginForProject(deps.Coord, c.ID, p.Name, by, installedHolder(c, p.Name, agents))
+			if p.Fingerprint == "" {
+				return nil, fmt.Errorf("fingerprint is required: a trust is held to the code the person was shown (projects.plugins.list)")
+			}
+			_, err = TrustPluginForProjectAt(db, c.ID, p.Name, by, installedHolder(c, p.Name, agents), p.Fingerprint)
 		} else {
-			_, _, err = UntrustPluginForProject(deps.Coord, c.ID, p.Name, by)
+			_, _, err = UntrustPluginForProject(db, c.ID, p.Name, by)
 		}
 		if err != nil {
 			return nil, err
 		}
 	case "projects.plugins.config":
-		if err := setProjectPluginConfig(deps.Coord, c, p.Name, p.Values, by, agents); err != nil {
+		if err := setProjectPluginConfig(db, c, p.Name, p.Values, by, agents); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("unknown method %s", method)
 	}
-
-	v := projectPluginsView(deps.Coord, c, agents, auth.IdentityFrom(ctx), by)
+	v := projectPluginsView(db, c, agents, id, by)
 	v.Change = change
-	return json.Marshal(v)
+	return &v, nil
+}
+
+// scrubbedError is an error retold without the machine's folders, still
+// matching what it wraps (errors.Is(err, ErrNotProjectAdmin)).
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e scrubbedError) Error() string { return e.msg }
+func (e scrubbedError) Unwrap() error { return e.err }
+
+// pathScrubber hides the machine's folders from someone who is not the
+// operator: the project's folder is left out of paths inside it (they read
+// relative to the project), an agent's folder becomes <agent id>, the home
+// folder ~. nil for the operator, who may see where things are.
+func pathScrubber(c *coord.Channel, agents []coord.Agent, id *auth.Identity) func(string) string {
+	if id == nil || id.PlatformAdmin {
+		return nil
+	}
+	type rep struct{ from, to string }
+	var reps []rep
+	add := func(dir, label string) {
+		if dir == "" {
+			return
+		}
+		forms := []string{filepath.Clean(dir)}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != forms[0] {
+			forms = append(forms, real)
+		}
+		for _, d := range forms {
+			sep := string(filepath.Separator)
+			if label == "" {
+				reps = append(reps, rep{d + sep, ""}, rep{d, "."})
+			} else {
+				reps = append(reps, rep{d + sep, label + sep}, rep{d, label})
+			}
+		}
+	}
+	add(c.Workspace, "")
+	for _, a := range agents {
+		add(a.Workspace, "<"+a.ID+">")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		add(home, "~")
+	}
+	// Longest first: a project inside the home folder is the project.
+	sort.SliceStable(reps, func(i, j int) bool { return len(reps[i].from) > len(reps[j].from) })
+	return func(s string) string {
+		for _, r := range reps {
+			s = strings.ReplaceAll(s, r.from, r.to)
+		}
+		return s
+	}
+}
+
+// scrub retells everything in the view that can carry a path: reasons come
+// from the loader (a manifest's parse error names its file), an install's
+// source may be a local folder, a set's message names the file it wrote.
+func (v *ProjectPluginsView) scrub(f func(string) string) {
+	list := func(in []string) []string {
+		out := make([]string, len(in))
+		for i, s := range in {
+			out[i] = f(s)
+		}
+		return out
+	}
+	v.Dir = ""
+	v.Errors = nil // they name agents' folders on the machine
+	v.Hints = list(v.Hints)
+	for i := range v.Plugins {
+		r := &v.Plugins[i]
+		r.UntrustedReason = f(r.UntrustedReason)
+		r.DeclaredSource = f(r.DeclaredSource)
+		r.Path = f(r.Path)
+		if r.Install != nil {
+			src := *r.Install
+			src.URL, src.Path = f(src.URL), f(src.Path)
+			r.Install = &src
+		}
+		for j := range r.Agents {
+			r.Agents[j].Reasons = list(r.Agents[j].Reasons)
+		}
+	}
+	if v.Change != nil {
+		v.Change.Message = f(v.Change.Message)
+		v.Change.Notes = list(v.Change.Notes)
+	}
 }
 
 // pluginProject is the project a call names: a room, by id, that has a folder
@@ -365,7 +478,9 @@ func projectPluginsView(db *coord.DB, c *coord.Channel, agents []coord.Agent, id
 	}
 
 	declared := map[string]plugins.ProjectPlugin{}
-	if list, err := plugins.ProjectPlugins(c.Workspace); err != nil {
+	// The bomclaw.json in force: the room's folder's own, or the nearest
+	// one above it, as a turn there reads it.
+	if list, err := plugins.ProjectPlugins(filepath.Dir(plugins.ProjectFileFor(c.Workspace))); err != nil {
 		v.Errors = append(v.Errors, err.Error())
 	} else {
 		for _, d := range list {
@@ -435,9 +550,6 @@ func projectPluginsView(db *coord.DB, c *coord.Channel, agents []coord.Agent, id
 		v.Plugins = append(v.Plugins, *r)
 	}
 	v.Hints = projectPluginHints(c.Workspace, rows)
-	if !operator {
-		v.Errors = nil // they name agents' folders on the machine
-	}
 	return v
 }
 
@@ -536,7 +648,7 @@ func isBundled(name string) bool { return slices.Contains(skills.DefaultNames(),
 // projectPluginHints are the plan's suggestions (§3.2): the project file
 // configures something whose plugin the project has not turned on.
 func projectPluginHints(dir string, rows map[string]*ProjectPluginRow) []string {
-	raw, err := os.ReadFile(filepath.Join(dir, plugins.ProjectFile))
+	raw, err := os.ReadFile(plugins.ProjectFileFor(dir))
 	if err != nil {
 		return nil
 	}
@@ -606,7 +718,7 @@ func EnablePluginForProject(dir, label, name string, on bool, agents []string) (
 		return ProjectPluginChange{}, err
 	}
 	out.Changed = changed
-	file := filepath.Join(dir, plugins.ProjectFile)
+	file := plugins.ProjectFileFor(dir)
 	switch {
 	case on && changed:
 		out.Message = fmt.Sprintf("%s enabled for %s (%s) — every agent, from the next turn", name, label, file)
@@ -635,6 +747,10 @@ func EnablePluginForProject(dir, label, name string, on bool, agents []string) (
 // A secret is sealed before it is written; "" clears a setting. Only the
 // workspace's owners and admins: what a trusted plugin runs with — an
 // endpoint, a key — is as much their call as trusting it.
+//
+// All values are written in one transaction. A value saved in the clear
+// while its field was plain, and that the manifest now marks secret, is
+// sealed on the way.
 func setProjectPluginConfig(db *coord.DB, c *coord.Channel, name string, values map[string]string, by string, agents []coord.Agent) error {
 	if name == "" || len(values) == 0 {
 		return fmt.Errorf("name and values are required")
@@ -667,6 +783,7 @@ func setProjectPluginConfig(db *coord.DB, c *coord.Channel, name string, values 
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	var batch []coord.PluginSetting
 	for _, key := range keys {
 		v, secret := values[key], p.Config[key].Secret
 		if secret && v != "" {
@@ -676,10 +793,22 @@ func setProjectPluginConfig(db *coord.DB, c *coord.Channel, name string, values 
 			}
 			v = sealed
 		}
-		if err := db.SetProjectPluginConfig(coord.PluginSetting{ChannelID: c.ID, Plugin: name, Key: key,
-			Value: v, Secret: secret, SetBy: by}); err != nil {
-			return err
-		}
+		batch = append(batch, coord.PluginSetting{ChannelID: c.ID, Plugin: name, Key: key, Value: v, Secret: secret, SetBy: by})
 	}
-	return nil
+	stored, err := db.ProjectPluginConfig(c.ID)
+	if err != nil {
+		return err
+	}
+	for _, r := range stored {
+		if _, rewritten := values[r.Key]; r.Plugin != name || rewritten || r.Secret || !p.Config[r.Key].Secret {
+			continue
+		}
+		sealed, err := sealPluginSecret(db, c.ID, name, r.Key, r.Value)
+		if err != nil {
+			return fmt.Errorf("%s: cannot seal %s: %w", name, r.Key, err)
+		}
+		r.Value, r.Secret = sealed, true
+		batch = append(batch, r)
+	}
+	return db.SetProjectPluginConfigs(batch)
 }

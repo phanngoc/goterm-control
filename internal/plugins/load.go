@@ -253,6 +253,16 @@ func open(dir string, scope Scope, st State, pt *ProjectTrust) *Plugin {
 		return p
 	}
 
+	// A key the project stored as a secret is one here too, so everything
+	// that redacts by the schema — the prompt, reasons, listings — hides it.
+	if pt != nil {
+		for key, v := range pt.Config[m.Name] {
+			if f, ok := m.Config[key]; ok && v.Secret && !f.Secret {
+				f.Secret = true
+				m.Config[key] = f
+			}
+		}
+	}
 	p.Values = configValues(m, settingsFor(m.Name, st, pt))
 	expand := expander(dir, m.Name, p.Values, nil)
 
@@ -300,7 +310,7 @@ func open(dir string, scope Scope, st State, pt *ProjectTrust) *Plugin {
 // the agent's own. The agent's plugins.yaml is the fallback, for a personal
 // plugin or a setting the project left alone.
 func settingsFor(name string, st State, pt *ProjectTrust) map[string]string {
-	project := map[string]string(nil)
+	var project map[string]ConfigValue
 	if pt != nil {
 		project = pt.Config[name]
 	}
@@ -312,8 +322,8 @@ func settingsFor(name string, st State, pt *ProjectTrust) map[string]string {
 		out[k] = v
 	}
 	for k, v := range project {
-		if v != "" {
-			out[k] = v
+		if v.Value != "" {
+			out[k] = v.Value
 		}
 	}
 	return out
@@ -459,6 +469,9 @@ func unmet(p *Plugin) []string {
 		switch {
 		case f.Required && !set:
 			out = append(out, fmt.Sprintf("needs config %s (bomclaw plugins config %s %s=…)", key, p.Name, key))
+		case set && len(f.Enum) > 0 && !contains(f.Enum, v) && f.Secret:
+			// Reasons are shown in listings and the prompt: never a secret.
+			out = append(out, fmt.Sprintf("config %s (secret) is not one of %v", key, f.Enum))
 		case set && len(f.Enum) > 0 && !contains(f.Enum, v):
 			out = append(out, fmt.Sprintf("config %s=%q is not one of %v", key, v, f.Enum))
 		}
