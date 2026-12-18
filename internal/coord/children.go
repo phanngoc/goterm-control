@@ -184,7 +184,15 @@ func (db *DB) parkOnChildren(parent *Task, byAgent, childID string) {
 		return
 	}
 	_ = db.appendEvent(parent.ID, byAgent, parent.State, TaskBlocked,
-		"blocked on children: a "+parent.Level+" waits for its children (first: "+childID+"); the last one to finish wakes it")
+		"blocked on children: "+article(parent.Level)+" "+parent.Level+" waits for its children (first: "+childID+"); the last one to finish wakes it")
+}
+
+// article is "an" before epic, "a" before story.
+func article(word string) string {
+	if word != "" && strings.ContainsRune("aeiou", rune(word[0])) {
+		return "an"
+	}
+	return "a"
 }
 
 // Children lists a task's children, oldest first.

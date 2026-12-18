@@ -262,3 +262,39 @@ func TestStageEndsWithAnyEnd(t *testing.T) {
 	}
 	check(last.ID, TaskFailed)
 }
+
+// A parent that waits by replying, wave after wave, keeps its attempts: the
+// wait is a block, and a block gives its attempt back (as a typed one does).
+// Without it the third wake found it unclaimable and the reaper failed it.
+func TestWaitingByReplyKeepsItsAttempts(t *testing.T) {
+	db := testDB(t)
+	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "goal"})
+	for wave := 1; wave <= 4; wave++ {
+		parent, run := claimStart(t, db, "a1")
+		if _, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "piece", AssignedTo: "a2", Body: brief}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "split"})
+		if err != nil || got.State != TaskBlocked || got.Attempts != 0 {
+			t.Fatalf("wave %d: %+v %v", wave, got, err)
+		}
+		c, _ := db.ClaimTask("a2")
+		if err := db.FinishTask(c.ID, "a2", TaskCompleted, "ok", c.Attempts); err != nil {
+			t.Fatal(err)
+		}
+		if woken, _, err := db.WakeParents(time.Now()); err != nil || len(woken) != 1 {
+			t.Fatalf("wave %d: wake %+v %v", wave, woken, err)
+		}
+		if reaped, _ := db.ReapExhausted(); len(reaped) != 0 {
+			t.Fatalf("wave %d: the woken parent was reaped", wave)
+		}
+	}
+
+	// The same through a person: asked about its backlog, it keeps it too.
+	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a3", Title: "ask"})
+	p, run := claimStart(t, db, "a3")
+	db.CreateSubTask(p.ID, "a3", NewTask{Title: "later", Backlog: true, Level: "task", Body: brief})
+	if got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "x"}); err != nil || got.BlockedOn != BlockedOnHuman || got.Attempts != 0 {
+		t.Fatalf("asked: %+v %v", got, err)
+	}
+}

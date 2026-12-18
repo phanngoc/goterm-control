@@ -268,7 +268,16 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		}
 		return head
 	}
+	// Both are a block, so both give the attempt back, as a typed block does
+	// (above): a parent that waits wave after wave by replying must not run
+	// out of attempts by its third wake.
+	refund := func() {
+		if t.Attempts > 0 {
+			t.Attempts--
+		}
+	}
 	waitOnChildren := func() {
+		refund()
 		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnChildren, now
 		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
 			"The run ended with a reply while %d child task(s) were still open, so this task waits "+
@@ -284,6 +293,7 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 			}
 			ids = append(ids, fmt.Sprintf("%s (%s)", c.ID, truncateRunes(c.Title, 40)))
 		}
+		refund()
 		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnHuman, now
 		t.Question = fmt.Sprintf("Còn %d con ở backlog chưa ai start: %s. Start chúng, hay đóng để %s xong?",
 			len(waits.Backlog), strings.Join(ids, ", "), t.ID)
