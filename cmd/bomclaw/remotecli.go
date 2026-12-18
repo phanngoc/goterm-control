@@ -40,8 +40,9 @@ import (
 //     is checked against the workspace (scopedChannel, scopedThread,
 //     scopedTask), and lists are filtered to it.
 //
-// Files stay on the sandbox's side: `artifact put --file` is read by the
-// client and sent as stdin, `artifact get --out` is written by the client.
+// Files stay on the sandbox's side: `artifact put --file` and `task plan
+// --file` are read by the client and sent as stdin, `artifact get --out` is
+// written by the client.
 
 const (
 	opsURLEnv  = "BOMCLAW_OPS_URL"
@@ -68,7 +69,7 @@ const (
 // list` checks its subcommand itself).
 var remoteCommands = map[string]map[string]bool{
 	"ch":       {"list": true, "read": true, "post": true, "mentions": true, "new": true, "join": true, "repo": true},
-	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true},
+	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true, "plan": true, "start": true, "accept": true},
 	"artifact": {"put": true, "get": true, "list": true},
 	"note":     {"add": true, "search": true, "list": true},
 	"msg":      {"": true},
@@ -245,6 +246,23 @@ func runRemote(args []string) bool {
 			}
 			req.Stdin = b
 		}
+	case "task plan":
+		// The plan file is the sandbox's, like artifact put's: read here,
+		// sent as stdin.
+		file, r := takeFlag(rest, "file")
+		rest = r
+		var b []byte
+		var err error
+		if file != "" {
+			b, err = os.ReadFile(file)
+		} else {
+			b, err = readContent("")
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "task plan: %v\n", err)
+			os.Exit(1)
+		}
+		req.Stdin = b
 	case "artifact get":
 		out, rest = takeFlag(rest, "out")
 	}

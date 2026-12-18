@@ -74,7 +74,7 @@ export interface Overview {
 }
 
 export type TaskState =
-  | 'submitted' | 'working' | 'completed'
+  | 'backlog' | 'submitted' | 'working' | 'completed'
   | 'failed' | 'canceled' | 'rejected' | 'input-required' | 'blocked'
 
 // How ONE run of a task ended — a different vocabulary from TaskState on
@@ -124,6 +124,9 @@ export interface Task {
   blocked_on?: 'children' | 'human' | ''
   fail_reason?: 'exhausted' | 'continuations-exhausted' | 'empty-exhausted' | ''
   channel_id?: string
+  // The ticket's size in the workflow (coord/ticket.go); absent for work that
+  // is not a ticket.
+  level?: 'epic' | 'story' | 'task'
 }
 
 export interface TaskEvent {

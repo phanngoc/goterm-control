@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 39
+const schemaVersion = 40
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -882,7 +882,15 @@ func (db *DB) migrate() error {
 	if _, err := db.conn.Exec(alertsSchema); err != nil {
 		return fmt.Errorf("system alerts: %w", err)
 	}
-	// v39: plugin trust per project, for every agent, tied to the plugin's
+	// v39: a ticket's level (epic/story/task), read out of the title prefixes
+	// it used to live in; see ticket.go.
+	if err := db.ensureColumn("tasks", "level", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.backfillTaskLevels(); err != nil {
+		return fmt.Errorf("task levels: %w", err)
+	}
+	// v40: plugin trust per project, for every agent, tied to the plugin's
 	// fingerprint; see plugintrust.go.
 	if _, err := db.conn.Exec(pluginTrustSchema); err != nil {
 		return fmt.Errorf("project plugin trust: %w", err)

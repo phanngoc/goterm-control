@@ -13,7 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
-// Project plugin trust (coord v39), the glue between the shared database and
+// Project plugin trust (coord v40), the glue between the shared database and
 // the plugin loader: plugins.Load asks about a folder, this answers from
 // project_plugin_trust. See internal/plugins/trust.go for the rule.
 
@@ -166,7 +166,7 @@ func UntrustPluginForProject(db *coord.DB, ref, name, by string) (*coord.Channel
 
 // pluginTrustMigratedKey marks, in meta, that the agents' old trust lists
 // have been moved into project trust on this database.
-const pluginTrustMigratedKey = "plugin_trust_migrated_v39"
+const pluginTrustMigratedKey = "plugin_trust_migrated"
 
 // MigratePluginTrust moves trust by name into trust by project, once per
 // database: every plugin that some agent's plugins.yaml trusts by name, and

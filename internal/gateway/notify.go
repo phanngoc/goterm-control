@@ -106,6 +106,10 @@ func NotifyTaskCreated(cdb *coord.DB, task *coord.Task) {
 	if cdb == nil || task == nil {
 		return
 	}
+	// A backlog ticket is nobody's to take yet; `task start` rings instead.
+	if task.State == coord.TaskBacklog {
+		return
+	}
 	NotifyAgents(cdb, task.AssignedTo, task.CreatedBy, "about "+task.ID)
 }
 

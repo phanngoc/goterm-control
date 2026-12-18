@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Project plugin trust (v39): one decision per (project, plugin), for every
+// Project plugin trust (v40): one decision per (project, plugin), for every
 // agent, tied to the plugin's content.
 //
 // Trust used to live in each agent's plugins.yaml, by name. Two faults came
