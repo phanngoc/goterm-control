@@ -159,7 +159,7 @@ func handleApprovalDecide(ctx context.Context, deps Deps, params json.RawMessage
 		return nil, err
 	}
 	for _, who := range wake {
-		go NotifyAgents(deps.Coord, who, "", "about a decided approval")
+		deps.later(func() { NotifyAgents(deps.Coord, who, "", "about a decided approval") })
 	}
 	// carried says whether the answer reached the turn that asked. When it
 	// did not — the ask came from the person's own chat with the agent — the
@@ -414,7 +414,7 @@ func handleTaskResume(deps Deps, params json.RawMessage) (json.RawMessage, error
 	if err := deps.Coord.ResumeTask(p.ID, deps.AgentID, p.More); err != nil {
 		return nil, err
 	}
-	go NotifyAgents(deps.Coord, "", "", "about resumed "+p.ID)
+	deps.later(func() { NotifyAgents(deps.Coord, "", "", "about resumed "+p.ID) })
 	return json.Marshal(map[string]bool{"resumed": true})
 }
 
@@ -472,7 +472,7 @@ func handleTaskUnblock(ctx context.Context, deps Deps, params json.RawMessage) (
 
 	// Ring whoever can take it: the agent it is addressed to, or everyone when
 	// it is unassigned. Best effort — their poll finds it regardless.
-	go NotifyAgents(deps.Coord, task.AssignedTo, "", "about unblocked "+p.ID)
+	deps.later(func() { NotifyAgents(deps.Coord, task.AssignedTo, "", "about unblocked "+p.ID) })
 	return json.Marshal(map[string]bool{"unblocked": true})
 }
 
@@ -526,7 +526,7 @@ func handleTaskCreate(deps Deps, params json.RawMessage) (json.RawMessage, error
 	}
 	// Ring whoever can take it so the work starts now rather than at the next
 	// poll. Best effort: the queue is the source of truth.
-	go NotifyTaskCreated(deps.Coord, task)
+	deps.later(func() { NotifyTaskCreated(deps.Coord, task) })
 	return json.Marshal(task)
 }
 
@@ -549,7 +549,7 @@ func handleTaskStart(ctx context.Context, deps Deps, params json.RawMessage) (js
 	if err != nil {
 		return nil, err
 	}
-	go NotifyTaskCreated(deps.Coord, task)
+	deps.later(func() { NotifyTaskCreated(deps.Coord, task) })
 	return json.Marshal(task)
 }
 
