@@ -913,6 +913,9 @@ func (db *DB) migrate() error {
 			return err
 		}
 	}
+	if err := db.backfillCanceledBy(); err != nil {
+		return fmt.Errorf("backfill canceled_by: %w", err)
+	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.
 	if _, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,

@@ -170,3 +170,38 @@ func (db *DB) RestartTask(taskID, by string) ([]string, error) {
 	}
 	return reopened, nil
 }
+
+// canceledBefore43 is canceled_by on a cancel from before v43: someone
+// cancelled it from the dashboard or the CLI, but the row never said who.
+const canceledBefore43 = "trước v43"
+
+// backfillCanceledBy gives the cancels from before v43 what RestartTask
+// needs, read out of task_events, once per database. A task whose last cancel
+// event is the bare "canceled" CancelTaskTree writes was cancelled on
+// purpose; "canceled with parent X" went down with X. A task closed with a
+// reason (CloseTask: "closed by …") ended its own work and is left alone, as
+// is anything an agent finished as cancelled itself (FinishTask, empty note).
+func (db *DB) backfillCanceledBy() error {
+	const key = "canceled_by_backfilled"
+	if db.Meta(key) != "" {
+		return nil
+	}
+	last := `(SELECT e.note FROM task_events e WHERE e.task_id = tasks.id AND e.to_state = '` + TaskCanceled + `'
+			ORDER BY e.id DESC LIMIT 1)`
+	closed := `EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = tasks.id AND e.note LIKE 'closed by %')`
+	if _, err := db.conn.Exec(`UPDATE tasks SET canceled_by = ?
+		WHERE state = ? AND canceled_by = '' AND `+last+` = 'canceled' AND NOT `+closed,
+		canceledBefore43, TaskCanceled); err != nil {
+		return err
+	}
+	// A descendant comes back with its root only if the root came back.
+	if _, err := db.conn.Exec(`UPDATE tasks SET canceled_by = ?,
+			canceled_with = substr(`+last+`, length('canceled with parent ') + 1)
+		WHERE state = ? AND canceled_by = '' AND `+last+` LIKE 'canceled with parent %'
+		  AND EXISTS (SELECT 1 FROM tasks r WHERE r.id = substr(`+last+`, length('canceled with parent ') + 1)
+		              AND r.canceled_by = ? AND r.canceled_with = '')`,
+		canceledBefore43, TaskCanceled, canceledBefore43); err != nil {
+		return err
+	}
+	return db.SetMeta(key, ts(time.Now()))
+}
