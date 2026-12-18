@@ -596,6 +596,7 @@ export interface LibraryUse {
   by?: string     // pinned: whose pin
   source?: string // declared with a source
   ref?: string
+  file?: string   // declared: the bomclaw.json that says so (the nearest at or above the room)
   agents?: LibraryAgentStatus[] // what a turn of each agent there makes of it
 }
 

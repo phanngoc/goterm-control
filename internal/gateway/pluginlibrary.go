@@ -111,6 +111,9 @@ type LibraryUse struct {
 	// Source and Ref: where a declared entry says to get it from.
 	Source string `json:"source,omitempty"`
 	Ref    string `json:"ref,omitempty"`
+	// File: the bomclaw.json that declares it (UseDeclared) — the room's
+	// own, or the nearest one above it when the room is inside a repo.
+	File string `json:"file,omitempty"`
 	// Agents: the plugin in a turn of each agent in this project.
 	Agents []LibraryAgentStatus `json:"agents,omitempty"`
 }
@@ -242,14 +245,18 @@ func buildLibrary(agents []coord.Agent, projects []coord.Channel) Library {
 			}
 		}
 
-		declared, err := plugins.ProjectPlugins(c.Workspace)
+		// The bomclaw.json a turn here obeys: the room's own, or the nearest
+		// one above it when the room is a folder inside a repo — the file the
+		// loader and `plugins enable --project` read, not only the room's.
+		file := plugins.ProjectFileFor(c.Workspace)
+		declared, err := plugins.ProjectPlugins(filepath.Dir(file))
 		if err != nil {
 			lib.Warnings = append(lib.Warnings, "#"+c.Name+": "+err.Error())
 		}
 		for _, d := range declared {
 			r := row(d.Name, plugins.KindPlugin, "")
 			r.UsedIn = append(r.UsedIn, LibraryUse{Project: ref, How: UseDeclared,
-				Source: d.Source, Ref: d.Ref, Agents: statuses(d.Name, "")})
+				Source: d.Source, Ref: d.Ref, File: file, Agents: statuses(d.Name, "")})
 		}
 
 		// A pin names a folder; when it is this project's, say what the
@@ -350,8 +357,11 @@ func bundledChanges(dir, name string) []string {
 	if m, err := skills.DefaultManifest(name); err == nil {
 		same(skills.ManifestFile, m)
 	}
-	added := 0
+	added, seen := 0, 0
 	_ = walkPluginFiles(dir, func(rel string, _ string) bool {
+		if seen++; seen > digestMaxFiles {
+			return false // counted up to the bound, like a digest
+		}
 		if !shipped[rel] {
 			added++
 		}

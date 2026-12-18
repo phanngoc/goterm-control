@@ -151,6 +151,32 @@ func TestLibraryUsedInRepoAndDeclared(t *testing.T) {
 	}
 }
 
+// A room inside a repo is governed by the repo's bomclaw.json, the nearest one
+// at or above its folder — as the loader reads it, so does "dùng ở".
+func TestLibraryUsedInReadsTheNearestBomclawJSON(t *testing.T) {
+	plugins.SetProjectScoped(true)
+	t.Cleanup(func() { plugins.SetProjectScoped(false) })
+	deps, wsA, _ := hubFixture(t)
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "bomclaw.json"), []byte(`{"plugins":["preview"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	web, err := deps.Coord.CreateProject("web", "sub app", "owner", repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := plugins.Load(wsA, web.Workspace, plugins.Quiet()).Find("preview"); p == nil || p.Status != plugins.Active {
+		t.Fatalf("a turn in #web does not load preview: %+v", p)
+	}
+	pv := findLib(t, library(t, deps), "preview")
+	if len(pv.UsedIn) != 1 || pv.UsedIn[0].Project.ChannelID != web.ID || pv.UsedIn[0].How != UseDeclared {
+		t.Fatalf("preview used in: %+v", pv.UsedIn)
+	}
+	if want := filepath.Join(repo, "bomclaw.json"); !samePath(pv.UsedIn[0].File, want) {
+		t.Errorf("declared in %q, want %q", pv.UsedIn[0].File, want)
+	}
+}
+
 // With plugins.project_scoped on, a declared plugin loads in its project
 // and nowhere else — the statuses say so per agent.
 func TestLibraryStatusesFollowTheFlag(t *testing.T) {

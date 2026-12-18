@@ -287,9 +287,18 @@ const USE_TITLE: Record<LibraryUse['how'], string> = {
 
 const letter = (v?: number) => (v ? String.fromCharCode(64 + v) : '?')
 
-function shortURL(url: string) {
-  return url.replace(/^https?:\/\//, '').replace(/^git@([^:]+):/, '$1/').replace(/\.git$/, '')
+// safeURL drops the userinfo of a URL — https://user:token@host/… is how a
+// private repo is often installed, and this page ends up in screenshots.
+export function safeURL(url: string) {
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^@/]*@/i, '$1')
 }
+
+function shortURL(url: string) {
+  return safeURL(url).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^git@([^:]+):/, '$1/').replace(/\.git$/, '')
+}
+
+// isGitURL: a remote, as opposed to a folder on this machine (also a source).
+const isGitURL = (url: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^[^/\s]+@[^:/\s]+:/.test(url)
 
 // Where a plugin came from, as one phrase.
 function originOf(p: LibraryPlugin): { label: string; title?: string } {
@@ -303,8 +312,8 @@ function originOf(p: LibraryPlugin): { label: string; title?: string } {
   const src = p.copies.find(x => x.source)?.source
   if (src) {
     return {
-      label: `git ${shortURL(src.url)}${src.ref ? '@' + src.ref : ''}`,
-      title: `${src.url}${src.path ? ' / ' + src.path : ''}${src.commit ? ' · ' + src.commit.slice(0, 12) : ''}`,
+      label: isGitURL(src.url) ? `git ${shortURL(src.url)}${src.ref ? '@' + src.ref : ''}` : `thư mục ${src.url}`,
+      title: `${safeURL(src.url)}${src.path ? ' / ' + src.path : ''}${src.commit ? ' · ' + src.commit.slice(0, 12) : ''}`,
     }
   }
   if (p.tier === 'project') {
@@ -364,6 +373,13 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
   const removable = !!agent && c.kind === 'plugin' && c.scope !== 'project'
   const peers = agents.filter(a => a !== agent)
   const base = { agent_id: agent, name: p.name }
+  // "Lấy bản gốc" rewrites the shipped files only (skills.InstallDefault):
+  // offered when one of them differs, and it says what it leaves alone.
+  const restorable = p.bundled && agent ? (c.changes ?? []).filter(x => !x.startsWith('+')) : []
+  const added = (c.changes ?? []).find(x => x.startsWith('+'))
+  // Trust is the agent's for its own copies; a repo's copy is trusted by its
+  // project, from the project's Plugins panel.
+  const trustable = !!agent && c.needs_trust && c.scope !== 'project'
   return (
     <li data-copy={agent || c.project?.name} className="py-1.5 border-b border-gray-800/50 last:border-0">
       <div className="flex items-baseline gap-2 flex-wrap">
@@ -375,12 +391,25 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
           ? <Chip title="Giống hệt bản đi kèm bomclaw">gốc</Chip>
           : <Chip tone="amber" title={`${EDITED_TITLE}\nKhác: ${(c.changes ?? []).join(', ')}`}>khác bản gốc: {(c.changes ?? []).join(', ')}</Chip>)}
         {c.version && <span className="text-[11px] text-gray-600 font-mono">v{c.version}</span>}
-        {c.source?.commit && <span className="text-[11px] text-gray-600 font-mono" title={c.source.url}>{c.source.commit.slice(0, 10)}</span>}
+        {c.source?.commit && <span className="text-[11px] text-gray-600 font-mono" title={safeURL(c.source.url)}>{c.source.commit.slice(0, 10)}</span>}
         {c.untrusted && <Chip tone="amber" title={c.untrusted_reason || 'Lệnh, env và MCP đang tắt cho tới khi tin cậy'}>chưa tin cậy</Chip>}
 
         <div className="ml-auto flex items-center gap-1.5">
           <button className={BTN} onClick={() => agent ? onBrowse(agent, p.name) : openProject()}
             title={agent ? 'Xem plugin gồm những file gì' : 'Mở thư mục dự án'}>file</button>
+          {trustable && (
+            <button
+              disabled={busy}
+              onClick={() => act(['plugins.set', { ...base, trusted: !c.trusted }],
+                c.trusted ? undefined
+                  : `Tin cậy "${p.name}" trên ${agent}?\n\nLệnh, biến môi trường, MCP server và hook của nó sẽ chạy ở mọi lượt kế tiếp của agent${c.hooks?.length ? ' — hook chạy trước MỌI lần agent gọi tool khớp' : ''}. Đây là code của người khác — hãy bấm "file" để đọc nó trước.\n\n${c.dir}`)}
+              className={`px-1.5 py-0.5 text-[12px] rounded ring-1 ${c.trusted
+                ? 'ring-gray-800 text-gray-500 hover:text-amber-300'
+                : 'ring-amber-500/40 text-amber-300 hover:bg-amber-500/10'}`}
+            >
+              {c.trusted ? 'bỏ tin cậy' : 'tin cậy'}
+            </button>
+          )}
           {removable && peers.length > 0 && (
             <select
               value=""
@@ -400,16 +429,16 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
               {peers.map(a => <option key={a} value={a}>{a}</option>)}
             </select>
           )}
-          {p.bundled && agent && !c.original && (
+          {restorable.length > 0 && (
             <button className={BTN} disabled={busy}
               onClick={() => act(['skills.install', { agent_id: agent, name: p.name }],
-                `Thay SKILL.md và plugin.yaml của "${p.name}" trên ${agent} bằng bản đi kèm bomclaw?\n\nChỗ khác (${(c.changes ?? []).join(', ')}) sẽ mất — bấm "file" để đọc trước.`)}
-              title="Thay bằng bản đi kèm bomclaw">lấy bản gốc</button>
+                `Thay ${restorable.join(' và ')} của "${p.name}" trên ${agent} bằng bản đi kèm bomclaw?\n\nChỗ agent đã đổi trong ${restorable.length > 1 ? 'hai file đó' : 'file đó'} sẽ mất — bấm "file" để đọc trước.${added ? `\nFile agent thêm (${added}) được giữ nguyên.` : ''}`)}
+              title={`Thay ${restorable.join(' và ')} bằng bản đi kèm bomclaw`}>lấy bản gốc</button>
           )}
           {c.source && agent && (
             <button className={BTN} disabled={busy}
               onClick={() => act(['plugins.update', base],
-                `Cập nhật "${p.name}" trên ${agent} từ ${c.source!.url}?\n\nCode mới sẽ ở trạng thái chưa tin cậy cho tới khi bạn tin cậy lại.`)}>cập nhật</button>
+                `Cập nhật "${p.name}" trên ${agent} từ ${safeURL(c.source!.url)}?\n\nCode mới sẽ ở trạng thái chưa tin cậy cho tới khi bạn tin cậy lại.`)}>cập nhật</button>
           )}
           {removable && (
             <button disabled={busy}
@@ -445,6 +474,9 @@ function UseLine({ u }: { u: LibraryUse }) {
         <span className="text-gray-200" title={u.project.dir}>#{u.project.name}</span>
         <Chip title={USE_TITLE[u.how]}>{USE_LABEL[u.how]}{u.by ? ` · ${u.by}` : ''}</Chip>
         {u.source && <span className="font-mono text-gray-500">{u.source}{u.ref ? '@' + u.ref : ''}</span>}
+        {u.file && !u.file.startsWith(u.project.dir.replace(/\/$/, '') + '/bomclaw.json') && (
+          <span className="font-mono text-gray-600" title="Phòng nằm trong repo này: bomclaw.json gần nhất phía trên quyết định">{u.file}</span>
+        )}
       </div>
       {groups.map(g => (
         <div key={g.agents.join()} className="ml-3 flex items-baseline gap-1.5 text-[12px]">
