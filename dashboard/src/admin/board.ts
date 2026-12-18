@@ -2,7 +2,7 @@
 // waiting on, which PR it went out as, and the epic > story > task tree with
 // how far each parent has got. Pure functions over the flat `tasks.list`, so
 // the board needs no extra call and scripts/board.ts can check them.
-import type { Task } from './types'
+import type { Task, TaskEvent } from './types'
 
 // The workflow, left to right (task-flow plugin, steps 1–5). A task's state
 // alone does not place it: "working" splits into doing and review, and
@@ -123,6 +123,70 @@ export function waitingFor(t: Task, kids?: Progress | null): string | null {
     return 'chờ ticket con'
   }
   return `chờ ${t.blocked_on || 'một người'}`
+}
+
+// ── how a task ended ────────────────────────────────────────────────────
+
+export type EndKind = 'closed' | 'canceled' | 'canceled-with' | 'agent' | 'failed' | 'rejected'
+
+/** Ended is how a finished-without-success task ended, in a person's words. */
+export interface Ended {
+  kind: EndKind
+  /** who: an agent id, a username, or "" when nobody is on record */
+  by: string
+  /** why, as written; "" when nobody said */
+  reason: string
+  /** canceled-with: the task whose cancel took this one down */
+  parent?: string
+  at?: string
+}
+
+/** END_LABEL is the badge for each way of ending — never the raw state. */
+export const END_LABEL: Record<EndKind, string> = {
+  'closed': 'đã đóng',
+  'canceled': 'đã huỷ',
+  'canceled-with': 'huỷ theo task cha',
+  'agent': 'agent tự dừng',
+  'failed': 'thất bại',
+  'rejected': 'bị từ chối',
+}
+
+/** END_HINT says what that way of ending means, so "canceled" stops
+ *  reading as "something broke". */
+export const END_HINT: Record<EndKind, string> = {
+  'closed': 'Đóng = agent thấy task này không cần chạy nữa (trùng, đã làm ở chỗ khác, hết cần). Không phải lỗi — lý do ở trên.',
+  'canceled': 'Một người đã huỷ task này. Bấm Chạy lại nếu muốn làm tiếp.',
+  'canceled-with': 'Task cha bị huỷ nên task này dừng theo. Chạy lại task cha sẽ mở lại cả task này.',
+  'agent': 'Agent đang chạy task đã tự kết thúc nó là huỷ.',
+  'failed': 'Hệ thống đã thử hết lượt mà không ra kết quả.',
+  'rejected': 'Agent được giao đã từ chối task này.',
+}
+
+// The cancel marker the v43 backfill writes (coord/taskpause.go).
+const BEFORE_43 = 'trước v43'
+
+const CLOSED_LINE = /^closed by (\S+): ([\s\S]*)$/
+
+/** howItEnded reads how a task in Không làm got there: closed by an agent
+ *  with a reason (CloseTask appends "closed by X: why" to the result), a
+ *  person's cancel, a cancel that came down from a parent, or the run's own
+ *  end. events, when the drawer has them, add who and when for the rest. */
+export function howItEnded(t: Task, events?: TaskEvent[]): Ended | null {
+  if (!['canceled', 'failed', 'rejected'].includes(t.state)) return null
+  const ends = events?.filter(e => e.to_state === t.state) ?? []
+  const last = ends.length ? ends[ends.length - 1] : undefined
+  if (t.state === 'canceled') {
+    const lines = (t.result ?? '').split('\n').map(l => l.trim()).filter(Boolean)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = CLOSED_LINE.exec(lines[i])
+      if (m) return { kind: 'closed', by: m[1], reason: m[2], at: last?.created_at }
+    }
+    const by = t.canceled_by === BEFORE_43 ? '' : (t.canceled_by ?? '')
+    if (t.canceled_with) return { kind: 'canceled-with', by, reason: '', parent: t.canceled_with, at: last?.created_at }
+    if (t.canceled_by) return { kind: 'canceled', by, reason: '', at: last?.created_at }
+    return { kind: 'agent', by: last?.agent_id ?? t.claimed_by ?? '', reason: last?.note && last.note !== 'canceled' ? last.note : '', at: last?.created_at }
+  }
+  return { kind: t.state as 'failed' | 'rejected', by: last?.agent_id ?? t.claimed_by ?? '', reason: '', at: last?.created_at }
 }
 
 /** stripLevel drops the "[Story] " prefix a badge already says. */

@@ -4,7 +4,7 @@
 //   npm run test:board
 import assert from 'node:assert/strict'
 import type { Task } from '../src/admin/types'
-import { buildTree, finishedWithin, inReview, laneOf, prOf, progressOf, stripLevel, waitingFor } from '../src/admin/board'
+import { buildTree, finishedWithin, howItEnded, inReview, laneOf, prOf, progressOf, stripLevel, waitingFor } from '../src/admin/board'
 
 let n = 0
 const T = (over: Partial<Task>): Task => ({
@@ -172,6 +172,26 @@ check('the level prefix is dropped where a badge says it', () => {
   assert.equal(stripLevel('[Story] Board'), 'Board')
   assert.equal(stripLevel('  [epic]   Big'), 'Big')
   assert.equal(stripLevel('[Bug] stays'), '[Bug] stays')
+})
+
+check('how a task ended, in words', () => {
+  const closed = howItEnded(T({ state: 'canceled',
+    result: 'closed by bomclaw2: done: review đã đăng trên PR #388\nmore: line' }))
+  assert.deepEqual([closed?.kind, closed?.by], ['closed', 'bomclaw2'])
+  assert.equal(closed?.reason, 'done: review đã đăng trên PR #388')
+  const closedLast = howItEnded(T({ state: 'canceled', result: 'partial work\nclosed by bomclaw: duplicate of t_9' }))
+  assert.deepEqual([closedLast?.kind, closedLast?.by, closedLast?.reason], ['closed', 'bomclaw', 'duplicate of t_9'])
+  assert.deepEqual(howItEnded(T({ state: 'canceled', canceled_by: 'ngoc' }))?.kind, 'canceled')
+  const old = howItEnded(T({ state: 'canceled', canceled_by: 'trước v43' }))
+  assert.deepEqual([old?.kind, old?.by], ['canceled', ''])
+  const down = howItEnded(T({ state: 'canceled', canceled_by: 'ngoc', canceled_with: 't_p' }))
+  assert.deepEqual([down?.kind, down?.parent], ['canceled-with', 't_p'])
+  const agent = howItEnded(T({ state: 'canceled', claimed_by: 'bomclaw3' }), [
+    { id: 1, task_id: 'x', agent_id: 'bomclaw3', from_state: 'working', to_state: 'canceled', note: '', created_at: 'now' },
+  ])
+  assert.deepEqual([agent?.kind, agent?.by], ['agent', 'bomclaw3'])
+  assert.equal(howItEnded(T({ state: 'failed' }))?.kind, 'failed')
+  assert.equal(howItEnded(T({ state: 'completed' })), null)
 })
 
 console.log(`board: ${checks} checks passed`)
