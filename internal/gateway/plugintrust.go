@@ -13,7 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
-// Project plugin trust (coord v40), the glue between the shared database and
+// Project plugin trust (coord v40, v41), the glue between the shared database and
 // the plugin loader: plugins.Load asks about a folder, this answers from
 // project_plugin_trust. See internal/plugins/trust.go for the rule.
 
@@ -28,12 +28,84 @@ func PluginTrustLookup(db *coord.DB) plugins.TrustLookup {
 		if err != nil {
 			return nil, err
 		}
-		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}}
+		pt := &plugins.ProjectTrust{Project: c.ID, Plugins: map[string]string{}, About: map[string]plugins.TrustRecord{}}
+		labels := map[string]string{} // one account read per person, not per plugin
 		for _, r := range rows {
+			by, ok := labels[r.TrustedBy]
+			if !ok {
+				by = trustedByLabel(db, r.TrustedBy)
+				labels[r.TrustedBy] = by
+			}
 			pt.Plugins[r.Plugin] = r.Fingerprint
+			pt.About[r.Plugin] = plugins.TrustRecord{By: by, At: r.TrustedAt, Notified: r.NotifiedFingerprint}
 		}
 		return pt, nil
 	}
+}
+
+// trustedByLabel is who trusted a plugin, as the room reads it: a name, not
+// an @mention — the notice must not ping whoever trusted it months ago.
+func trustedByLabel(db *coord.DB, by string) string {
+	if from, ok := strings.CutPrefix(by, "migrated:"); ok {
+		return "trust cũ của " + from
+	}
+	if a, err := db.AccountByID(by); err == nil && a.Username != "" {
+		return a.Username
+	}
+	return by
+}
+
+// PluginsAuthor signs what the plugin system says in a room, the way "bop"
+// signs a business rule's lines: a name, not an agent that answers.
+const PluginsAuthor = "plugins"
+
+// AnnounceStaleTrust is the stale-trust listener: it tells the project's room,
+// once per trust, that a plugin it trusted changed code and is off until
+// trusted again. Several gateways load the same plugin at once; the claim in
+// the shared database lets exactly one of them speak.
+//
+// The line is posted as a record (Mirror), the way a business rule's is: it
+// mentions nobody and wakes nobody, and an error from PostMessage then means
+// the line was not written, so handing the claim back cannot post it twice.
+func AnnounceStaleTrust(db *coord.DB) func(plugins.StaleTrust) {
+	return func(s plugins.StaleTrust) {
+		ok, err := db.ClaimPluginTrustNotice(s.Project, s.Plugin, s.Trusted, s.Now)
+		if err != nil {
+			log.Printf("plugins: %s in %s changed code; telling the room: %v", s.Plugin, s.Project, err)
+			return
+		}
+		if !ok {
+			return
+		}
+		if _, _, err := db.PostMessage(coord.NewChannelMessage{
+			ChannelID: s.Project, AuthorKind: coord.MemberAgent, AuthorID: PluginsAuthor,
+			Body: StaleTrustMessage(s), Mirror: true,
+		}); err != nil {
+			log.Printf("plugins: %s in %s changed code; telling the room: %v", s.Plugin, s.Project, err)
+			// Hand the claim back: the next load tries again.
+			if rerr := db.ReleasePluginTrustNotice(s.Project, s.Plugin, s.Now); rerr != nil {
+				log.Printf("plugins: release notice %s/%s: %v", s.Project, s.Plugin, rerr)
+			}
+			return
+		}
+		log.Printf("plugins: %s in %s changed code since it was trusted; told the room", s.Plugin, s.Project)
+	}
+}
+
+// StaleTrustMessage is the line a project's room gets when a plugin it
+// trusted changed code.
+func StaleTrustMessage(s plugins.StaleTrust) string {
+	return fmt.Sprintf("⚠️ %s đổi code, cần trust lại: `bomclaw plugins trust %s --project %s`\n\n"+
+		"%s. Đến khi trust lại, agent trong phòng này vẫn có skill của %s nhưng không có lệnh, env và MCP server của nó. "+
+		"Owner hoặc admin của workspace chạy lệnh trên trong terminal của mình.",
+		s.Plugin, s.Plugin, s.Project, upperFirst(s.Reason), s.Plugin)
+}
+
+func upperFirst(s string) string {
+	for i, r := range s {
+		return strings.ToUpper(string(r)) + s[i+len(string(r)):]
+	}
+	return s
 }
 
 // InstallPluginTrust makes this process's plugin loads read project trust
@@ -44,6 +116,7 @@ func InstallPluginTrust(db *coord.DB) {
 		return
 	}
 	plugins.SetTrustLookup(PluginTrustLookup(db))
+	plugins.SetStaleTrustListener(AnnounceStaleTrust(db))
 	added, err := MigratePluginTrust(db)
 	if err != nil {
 		log.Printf("plugins: moving trust to projects: %v", err)
@@ -122,7 +195,8 @@ func TrustPluginForProject(db *coord.DB, ref, name, by, agentWS string) (*coord.
 	if err := canTrustIn(db, c, by); err != nil {
 		return nil, err
 	}
-	p := plugins.Load(agentWS, c.Workspace).Find(name)
+	// Quiet: whoever is trusting it again needs no "trust it again" line.
+	p := plugins.Load(agentWS, c.Workspace, plugins.Quiet()).Find(name)
 	switch {
 	case p == nil:
 		return nil, fmt.Errorf("no plugin %q in %s (%s)", name, c.ID, c.Workspace)

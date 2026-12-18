@@ -65,6 +65,9 @@ type HubPlugin struct {
 	Injects    []string        `json:"injects,omitempty"`
 	Source     *plugins.Source `json:"source,omitempty"`
 	Settings   []HubSetting    `json:"settings,omitempty"`
+	// UntrustedReason: why a plugin the project trusted is off now ("code
+	// đổi từ lần trust … — cần trust lại").
+	UntrustedReason string `json:"untrusted_reason,omitempty"`
 	// Only: the projects this agent plugin is pinned to; empty = global.
 	Only []ProjectRef `json:"only,omitempty"`
 	// Project: for a plugin that lives in a project's repo, that project. It
@@ -219,7 +222,7 @@ func hubRow(p *plugins.Plugin, st plugins.State) HubPlugin {
 			Trusted:    p.TrustedBy != "" || (p.TrustProject == "" && trusted[p.Name]),
 			Untrusted:  p.Untrusted,
 			NeedsTrust: p.Kind == plugins.KindPlugin && p.Scope != plugins.ScopeAgent,
-			TrustedBy:  p.TrustedBy, TrustStale: p.TrustStale,
+			TrustedBy:  p.TrustedBy, TrustStale: p.TrustStale, UntrustedReason: p.UntrustedReason,
 			Commands: p.Commands, Prompt: p.PromptText, Provides: p.Provides,
 		}
 		for _, s := range p.SkillList {

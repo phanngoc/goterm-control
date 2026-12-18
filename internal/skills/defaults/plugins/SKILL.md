@@ -102,9 +102,12 @@ Keep global only what helps in any room: channels, tasks, artifacts, browser.
   (the command refuses inside an agent's turn). The trust is tied to the
   plugin's code: a change to any file in its folder except `skills/`, the
   prompt file and Markdown (a `git pull` included) makes it untrusted again,
-  and `bomclaw plugins show <name>` says so. Code outside the folder that the
-  plugin runs — a launcher calling the repo's own CLI — is trusted along with
-  it and not watched: say so when you ask for the trust. A plugin installed from a URL is
+  `bomclaw plugins show <name>` says why ("code đổi từ lần trust … — cần
+  trust lại"), and the project's room gets one line from `plugins` with the
+  command to run. When a tool you had is gone, look there before anything
+  else; do not keep reposting it. Code outside the folder that the plugin
+  runs — a launcher calling the repo's own CLI — is trusted along with it and
+  not watched: say so when you ask for the trust. A plugin installed from a URL is
   trusted with `bomclaw plugins trust <name>`; updating it withdraws that.
   Do not trust one yourself: that is the owner's decision about running
   someone else's code.

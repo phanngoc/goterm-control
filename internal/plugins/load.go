@@ -71,6 +71,10 @@ type Plugin struct {
 	// TrustStale: the project trusted this plugin, but its code has changed
 	// since — it is untrusted until someone trusts it again.
 	TrustStale bool `json:"trust_stale,omitempty"`
+	// UntrustedReason says, for people, why a plugin the project trusted is
+	// untrusted now: "code đổi từ lần trust 18/12/2026 (owner) — cần trust
+	// lại". Empty for a plugin nobody has trusted yet.
+	UntrustedReason string `json:"untrusted_reason,omitempty"`
 	// inAgentFolder: found under the agent's own workspace (its plugins/ or
 	// a repo checked out there), not in the folder of the turn's project.
 	inAgentFolder bool
@@ -99,7 +103,14 @@ type Plugin struct {
 // Never fails. A plugin that cannot be read is listed as broken; a root that
 // cannot be read is reported in Kit.Errors. A broken toolkit must not take the
 // agent's turn down with it.
-func Load(agentWorkspace, turnWorkspace string) *Kit {
+//
+// A project plugin found stale — trusted, then its code changed — is passed
+// to the stale-trust listener (SetStaleTrustListener), unless Quiet.
+func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
+	var o loadOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	// Absolute, because everything derived from these — ${plugin_dir}, skill
 	// paths, PATH entries — is used from a turn running in another folder.
 	agentWorkspace, turnWorkspace = absOrEmpty(agentWorkspace), absOrEmpty(turnWorkspace)
@@ -198,6 +209,9 @@ func Load(agentWorkspace, turnWorkspace string) *Kit {
 	sort.Slice(k.Plugins, func(i, j int) bool { return k.Plugins[i].Name < k.Plugins[j].Name })
 	resolve(k.Plugins, st, turnWorkspace, pt)
 	k.build()
+	if !o.quiet {
+		announceStale(k.Plugins, pt)
+	}
 	return k
 }
 

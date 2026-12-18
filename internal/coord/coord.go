@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 40
+const schemaVersion = 41
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -894,6 +894,11 @@ func (db *DB) migrate() error {
 	// fingerprint; see plugintrust.go.
 	if _, err := db.conn.Exec(pluginTrustSchema); err != nil {
 		return fmt.Errorf("project plugin trust: %w", err)
+	}
+	// v41: the changed fingerprint a project's room was told about, so a
+	// stale trust is announced once; see ClaimPluginTrustNotice.
+	if err := db.ensureColumn("project_plugin_trust", "notified_fingerprint", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

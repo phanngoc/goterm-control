@@ -628,10 +628,14 @@ func (db *DB) MessageChannel(id string) (string, error) {
 }
 
 // threadAgents lists the agents that have spoken in a thread — its root
-// included, since the root is what started it.
+// included, since the root is what started it. Only registered agents: a
+// line signed by a system voice ("plugins", "bop") is a notice, and a person
+// answering under it must not pull that name into the room as a member
+// with a mention nobody will ever read.
 func (db *DB) threadAgents(rootID string) ([]Member, error) {
-	rows, err := db.conn.Query(`SELECT DISTINCT author_id FROM channel_messages
-		WHERE (id = ? OR thread_root = ?) AND author_kind = ?`, rootID, rootID, MemberAgent)
+	rows, err := db.conn.Query(`SELECT DISTINCT m.author_id FROM channel_messages m
+		JOIN agents a ON a.id = m.author_id
+		WHERE (m.id = ? OR m.thread_root = ?) AND m.author_kind = ?`, rootID, rootID, MemberAgent)
 	if err != nil {
 		return nil, fmt.Errorf("agents in thread %s: %w", rootID, err)
 	}

@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"sync/atomic"
+	"time"
 )
 
 // Project trust: one decision per (project, plugin), for every agent, held
@@ -28,6 +29,95 @@ type ProjectTrust struct {
 	Project string
 	// Plugins maps a plugin's name to the fingerprint it was trusted at.
 	Plugins map[string]string
+	// About tells, by plugin name, who trusted it and when, and what the room
+	// has been told since. Optional: without it a stale trust is still
+	// untrusted, only its reason is vaguer.
+	About map[string]TrustRecord
+}
+
+// TrustRecord is the story of one project trust, for people.
+type TrustRecord struct {
+	By string    // who trusted it, as a person reads it
+	At time.Time // when
+	// Notified is the changed fingerprint the project's room was told about
+	// since this trust, "" while it has not been: once told, the listener is
+	// not called again until the plugin is trusted again.
+	Notified string
+}
+
+// StaleTrust is a project plugin whose code changed after it was trusted:
+// what the stale-trust listener receives.
+type StaleTrust struct {
+	Project string // the project's room id
+	Plugin  string
+	Dir     string
+	Trusted string // the fingerprint the project trusted
+	Now     string // the fingerprint the code has now
+	By      string // who trusted it
+	At      time.Time
+	Reason  string // "code đổi từ lần trust … — cần trust lại"
+}
+
+var staleListener atomic.Pointer[func(StaleTrust)]
+
+// SetStaleTrustListener installs what this process does when a load finds
+// a project plugin whose code changed since it was trusted — the gateway
+// tells the project's room, once (gateway/plugintrust.go). It is called from
+// inside Load, at most once per plugin per load, only for a plugin the load
+// turned off, and only while the project's record says the room has not been
+// told since this trust (TrustRecord.Notified). nil removes it.
+func SetStaleTrustListener(f func(StaleTrust)) {
+	if f == nil {
+		staleListener.Store(nil)
+		return
+	}
+	staleListener.Store(&f)
+}
+
+// LoadOption adjusts one Load.
+type LoadOption func(*loadOptions)
+
+type loadOptions struct {
+	quiet bool
+}
+
+// Quiet is a load that tells no listener what it found stale: for a caller
+// about to act on the answer itself — trusting the plugin again — so the
+// room is not told "trust it again" a moment before it is.
+func Quiet() LoadOption { return func(o *loadOptions) { o.quiet = true } }
+
+// announceStale passes each newly stale project plugin to the listener.
+func announceStale(list []*Plugin, pt *ProjectTrust) {
+	f := staleListener.Load()
+	if f == nil || pt == nil {
+		return
+	}
+	for _, p := range list {
+		// Only a plugin this load actually turned off: one the agent's own
+		// trust still runs has nothing to announce.
+		if !p.TrustStale || !p.Untrusted || p.Fingerprint == "" {
+			continue
+		}
+		rec := pt.About[p.Name]
+		if rec.Notified != "" {
+			continue // told since this trust: any later change asks the same
+		}
+		(*f)(StaleTrust{Project: pt.Project, Plugin: p.Name, Dir: p.Dir,
+			Trusted: pt.Plugins[p.Name], Now: p.Fingerprint,
+			By: rec.By, At: rec.At, Reason: staleReason(rec)})
+	}
+}
+
+// staleReason is UntrustedReason for a trust the code has moved away from.
+func staleReason(rec TrustRecord) string {
+	when := "trước"
+	if !rec.At.IsZero() {
+		when = rec.At.Local().Format("02/01/2006")
+	}
+	if rec.By != "" {
+		when += " (" + rec.By + ")"
+	}
+	return "code đổi từ lần trust " + when + " — cần trust lại"
 }
 
 // TrustLookup finds the project a folder is in and what it trusts. A folder
@@ -88,6 +178,10 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 				// moved. A plugin of the agent's that only shares the name is
 				// a different plugin, not a stale one.
 				p.TrustStale = true
+				p.UntrustedReason = staleReason(pt.About[p.Name])
+			case err != nil:
+				// Unreadable code cannot be the code that was trusted.
+				p.UntrustedReason = "không tính được vân tay code: " + err.Error()
 			}
 		}
 		if p.TrustedBy == "" && (p.Scope == ScopeInstalled || p.inAgentFolder) && st.trusted(p.Name) {
@@ -97,4 +191,10 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 		p.TrustedBy = TrustedByAgent
 	}
 	p.Untrusted = p.TrustedBy == ""
+	if !p.Untrusted {
+		// The agent's own trust still runs it: nothing is off, so nothing
+		// for the room to hear about.
+		p.UntrustedReason = ""
+		p.TrustStale = false
+	}
 }
