@@ -3,6 +3,7 @@ package plugins
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestFingerprintCoversCodeNotSkills(t *testing.T) {
 name: film
 prompt_file: PROMPT.txt
 mcp:
-  film: {command: python3, args: ["${plugin_dir}/lib/server.py", "`+outside+`"]}
+  film: {command: python3, args: ['${plugin_dir}/lib/server.py', '`+outside+`']}
 hooks:
   pre_tool: [{run: "./hooks/check.sh --strict"}]
 `)
@@ -112,13 +113,16 @@ hooks:
 	}
 	rewrite(t, manifest, string(old))
 
-	if err := os.Chmod(filepath.Join(dir, "bin", "film"), 0o644); err != nil {
-		t.Fatal(err)
+	// Windows has no executable bit: PATHEXT decides what runs there.
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Join(dir, "bin", "film"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if mustFingerprint(t, dir) == base {
+			t.Error("taking the executable bit off a bin/ file left the fingerprint as it was")
+		}
+		os.Chmod(filepath.Join(dir, "bin", "film"), 0o755)
 	}
-	if mustFingerprint(t, dir) == base {
-		t.Error("taking the executable bit off a bin/ file left the fingerprint as it was")
-	}
-	os.Chmod(filepath.Join(dir, "bin", "film"), 0o755)
 
 	writeFile(t, filepath.Join(dir, "bin", "extra.md"), "#!/bin/sh\n", 0o755)
 	if mustFingerprint(t, dir) == base {
