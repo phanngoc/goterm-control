@@ -24,6 +24,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/daemon"
 	"github.com/ngocp/goterm-control/internal/gateway"
 	"github.com/ngocp/goterm-control/internal/models"
+	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/storage"
 )
 
@@ -104,8 +105,9 @@ func runDashboard(args []string) {
 	}
 	defer coordDB.Close()
 	// The plugins hub shows each project's plugins as its turns load them,
-	// so it reads project trust as they do.
+	// so it reads project trust, and plugins.project_scoped, as they do.
 	gateway.InstallPluginTrust(coordDB)
+	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
 	// Where the dashboard is reached, so a command line that saves a wiki page
 	// (bomclaw wiki put) can print the link a person opens it at. The
 	// dashboard writes it, not the gateways: each gateway has a public host of

@@ -150,7 +150,7 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 		// A pinned plugin is "elsewhere" from nowhere, which is where the hub
 		// looks from. Show it as it is where it applies — a pin is a place,
 		// not a fault — and say where that is.
-		if p.Status == plugins.Elsewhere && len(p.Only) > 0 {
+		if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
 			if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
 				p = q
 			}

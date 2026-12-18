@@ -37,7 +37,25 @@ type State struct {
 	// the index; a skill nobody in the room needs is a cost on every turn and
 	// a wrong turn waiting to happen.
 	Only map[string][]string `yaml:"only,omitempty"`
+	// Global names the agent's plugins that load in every turn once
+	// plugins.project_scoped is on — the way out for a personal tool no
+	// project declares. With the flag off a plugin with no Only is global
+	// anyway, and this list changes nothing.
+	Global []string `yaml:"global,omitempty"`
 }
+
+// SetGlobal marks name global, or takes the mark off.
+func (st *State) SetGlobal(name string, on bool) {
+	st.Global = remove(st.Global, name)
+	if on {
+		st.Global = append(st.Global, name)
+	}
+	if len(st.Global) == 0 {
+		st.Global = nil
+	}
+}
+
+func (st State) global(name string) bool { return contains(st.Global, name) }
 
 // SetOnly pins name to the given project folders; none makes it global again.
 func (st *State) SetOnly(name string, dirs []string) {
@@ -104,6 +122,7 @@ func (st State) Save(workspace string) error {
 	}
 	sort.Strings(st.Disabled)
 	sort.Strings(st.Trust)
+	sort.Strings(st.Global)
 	data, err := yaml.Marshal(st)
 	if err != nil {
 		return err

@@ -30,6 +30,11 @@ const (
 	Broken   Status = "broken"   // its manifest could not be read
 	// Elsewhere: pinned to projects this turn is not in (State.Only).
 	Elsewhere Status = "elsewhere"
+	// Available: on this machine, not loaded in this turn — with
+	// plugins.project_scoped on, a plugin that is not core, not the project's
+	// own, not declared in its bomclaw.json and not global (project.go).
+	// Takes the place of Elsewhere then.
+	Available Status = "available"
 )
 
 // Scope says whose a plugin is, which decides what it may contribute.
@@ -78,6 +83,10 @@ type Plugin struct {
 	// inAgentFolder: found under the agent's own workspace (its plugins/ or
 	// a repo checked out there), not in the folder of the turn's project.
 	inAgentFolder bool
+	// inTurnFolder: found in the turn's own folder — the project's repo.
+	inTurnFolder bool
+	// notHere: declared by the project, found nowhere (project.go).
+	notHere bool
 
 	// What it contributes, resolved. Filled for every status so a listing
 	// can say what a pending plugin would bring.
@@ -130,6 +139,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		scope Scope
 		bare  bool // skills, not plugins
 		agent bool // under the agent's own workspace
+		turn  bool // the turn's own folder
 	}
 	var roots []root
 	seen := map[string]bool{}
@@ -142,13 +152,13 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		if ws == agentWorkspace {
 			scope = ScopeAgent
 		}
-		mine := ws == agentWorkspace
+		mine, here := ws == agentWorkspace, ws == turnWorkspace
 		roots = append(roots,
-			root{ws, scope, true, mine}, // skills/ and .agents/skills, via skills.Load
-			root{filepath.Join(ws, Dir), scope, false, mine},
+			root{ws, scope, true, mine, here}, // skills/ and .agents/skills, via skills.Load
+			root{filepath.Join(ws, Dir), scope, false, mine, here},
 			// A repo's own plugins are project plugins even inside the agent's
 			// workspace: they arrived with the code, not from the owner.
-			root{filepath.Join(ws, ProjectDir), ScopeProject, false, mine},
+			root{filepath.Join(ws, ProjectDir), ScopeProject, false, mine, here},
 		)
 	}
 
@@ -168,11 +178,12 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			}
 			for _, s := range list {
 				add(&Plugin{
-					Manifest:  Manifest{Name: s.Name, Description: s.Description},
-					Kind:      KindSkill,
-					Scope:     r.scope,
-					Dir:       s.Dir,
-					SkillList: []skills.Skill{s},
+					Manifest:     Manifest{Name: s.Name, Description: s.Description},
+					Kind:         KindSkill,
+					Scope:        r.scope,
+					Dir:          s.Dir,
+					SkillList:    []skills.Skill{s},
+					inTurnFolder: r.turn,
 				})
 			}
 			continue
@@ -198,7 +209,21 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 				scope = ScopeInstalled
 			}
 			p := open(dir, scope, st)
-			p.inAgentFolder = r.agent
+			p.inAgentFolder, p.inTurnFolder = r.agent, r.turn
+			add(p)
+		}
+	}
+
+	// plugins.project_scoped: the process's setting, unless this load says.
+	scoped := ProjectScopedDefault()
+	if o.scoped != nil {
+		scoped = *o.scoped
+	}
+	var sc *projectScope
+	if scoped {
+		sc = scopeFor(turnWorkspace, pt, &k.Errors)
+		k.Scoped, k.Project = true, sc.ref
+		for _, p := range sc.missing(byName) {
 			add(p)
 		}
 	}
@@ -207,7 +232,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		k.Plugins = append(k.Plugins, byName[name])
 	}
 	sort.Slice(k.Plugins, func(i, j int) bool { return k.Plugins[i].Name < k.Plugins[j].Name })
-	resolve(k.Plugins, st, turnWorkspace, pt)
+	resolve(k.Plugins, st, turnWorkspace, pt, sc)
 	k.build()
 	if !o.quiet {
 		announceStale(k.Plugins, pt)
@@ -294,18 +319,25 @@ func configValues(m Manifest, set map[string]string) map[string]string {
 // plugins fail to provide. A plugin waiting on a pending plugin is pending
 // too, with the chain spelled out, so the fix is always findable from the one
 // you are looking at. Trust is decided by decideTrust (trust.go): pt is the
-// turn's project, nil outside one.
-func resolve(list []*Plugin, st State, turn string, pt *ProjectTrust) {
+// turn's project, nil outside one. sc is the turn's project declaration when
+// plugins.project_scoped is on, nil when it is off.
+func resolve(list []*Plugin, st State, turn string, pt *ProjectTrust, sc *projectScope) {
 	for _, p := range list {
 		p.Only = st.Only[p.Name]
-		if p.Status == Broken {
+		if p.Status == Broken || p.notHere {
 			continue
 		}
 		if st.disabled(p.Name) {
 			p.Status = Disabled
 			continue
 		}
-		if st.pinnedAway(p.Name, turn) {
+		if sc != nil {
+			if why := sc.leftOut(p, st); why != "" {
+				p.Status = Available
+				p.Reasons = append(p.Reasons, why)
+				continue
+			}
+		} else if st.pinnedAway(p.Name, turn) {
 			p.Status = Elsewhere
 			names := make([]string, len(p.Only))
 			for i, d := range p.Only {

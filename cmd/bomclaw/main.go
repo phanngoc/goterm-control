@@ -377,6 +377,13 @@ func runGateway(args []string) {
 		}
 	}
 
+	// Which plugins a turn loads: all of the agent's (off), or what the
+	// turn's project asks for (on). Set before anything loads a kit.
+	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
+	if cfg.Plugins.ProjectScoped {
+		log.Printf("plugins: project_scoped — a turn loads core, its project's plugins and the agent's global ones")
+	}
+
 	// The toolkit this agent starts with. Seeded once into its workspace and
 	// never overwritten: an agent revises its own copies, and re-seeding on
 	// every start would undo that silently, on a schedule nobody chose.

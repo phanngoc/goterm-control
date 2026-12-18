@@ -33,6 +33,11 @@ type Kit struct {
 	AgentWorkspace string `json:"agent_workspace,omitempty"`
 	// Hooks run around this turn's tool calls; see hooks.go.
 	Hooks []Hook `json:"hooks,omitempty"`
+	// Scoped: loaded with plugins.project_scoped on (project.go). Project
+	// names the turn's project in a command — its room id when known, else
+	// its folder; "" outside every project.
+	Scoped  bool   `json:"scoped,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 // WorkspaceEnv names the agent's own workspace inside a turn.
@@ -116,6 +121,7 @@ func (k *Kit) Prompt() string {
 		}
 	}
 	if len(active) == 0 && len(waiting) == 0 {
+		b.WriteString(k.libraryLine())
 		return b.String()
 	}
 
@@ -139,6 +145,7 @@ func (k *Kit) Prompt() string {
 		out = string(r[:MaxSectionRunes]) + "\n\n[plugin list truncated — `bomclaw plugins list` shows all of them]\n"
 	}
 	b.WriteString(out)
+	b.WriteString(k.libraryLine())
 	return b.String()
 }
 
@@ -193,6 +200,9 @@ func (k *Kit) ApplyEnv(env []string) []string {
 	}
 	if k.AgentWorkspace != "" {
 		env = append(env, WorkspaceEnv+"="+k.AgentWorkspace)
+	}
+	if k.Scoped {
+		env = append(env, ScopedEnv+"=1")
 	}
 	env = append(env, k.hookEnv()...)
 	keys := make([]string, 0, len(k.Env))
