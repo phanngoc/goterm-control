@@ -476,11 +476,16 @@ func (db *DB) RenewLease(taskID, agentID string) error {
 // task was reassigned meanwhile the update matches nothing and the caller is
 // told to drop its result instead of overwriting the new owner's work.
 //
-// Completing a task whose children are still open is refused with an
-// *OpenChildrenError: a parent is done when its children are. It alone reads
-// their results, so finishing first leaves them working for nobody. Any task
-// with children, not only an epic or a story. Giving up (fail, reject) is
-// still allowed — that is not a claim the work is finished.
+// Completing a task whose children still hold it (ChildWait.Holding) is
+// refused with an *OpenChildrenError: a parent is done when its children are.
+// It alone reads their results, so finishing first leaves them working for
+// nobody. Any task with children, not only an epic or a story. Children
+// wedged behind a dependency that will not complete do not hold it — the
+// sweep woke it counting them as finished — and are closed with it. Giving up
+// (fail, reject) is still allowed: that is not a claim the work is finished.
+//
+// A terminal state also ends a review (stage); the trigger tasks_stage_ends
+// does that for every path that finishes a task. See review.go.
 func (db *DB) FinishTask(taskID, agentID, state, result string, attempts int) error {
 	return db.finishTask(taskID, agentID, state, result, attempts, true)
 }
@@ -491,51 +496,67 @@ func (db *DB) finishTask(taskID, agentID, state, result string, attempts int, wa
 	default:
 		return fmt.Errorf("coord: %q is not a terminal state", state)
 	}
-	guard := waitForChildren && state == TaskCompleted
-	openErr := func() error {
-		open, err := db.OpenChildren(taskID)
-		if err != nil {
-			return err
-		}
-		if len(open) > 0 {
-			return &OpenChildrenError{TaskID: taskID, Open: open}
-		}
-		return nil
-	}
-	if guard {
-		if err := openErr(); err != nil {
-			return err
-		}
+	if waitForChildren && state == TaskCompleted {
+		return db.completeParent(taskID, agentID, result, attempts)
 	}
 
-	// Completing ends the review: the stage says "waiting on a review", and
-	// a finished task waits on nothing. The PR link stays.
-	q := `UPDATE tasks SET state = ?, result = ?, updated_at = ?,
-			stage = CASE WHEN ? = ? THEN '' ELSE stage END
-		WHERE id = ? AND claimed_by = ? AND attempts = ?`
-	args := []any{state, result, ts(time.Now()), state, TaskCompleted, taskID, agentID, attempts}
-	if guard {
-		// Again in the write itself: a child made between the check above and
-		// here must not be left behind either.
-		q += ` AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.state NOT IN (?, ?, ?, ?))`
-		args = append(args, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
-	}
-	res, err := db.conn.Exec(q, args...)
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
+		WHERE id = ? AND claimed_by = ? AND attempts = ?`,
+		state, result, ts(time.Now()), taskID, agentID, attempts)
 	if err != nil {
 		return fmt.Errorf("finish task: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if guard {
-			if err := openErr(); err != nil {
-				return err
-			}
-		}
 		_ = db.appendEvent(taskID, agentID, TaskWorking, TaskWorking,
 			"result discarded: lease was lost to another agent")
 		return ErrLostLease
 	}
 	_ = db.appendEvent(taskID, agentID, TaskWorking, state, "")
 	return nil
+}
+
+// completeParent is FinishTask(completed) for a task that may have children:
+// the check, the fenced write and closing the wedged children in one
+// transaction, so a child made meanwhile cannot be left behind (Begin is
+// BEGIN IMMEDIATE: nothing else writes in between).
+func (db *DB) completeParent(taskID, agentID, result string, attempts int) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("finish task: begin: %w", err)
+	}
+	defer tx.Rollback()
+	w, err := db.childWaitQ(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if hold := w.Holding(); len(hold) > 0 {
+		return &OpenChildrenError{TaskID: taskID, Open: hold}
+	}
+	now := ts(time.Now())
+	res, err := tx.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
+		WHERE id = ? AND claimed_by = ? AND attempts = ?`,
+		TaskCompleted, result, now, taskID, agentID, attempts)
+	if err != nil {
+		return fmt.Errorf("finish task: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		tx.Rollback()
+		_ = db.appendEvent(taskID, agentID, TaskWorking, TaskWorking,
+			"result discarded: lease was lost to another agent")
+		return ErrLostLease
+	}
+	if err := closeWedgedChildren(tx, taskID, agentID, w.Wedged, now); err != nil {
+		return err
+	}
+	note := ""
+	if len(w.Wedged) > 0 {
+		note = fmt.Sprintf("closed %d child task(s) waiting on a dependency that will not complete", len(w.Wedged))
+	}
+	if _, err := tx.Exec(`INSERT INTO task_events (task_id, agent_id, from_state, to_state, note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, taskID, agentID, TaskWorking, TaskCompleted, note, now); err != nil {
+		return fmt.Errorf("finish task: event: %w", err)
+	}
+	return tx.Commit()
 }
 
 // AttachTrace links a task to the trace of the run that executed it, so the

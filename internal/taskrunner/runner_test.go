@@ -710,6 +710,14 @@ func TestATaskWithAcceptanceDoesNotFinishOnProseAlone(t *testing.T) {
 	if got.Liveness != coord.RunAdvanced {
 		t.Fatalf("liveness = %q, want advanced (call it back with the criteria in front of it)", got.Liveness)
 	}
+	// Marked as a reply alone, so a parent with children out waits for them
+	// rather than being called back to be refused `task done` (FinishRun).
+	if !got.ReplyOnly {
+		t.Error("a reply-only advance is not marked ReplyOnly")
+	}
+	if got := classify(withBar, &coord.Task{ID: "t_1", Acceptance: "phải có test", Checkpoint: "half"}, nil, nil, "x", false, false); got.ReplyOnly {
+		t.Error("an advance with progress written is marked ReplyOnly")
+	}
 
 	// Typing the command still finishes it, as it always did.
 	done := &coord.Task{ID: "t_1", Acceptance: "phải có test", State: coord.TaskCompleted, Result: "xong"}

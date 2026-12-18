@@ -90,8 +90,15 @@ func TestDashboardMarksATicketInReview(t *testing.T) {
 	if _, err := f.as(f.chi, "tasks.review", map[string]any{"id": task.ID, "pr": "12"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("another workspace marking it: %v, want forbidden", err)
 	}
-	if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "not a pr"}); err == nil {
-		t.Fatal("a PR that is not one was accepted")
+	// The API takes a link, the one form the board shows: a number alone, or
+	// a link anywhere but a GitHub PR, is refused.
+	for _, bad := range []string{"not a pr", "12", "https://evil.example/acme/app/pull/12", "http://github.com/acme/app/pull/12"} {
+		if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": bad}); err == nil {
+			t.Fatalf("PR %q was accepted", bad)
+		}
+	}
+	if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/12", "clear": true}); err == nil {
+		t.Fatal("pr and clear together were accepted")
 	}
 	raw, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/12"})
 	if err != nil {
@@ -120,5 +127,31 @@ func TestDashboardMarksATicketInReview(t *testing.T) {
 func TestTasksReviewIsReachable(t *testing.T) {
 	if !memberMethods["tasks.review"] || !DetachedMethods["tasks.review"] {
 		t.Fatalf("tasks.review: member=%v detached=%v", memberMethods["tasks.review"], DetachedMethods["tasks.review"])
+	}
+}
+
+// Marking a review is speaking in the ticket's room: a member of a read-only
+// room cannot, its manager can.
+func TestAReadOnlyRoomsTicketIsNotMarkedByAMember(t *testing.T) {
+	f := newWSFixture(t)
+	task, err := f.deps.Coord.CreateTask(coord.NewTask{CreatedBy: "bomclaw", Title: "fix", Level: "task", ChannelID: f.acmeGe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.JoinChannel(f.acmeGe, coord.MemberUser, f.binh.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.SetChannelReadOnly(f.acmeGe, true); err != nil {
+		t.Fatal(err)
+	}
+	pr := map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/3"}
+	if _, err := f.as(f.binh, "tasks.review", pr); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("tasks.review in a read-only room by a member: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.binh, "tasks.review", map[string]any{"id": task.ID, "clear": true}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("clearing in a read-only room by a member: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.an, "tasks.review", pr); err != nil {
+		t.Fatalf("the workspace owner: %v", err)
 	}
 }

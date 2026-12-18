@@ -13,19 +13,79 @@ import (
 // answered and it is merged — so review is not a state of its own: the claim
 // query, the sweeps and every report keep reading the state they always did.
 // It is a stage beside the state, with the PR it is about, which the board and
-// `task show` read. Completing the task clears the stage; the PR stays, as
-// the record of what delivered it.
+// `task show` read. A task that ends — done, fail, close, cancel — leaves the
+// stage (trigger tasks_stage_ends); the PR stays, as the record of what
+// delivered it.
+//
+// The PR is always kept as a full link, https://github.com/<owner>/<name>/pull/<n>
+// (NormalizePRURL): the board renders it as a link labelled "PR", so it must
+// not be able to point anywhere else.
 
 // StageReview is a ticket whose PR is waiting for a review.
 const StageReview = "review"
 
-// maxPRURL bounds what is stored: a link, not a document.
+// maxPRURL bounds what is read: a link, not a document.
 const maxPRURL = 500
 
-// ResolvePR turns what `task review --pr` was given into the link to keep: a
-// URL as it is; "123" or "#123" against the project's primary GitHub repo, or
-// as "#123" when the project has none; "owner/name#123" against that repo.
-func (db *DB) ResolvePR(channelID, pr string) (string, error) {
+// NormalizePRURL checks a PR link and returns it in the one form kept:
+// https://github.com/<owner>/<name>/pull/<n>. Anything else — another host,
+// http, credentials or a port in it, whitespace — is refused; a trailing
+// /files, query or fragment is dropped.
+func NormalizePRURL(in string) (string, error) {
+	s := strings.TrimSpace(in)
+	bad := func() (string, error) {
+		return "", fmt.Errorf("coord: %q is not a GitHub PR link (https://github.com/<owner>/<repo>/pull/<n>)", truncateRunes(in, 80))
+	}
+	if s == "" || len(s) > maxPRURL || strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		return bad()
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Opaque != "" {
+		return bad()
+	}
+	if host := strings.ToLower(u.Hostname()); host != "github.com" && host != "www.github.com" {
+		return bad()
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || parts[2] != "pull" {
+		return bad()
+	}
+	repo, err := ParseGitHubRepo(parts[0] + "/" + parts[1])
+	if err != nil {
+		return bad()
+	}
+	n, ok := prNumber(parts[3])
+	if !ok {
+		return bad()
+	}
+	return prLink(repo, n), nil
+}
+
+// prNumber reads a PR number: digits only, no sign, no leading zero.
+func prNumber(s string) (int, bool) {
+	if s == "" || len(s) > 9 || s[0] == '0' {
+		return 0, false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n > 0
+}
+
+func prLink(repo string, n int) string {
+	return fmt.Sprintf("https://github.com/%s/pull/%d", repo, n)
+}
+
+// ResolvePR turns what `task review --pr` was given into the link to keep
+// (NormalizePRURL): a link as it is; "owner/name#123" against that repo; a
+// bare "123" or "#123" against originRepo — the GitHub repo of `git remote
+// origin` in the folder the command was typed in, which the caller reads —
+// or, when there is none, the project's primary GitHub repo. With neither it
+// is refused: a number alone does not say which repo.
+func (db *DB) ResolvePR(channelID, originRepo, pr string) (string, error) {
 	pr = strings.TrimSpace(pr)
 	if pr == "" {
 		return "", fmt.Errorf("coord: say which PR is in review (--pr <url | number>)")
@@ -34,28 +94,27 @@ func (db *DB) ResolvePR(channelID, pr string) (string, error) {
 		return "", fmt.Errorf("coord: the PR reference is %d characters (max %d) — give its link", len(pr), maxPRURL)
 	}
 	if strings.Contains(pr, "://") {
-		u, err := url.Parse(pr)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return "", fmt.Errorf("coord: %q is not an http(s) link", pr)
+		return NormalizePRURL(pr)
+	}
+	notPR := fmt.Errorf("coord: %q is not a PR — give its link, its number, or owner/name#number", truncateRunes(pr, 80))
+	if i := strings.Index(pr, "#"); i > 0 {
+		repo, err := ParseGitHubRepo(pr[:i])
+		if err != nil || strings.Count(pr[:i], "/") != 1 {
+			return "", notPR
 		}
-		return pr, nil
-	}
-	repo := ""
-	num := strings.TrimPrefix(pr, "#")
-	if i := strings.LastIndex(pr, "#"); i > 0 {
-		r, err := ParseGitHubRepo(pr[:i])
-		if err != nil {
-			return "", err
+		n, ok := prNumber(pr[i+1:])
+		if !ok {
+			return "", notPR
 		}
-		repo, num = r, pr[i+1:]
+		return prLink(repo, n), nil
 	}
-	n, err := strconv.Atoi(num)
-	if err != nil || n <= 0 {
-		return "", fmt.Errorf("coord: %q is not a PR — give its link, its number, or owner/name#number", pr)
+	n, ok := prNumber(strings.TrimPrefix(pr, "#"))
+	if !ok {
+		return "", notPR
 	}
+	repo := originRepo
 	if repo == "" && channelID != "" {
-		// Primary first (ListRepos' order); a project whose repos are all
-		// secondary still has one the number most likely belongs to.
+		// Primary first (ListRepos' order).
 		if repos, err := db.ListRepos(channelID); err == nil {
 			for _, r := range repos {
 				if r.Provider == "" || r.Provider == "github" {
@@ -66,15 +125,21 @@ func (db *DB) ResolvePR(channelID, pr string) (string, error) {
 		}
 	}
 	if repo == "" {
-		return fmt.Sprintf("#%d", n), nil
+		return "", fmt.Errorf("coord: PR %d of which repo? This folder has no GitHub `git remote origin` and the "+
+			"task's project has no repo — give its link or owner/name#%d", n, n)
 	}
-	return fmt.Sprintf("https://github.com/%s/pull/%d", repo, n), nil
+	if _, err := ParseGitHubRepo(repo); err != nil {
+		return "", err
+	}
+	return prLink(repo, n), nil
 }
 
-// SetTaskReview marks an open task as waiting for the review of pr (see
-// ResolvePR) and returns it. Not fenced: the holder says it from its run, a
-// person from the dashboard, and either is the same fact. Marking it again
-// replaces the PR — a second PR for the same ticket is the one now in review.
+// SetTaskReview marks an open task as waiting for the review of pr — a PR
+// link, kept as NormalizePRURL gives it (the CLI turns a number into one with
+// ResolvePR first) — and returns it. Not fenced: the holder says it from its
+// run, a person from the dashboard, and either is the same fact. Marking it
+// again replaces the PR — a second PR for the same ticket is the one now in
+// review.
 func (db *DB) SetTaskReview(taskID, byAgent, pr string) (*Task, error) {
 	t, err := db.GetTask(taskID)
 	if err != nil {
@@ -83,7 +148,7 @@ func (db *DB) SetTaskReview(taskID, byAgent, pr string) (*Task, error) {
 	if isTerminal(t.State) {
 		return nil, fmt.Errorf("coord: %s is %s — a finished task has nothing left in review", taskID, t.State)
 	}
-	link, err := db.ResolvePR(t.ChannelID, pr)
+	link, err := NormalizePRURL(pr)
 	if err != nil {
 		return nil, err
 	}

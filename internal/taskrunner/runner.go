@@ -1001,9 +1001,11 @@ func classify(before, after *coord.Task, sendErr, ctxErr error, reply string, to
 		// So it is called back instead, with the criteria in front of it, until
 		// it types `task done`. The continuation ceiling is what stops this
 		// being a loop.
+		// ReplyOnly: with its children still out, FinishRun has it wait for
+		// them instead of calling it back to be refused `task done` again.
 		return coord.RunOutcome{Liveness: coord.RunAdvanced, Result: reply,
-			Checkpoint: checkpoint,
-			Note:       "reply only; a task with acceptance criteria ends with `task done`"}
+			Checkpoint: checkpoint, ReplyOnly: true,
+			Note: "reply only; a task with acceptance criteria ends with `task done`"}
 	default:
 		// A plain reply with no commands: the reply IS the deliverable. This is
 		// the pre-P0 behaviour and what a short task still looks like.

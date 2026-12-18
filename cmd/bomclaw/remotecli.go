@@ -265,6 +265,17 @@ func runRemote(args []string) bool {
 		req.Stdin = b
 	case "artifact get":
 		out, rest = takeFlag(rest, "out")
+	case "task review":
+		// A bare PR number names its repo by the folder it was typed in —
+		// the sandbox's, which the host cannot see. Pinned here as
+		// owner/name#N; left as it is when this folder has no GitHub origin,
+		// and the host then tries the project's primary repo.
+		if pr, r := takeFlag(rest, "pr"); pr != "" {
+			if repo := gitOriginRepo("."); repo != "" && isBarePR(pr) {
+				pr = repo + "#" + strings.TrimPrefix(strings.TrimSpace(pr), "#")
+			}
+			rest = append(r, "--pr", pr)
+		}
 	}
 	if len(req.Stdin) > opsMaxContent {
 		fmt.Fprintf(os.Stderr, "bomclaw %s %s: %s is more than a sandboxed turn can send (%s)\n",
@@ -290,6 +301,20 @@ func runRemote(args []string) bool {
 		os.Stdout.Write(resp.Stdout)
 	}
 	os.Exit(resp.Code)
+	return true
+}
+
+// isBarePR is a PR given by number alone: "123" or "#123".
+func isBarePR(pr string) bool {
+	s := strings.TrimPrefix(strings.TrimSpace(pr), "#")
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
 	return true
 }
 

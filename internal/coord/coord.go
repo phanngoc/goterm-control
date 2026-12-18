@@ -928,6 +928,16 @@ func (db *DB) migrate() error {
 	if err := db.ensureColumn("tasks", "pr_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	// A review ends with the task, by whatever path it ends: done, fail,
+	// close, cancel, reject, a reaper. One trigger rather than a clause in
+	// each of those writes — and it holds for a binary that predates the
+	// stage, too, while a deploy has both running.
+	if _, err := db.conn.Exec(`CREATE TRIGGER IF NOT EXISTS tasks_stage_ends
+		AFTER UPDATE OF state ON tasks
+		WHEN NEW.stage != '' AND NEW.state IN ('` + TaskCompleted + `', '` + TaskFailed + `', '` + TaskCanceled + `', '` + TaskRejected + `')
+		BEGIN UPDATE tasks SET stage = '' WHERE id = NEW.id; END`); err != nil {
+		return fmt.Errorf("tasks stage trigger: %w", err)
+	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.
 	if _, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING`,

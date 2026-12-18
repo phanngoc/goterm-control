@@ -176,7 +176,7 @@ func TestDoneRefusedWhileChildrenAreOpen(t *testing.T) {
 	if !errors.As(err, &open) || len(open.Open) != 2 {
 		t.Fatalf("done with two open children: %v", err)
 	}
-	for _, want := range []string{"còn 2 con chưa xong", a.ID, b.ID, "[backlog]", "--on children", "task close"} {
+	for _, want := range []string{"còn 2 con chưa xong", a.ID, b.ID, "[backlog]", "--on children", "task start", "task close"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal lacks %q: %s", want, err)
 		}
@@ -272,7 +272,16 @@ func TestReviewStage(t *testing.T) {
 	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "fix", Level: "task", ChannelID: ch.ID})
 	task, run := claimStart(t, db, "a1")
 
-	got, err := db.SetTaskReview(task.ID, "a1", "123")
+	// A bare number is the CLI's: it resolves it first (here against the
+	// project's primary repo, the folder having no git origin).
+	if _, err := db.SetTaskReview(task.ID, "a1", "123"); err == nil {
+		t.Fatal("a bare number reached the task")
+	}
+	link, err := db.ResolvePR(ch.ID, "", "123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.SetTaskReview(task.ID, "a1", link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +309,7 @@ func TestReviewStage(t *testing.T) {
 	if got.Stage != "" || got.PRURL != "https://github.com/phanngoc/goterm-control/pull/123" {
 		t.Fatalf("done: stage %q pr %q — stage cleared, PR kept", got.Stage, got.PRURL)
 	}
-	if _, err := db.SetTaskReview(task.ID, "a1", "124"); err == nil {
+	if _, err := db.SetTaskReview(task.ID, "a1", "https://github.com/phanngoc/goterm-control/pull/124"); err == nil {
 		t.Fatal("review of a finished task was accepted")
 	}
 }
@@ -310,18 +319,21 @@ func TestReplyCompletionClearsReview(t *testing.T) {
 	db := testDB(t)
 	db.CreateTask(NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "fix"})
 	task, run := claimStart(t, db, "a1")
-	if _, err := db.SetTaskReview(task.ID, "a1", "https://example.com/pr/9"); err != nil {
+	if _, err := db.SetTaskReview(task.ID, "a1", "https://github.com/o/n/pull/9"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "done"})
 	if err != nil || got.State != TaskCompleted || got.Stage != "" {
 		t.Fatalf("reply completion: %+v %v", got, err)
 	}
-	if row, _ := db.GetTask(task.ID); row.Stage != "" || row.PRURL != "https://example.com/pr/9" {
+	if row, _ := db.GetTask(task.ID); row.Stage != "" || row.PRURL != "https://github.com/o/n/pull/9" {
 		t.Fatalf("row: stage %q pr %q", row.Stage, row.PRURL)
 	}
 }
 
+// A PR is kept as one link, whatever it was given as: a number takes its
+// repo from the folder's git origin, else the project's primary repo, else it
+// is refused — never stored as "#N".
 func TestResolvePR(t *testing.T) {
 	db := testDB(t)
 	ch, _ := db.CreateProject("dash", "board", "bomclaw", t.TempDir(), nil)
@@ -329,21 +341,32 @@ func TestResolvePR(t *testing.T) {
 		t.Fatal(err)
 	}
 	bare, _ := db.CreateProject("bare", "no repo", "bomclaw", t.TempDir(), nil)
-	for _, c := range []struct{ ch, in, want string }{
-		{ch.ID, "123", "https://github.com/phanngoc/goterm-control/pull/123"},
-		{ch.ID, " #7 ", "https://github.com/phanngoc/goterm-control/pull/7"},
-		{ch.ID, "other/repo#5", "https://github.com/other/repo/pull/5"},
-		{ch.ID, "https://github.com/x/y/pull/1", "https://github.com/x/y/pull/1"},
-		{bare.ID, "123", "#123"},
-		{"", "42", "#42"},
+	for _, c := range []struct{ ch, origin, in, want string }{
+		{ch.ID, "", "123", "https://github.com/phanngoc/goterm-control/pull/123"},
+		{ch.ID, "", " #7 ", "https://github.com/phanngoc/goterm-control/pull/7"},
+		{ch.ID, "me/fork", "7", "https://github.com/me/fork/pull/7"}, // the folder's origin first
+		{bare.ID, "me/fork", "8", "https://github.com/me/fork/pull/8"},
+		{"", "me/fork", "#9", "https://github.com/me/fork/pull/9"},
+		{ch.ID, "", "other/repo#5", "https://github.com/other/repo/pull/5"},
+		{ch.ID, "", "https://github.com/x/y/pull/1", "https://github.com/x/y/pull/1"},
+		{ch.ID, "", "https://www.github.com/x/y/pull/1/files?w=1#r2", "https://github.com/x/y/pull/1"},
 	} {
-		if got, err := db.ResolvePR(c.ch, c.in); err != nil || got != c.want {
-			t.Errorf("ResolvePR(%q) = %q, %v; want %q", c.in, got, err, c.want)
+		if got, err := db.ResolvePR(c.ch, c.origin, c.in); err != nil || got != c.want {
+			t.Errorf("ResolvePR(%q, origin %q) = %q, %v; want %q", c.in, c.origin, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"", "abc", "0", "-3", "ftp://x/y", "javascript://x", "not a repo#3", strings.Repeat("9", 600)} {
-		if got, err := db.ResolvePR(ch.ID, bad); err == nil {
-			t.Errorf("ResolvePR(%q) = %q, want refused", bad, got)
+	for _, c := range []struct{ ch, in string }{
+		{bare.ID, "123"}, {"", "42"}, // no repo to say which
+		{ch.ID, ""}, {ch.ID, "abc"}, {ch.ID, "0"}, {ch.ID, "-3"}, {ch.ID, "+12"}, {ch.ID, "0012"},
+		{ch.ID, "o/n/x#4"}, {ch.ID, "o/n#"}, {ch.ID, "##12"}, {ch.ID, "not a repo#3"},
+		{ch.ID, "ftp://x/y"}, {ch.ID, "javascript://x"}, {ch.ID, "https://evil.example/phish"},
+		{ch.ID, "http://github.com/o/n/pull/1"}, {ch.ID, "https://github.com/o/n/pull/1 x"},
+		{ch.ID, "https://github.com/o/n/pull/1\nX"}, {ch.ID, "https://u:p@github.com/o/n/pull/1"},
+		{ch.ID, "https://github.com:8443/o/n/pull/1"}, {ch.ID, "https://github.com/o/n/issues/1"},
+		{ch.ID, "https://github.com.evil.example/o/n/pull/1"}, {ch.ID, strings.Repeat("9", 600)},
+	} {
+		if got, err := db.ResolvePR(c.ch, "", c.in); err == nil {
+			t.Errorf("ResolvePR(%q) = %q, want refused", c.in, got)
 		}
 	}
 }
@@ -352,11 +375,11 @@ func TestResolvePR(t *testing.T) {
 func TestClearReview(t *testing.T) {
 	db := testDB(t)
 	task, _ := db.CreateTask(NewTask{CreatedBy: "human", Title: "fix"})
-	if _, err := db.SetTaskReview(task.ID, "human", "#3"); err != nil {
+	if _, err := db.SetTaskReview(task.ID, "human", "https://github.com/o/n/pull/3"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.ClearTaskReview(task.ID, "human")
-	if err != nil || got.Stage != "" || got.PRURL != "#3" || got.State != TaskSubmitted {
+	if err != nil || got.Stage != "" || got.PRURL != "https://github.com/o/n/pull/3" || got.State != TaskSubmitted {
 		t.Fatalf("clear: %+v %v", got, err)
 	}
 	if _, err := db.ClearTaskReview(task.ID, "human"); err != nil {

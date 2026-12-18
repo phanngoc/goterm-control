@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -391,11 +392,11 @@ func runTask(args []string) {
 		fs := flag.NewFlagSet("task review", flag.ExitOnError)
 		agent, dbPath := agentFlag(fs), dbFlag(fs)
 		id := fs.String("id", "", "Task id (required)")
-		pr := fs.String("pr", "", "The PR in review: its link, its number (the project's primary repo), or owner/name#N")
+		pr := fs.String("pr", "", "The PR in review: its link, owner/name#N, or its number (repo of this folder's git remote origin, else the project's primary repo)")
 		clear := fs.Bool("clear", false, "Take it out of review without finishing it (changes asked for, PR closed)")
 		fs.Parse(rest)
 		if *id == "" || (*pr == "") == !*clear {
-			fmt.Fprintln(os.Stderr, "Usage: bomclaw task review --id <task> (--pr <url|number> | --clear)")
+			fmt.Fprintln(os.Stderr, "Usage: bomclaw task review --id <task> (--pr <url|owner/name#N|N> | --clear)")
 			os.Exit(1)
 		}
 		db := openCoord(*dbPath)
@@ -415,7 +416,22 @@ func runTask(args []string) {
 		if *clear {
 			task, err = db.ClearTaskReview(*id, by)
 		} else {
-			task, err = db.SetTaskReview(*id, by, *pr)
+			// A bare number names its repo by the folder it was typed in:
+			// `git remote origin` here. Not for a sandboxed turn's command,
+			// which runs in the gateway's folder — its client pinned the
+			// number to the sandbox's repo already (runRemote).
+			origin := ""
+			if turnScope() == nil {
+				origin = gitOriginRepo(".")
+			}
+			var link string
+			channel := ""
+			if t, gerr := db.GetTask(*id); gerr == nil {
+				channel = t.ChannelID
+			}
+			if link, err = db.ResolvePR(channel, origin, *pr); err == nil {
+				task, err = db.SetTaskReview(*id, by, link)
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task review: %v\n", err)
@@ -942,6 +958,20 @@ func runTask(args []string) {
 	}
 }
 
+// gitOriginRepo is owner/name of the GitHub repo `git remote origin` points
+// at in dir, or "" — not a git folder, no origin, not GitHub.
+func gitOriginRepo(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	repo, err := coord.ParseGitHubRepo(strings.TrimSpace(string(out)))
+	if err != nil {
+		return ""
+	}
+	return repo
+}
+
 // stageLine is a task's workflow stage and PR, for `task show` and `task review`.
 func stageLine(t *coord.Task) string {
 	stage := t.Stage
@@ -1116,9 +1146,10 @@ func taskUsage() {
   plan   --id ID --file plan.md                             attach the ticket's plan (a new version each time)
   start  --id ID                                            backlog → queue; a task needs plan + acceptance,
                                                             an epic/story at least one child
-  review --id ID (--pr <url|number> | --clear)              its PR is waiting for review (stage review); --clear ends it
+  review --id ID (--pr <url|owner/name#N|N> | --clear)     its PR is waiting for review (stage review); N takes the
+                                                            repo of this folder's git origin; --clear ends it
   claim  [--json]                                           take the next claimable task
-  done   --id ID [--result R] [--attempts N]                finish it (refused while a child is open; clears review)
+  done   --id ID [--result R] [--attempts N]                finish it (refused while a child is open; ends review)
   fail   --id ID [--result R] [--attempts N]                give up on it
   cancel --id ID                                            (person) stop it, and every unfinished child with it
   close --id ID --reason R                                  end a task that should not run (duplicate, done, obsolete)

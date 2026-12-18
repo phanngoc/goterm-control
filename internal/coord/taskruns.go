@@ -51,6 +51,10 @@ type RunOutcome struct {
 	SessionRef   SessionRef // the CLI session this run used; recorded for --resume
 	BlockedOn    string     // for RunBlocked: children | human
 	Note         string     // short human-readable reason (error text, cap hit…)
+	// ReplyOnly is a RunAdvanced for a run that only replied: it wrote no
+	// progress and typed none of the commands that end a task. Such a run on
+	// a task whose children are still moving waits for them (FinishRun).
+	ReplyOnly bool
 }
 
 // ErrTaskFinished means the task reached a terminal state (canceled by a
@@ -245,35 +249,84 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		return nil
 	}
 
+	// A reply is not the end of a task whose children still hold it: they
+	// report to it, and nothing else reads them. `task done` is refused for
+	// the same reason (FinishTask); this is the run that ended on a reply
+	// without typing it. What it does instead depends on the children
+	// (ChildWait): with some still moving it waits for them, as `task block
+	// --on children` would; with only backlog left nothing would ever wake
+	// it, so it asks a person to start or close them.
+	var waits ChildWait
+	if o.Liveness == RunCompleted || (o.Liveness == RunAdvanced && o.ReplyOnly) {
+		if waits, err = db.childWaitQ(tx, t.ID); err != nil {
+			return nil, fmt.Errorf("finish run: %w", err)
+		}
+	}
+	replyNote := func(head string) string {
+		if r := strings.TrimSpace(o.Result); r != "" {
+			head += "\nReply of that run: " + truncateRunes(r, ChildResultRunes)
+		}
+		return head
+	}
+	waitOnChildren := func() {
+		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnChildren, now
+		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
+			"The run ended with a reply while %d child task(s) were still open, so this task waits "+
+				"for them instead of finishing; the last one to finish wakes it.", len(waits.Holding()))))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(waits.Holding())))
+	}
+	askAboutBacklog := func() {
+		var ids []string
+		for i, c := range waits.Backlog {
+			if i == 3 {
+				ids = append(ids, fmt.Sprintf("… +%d", len(waits.Backlog)-i))
+				break
+			}
+			ids = append(ids, fmt.Sprintf("%s (%s)", c.ID, truncateRunes(c.Title, 40)))
+		}
+		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnHuman, now
+		t.Question = fmt.Sprintf("Còn %d con ở backlog chưa ai start: %s. Start chúng, hay đóng để %s xong?",
+			len(waits.Backlog), strings.Join(ids, ", "), t.ID)
+		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
+			"The run ended with a reply while %d child task(s) sat in the backlog. They hold this task "+
+				"(it is not done before them) but nothing starts them, so a person is asked: start them "+
+				"(bomclaw task start --id <child>) and wait, or close them and finish.", len(waits.Backlog))))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) in the backlog", len(waits.Backlog)))
+	}
+
 	liveness := o.Liveness
 	switch liveness {
 	case RunCompleted:
-		// A reply is not the end of a task whose children are still out:
-		// they report to it, and nothing else reads them. `task done` is
-		// refused for the same reason (FinishTask); this is the run that
-		// ended on a reply without typing it. It waits for them instead —
-		// what the agent should have done with `task block --on children` —
-		// and the reply is kept where the next run reads it.
-		open, err := db.openChildrenQ(tx, t.ID)
-		if err != nil {
-			return nil, fmt.Errorf("finish run: %w", err)
-		}
-		if len(open) > 0 {
+		switch {
+		case len(waits.Moving) > 0:
 			liveness = RunBlocked
-			t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnChildren, now
-			note := fmt.Sprintf("The run ended with a reply while %d child task(s) were still open, "+
-				"so this task waits for them instead of finishing; the last one to finish wakes it.", len(open))
-			if r := strings.TrimSpace(o.Result); r != "" {
-				note += "\nReply of that run: " + truncateRunes(r, ChildResultRunes)
+			waitOnChildren()
+		case len(waits.Backlog) > 0:
+			liveness = RunBlocked
+			askAboutBacklog()
+		default:
+			if err := closeWedgedChildren(tx, t.ID, run.AgentID, waits.Wedged, ts(now)); err != nil {
+				return nil, fmt.Errorf("finish run: %w", err)
 			}
-			t.Checkpoint = appendNote(t.Checkpoint, note)
-			event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(open)))
-			break
+			t.State, t.Result, t.FailReason = TaskCompleted, o.Result, ""
+			note := ""
+			if len(waits.Wedged) > 0 {
+				note = fmt.Sprintf("closed %d child task(s) waiting on a dependency that will not complete", len(waits.Wedged))
+			}
+			event(TaskWorking, TaskCompleted, note)
 		}
-		t.State, t.Result, t.FailReason = TaskCompleted, o.Result, ""
-		event(TaskWorking, TaskCompleted, "")
 
 	case RunAdvanced:
+		// A task with criteria that only replied is called back until it
+		// types `task done` (classify). With children still moving, calling
+		// it back only to be refused is a run spent on nothing — up to
+		// MaxContinuations of them: it waits for them instead. Anything else
+		// (backlog only) it is called back to settle, as before.
+		if o.ReplyOnly && len(waits.Moving) > 0 {
+			liveness = RunBlocked
+			waitOnChildren()
+			break
+		}
 		_ = notDone(fmt.Sprintf("advanced (continuation %d)", t.Continuations+1))
 
 	case RunPlanOnly:
@@ -339,12 +392,11 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	if _, err := tx.Exec(`UPDATE tasks SET
 			state = ?, result = ?, assigned_to = ?, lease_until = ?, attempts = ?,
 			checkpoint = ?, session_ref = ?, continuations = ?, blocked_on = ?,
-			fail_reason = ?, updated_at = ?,
-			stage = CASE WHEN ? = ? THEN '' ELSE stage END
+			fail_reason = ?, question = ?, updated_at = ?
 		WHERE id = ?`,
 		t.State, t.Result, t.AssignedTo, ts(t.LeaseUntil), t.Attempts,
 		t.Checkpoint, t.SessionRef, t.Continuations, t.BlockedOn,
-		t.FailReason, ts(now), t.State, TaskCompleted, t.ID); err != nil {
+		t.FailReason, t.Question, ts(now), t.ID); err != nil {
 		return nil, fmt.Errorf("finish run: update task: %w", err)
 	}
 	if err := closeRun(liveness, o.Note); err != nil {
@@ -354,8 +406,8 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		return nil, fmt.Errorf("finish run: commit: %w", err)
 	}
 	t.UpdatedAt = now
-	if t.State == TaskCompleted {
-		t.Stage = ""
+	if isTerminal(t.State) {
+		t.Stage = "" // tasks_stage_ends did the same to the row
 	}
 	return t, nil
 }

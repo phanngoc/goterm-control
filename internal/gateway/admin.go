@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/auth"
@@ -555,8 +556,9 @@ func handleTaskStart(ctx context.Context, deps Deps, params json.RawMessage) (js
 
 type taskReviewParams struct {
 	ID string `json:"id"`
-	// PR is its link, its number (resolved against the project's primary
-	// repo), or owner/name#N. Clear takes the task out of review instead.
+	// PR is the PR's link, https://github.com/<owner>/<repo>/pull/<n> — a
+	// number alone is the CLI's convenience, not the API's. Clear takes the
+	// task out of review instead; the two do not go together.
 	PR    string `json:"pr,omitempty"`
 	Clear bool   `json:"clear,omitempty"`
 }
@@ -575,6 +577,9 @@ func handleTaskReview(ctx context.Context, deps Deps, params json.RawMessage) (j
 	by := deps.AgentID
 	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
 		by = me.Username
+	}
+	if p.Clear && strings.TrimSpace(p.PR) != "" {
+		return nil, fmt.Errorf("invalid params: pr and clear do not go together — one marks a review, the other ends it")
 	}
 	var (
 		task *coord.Task

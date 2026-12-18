@@ -209,6 +209,10 @@ func (db *DB) Children(parentID string) ([]Task, error) {
 // still open. Their results are only ever read by the parent — a sub-task is
 // never reported on its own (PendingReports takes root tasks) — so a parent
 // that finishes first leaves that work running for nobody.
+//
+// Open lists the children that hold it (ChildWait.Holding): running, queued or
+// parked in the backlog. A child wedged behind a dependency that will not
+// complete is not among them — see ChildWait.
 type OpenChildrenError struct {
 	TaskID string
 	Open   []Task
@@ -216,6 +220,14 @@ type OpenChildrenError struct {
 
 func (e *OpenChildrenError) Error() string {
 	var items []string
+	moving, backlog := 0, 0
+	for _, c := range e.Open {
+		if c.State == TaskBacklog {
+			backlog++
+		} else {
+			moving++
+		}
+	}
 	for i, c := range e.Open {
 		if i == 5 {
 			items = append(items, fmt.Sprintf("… và %d con nữa", len(e.Open)-i))
@@ -223,9 +235,51 @@ func (e *OpenChildrenError) Error() string {
 		}
 		items = append(items, fmt.Sprintf("%s [%s] %s", c.ID, c.State, truncateRunes(c.Title, 60)))
 	}
-	return fmt.Sprintf("coord: %s còn %d con chưa xong: %s — chờ chúng (bomclaw task block --id %s --on children), "+
-		"hoặc đóng con không cần nữa (bomclaw task close --id <con> --reason …)",
-		e.TaskID, len(e.Open), strings.Join(items, "; "), e.TaskID)
+	// Only the ways out that lead somewhere. Waiting on children that are all
+	// in the backlog waits for nothing: no sweep starts them.
+	var ways []string
+	if moving > 0 {
+		ways = append(ways, fmt.Sprintf("chờ chúng (bomclaw task block --id %s --on children)", e.TaskID))
+	}
+	if backlog > 0 {
+		ways = append(ways, "start con đang ở backlog (bomclaw task start --id <con>)")
+	}
+	ways = append(ways, "đóng con không cần nữa (bomclaw task close --id <con> --reason …)")
+	return fmt.Sprintf("coord: %s còn %d con chưa xong: %s — %s",
+		e.TaskID, len(e.Open), strings.Join(items, "; "), strings.Join(ways, ", hoặc "))
+}
+
+// ChildWait sorts a parent's open children by what they leave the parent to
+// do. One definition, read by everything that asks "is this parent waiting on
+// something?" — `task done` (FinishTask), a run that ends on a reply
+// (FinishRun) and the sweep that wakes a parent (WakeParents) — because three
+// answers to that question are how a parent loops or stalls: done refused for
+// a child the sweep counts as finished, or a wait no sweep will ever end.
+type ChildWait struct {
+	// Moving will reach an end by themselves: queued, running, or waiting on
+	// their own children or on a person who is asked.
+	Moving []Task
+	// Backlog is parked until someone starts it. It holds the parent — the
+	// work is not done — but no sweep moves it, so waiting on it alone waits
+	// for nothing unless a person knows.
+	Backlog []Task
+	// Wedged is queued behind a dependency that failed, was closed or is gone
+	// (wedgedCTE). It will never run, so it does not hold the parent:
+	// WakeParents counts it as finished, and a parent that then finishes
+	// closes it rather than leave it queued for a result nobody reads.
+	Wedged []Task
+}
+
+// Holding is every child that keeps the parent from being done.
+func (w ChildWait) Holding() []Task {
+	out := make([]Task, 0, len(w.Moving)+len(w.Backlog))
+	out = append(out, w.Moving...)
+	return append(out, w.Backlog...)
+}
+
+// queryer is a connection or a transaction.
+type queryer interface {
+	Query(string, ...any) (*sql.Rows, error)
 }
 
 // OpenChildren lists a task's children that have not finished, oldest first.
@@ -233,10 +287,50 @@ func (db *DB) OpenChildren(parentID string) ([]Task, error) {
 	return db.openChildrenQ(db.conn, parentID)
 }
 
+// WaitOnChildren is ChildWait for parentID.
+func (db *DB) WaitOnChildren(parentID string) (ChildWait, error) {
+	return db.childWaitQ(db.conn, parentID)
+}
+
+// childWaitQ is WaitOnChildren on a connection or a transaction.
+func (db *DB) childWaitQ(q queryer, parentID string) (ChildWait, error) {
+	var w ChildWait
+	open, err := db.openChildrenQ(q, parentID)
+	if err != nil || len(open) == 0 {
+		return w, err
+	}
+	rows, err := q.Query(wedgedCTE+`SELECT w.id FROM wedged w JOIN tasks t ON t.id = w.id WHERE t.parent_id = ?`, parentID)
+	if err != nil {
+		return w, fmt.Errorf("wedged children of %s: %w", parentID, err)
+	}
+	wedged := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return w, err
+		}
+		wedged[id] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return w, err
+	}
+	for _, c := range open {
+		switch {
+		case wedged[c.ID]:
+			w.Wedged = append(w.Wedged, c)
+		case c.State == TaskBacklog:
+			w.Backlog = append(w.Backlog, c)
+		default:
+			w.Moving = append(w.Moving, c)
+		}
+	}
+	return w, nil
+}
+
 // openChildrenQ is OpenChildren on a connection or a transaction.
-func (db *DB) openChildrenQ(q interface {
-	Query(string, ...any) (*sql.Rows, error)
-}, parentID string) ([]Task, error) {
+func (db *DB) openChildrenQ(q queryer, parentID string) ([]Task, error) {
 	rows, err := q.Query(`SELECT `+taskCols+` FROM tasks WHERE parent_id = ? AND state NOT IN (?, ?, ?, ?)
 		ORDER BY created_at`, parentID, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
 	if err != nil {
@@ -252,6 +346,32 @@ func (db *DB) openChildrenQ(q interface {
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// closeWedgedChildren closes the children a finishing parent leaves wedged,
+// inside the transaction that finishes it. They were waiting on a dependency
+// that will not complete, for a parent that no longer reads them; left queued,
+// resuming that dependency later would run them for nobody. Guarded on
+// submitted, the only state wedgedCTE names.
+func closeWedgedChildren(tx *sql.Tx, parentID, byAgent string, wedged []Task, now string) error {
+	note := "closed: parent " + parentID + " finished while this waited on a dependency that will not complete"
+	for _, c := range wedged {
+		res, err := tx.Exec(`UPDATE tasks SET state = ?, blocked_on = '', question = '',
+				result = CASE WHEN result = '' THEN ? ELSE result || char(10) || ? END, updated_at = ?
+			WHERE id = ? AND state = ?`,
+			TaskCanceled, note, note, now, c.ID, TaskSubmitted)
+		if err != nil {
+			return fmt.Errorf("close wedged child %s: %w", c.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO task_events (task_id, agent_id, from_state, to_state, note, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, c.ID, byAgent, TaskSubmitted, TaskCanceled, note, now); err != nil {
+			return fmt.Errorf("close wedged child %s: event: %w", c.ID, err)
+		}
+	}
+	return nil
 }
 
 func (db *DB) openChildren(parentID string) (int, error) {
