@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 41
+const schemaVersion = 42
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -899,6 +899,12 @@ func (db *DB) migrate() error {
 	// stale trust is announced once; see ClaimPluginTrustNotice.
 	if err := db.ensureColumn("project_plugin_trust", "notified_fingerprint", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	// v42: dependencies between tickets (`task new --after`); see deps.go.
+	for _, stmt := range depsSchema {
+		if _, err := db.conn.Exec(stmt); err != nil {
+			return fmt.Errorf("task deps: %s: %w", firstLine(stmt), err)
+		}
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

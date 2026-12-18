@@ -671,9 +671,10 @@ func runGateway(args []string) {
 			Memory: tgBot.Memory(),
 		})
 		// A parent whose children all finished goes back in the queue pinned
-		// to whoever held it; ring that agent so it resumes at once.
+		// to whoever held it, and a ticket whose dependencies all completed
+		// becomes claimable; ring that agent so it starts at once.
 		runner.SetWakeListener(func(w coord.WokenParent) {
-			gateway.NotifyAgents(coordDB, w.AssignedTo, cfg.Agent.ID, "about parent "+w.TaskID)
+			gateway.NotifyAgents(coordDB, w.AssignedTo, cfg.Agent.ID, "about "+w.TaskID)
 		})
 		// A goal that stops for a person has to say so. Nothing did: the
 		// reporter only delivers terminal states, and `blocked` is not one, so

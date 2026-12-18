@@ -225,6 +225,10 @@ type NewTask struct {
 	// Backlog creates the task in TaskBacklog instead of the queue: written
 	// down, not claimable until `task start`.
 	Backlog bool
+	// After are the tasks this one waits for: it is not claimed until every
+	// one of them is completed. Unknown ids, closed tasks and cycles are
+	// refused, and nothing is created. See deps.go.
+	After []string
 }
 
 // CreateTask records new work. It refuses to go past MaxDepth so a pair of
@@ -282,7 +286,22 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 	if origin == "" {
 		origin = os.Getenv("BOMCLAW_TRACE_ID")
 	}
-	_, err = db.conn.Exec(`INSERT INTO tasks
+	// A task with dependencies is written with them in one transaction: on
+	// its own the row would be claimable for the moment before its
+	// dependencies landed, and a refused dependency must leave no task behind.
+	var ex interface {
+		Exec(string, ...any) (sql.Result, error)
+	} = db.conn
+	after := CleanIDs(n.After)
+	var tx *sql.Tx
+	if len(after) > 0 {
+		if tx, err = db.conn.Begin(); err != nil {
+			return nil, fmt.Errorf("create task: %w", err)
+		}
+		defer tx.Rollback()
+		ex = tx
+	}
+	_, err = ex.Exec(`INSERT INTO tasks
 		(id, context_id, created_by, assigned_to, claimed_by, state, priority,
 		 title, body, result, trace_id, lease_until, attempts, max_attempts, depth,
 		 created_at, updated_at,
@@ -296,6 +315,15 @@ func (db *DB) CreateTask(n NewTask) (*Task, error) {
 		t.ParentID, t.Kind, t.ScheduleID, t.MaxContinuations, t.Acceptance, t.ChannelID, origin, t.Level)
 	if err != nil {
 		return nil, fmt.Errorf("create task: %w", err)
+	}
+	if tx != nil {
+		if _, err := addDepsTx(tx, t.ID, n.CreatedBy, after); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("create task: %w", err)
+		}
+		note += "; after " + strings.Join(after, ", ")
 	}
 	_ = db.appendEvent(t.ID, n.CreatedBy, "", t.State, note)
 	return t, nil
@@ -361,34 +389,8 @@ func (db *DB) claimTask(agentID string, channelIDs []string) (*Task, error) {
 }
 
 func (db *DB) claimTaskWhere(agentID string, channelIDs []string, extra string, extraArgs ...any) (*Task, error) {
-	now := time.Now()
-	in := ""
-	args := []any{TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
-		TaskSubmitted, TaskWorking, ts(now), agentID, DefaultWorkspaceID, MemberAgent, agentID}
-	if channelIDs != nil {
-		in = ` AND channel_id IN (?` + strings.Repeat(`, ?`, len(channelIDs)-1) + `)`
-		for _, id := range channelIDs {
-			args = append(args, id)
-		}
-	}
-	args = append(args, extraArgs...)
-	row := db.conn.QueryRow(`UPDATE tasks SET
-			state       = ?,
-			claimed_by  = ?,
-			lease_until = ?,
-			attempts    = attempts + 1,
-			updated_at  = ?
-		WHERE id = (
-			SELECT id FROM tasks
-			WHERE state IN (?, ?)
-			  AND lease_until <= ?
-			  AND attempts < max_attempts
-			  AND (assigned_to = ? OR (assigned_to = '' AND `+openToAgent+`))
-			  AND NOT (kind = 'mention' AND continuations = 0)`+in+extra+`
-			ORDER BY priority DESC, created_at
-			LIMIT 1
-		)
-		RETURNING `+taskCols, args...)
+	q, args := claimSQL(agentID, channelIDs, extra, extraArgs...)
+	row := db.conn.QueryRow(q, args...)
 
 	t, err := scanTask(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -400,6 +402,41 @@ func (db *DB) claimTaskWhere(agentID string, channelIDs []string, extra string, 
 	_ = db.appendEvent(t.ID, agentID, TaskSubmitted, TaskWorking,
 		fmt.Sprintf("claimed (attempt %d)", t.Attempts))
 	return t, nil
+}
+
+// claimSQL is the claim statement and its arguments, apart so a test can
+// EXPLAIN it: it runs on every poll of every agent.
+func claimSQL(agentID string, channelIDs []string, extra string, extraArgs ...any) (string, []any) {
+	now := time.Now()
+	in := ""
+	args := []any{TaskWorking, agentID, ts(now.Add(DefaultLease)), ts(now),
+		TaskSubmitted, TaskWorking, ts(now), agentID, DefaultWorkspaceID, MemberAgent, agentID}
+	if channelIDs != nil {
+		in = ` AND channel_id IN (?` + strings.Repeat(`, ?`, len(channelIDs)-1) + `)`
+		for _, id := range channelIDs {
+			args = append(args, id)
+		}
+	}
+	args = append(args, extraArgs...)
+	// depsReady has no arguments, so it sits after the caller's extra
+	// without disturbing their order.
+	return `UPDATE tasks SET
+			state       = ?,
+			claimed_by  = ?,
+			lease_until = ?,
+			attempts    = attempts + 1,
+			updated_at  = ?
+		WHERE id = (
+			SELECT id FROM tasks
+			WHERE state IN (?, ?)
+			  AND lease_until <= ?
+			  AND attempts < max_attempts
+			  AND (assigned_to = ? OR (assigned_to = '' AND ` + openToAgent + `))
+			  AND NOT (kind = 'mention' AND continuations = 0)` + in + extra + depsReady + `
+			ORDER BY priority DESC, created_at
+			LIMIT 1
+		)
+		RETURNING ` + taskCols, args
 }
 
 // RenewLease pushes a held task's lease out. An agent running a long task must
