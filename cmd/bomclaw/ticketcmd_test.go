@@ -113,3 +113,33 @@ func TestTicketFlagsAreDocumented(t *testing.T) {
 		}
 	}
 }
+
+// A parent that blocks on children which are all in the backlog is told it
+// will wait until they are started, and how (review M1).
+func TestBlockOnBacklogChildrenWarns(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "coord.db")
+	out, errOut, code := runCLI(t, dbPath, "task", "new", "--title", "parent")
+	if code != 0 {
+		t.Fatalf("new: %s", errOut)
+	}
+	parent := strings.TrimSpace(out)
+	if _, errOut, code := runCLI(t, dbPath, "task", "claim"); code != 0 {
+		t.Fatalf("claim: %s", errOut)
+	}
+	out, errOut, code = runCLI(t, dbPath, "task", "sub", "--parent", parent, "--title", "child", "--backlog",
+		"--body", "a brief that stands on its own for whoever claims it", "--acceptance", "1. ok")
+	if code != 0 {
+		t.Fatalf("sub: %s", errOut)
+	}
+	child := strings.TrimSpace(out)
+	if strings.Contains(errOut, "wakes you") {
+		t.Errorf("sub promised a wake-up for a child nobody can claim:\n%s", errOut)
+	}
+	_, errOut, code = runCLI(t, dbPath, "task", "block", "--id", parent, "--on", "children", "--note", "waiting")
+	if code != 0 {
+		t.Fatalf("block: exit %d %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "backlog") || !strings.Contains(errOut, "task start --id "+child) {
+		t.Errorf("block on backlog-only children should warn and say how to start them:\n%s", errOut)
+	}
+}

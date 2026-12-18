@@ -271,6 +271,14 @@ func TestRemoteTasksStayInTheWorkspace(t *testing.T) {
 		t.Fatalf("second plan from a sandbox file: %s", out)
 	}
 	f.mustRun("", "task", "start", "--id", bid)
+	// The gate's advice for a missing bar works from inside the turn too —
+	// for its own tickets only.
+	f.mustFail("not reachable from this turn", "task", "accept", "--id", f.rivTask.ID, "--acceptance", "1. x")
+	nid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "trang thanh toán", "--level", "task", "--backlog"))
+	f.mustRun("", "task", "accept", "--id", nid, "--acceptance", "1. thanh toán chạy")
+	if nt, _ := f.db.GetTask(nid); nt.Acceptance != "1. thanh toán chạy" {
+		t.Fatalf("accept from the sandbox: %q", nt.Acceptance)
+	}
 	if bt, _ := f.db.GetTask(bid); bt.State != coord.TaskSubmitted || bt.Level != coord.LevelTask || bt.ChannelID != f.shop.ID {
 		t.Fatalf("backlog ticket after start: %+v", bt)
 	}

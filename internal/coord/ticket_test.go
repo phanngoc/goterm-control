@@ -2,6 +2,7 @@ package coord
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -365,5 +366,115 @@ func TestBacklogChildKeepsParentWaiting(t *testing.T) {
 	}
 	if st.TaskCounts[TaskBacklog] != 1 || st.OpenTasks != 2 {
 		t.Fatalf("stats: counts=%v open=%d, want backlog counted as open", st.TaskCounts, st.OpenTasks)
+	}
+}
+
+// An artifact called "plan" with nothing in it is not a plan (review M4); a
+// link to one is.
+func TestEmptyPlanArtifactDoesNotCount(t *testing.T) {
+	db := testDB(t)
+	task, _ := db.CreateTask(NewTask{CreatedBy: "bomclaw", Title: "x", Level: "task", Backlog: true, Acceptance: "1. ok"})
+	if _, err := db.PutArtifact(NewArtifact{TaskID: task.ID, Title: " Plan ", Content: []byte("  \n\t\n"), CreatedBy: "bomclaw"}); err != nil {
+		t.Fatal(err)
+	}
+	var gate *StartGateError
+	if _, err := db.StartTask(task.ID, "bomclaw"); !errors.As(err, &gate) {
+		t.Fatalf("a whitespace-only plan passed the gate: %v", err)
+	}
+	if _, err := db.PutArtifact(NewArtifact{TaskID: task.ID, Kind: ArtifactLink, Title: "plan",
+		URL: "https://bot.bomclaw.org/app/wiki/ch_x/plans/x", CreatedBy: "bomclaw"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.StartTask(task.ID, "bomclaw"); err != nil {
+		t.Fatalf("a link to the plan should count: %v", err)
+	}
+}
+
+// Rows an older binary writes after the first backfill are still picked up,
+// and a watermark left above every rowid (a VACUUM renumbers them) does not
+// hide new rows (review M5).
+func TestLevelBackfillCatchesLateRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "coord.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id, title string) {
+		t.Helper()
+		if _, err := db.conn.Exec(`INSERT INTO tasks (id, context_id, created_by, title, lease_until, created_at, updated_at)
+			VALUES (?, 'ctx', 'old-binary', ?, ?, ?, ?)`, id, title, ts(time.Now()), ts(time.Now()), ts(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("t_late", "[Story] late")
+	if _, err := db.conn.Exec(`UPDATE meta SET value = '999999999' WHERE key = ?`, levelBackfillKey); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	insert("t_later", "[Epic] later")
+	db.Close()
+	if db, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for id, want := range map[string]string{"t_late": LevelStory, "t_later": LevelEpic} {
+		if got, _ := db.GetTask(id); got.Level != want {
+			t.Errorf("%s: level %q, want %q", id, got.Level, want)
+		}
+	}
+	var mark string
+	_ = db.conn.QueryRow(`SELECT value FROM meta WHERE key = ?`, levelBackfillKey).Scan(&mark)
+	var max int64
+	_ = db.conn.QueryRow(`SELECT max(rowid) FROM tasks`).Scan(&max)
+	if mark != fmt.Sprint(max) {
+		t.Errorf("watermark %s, want the last rowid %d", mark, max)
+	}
+}
+
+// A hosted agent that is deleted hands back its backlog tickets too, not
+// only its queued ones (review M7).
+func TestDeletingHostedAgentFreesItsBacklogTickets(t *testing.T) {
+	db := testDB(t)
+	ws, owner := hostedWS(t, db, "delta")
+	_ = db.SetWorkspacePlan(ws.ID, PlanTeam, time.Now().Add(720*time.Hour), "", "test")
+	dev, err := db.CreateHostedAgent(ws.ID, HostedAgentInput{Name: "Dev", SystemPrompt: "p"}, owner, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, _ := db.generalOf(ws.ID)
+	ticket, err := db.CreateTask(NewTask{CreatedBy: owner, AssignedTo: dev.ID, ChannelID: gen, Title: "x", Backlog: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DeleteHostedAgent(ws.ID, dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := db.GetTask(ticket.ID); got.AssignedTo != "" {
+		t.Fatalf("backlog ticket still assigned to the deleted agent %q", got.AssignedTo)
+	}
+}
+
+// A parent that waits on children which are all still in the backlog would
+// wait forever; BacklogChildren is how `task block` sees it coming (M1).
+func TestBacklogChildren(t *testing.T) {
+	db := testDB(t)
+	parent, _ := db.CreateTask(NewTask{CreatedBy: "bomclaw", Title: "p", Level: "story", Backlog: true})
+	brief := strings.Repeat("enough of a brief to stand alone. ", 3)
+	a, _ := db.CreateSubTask(parent.ID, "bomclaw", NewTask{Title: "a", Backlog: true, Body: brief, Acceptance: "1"})
+	b, _ := db.CreateSubTask(parent.ID, "bomclaw", NewTask{Title: "b", Backlog: true, Body: brief, Acceptance: "1"})
+	done, _ := db.CreateSubTask(parent.ID, "bomclaw", NewTask{Title: "c", Body: brief, Acceptance: "1"})
+	_ = db.CancelTask(done.ID, "bomclaw")
+	ids, open, err := db.BacklogChildren(parent.ID)
+	if err != nil || open != 2 || len(ids) != 2 || ids[0] != a.ID || ids[1] != b.ID {
+		t.Fatalf("backlog children: %v open=%d %v", ids, open, err)
+	}
+	if _, err := db.StartTask(a.ID, "bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, open, _ := db.BacklogChildren(parent.ID); open != 2 || len(ids) != 1 || ids[0] != b.ID {
+		t.Fatalf("after starting one: %v open=%d", ids, open)
 	}
 }

@@ -491,9 +491,11 @@ func (db *DB) DeleteHostedAgent(workspaceID, id string) (*HostedAgent, error) {
 	if err := leaveEverything(tx, id); err != nil {
 		return nil, err
 	}
-	// Work queued for it is the workspace's again; what it is running ends
-	// with its lease (RelaxDeadAssignments), as for any agent that goes away.
-	if _, err := tx.Exec(`UPDATE tasks SET assigned_to = '' WHERE assigned_to = ? AND state = ?`, id, TaskSubmitted); err != nil {
+	// Work queued for it — or still in the backlog — is the workspace's
+	// again; what it is running ends with its lease (RelaxDeadAssignments),
+	// as for any agent that goes away.
+	if _, err := tx.Exec(`UPDATE tasks SET assigned_to = '' WHERE assigned_to = ? AND state IN (?, ?)`,
+		id, TaskSubmitted, TaskBacklog); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

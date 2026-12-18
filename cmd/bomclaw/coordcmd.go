@@ -252,8 +252,13 @@ func runTask(args []string) {
 		}
 		gateway.NotifyTaskCreated(db, child)
 		fmt.Println(child.ID)
-		backlogHint(child)
-		fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
+		// A backlog child never finishes until it is started, so the usual
+		// promise would be false; backlogHint says what to do instead.
+		if child.State == coord.TaskBacklog {
+			backlogHint(child)
+		} else {
+			fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
+		}
 
 	case "start":
 		// Backlog → queue, through the workflow's gate: a task needs its plan
@@ -515,6 +520,19 @@ func runTask(args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("%s → blocked on %s\n", *id, *on)
+		// The wake comes when every child has finished, and a child in the
+		// backlog is never claimed, so it never finishes on its own. Said
+		// now, while the agent can still act on it, rather than discovered
+		// as a parent that waits forever.
+		if *on == coord.BlockedOnChildren {
+			if backlog, _, err := db.BacklogChildren(*id); err == nil && len(backlog) > 0 {
+				fmt.Fprintf(os.Stderr, "warning: %d child task(s) are still in the backlog — nothing claims them, so %s is not woken "+
+					"until they are started and finish:\n", len(backlog), *id)
+				for _, c := range backlog {
+					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c)
+				}
+			}
+		}
 
 	case "unblock", "answer":
 		// A person (or the last child) freeing a blocked task. --note is the
@@ -628,6 +646,9 @@ func runTask(args []string) {
 
 		db := openCoord(*dbPath)
 		defer db.Close()
+		// `task start` sends a ticket without criteria here, from a
+		// sandboxed turn too — which may write them on its own tasks only.
+		scopedTask(db, "task accept", *id)
 		if err := db.SetAcceptance(*id, *acceptance); err != nil {
 			fmt.Fprintf(os.Stderr, "task accept: %v\n", err)
 			os.Exit(1)

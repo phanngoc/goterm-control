@@ -2,7 +2,10 @@ package coord
 
 import (
 	"bytes"
+	"database/sql"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,13 +83,42 @@ func normalizeLevel(level, title string) (string, string, error) {
 	}
 }
 
+// levelBackfillKey is the meta row holding the last tasks.rowid the level
+// backfill has looked at.
+const levelBackfillKey = "tasks_level_backfill_rowid"
+
 // backfillTaskLevels gives every ticket that predates the level column the
-// level its title prefix names. It runs on every open: it only touches rows
-// whose level is still empty, so a second run changes nothing, and a ticket an older
-// binary made during a deploy is picked up by the next open instead of being
-// left behind. updated_at is left alone — reading a level out of a title is
-// not the ticket moving.
+// level its title prefix names. It runs on every open, but only over the rows
+// added since the last run (rowid above the watermark in meta): the first
+// open does the whole table, later ones see only what an older binary wrote
+// in the meantime — a deploy restarts the gateways one by one — and an open
+// with nothing new writes nothing. Only rows whose level is still empty are
+// touched, so overlapping runs agree. updated_at is left alone: reading a
+// level out of a title is not the ticket moving.
+//
+// The watermark is the max rowid read BEFORE the update, so a row inserted
+// while it runs sits above it and is looked at next time. A watermark above
+// every rowid means they were renumbered (VACUUM does that to a table without
+// an INTEGER PRIMARY KEY) or the newest rows deleted; it starts over from 0.
 func (db *DB) backfillTaskLevels() error {
+	var max int64
+	if err := db.conn.QueryRow(`SELECT coalesce(max(rowid), 0) FROM tasks`).Scan(&max); err != nil {
+		return err
+	}
+	var mark int64
+	var raw string
+	switch err := db.conn.QueryRow(`SELECT value FROM meta WHERE key = ?`, levelBackfillKey).Scan(&raw); {
+	case err == nil:
+		mark, _ = strconv.ParseInt(raw, 10, 64)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if mark > max {
+		mark = 0
+	}
+	if mark == max {
+		return nil
+	}
 	var whens, likes []string
 	var whenArgs, likeArgs []any
 	for _, l := range levelOrder {
@@ -98,8 +130,13 @@ func (db *DB) backfillTaskLevels() error {
 	}
 	// LIKE is case-insensitive for ASCII in SQLite, which is the rule here;
 	// '[' and ']' are not LIKE wildcards.
-	_, err := db.conn.Exec(`UPDATE tasks SET level = CASE `+strings.Join(whens, " ")+` ELSE level END
-		WHERE level = '' AND (`+strings.Join(likes, " OR ")+`)`, append(whenArgs, likeArgs...)...)
+	args := append(append(whenArgs, mark), likeArgs...)
+	if _, err := db.conn.Exec(`UPDATE tasks SET level = CASE `+strings.Join(whens, " ")+` ELSE level END
+		WHERE rowid > ? AND level = '' AND (`+strings.Join(likes, " OR ")+`)`, args...); err != nil {
+		return err
+	}
+	_, err := db.conn.Exec(`INSERT INTO meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, levelBackfillKey, fmt.Sprint(max))
 	return err
 }
 
@@ -190,11 +227,35 @@ func (db *DB) StartMissing(t *Task) ([]string, error) {
 	return missing, nil
 }
 
-// HasPlan reports whether the task has produced a plan artifact.
+// BacklogChildren returns the children of parentID still in the backlog,
+// oldest first, and how many of its children are open at all. A parent that
+// blocks on children which are all in the backlog waits until someone starts
+// them — nothing else will wake it — so `task block` says so.
+func (db *DB) BacklogChildren(parentID string) (backlog []string, open int, err error) {
+	children, err := db.Children(parentID)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, c := range children {
+		if isTerminal(c.State) {
+			continue
+		}
+		open++
+		if c.State == TaskBacklog {
+			backlog = append(backlog, c.ID)
+		}
+	}
+	return backlog, open, nil
+}
+
+// HasPlan reports whether the task has produced a plan artifact with
+// something in it: text (preview holds the trimmed start of the content, so a
+// whitespace-only file has none) or a link to where the plan lives.
 func (db *DB) HasPlan(taskID string) (bool, error) {
 	var n int
-	if err := db.conn.QueryRow(`SELECT count(*) FROM artifacts WHERE task_id = ? AND lower(trim(title)) = ?`,
-		taskID, PlanTitle).Scan(&n); err != nil {
+	if err := db.conn.QueryRow(`SELECT count(*) FROM artifacts WHERE task_id = ? AND lower(trim(title)) = ?
+		AND (preview != '' OR (kind = ? AND url != ''))`,
+		taskID, PlanTitle, ArtifactLink).Scan(&n); err != nil {
 		return false, fmt.Errorf("plan of %s: %w", taskID, err)
 	}
 	return n > 0, nil
