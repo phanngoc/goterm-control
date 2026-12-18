@@ -8,6 +8,7 @@ import { useStore } from '../stores/store'
 import { goHome, isDenied } from '../lib/route'
 import {
   DONE_WINDOWS, LANES, LANE_LABEL, LANE_STYLE, LEVEL_LABEL, LEVEL_STYLE,
+  END_HINT, END_LABEL, howItEnded,
   buildTree, childrenIndex, finishedWithin, laneOf, prOf, progressOf, stripLevel, waitingFor,
   type DoneWindow, type LaneKey, type Progress, type TreeNode,
 } from './board'
@@ -80,6 +81,7 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
   // "will be reclaimed" on an exhausted task was a lie.
   const leaseExpired = task.state === 'working' && new Date(task.lease_until).getTime() < Date.now()
   const waiting = lane === 'waiting' ? waitingFor(task, kids) : null
+  const ended = lane === 'dropped' ? howItEnded(task) : null
   return (
     // A div, not a button: the PR link inside it is an <a>, and an <a> inside
     // a <button> is not allowed.
@@ -99,7 +101,9 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
         {/* The column already says where it stands; the state is only news
             where one column holds several. */}
         {lane === 'dropped' && (
-          <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>{task.state}</span>
+          <span title={task.state} className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>
+            {ended ? END_LABEL[ended.kind] : task.state}
+          </span>
         )}
         {task.priority > 0 && (
           <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300 shrink-0">
@@ -129,9 +133,11 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
           {lane === 'done' ? `xong ${ago(task.updated_at)}` : ago(task.created_at)}
         </span>
       </div>
-      {task.state === 'canceled' && task.canceled_by && (
-        <div className="mt-1.5 text-[12px] text-gray-400">
-          huỷ bởi {task.canceled_by}{task.canceled_with && ' · theo task cha'}
+      {ended && ended.kind !== 'failed' && (ended.by || ended.reason) && (
+        <div className="mt-1.5 text-[12px] text-gray-400 break-words">
+          {ended.by && <>{ended.kind === 'closed' ? 'đóng bởi' : 'bởi'} {ended.by}</>}
+          {ended.by && ended.reason && ': '}
+          {ended.reason && truncate(ended.reason, 90)}
         </div>
       )}
       {task.state === 'failed' && task.fail_reason && (
@@ -726,6 +732,7 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
   const open = t && !['completed', 'failed', 'canceled', 'rejected'].includes(t.state)
   // A person's cancel can be undone: the task and what went down with it.
   const restartable = operator && t && canceledByPerson(t)
+  const ended = t ? howItEnded(t, detail?.events) : null
   // Granting a task more runs spends more: the operator's call.
   const resumable = operator && t && t.state === 'failed' && !!t.fail_reason
   const awaitingPerson = t?.state === 'blocked' && t.blocked_on === 'human'
@@ -774,16 +781,30 @@ function TaskDrawer({ call, id, agents, projects, operator, onClose, onChanged, 
             <>
               <div>
                 <div className="flex items-center gap-2">
-                  <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${taskStateStyle(t.state)}`}>{t.state}</span>
+                  <span title={t.state} className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${taskStateStyle(t.state)}`}>
+                    {ended ? END_LABEL[ended.kind] : t.state}
+                  </span>
                   <span className="text-[12px] text-gray-500">
                     attempt {t.attempts}/{t.max_attempts} · run {t.continuations + 1}/{t.max_continuations} · depth {t.depth}
                     {t.kind !== 'manual' && <> · {t.kind}</>}
                   </span>
                 </div>
-                {t.state === 'canceled' && t.canceled_by && (
-                  <div className="mt-1 text-xs text-gray-400">
-                    huỷ bởi {t.canceled_by}
-                    {t.canceled_with && <> — theo task cha <button className="underline hover:text-gray-200" onClick={() => onOpenTask(t.canceled_with!)}>{t.canceled_with}</button>; chạy lại từ task đó</>}
+                {ended && ended.kind !== 'failed' && (
+                  <div className="mt-2 rounded ring-1 ring-gray-800 bg-gray-900 p-3 text-xs space-y-1">
+                    <div className="text-gray-200">
+                      <b>{END_LABEL[ended.kind][0].toUpperCase() + END_LABEL[ended.kind].slice(1)}</b>
+                      {ended.by
+                        ? <> bởi <span className="font-mono">{ended.by}</span></>
+                        : ended.kind === 'canceled' && <> bởi một người (từ trước khi bảng ghi tên)</>}
+                      {ended.at && <span className="text-gray-500"> · {ago(ended.at)}</span>}
+                    </div>
+                    {ended.reason && <div className="text-gray-300 whitespace-pre-wrap break-words">Lý do: {ended.reason}</div>}
+                    {ended.parent && (
+                      <div className="text-gray-300">
+                        Task cha: <button className="underline hover:text-gray-100 font-mono" onClick={() => onOpenTask(ended.parent!)}>{ended.parent}</button>
+                      </div>
+                    )}
+                    <div className="text-gray-500 italic">{END_HINT[ended.kind]}</div>
                   </div>
                 )}
                 {t.fail_reason && (
