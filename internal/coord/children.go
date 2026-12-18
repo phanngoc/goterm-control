@@ -81,7 +81,9 @@ func (db *DB) CreateSubTask(parentID, byAgent string, n NewTask) (*Task, error) 
 		return nil, err
 	}
 	switch parent.State {
-	case TaskWorking, TaskBlocked, TaskSubmitted:
+	// A backlog parent too: an epic or story is split before it is started —
+	// `task start` asks for a child.
+	case TaskWorking, TaskBlocked, TaskSubmitted, TaskBacklog:
 	default:
 		return nil, fmt.Errorf("coord: task %s is %s — a finished task cannot have children", parentID, parent.State)
 	}

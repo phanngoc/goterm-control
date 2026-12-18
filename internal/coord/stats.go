@@ -41,7 +41,7 @@ func (db *DB) Stats() (*Stats, error) {
 		}
 		s.TaskCounts[state] = n
 		switch state {
-		case TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked:
+		case TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog:
 			s.OpenTasks += n
 		}
 	}

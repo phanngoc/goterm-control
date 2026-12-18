@@ -58,6 +58,7 @@ export function runColor(type: string) {
 }
 
 export const TASK_STATE_STYLE: Record<string, string> = {
+  backlog:          'bg-slate-500/15 text-slate-300 ring-slate-500/30',
   submitted:        'bg-indigo-500/15 text-indigo-300 ring-indigo-500/30',
   working:          'bg-amber-500/15 text-amber-300 ring-amber-500/30',
   completed:        'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',

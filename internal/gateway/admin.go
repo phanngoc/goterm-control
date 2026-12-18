@@ -485,6 +485,10 @@ type taskCreateParams struct {
 	// ChannelID files the task under a project. A child ignores it and
 	// inherits its parent's, because a piece of a task is the same work.
 	ChannelID string `json:"channel_id,omitempty"`
+	// Level is the ticket's size (epic | story | task); Backlog parks it
+	// until tasks.start. See coord/ticket.go.
+	Level   string `json:"level,omitempty"`
+	Backlog bool   `json:"backlog,omitempty"`
 }
 
 func handleTaskCreate(deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -502,6 +506,8 @@ func handleTaskCreate(deps Deps, params json.RawMessage) (json.RawMessage, error
 		Body:       p.Body,
 		Priority:   p.Priority,
 		ChannelID:  p.ChannelID,
+		Level:      p.Level,
+		Backlog:    p.Backlog,
 	}
 	var task *coord.Task
 	var err error
@@ -520,6 +526,29 @@ func handleTaskCreate(deps Deps, params json.RawMessage) (json.RawMessage, error
 	}
 	// Ring whoever can take it so the work starts now rather than at the next
 	// poll. Best effort: the queue is the source of truth.
+	go NotifyTaskCreated(deps.Coord, task)
+	return json.Marshal(task)
+}
+
+// handleTaskStart moves a ticket out of the backlog into the queue — the
+// dashboard's half of `bomclaw task start`, with the same gate: a refusal
+// comes back as the error, naming what the ticket still lacks.
+func handleTaskStart(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p taskIDParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	by := deps.AgentID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	task, err := deps.Coord.StartTask(p.ID, by)
+	if err != nil {
+		return nil, err
+	}
 	go NotifyTaskCreated(deps.Coord, task)
 	return json.Marshal(task)
 }

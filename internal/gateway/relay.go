@@ -71,6 +71,7 @@ var DetachedMethods = map[string]bool{
 	"tasks.get":        true,
 	"tasks.create":     true,
 	"tasks.cancel":     true,
+	"tasks.start":      true,
 	"tasks.project":    true,
 	"tasks.resume":     true,
 	"tasks.unblock":    true,

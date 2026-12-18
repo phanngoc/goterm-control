@@ -46,6 +46,9 @@ var memberMethods = map[string]bool{
 	// A task's session as it runs, and speaking into it or stopping it —
 	// for tasks of the rooms the caller can read (and post in, to write).
 	"tasks.log": true, "tasks.followup": true, "tasks.cancel": true,
+	// Taking a ticket of the room out of the backlog (coord/ticket.go): held
+	// to posting in the room, like stopping its work.
+	"tasks.start": true,
 	// A room thread's session: what its agent is doing, for a thread the
 	// caller can read.
 	"threads.log": true,
@@ -163,7 +166,7 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 		return nil
 	case "tasks.get", "tasks.log":
 		return requireTask(deps, id, p.ID)
-	case "tasks.followup", "tasks.cancel":
+	case "tasks.followup", "tasks.cancel", "tasks.start":
 		// Talking to the agent doing a room's work, or stopping it, is
 		// speaking in that room: held to whether the caller may post there.
 		if err := requireTask(deps, id, p.ID); err != nil {

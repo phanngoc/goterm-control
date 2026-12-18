@@ -12,7 +12,7 @@ type Call = (method: string, params?: any) => Promise<any>
 // Lanes group the seven task states into what a person actually wants to see:
 // waiting, in flight, and finished.
 const LANES: { key: string; label: string; states: string[] }[] = [
-  { key: 'queued', label: 'Queued', states: ['submitted'] },
+  { key: 'queued', label: 'Queued', states: ['backlog', 'submitted'] },
   { key: 'active', label: 'In flight', states: ['working', 'input-required', 'blocked'] },
   { key: 'done', label: 'Finished', states: ['completed', 'failed', 'canceled', 'rejected'] },
 ]
