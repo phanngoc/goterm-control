@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
@@ -273,25 +276,39 @@ func buildLibrary(agents []coord.Agent, projects []coord.Channel) Library {
 	bundled := map[string]bool{}
 	for _, n := range skills.DefaultNames() {
 		bundled[n] = true
+		// What ships has a row even when every agent removed it: the
+		// gateway seeds it back at its next start, and the row says so.
+		if rows[n] == nil {
+			row(n, plugins.KindPlugin, bundledDescription(n))
+		}
 	}
 	for _, r := range rows {
 		r.Bundled = bundled[r.Name]
 		r.Tier = tierOf(r)
+		// Variants are the agents' copies. A project repo carrying its own
+		// is that project overriding the general one — the loader's rule,
+		// not drift — so a repo copy takes the number of the agent copy it
+		// matches, or 0 when it is its own.
 		seen := map[string]int{}
+		digests := make([]string, len(r.Copies))
 		for i := range r.Copies {
 			c := &r.Copies[i]
 			if r.Bundled && c.AgentID != "" {
 				c.Changes = bundledChanges(c.Dir, r.Name)
 				c.Original = len(c.Changes) == 0
 			}
-			d := contentDigest(c.Dir)
-			if d == "" {
-				continue
+			digests[i] = contentDigest(c.Dir)
+			if d := digests[i]; d != "" && c.AgentID != "" {
+				if _, ok := seen[d]; !ok {
+					seen[d] = len(seen) + 1
+				}
+				c.Variant = seen[d]
 			}
-			if _, ok := seen[d]; !ok {
-				seen[d] = len(seen) + 1
+		}
+		for i := range r.Copies {
+			if c := &r.Copies[i]; c.AgentID == "" && digests[i] != "" {
+				c.Variant = seen[digests[i]]
 			}
-			c.Variant = seen[d]
 		}
 		r.Variants = len(seen)
 		sort.SliceStable(r.UsedIn, func(i, j int) bool {
@@ -344,7 +361,7 @@ func samePath(a, b string) bool {
 func bundledChanges(dir, name string) []string {
 	var out []string
 	same := func(file string, orig []byte) {
-		got, err := os.ReadFile(filepath.Join(dir, file))
+		got, err := readPluginFile(filepath.Join(dir, file), maxShippedFile)
 		if err != nil || !bytes.Equal(bytes.TrimSpace(got), bytes.TrimSpace(orig)) {
 			out = append(out, file)
 		}
@@ -358,7 +375,7 @@ func bundledChanges(dir, name string) []string {
 		same(skills.ManifestFile, m)
 	}
 	added, seen := 0, 0
-	_ = walkPluginFiles(dir, func(rel string, _ string) bool {
+	_ = walkPluginFiles(dir, func(rel, _ string, _ bool) bool {
 		if seen++; seen > digestMaxFiles {
 			return false // counted up to the bound, like a digest
 		}
@@ -389,25 +406,31 @@ func contentDigest(dir string) string {
 	var total int64
 	files := 0
 	ok := true
-	err := walkPluginFiles(dir, func(rel, abs string) bool {
+	err := walkPluginFiles(dir, func(rel, abs string, link bool) bool {
 		files++
 		if files > digestMaxFiles {
 			ok = false
 			return false
 		}
-		f, err := os.Open(abs)
+		fmt.Fprintf(h, "%s\x00", rel)
+		if link {
+			// A link is where it points, not what is there: what it points
+			// at may be outside the plugin, and is not the plugin's to read.
+			target, err := os.Readlink(abs)
+			if err != nil {
+				ok = false
+				return false
+			}
+			fmt.Fprintf(h, "\x01link\x00%s\x00", target)
+			return true
+		}
+		body, err := readPluginFile(abs, digestMaxBytes-total)
+		total += int64(len(body))
 		if err != nil {
 			ok = false
 			return false
 		}
-		defer f.Close()
-		fmt.Fprintf(h, "%s\x00", rel)
-		n, err := io.Copy(h, io.LimitReader(f, digestMaxBytes-total+1))
-		total += n
-		if err != nil || total > digestMaxBytes {
-			ok = false
-			return false
-		}
+		h.Write(body)
 		h.Write([]byte{0})
 		return true
 	})
@@ -417,12 +440,13 @@ func contentDigest(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// walkPluginFiles calls fn for every regular file under a plugin folder, in
-// lexical order, with its slash-separated path inside the folder. The folder
-// itself may be a link (a project links a plugin it vendors); what grows by
-// running it — .git, dependencies, caches — is skipped. fn returns false to
-// stop.
-func walkPluginFiles(dir string, fn func(rel, abs string) bool) error {
+// walkPluginFiles calls fn for every regular file and every link under a
+// plugin folder, in lexical order, with its slash-separated path inside the
+// folder; link says which. A link is never followed: fn gets it as a link.
+// The folder itself may be a link (a project links a plugin it vendors);
+// what grows by running it — .git, dependencies, caches — is skipped, and so
+// is .source.yaml. fn returns false to stop.
+func walkPluginFiles(dir string, fn func(rel, abs string, link bool) bool) error {
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return err
@@ -442,19 +466,22 @@ func walkPluginFiles(dir string, fn func(rel, abs string) bool) error {
 		if name == ".DS_Store" || strings.HasSuffix(name, ".pyc") {
 			return nil
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			// A linked file counts as itself; a linked folder is not walked.
-			if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
-				return nil
-			}
-		} else if !d.Type().IsRegular() {
-			return nil
+		link := d.Type()&fs.ModeSymlink != 0
+		if !link && !d.Type().IsRegular() {
+			return nil // a pipe, a socket, a device
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		if !fn(filepath.ToSlash(rel), path) {
+		// Where an installed copy came from and when: bookkeeping, not
+		// content. Every install and every copy writes its own installed_at,
+		// so two agents holding the same code would read as drift. Install
+		// and Fingerprint leave it out for the same reason.
+		if filepath.ToSlash(rel) == plugins.SourceFile {
+			return nil
+		}
+		if !fn(filepath.ToSlash(rel), path, link) {
 			return stop
 		}
 		return nil
@@ -468,4 +495,62 @@ func walkPluginFiles(dir string, fn func(rel, abs string) bool) error {
 var skipDigestDir = map[string]bool{
 	".git": true, "node_modules": true, "__pycache__": true, ".pytest_cache": true,
 	".venv": true, "venv": true, ".cache": true,
+}
+
+// maxShippedFile bounds the read of an agent's SKILL.md or plugin.yaml when
+// it is compared with what ships; one past it is simply not what ships.
+const maxShippedFile = 1 << 20
+
+var errNotPluginFile = errors.New("not a regular file of the plugin")
+
+// readPluginFile reads one file of a plugin folder for the library: a
+// regular file — not a link, a pipe or a device — of at most max bytes. The
+// page is answered by the dashboard process, so nothing an agent puts in its
+// folder may hang it or have it read outside the folder.
+//
+// The Lstat and the open are two steps; #400's within.ReadFile opens
+// without following and without blocking, and replaces this when it lands.
+func readPluginFile(path string, max int64) ([]byte, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errNotPluginFile
+	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("%s: over %d bytes", path, max)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fst, err := f.Stat(); err != nil || !os.SameFile(st, fst) {
+		return nil, errNotPluginFile
+	}
+	body, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > max {
+		return nil, fmt.Errorf("%s: over %d bytes", path, max)
+	}
+	return body, nil
+}
+
+// bundledDescription is what a bundled plugin says it is, from the
+// plugin.yaml that ships — for its row when no agent holds a copy.
+func bundledDescription(name string) string {
+	m, err := skills.DefaultManifest(name)
+	if err != nil {
+		return ""
+	}
+	var d struct {
+		Description string `yaml:"description"`
+	}
+	if yaml.Unmarshal(m, &d) != nil {
+		return ""
+	}
+	return strings.TrimSpace(d.Description)
 }

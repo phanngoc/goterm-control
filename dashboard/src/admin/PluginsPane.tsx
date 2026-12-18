@@ -297,22 +297,38 @@ function shortURL(url: string) {
   return safeURL(url).replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^git@([^:]+):/, '$1/').replace(/\.git$/, '')
 }
 
-// isGitURL: a remote, as opposed to a folder on this machine (also a source).
-const isGitURL = (url: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^[^/\s]+@[^:/\s]+:/.test(url)
+// isGitURL: a remote, as opposed to a folder on this machine (also a source,
+// and so is file://).
+const isGitURL = (url: string) => !/^file:/i.test(url) && (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) || /^[^/\s]+@[^:/\s]+:/.test(url))
+const folderOf = (url: string) => url.replace(/^file:\/\//i, '')
+
+// BUNDLED_BACK: what removing a bundled plugin really does.
+const BUNDLED_BACK = 'Plugin đi kèm bomclaw: gateway cài lại bản gốc ở lần khởi động tới (mất cấu hình và tin cậy). Muốn một dự án không nạp nó, bỏ nó khỏi "plugins" trong bomclaw.json của dự án.'
+
+// repoPath: a file of a project's repo, as the Files page opens it.
+function repoPath(c: LibraryCopy, file?: string) {
+  const ch = c.project?.channel_id
+  if (!ch) return
+  const root = (c.project?.dir ?? '').replace(/\/$/, '')
+  const at = file ?? c.dir + '/' + (c.kind === 'skill' ? 'SKILL.md' : 'plugin.yaml')
+  const rel = root && at.startsWith(root + '/') ? at.slice(root.length + 1) : ''
+  window.open(`/app/files/${encodeURIComponent(ch)}${rel ? '/' + rel.split('/').map(encodeURIComponent).join('/') + '?code=1' : ''}`, '_blank', 'noopener')
+}
 
 // Where a plugin came from, as one phrase.
 function originOf(p: LibraryPlugin): { label: string; title?: string } {
   const c = p.copies[0]
   if (!c) {
+    if (p.bundled) return { label: 'đi kèm bomclaw · không agent nào giữ', title: 'Mọi agent đã gỡ nó; gateway cài lại bản gốc ở lần khởi động tới' }
     const d = p.used_in.find(u => u.source)
     return d
-      ? { label: `chưa cài · ${d.source}${d.ref ? '@' + d.ref : ''}`, title: 'Dự án khai báo nguồn này; máy chưa có bản nào' }
+      ? { label: `chưa cài · ${safeURL(d.source!)}${d.ref ? '@' + d.ref : ''}`, title: 'Dự án khai báo nguồn này; máy chưa có bản nào' }
       : { label: 'chưa có trên máy', title: 'Dự án khai báo tên này; không agent nào có plugin tên này' }
   }
   const src = p.copies.find(x => x.source)?.source
   if (src) {
     return {
-      label: isGitURL(src.url) ? `git ${shortURL(src.url)}${src.ref ? '@' + src.ref : ''}` : `thư mục ${src.url}`,
+      label: isGitURL(src.url) ? `git ${shortURL(src.url)}${src.ref ? '@' + src.ref : ''}` : `thư mục ${folderOf(src.url)}`,
       title: `${safeURL(src.url)}${src.path ? ' / ' + src.path : ''}${src.commit ? ' · ' + src.commit.slice(0, 12) : ''}`,
     }
   }
@@ -369,8 +385,10 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
   onSkill: (agent: string, name: string) => void
 }) {
   const agent = c.agent_id
-  const openProject = () => c.project?.channel_id && window.open(`/app/files/${encodeURIComponent(c.project.channel_id)}`, '_blank', 'noopener')
-  const removable = !!agent && c.kind === 'plugin' && c.scope !== 'project'
+  // A bundled plugin is not removed from here: the gateway seeds it back.
+  const removable = !!agent && c.kind === 'plugin' && c.scope !== 'project' && !p.bundled
+  const copyable = !!agent && c.kind === 'plugin' && c.scope !== 'project'
+  const held = p.copies.some(x => x.agent_id)
   const peers = agents.filter(a => a !== agent)
   const base = { agent_id: agent, name: p.name }
   // "Lấy bản gốc" rewrites the shipped files only (skills.InstallDefault):
@@ -386,7 +404,10 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
         <span className="text-xs text-gray-200 font-mono">{agent || `#${c.project?.name}`}</span>
         {agent && <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 ${STATUS_STYLE[c.status]}`}
           title="Trong kit thường trực của agent (lượt ngoài dự án)">{STATUS_LABEL[c.status]}</span>}
-        {p.variants > 1 && <Chip tone="amber" title="Các bản sao có nội dung khác nhau">bản {letter(c.variant)}</Chip>}
+        {agent && p.variants > 1 && <Chip tone="amber" title="Các bản sao có nội dung khác nhau">bản {letter(c.variant)}</Chip>}
+        {!agent && held && (c.variant
+          ? <Chip title="Repo mang đúng bản mà agent đang giữ">{p.variants > 1 ? `giống bản ${letter(c.variant)}` : 'giống bản của agent'}</Chip>
+          : <Chip tone="sky" title="Repo của dự án mang bản riêng: lượt trong dự án này dùng bản của repo thay cho bản của agent">bản riêng của repo</Chip>)}
         {p.bundled && agent && (c.original
           ? <Chip title="Giống hệt bản đi kèm bomclaw">gốc</Chip>
           : <Chip tone="amber" title={`${EDITED_TITLE}\nKhác: ${(c.changes ?? []).join(', ')}`}>khác bản gốc: {(c.changes ?? []).join(', ')}</Chip>)}
@@ -395,8 +416,8 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
         {c.untrusted && <Chip tone="amber" title={c.untrusted_reason || 'Lệnh, env và MCP đang tắt cho tới khi tin cậy'}>chưa tin cậy</Chip>}
 
         <div className="ml-auto flex items-center gap-1.5">
-          <button className={BTN} onClick={() => agent ? onBrowse(agent, p.name) : openProject()}
-            title={agent ? 'Xem plugin gồm những file gì' : 'Mở thư mục dự án'}>file</button>
+          <button className={BTN} onClick={() => agent ? onBrowse(agent, p.name) : repoPath(c)}
+            title={agent ? 'Xem plugin gồm những file gì' : 'Mở plugin trong file của dự án'}>file</button>
           {trustable && (
             <button
               disabled={busy}
@@ -410,7 +431,7 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
               {c.trusted ? 'bỏ tin cậy' : 'tin cậy'}
             </button>
           )}
-          {removable && peers.length > 0 && (
+          {copyable && peers.length > 0 && (
             <select
               value=""
               disabled={busy}
@@ -452,7 +473,7 @@ function CopyLine({ p, c, agents, busy, act, onBrowse, onSkill }: {
         <p key={r} className={`text-[12px] ${c.status === 'broken' ? 'text-red-300' : 'text-amber-300'}`}>• {r}</p>
       ))}
       {c.skills?.length ? (
-        <SkillList skills={c.skills} plugin={p.name} onOpen={name => agent ? onSkill(agent, name) : openProject()} />
+        <SkillList skills={c.skills} plugin={p.name} onOpen={name => agent ? onSkill(agent, name) : repoPath(c, c.skills?.find(k => k.name === name)?.path)} />
       ) : null}
     </li>
   )
@@ -473,7 +494,7 @@ function UseLine({ u }: { u: LibraryUse }) {
       <div className="flex items-baseline gap-2 flex-wrap text-[12px]">
         <span className="text-gray-200" title={u.project.dir}>#{u.project.name}</span>
         <Chip title={USE_TITLE[u.how]}>{USE_LABEL[u.how]}{u.by ? ` · ${u.by}` : ''}</Chip>
-        {u.source && <span className="font-mono text-gray-500">{u.source}{u.ref ? '@' + u.ref : ''}</span>}
+        {u.source && <span className="font-mono text-gray-500">{safeURL(u.source)}{u.ref ? '@' + u.ref : ''}</span>}
         {u.file && !u.file.startsWith(u.project.dir.replace(/\/$/, '') + '/bomclaw.json') && (
           <span className="font-mono text-gray-600" title="Phòng nằm trong repo này: bomclaw.json gần nhất phía trên quyết định">{u.file}</span>
         )}
@@ -501,8 +522,13 @@ function LibraryRow({ p, lib, busy, act, onBrowse, onSkill }: {
   const versions = [...new Set(p.copies.map(c => c.version).filter(Boolean))]
   const first = p.copies[0]
   const held = p.copies.filter(c => c.agent_id)
-  const removable = held.filter(c => c.kind === 'plugin' && c.scope !== 'project')
+  const removable = p.bundled ? [] : held.filter(c => c.kind === 'plugin' && c.scope !== 'project')
   const updatable = held.filter(c => c.source)
+  // What ships and an agent lacks: the gateway seeds it at its next start;
+  // this puts it back now.
+  const missing = p.bundled ? agents.filter(a => !held.some(c => c.agent_id === a)) : []
+  // A project repo carrying a different one of its own.
+  const ownRepo = held.length ? p.copies.filter(c => !c.agent_id && !c.variant) : []
   // Every agent holds the same content and none of it is what ships: what
   // ships changed after they took their copies — nobody edited anything.
   const allBehind = p.bundled && held.length > 1 && p.variants === 1 && held.every(c => !c.original)
@@ -522,6 +548,11 @@ function LibraryRow({ p, lib, busy, act, onBrowse, onSkill }: {
             lệch · {p.variants} bản
           </Chip>
         )}
+        {ownRepo.length > 0 && (
+          <Chip tone="sky" title="Repo của dự án mang bản riêng: lượt trong dự án đó dùng bản của repo thay cho bản của agent — cách dự án ghi đè, không phải lệch">
+            {ownRepo.map(c => '#' + (c.project?.name ?? '?')).join(', ')} có bản riêng
+          </Chip>
+        )}
         {allBehind && (
           <Chip title={`Mọi agent giữ cùng một bản, khác bản đi kèm bomclaw hiện tại (${(held[0].changes ?? []).join(', ')}): bản đi kèm đã đổi sau khi các agent nhận bản sao`}>
             khác bản đi kèm
@@ -531,9 +562,16 @@ function LibraryRow({ p, lib, busy, act, onBrowse, onSkill }: {
         <div className="ml-auto flex items-center gap-1.5">
           {first && (
             <button className={BTN}
-              onClick={() => first.agent_id ? onBrowse(first.agent_id, p.name)
-                : first.project?.channel_id && window.open(`/app/files/${encodeURIComponent(first.project.channel_id)}`, '_blank', 'noopener')}
+              onClick={() => first.agent_id ? onBrowse(first.agent_id, p.name) : repoPath(first)}
               title="Xem plugin gồm những file gì">file</button>
+          )}
+          {missing.length > 0 && (
+            <button className={BTN} disabled={busy}
+              onClick={() => act(missing.map(a => ['skills.install', { agent_id: a, name: p.name }] as [string, any]),
+                `Cài bản gốc "${p.name}" (đi kèm bomclaw) cho ${missing.join(', ')}?`)}
+              title={`Chưa có ở ${missing.join(', ')} — gateway cũng tự cài lại ở lần khởi động tới`}>
+              cài bản gốc{held.length ? ` cho ${missing.join(', ')}` : ''}
+            </button>
           )}
           {updatable.length > 0 && (
             <button className={BTN} disabled={busy}
@@ -611,7 +649,9 @@ function LibraryRow({ p, lib, busy, act, onBrowse, onSkill }: {
           <section className="rounded ring-1 ring-gray-800 bg-gray-950/40 p-2">
             <div className="text-[11px] uppercase tracking-wider text-gray-600 mb-1">Các bản ({p.copies.length})</div>
             {p.copies.length === 0
-              ? <p className="text-[12px] text-gray-500">Máy chưa có bản nào. Cài từ nguồn ở ô trên cùng, rồi tin cậy.</p>
+              ? <p className="text-[12px] text-gray-500">{p.bundled
+                ? 'Không agent nào giữ bản sao. Gateway cài lại bản gốc ở lần khởi động tới; bấm "cài bản gốc" để có ngay.'
+                : 'Máy chưa có bản nào. Cài từ nguồn ở ô trên cùng, rồi tin cậy.'}</p>
               : (
                 <ul>
                   {p.copies.map(c => (
@@ -813,7 +853,7 @@ function PluginRow({ p, agent, peers, busy, act, onBrowse, onSkill }: {
           <p className="text-[11px] text-gray-600 font-mono break-all">{p.dir}</p>
           {p.source && (
             <p className="text-[12px] text-gray-500">
-              nguồn: <span className="font-mono text-gray-400 break-all">{p.source.url}</span>
+              nguồn: <span className="font-mono text-gray-400 break-all">{safeURL(p.source.url)}</span>
               {p.source.ref && <> @ <span className="font-mono">{p.source.ref}</span></>}
               {p.source.path && <> / <span className="font-mono">{p.source.path}</span></>}
               {p.source.commit && <> · <span className="font-mono">{p.source.commit.slice(0, 12)}</span></>}
@@ -841,7 +881,7 @@ function PluginRow({ p, agent, peers, busy, act, onBrowse, onSkill }: {
               <button
                 disabled={busy}
                 onClick={() => act(['plugins.update', base],
-                  `Cập nhật "${p.name}" từ ${p.source!.url}?\n\nCode mới sẽ ở trạng thái chưa tin cậy cho tới khi bạn tin cậy lại.`)}
+                  `Cập nhật "${p.name}" từ ${safeURL(p.source!.url)}?\n\nCode mới sẽ ở trạng thái chưa tin cậy cho tới khi bạn tin cậy lại.`)}
                 className={BTN}
               >
                 cập nhật
@@ -866,7 +906,7 @@ function PluginRow({ p, agent, peers, busy, act, onBrowse, onSkill }: {
               <button
                 disabled={busy}
                 onClick={() => act(['plugins.uninstall', base],
-                  `Gỡ "${p.name}" khỏi ${agent}?\n\nThư mục và các cấu hình của nó sẽ bị xoá.`)}
+                  `Gỡ "${p.name}" khỏi ${agent}?\n\nThư mục và các cấu hình của nó sẽ bị xoá.${p.skills?.some(k => k.bundled) ? '\n\n' + BUNDLED_BACK : ''}`)}
                 className="ml-auto px-1.5 py-0.5 text-[12px] rounded ring-1 ring-gray-800 text-gray-500 hover:text-red-300 hover:ring-red-500/40"
               >
                 gỡ

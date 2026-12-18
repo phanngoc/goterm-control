@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -374,5 +375,142 @@ func TestContentDigest(t *testing.T) {
 	}
 	if contentDigest(filepath.Join(t.TempDir(), "missing")) != "" {
 		t.Error("a missing folder has a digest")
+	}
+}
+
+// Review #393 round 2, I1: the same source installed into two agents a
+// second apart, and an agent's own plugin given to its peer with "chép sang",
+// are the same code. Only .source.yaml (installed_at) differs, and that is
+// bookkeeping: the library must not call it drift.
+func TestLibraryInstallsAndCopiesOfTheSameCodeAreOneVariant(t *testing.T) {
+	deps, wsA, _ := hubFixture(t)
+	src := filepath.Join(t.TempDir(), "demo-tool")
+	writePlugin(t, src, "name: demo-tool\ndescription: a tool\n")
+	if err := os.MkdirAll(filepath.Join(src, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "bin", "demo"), []byte("#!/bin/sh\necho demo\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(method string, params map[string]any) {
+		t.Helper()
+		call(t, func(d Deps, p json.RawMessage) (json.RawMessage, error) { return handlePluginsMutate(d, method, p) }, deps, params)
+	}
+	mutate("plugins.install", map[string]any{"agent_id": "bomclaw", "url": src})
+	time.Sleep(1100 * time.Millisecond) // installed_at is to the second
+	mutate("plugins.install", map[string]any{"agent_id": "bomclaw3", "url": src})
+
+	writePlugin(t, filepath.Join(wsA, "plugins", "mine"), "name: mine\ndescription: mine\n")
+	mutate("plugins.copy", map[string]any{"from": "bomclaw", "agent_id": "bomclaw3", "name": "mine"})
+
+	lib := library(t, deps)
+	for _, name := range []string{"demo-tool", "mine"} {
+		if p := findLib(t, lib, name); p.Variants != 1 {
+			t.Errorf("%s: variants = %d, want 1 (bomclaw %d, bomclaw3 %d)", name, p.Variants,
+				copyOf(t, p, "bomclaw").Variant, copyOf(t, p, "bomclaw3").Variant)
+		}
+	}
+}
+
+// Review #393 round 2, M3: a project repo that carries its own preview is
+// the project overriding the general one, the way the loader means it — not
+// agents disagreeing. Variants counts the agents' copies; the repo's copy
+// says whether it is one of them.
+func TestLibraryARepoCopyIsNotAgentDrift(t *testing.T) {
+	deps, wsA, _ := hubFixture(t)
+	web, err := deps.Coord.CreateProject("web", "site", "owner", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(web.Workspace, ".agents", "plugins", "preview")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"plugin.yaml", "SKILL.md"} {
+		body, err := os.ReadFile(filepath.Join(wsA, "plugins", "preview", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f == "SKILL.md" {
+			body = append(body, "\nThis site runs on port 4000.\n"...)
+		}
+		if err := os.WriteFile(filepath.Join(own, f), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pv := findLib(t, library(t, deps), "preview")
+	if pv.Variants != 1 {
+		t.Errorf("preview variants = %d, want 1: both agents hold what ships", pv.Variants)
+	}
+	var repo *LibraryCopy
+	for i := range pv.Copies {
+		if pv.Copies[i].AgentID == "" {
+			repo = &pv.Copies[i]
+		}
+	}
+	if repo == nil || repo.Variant != 0 {
+		t.Fatalf("the repo's own preview: %+v", repo)
+	}
+
+	// The same files as the agents' is that variant, not a copy of its own.
+	body, _ := os.ReadFile(filepath.Join(wsA, "plugins", "preview", "SKILL.md"))
+	if err := os.WriteFile(filepath.Join(own, "SKILL.md"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv = findLib(t, library(t, deps), "preview")
+	for _, c := range pv.Copies {
+		if c.Variant != 1 {
+			t.Errorf("%s%v: variant %d, want 1", c.AgentID, c.Project, c.Variant)
+		}
+	}
+}
+
+// Review #393 round 2, N1: a bundled plugin every agent removed still has a
+// row — it comes back at the next gateway start, and the row is where the
+// page says so and offers it back now.
+func TestLibraryKeepsABundledPluginNobodyHolds(t *testing.T) {
+	deps, wsA, wsB := hubFixture(t)
+	for _, ws := range []string{wsA, wsB} {
+		if err := os.RemoveAll(filepath.Join(ws, "plugins", "publish")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := findLib(t, library(t, deps), "publish")
+	if !p.Bundled || len(p.Copies) != 0 || p.Tier != TierLibrary {
+		t.Errorf("publish held by nobody: bundled=%v copies=%d tier=%s", p.Bundled, len(p.Copies), p.Tier)
+	}
+}
+
+// Review #393 round 2, I2 (the part that needs no #400): a file in a plugin
+// that is a link is hashed as the link, so what it points at outside the
+// folder is never read, and pointing it elsewhere is still a change.
+func TestContentDigestHashesALinkNotWhatItPointsAt(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	writePlugin(t, dir, "description: x\n")
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(dir, "notes.md")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	before := contentDigest(dir)
+	if before == "" {
+		t.Fatal("no digest")
+	}
+	if err := os.WriteFile(secret, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := contentDigest(dir); got != before {
+		t.Errorf("the digest read the file outside the plugin: %s -> %s", before, got)
+	}
+	if err := os.Remove(filepath.Join(dir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "other"), filepath.Join(dir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if contentDigest(dir) == before {
+		t.Error("pointing the link elsewhere changed nothing")
 	}
 }
