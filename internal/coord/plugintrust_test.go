@@ -109,3 +109,24 @@ func TestMetaDone(t *testing.T) {
 		t.Fatalf("after: %v %v", done, err)
 	}
 }
+
+// macOS and Windows file systems ignore case, so a turn (or a shell) in
+// ~/goterm-projects/ARCADE is in ch_arcade, not in no project at all.
+func TestProjectForDirIgnoresCaseWhereTheFileSystemDoes(t *testing.T) {
+	if !caseInsensitivePaths {
+		t.Skip("case-sensitive paths here")
+	}
+	db := testDB(t)
+	arcade, err := db.CreateProject("arcade", "", "u_owner", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upper := filepath.Join(filepath.Dir(arcade.Workspace), "ARCADE", "games")
+	c, err := db.ProjectForDir(upper)
+	if err != nil || c == nil || c.ID != "ch_arcade" {
+		t.Fatalf("ProjectForDir(%s) = %+v, %v", upper, c, err)
+	}
+	if c, _ := db.ProjectForDir(filepath.Join(filepath.Dir(arcade.Workspace), "ARCADEX")); c != nil {
+		t.Fatalf("a longer name matched: %s", c.ID)
+	}
+}

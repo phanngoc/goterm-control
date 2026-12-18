@@ -83,8 +83,11 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 			switch {
 			case err == nil && fp == want:
 				p.TrustedBy = TrustedByProject
-			case err == nil:
-				p.TrustStale = true // trusted for code it no longer has
+			case err == nil && p.Scope == ScopeProject && !p.inAgentFolder:
+				// The project trusted this, its own plugin, and the code
+				// moved. A plugin of the agent's that only shares the name is
+				// a different plugin, not a stale one.
+				p.TrustStale = true
 			}
 		}
 		if p.TrustedBy == "" && (p.Scope == ScopeInstalled || p.inAgentFolder) && st.trusted(p.Name) {

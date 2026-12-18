@@ -233,3 +233,27 @@ func TestAgentFolderRepoPluginKeepsAgentTrust(t *testing.T) {
 		t.Fatalf("the project's own copy was trusted by the agent's list: %+v", p)
 	}
 }
+
+// TrustStale means "the project trusted this project's plugin, and its code
+// moved" — the room is told so. A plugin from the agent's own folder that
+// merely shares a name with something the project trusted is not that.
+func TestTrustStaleOnlyForTheProjectsOwnPlugin(t *testing.T) {
+	project, agent := t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(agent, Dir), "linter", "name: linter\nenv: {LINT: \"1\"}\n")
+	writeFile(t, filepath.Join(dir, SourceFile), "url: https://example.com/linter.git\n", 0o644)
+	st := State{}
+	st.SetTrusted("linter", true)
+	st.Save(agent)
+	withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_x",
+		Plugins: map[string]string{"linter": "sha256:another-copy"}}})
+	if p := mustFind(t, Load(agent, project), "linter"); p.TrustStale || p.Untrusted || p.TrustedBy != TrustedByAgent {
+		t.Fatalf("installed plugin: stale=%v untrusted=%v by=%q", p.TrustStale, p.Untrusted, p.TrustedBy)
+	}
+
+	link := gameStudio(t, project)
+	withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_x",
+		Plugins: map[string]string{"game-studio": "sha256:older"}}})
+	if p := mustFind(t, Load(agent, project), "game-studio"); !p.TrustStale || !p.Untrusted {
+		t.Fatalf("project plugin %s: stale=%v untrusted=%v", link, p.TrustStale, p.Untrusted)
+	}
+}

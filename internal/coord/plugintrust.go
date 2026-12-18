@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -152,13 +153,30 @@ func (db *DB) ProjectForDir(dir string) (*Channel, error) {
 	for _, c := range rooms {
 		for _, root := range pathForms(c.Workspace) {
 			for _, d := range forms {
-				if (d == root || strings.HasPrefix(d, root+string(filepath.Separator))) && len(root) > bestLen {
+				if pathInside(d, root) && len(root) > bestLen {
 					best, bestLen = c, len(root)
 				}
 			}
 		}
 	}
 	return best, nil
+}
+
+// caseInsensitivePaths: the usual file systems of macOS (APFS) and Windows
+// ignore case, so ~/goterm-projects/ARCADE is the arcade folder, and a
+// comparison that minded case would put a turn there in no project at all.
+var caseInsensitivePaths = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// pathInside says d is root or a folder inside it.
+func pathInside(d, root string) bool {
+	if len(d) < len(root) {
+		return false
+	}
+	head := d[:len(root)]
+	if head != root && !(caseInsensitivePaths && strings.EqualFold(head, root)) {
+		return false
+	}
+	return len(d) == len(root) || d[len(root)] == filepath.Separator || strings.HasSuffix(root, string(filepath.Separator))
 }
 
 // pathForms is a folder as written and with its symlinks resolved.
