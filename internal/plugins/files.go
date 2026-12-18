@@ -3,11 +3,14 @@ package plugins
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // Browsing a plugin's folder: what it is made of, before deciding to trust
@@ -101,26 +104,18 @@ func sortTree(entries []Entry) {
 }
 
 // ReadFile returns one file of a plugin, confined to the plugin's folder:
-// no "..", no absolute paths, and no symlink that resolves outside it.
+// no "..", no absolute paths, and no symlink that resolves outside it — held
+// through the open itself, not checked beforehand (see within). Only regular
+// files: a folder or a FIFO is refused rather than shown, or waited on.
 func ReadFile(dir, rel string) (body string, truncated, binary bool, err error) {
-	full, err := confine(dir, rel)
+	rel = filepath.FromSlash(strings.TrimPrefix(rel, "/"))
+	f, info, err := within.Open(dir, rel)
 	if err != nil {
-		return "", false, false, err
-	}
-	info, err := os.Stat(full)
-	if err != nil {
-		return "", false, false, err
-	}
-	if info.IsDir() {
-		return "", false, false, fmt.Errorf("plugins: %s is a folder", rel)
-	}
-	f, err := os.Open(full)
-	if err != nil {
-		return "", false, false, err
+		return "", false, false, fmt.Errorf("plugins: %w", err)
 	}
 	defer f.Close()
 	buf := make([]byte, MaxFileBytes)
-	n, _ := f.Read(buf)
+	n, _ := io.ReadFull(f, buf)
 	data := buf[:n]
 	// A NUL in the first block is the reliable tell of a binary file, which
 	// is reported rather than shown as mojibake.
@@ -128,23 +123,4 @@ func ReadFile(dir, rel string) (body string, truncated, binary bool, err error) 
 		return "", false, true, nil
 	}
 	return string(data), info.Size() > int64(n), false, nil
-}
-
-func confine(dir, rel string) (string, error) {
-	rel = filepath.FromSlash(strings.TrimPrefix(rel, "/"))
-	if rel == "" || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("plugins: %q is not a path inside the plugin", rel)
-	}
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", err
-	}
-	real, err := filepath.EvalSymlinks(filepath.Join(root, rel))
-	if err != nil {
-		return "", err
-	}
-	if r, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(r) {
-		return "", fmt.Errorf("plugins: %s leads outside the plugin", rel)
-	}
-	return real, nil
 }

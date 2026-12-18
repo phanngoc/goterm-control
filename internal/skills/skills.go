@@ -31,13 +31,17 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // Dir is the folder inside a workspace that holds its skills.
@@ -107,21 +111,43 @@ type frontmatter struct {
 // A missing folder is not an error: most agents will have no skills, and a
 // gateway that refused to start over it would be broken by the normal case.
 func Load(workspace string) ([]Skill, error) {
+	list, _, err := LoadReport(workspace)
+	return list, err
+}
+
+// Refusal is a skill file, or a skills folder, that was not read because it
+// is not what it says: a link that leads out of the folder it has to stay
+// in, or something other than a regular file. The gateway reads skills
+// outside any sandbox, so following such a link would put whatever it points
+// at into the prompt (see package within).
+type Refusal struct {
+	Path   string `json:"path"`   // as found
+	Rel    string `json:"rel"`    // the same, relative to the folder it had to stay in
+	Reason string `json:"reason"` // "leads outside its folder", "is not a regular file"
+	// Err is within.ErrOutside or within.ErrNotFile, for errors.Is.
+	Err error `json:"-"`
+}
+
+// LoadReport is Load, also returning what it refused to read. Everything is
+// confined to the workspace: its skills folders may be links, but only to
+// somewhere inside it, and so may each SKILL.md.
+func LoadReport(workspace string) ([]Skill, []Refusal, error) {
 	if strings.TrimSpace(workspace) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
-	own, err := loadRoot(filepath.Join(workspace, Dir))
+	var refused []Refusal
+	own, err := loadRoot(workspace, Dir, &refused)
 	if err != nil {
-		return nil, err
+		return nil, refused, err
 	}
 	// A repo's own skills, when this directory is a source tree rather than an
 	// agent's workspace. They win a name collision: the project's way of doing
 	// a thing beats the general one, which is the whole reason to have both.
-	project, err := loadRoot(filepath.Join(workspace, ProjectDir))
+	project, err := loadRoot(workspace, ProjectDir, &refused)
 	if err != nil {
-		return nil, err
+		return nil, refused, err
 	}
-	return Merge(own, project), nil
+	return Merge(own, project), refused, nil
 }
 
 // finder is the richer loader the plugins package installs at init: skills
@@ -163,7 +189,32 @@ func Merge(sets ...[]Skill) []Skill {
 	return out
 }
 
-func loadRoot(root string) ([]Skill, error) {
+// rootIn reports whether the folder rel of bound is there to be read: it
+// exists and, links followed, stays inside bound. One that leaves is added to
+// refused.
+func rootIn(bound, rel string, refused *[]Refusal) (bool, error) {
+	root := filepath.Join(bound, rel)
+	err := within.Check(bound, root)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case errors.Is(err, within.ErrOutside):
+		*refused = append(*refused, Refusal{Path: root, Rel: rel, Reason: within.ErrOutside.Error(), Err: within.ErrOutside})
+		return false, nil
+	default:
+		return false, fmt.Errorf("skills: read %s: %w", root, err)
+	}
+}
+
+// loadRoot reads the skills in the folder rel of bound, every file confined
+// to bound.
+func loadRoot(bound, rel string, refused *[]Refusal) ([]Skill, error) {
+	if ok, err := rootIn(bound, rel, refused); !ok {
+		return nil, err
+	}
+	root := filepath.Join(bound, rel)
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -178,8 +229,8 @@ func loadRoot(root string) ([]Skill, error) {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		if s, ok := read(dir, e.Name(), ""); ok {
+		sub := filepath.Join(rel, e.Name())
+		if s, ok := read(bound, sub, e.Name(), "", refused); ok {
 			out = append(out, s)
 			continue
 		}
@@ -188,8 +239,8 @@ func loadRoot(root string) ([]Skill, error) {
 		// held no skill of its own — deeper than that is somebody's notes
 		// folder, and walking it would turn every stray SKILL.md on disk into
 		// something the agent believes it can do.
-		for _, sub := range subdirs(dir) {
-			if s, ok := read(filepath.Join(dir, sub), sub, e.Name()); ok {
+		for _, name := range subdirs(filepath.Join(bound, sub)) {
+			if s, ok := read(bound, filepath.Join(sub, name), name, e.Name(), refused); ok {
 				out = append(out, s)
 			}
 		}
@@ -198,11 +249,20 @@ func loadRoot(root string) ([]Skill, error) {
 	return out, nil
 }
 
-// read loads one skill folder, reporting whether it held a skill at all.
-func read(dir, fallbackName, category string) (Skill, bool) {
+// read loads the skill folder rel of bound, reporting whether it held a
+// skill at all. Its SKILL.md is read only when it is a regular file inside
+// bound; one that is not is added to refused, and is no skill.
+func read(bound, rel, fallbackName, category string, refused *[]Refusal) (Skill, bool) {
+	dir := filepath.Join(bound, rel)
 	path := filepath.Join(dir, File)
-	data, err := os.ReadFile(path)
+	// The header is at the top; a SKILL.md past MaxSkillBytes is read that far.
+	data, _, err := within.ReadFile(bound, filepath.Join(rel, File), MaxSkillBytes)
 	if err != nil {
+		for _, why := range []error{within.ErrOutside, within.ErrNotFile} {
+			if errors.Is(err, why) {
+				*refused = append(*refused, Refusal{Path: path, Rel: filepath.Join(rel, File), Reason: why.Error(), Err: why})
+			}
+		}
 		return Skill{}, false // a folder with no SKILL.md is just a folder
 	}
 	s := parse(string(data))
@@ -295,16 +355,37 @@ func cut(s string, max int) string {
 
 // LoadDir reads the skills in one folder laid out the way a workspace's
 // skills/ is — one directory per skill, categories one level deep — plus a
-// SKILL.md sitting directly in it. Exported for plugins, which carry skills of
-// their own and must read them exactly the way a workspace's are read, or a
-// skill moved into a plugin would quietly change shape.
+// SKILL.md sitting directly in it, confined to that folder.
 func LoadDir(root string) ([]Skill, error) {
-	list, err := loadRoot(root)
-	if err != nil {
-		return nil, err
+	list, _, err := LoadIn(root, ".")
+	return list, err
+}
+
+// LoadIn is LoadDir for the folder rel of bound, with every file — and the
+// folder itself — confined to bound, and what was refused returned. Exported
+// for plugins, which carry skills of their own and must read them exactly the
+// way a workspace's are read, or a skill moved into a plugin would quietly
+// change shape; bound is then the plugin's folder, so a skills folder or a
+// SKILL.md linked out of the plugin is not read.
+func LoadIn(bound, rel string) ([]Skill, []Refusal, error) {
+	var refused []Refusal
+	if ok, err := rootIn(bound, rel, &refused); !ok {
+		return nil, refused, err
 	}
-	if s, ok := read(root, filepath.Base(root), ""); ok {
+	list, err := loadRoot(bound, rel, &refused)
+	if err != nil {
+		return nil, refused, err
+	}
+	if s, ok := read(bound, rel, filepath.Base(filepath.Join(bound, rel)), "", &refused); ok {
 		list = Merge(list, []Skill{s})
 	}
-	return list, nil
+	return list, refused, nil
+}
+
+// ReadIn reads the one skill whose SKILL.md sits directly in the folder rel
+// of bound — not the skills below it — confined to bound like LoadIn.
+func ReadIn(bound, rel string) (Skill, bool, []Refusal) {
+	var refused []Refusal
+	s, ok := read(bound, rel, filepath.Base(filepath.Join(bound, rel)), "", &refused)
+	return s, ok, refused
 }

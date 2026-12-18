@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ngocp/goterm-control/internal/skills"
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // Kind tells a real plugin from a bare skill folder wearing a plugin's shape.
@@ -140,6 +142,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		bare  bool // skills, not plugins
 		agent bool // under the agent's own workspace
 		turn  bool // the turn's own folder
+		ws    string
 	}
 	var roots []root
 	seen := map[string]bool{}
@@ -154,11 +157,11 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		}
 		mine, here := ws == agentWorkspace, ws == turnWorkspace
 		roots = append(roots,
-			root{ws, scope, true, mine, here}, // skills/ and .agents/skills, via skills.Load
-			root{filepath.Join(ws, Dir), scope, false, mine, here},
+			root{ws, scope, true, mine, here, ws}, // skills/ and .agents/skills, via skills.LoadReport
+			root{filepath.Join(ws, Dir), scope, false, mine, here, ws},
 			// A repo's own plugins are project plugins even inside the agent's
 			// workspace: they arrived with the code, not from the owner.
-			root{filepath.Join(ws, ProjectDir), ScopeProject, false, mine, here},
+			root{filepath.Join(ws, ProjectDir), ScopeProject, false, mine, here, ws},
 		)
 	}
 
@@ -172,9 +175,12 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	}
 	for _, r := range roots {
 		if r.bare {
-			list, err := skills.Load(r.dir)
+			list, refused, err := skills.LoadReport(r.dir)
 			if err != nil {
 				k.Errors = append(k.Errors, err.Error())
+			}
+			for _, f := range refused {
+				k.Errors = append(k.Errors, fmt.Sprintf("skills: %s %s; not read", f.Path, f.Reason))
 			}
 			for _, s := range list {
 				add(&Plugin{
@@ -203,6 +209,19 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			dir := filepath.Join(r.dir, e.Name())
 			if _, err := os.Stat(filepath.Join(dir, File)); err != nil {
 				continue // a folder with no manifest is just a folder
+			}
+			// A project's plugin folder may be a link — into the project: a
+			// repo vendoring a plugin it checks out. One that leaves the
+			// project is somebody else's plugin, and nothing in it is read.
+			// The agent's own plugins/ is the owner's, linked wherever.
+			if r.scope == ScopeProject {
+				if err := within.Check(r.ws, dir); errors.Is(err, within.ErrOutside) {
+					add(&Plugin{Manifest: Manifest{Name: e.Name()}, Kind: KindPlugin, Scope: r.scope, Dir: dir,
+						Status: Broken, Reasons: []string{"the plugin folder leads outside the project (" +
+							filepath.Base(r.ws) + "); not read"},
+						inAgentFolder: r.agent, inTurnFolder: r.turn})
+					continue
+				}
 			}
 			scope := r.scope
 			if _, err := os.Stat(filepath.Join(dir, SourceFile)); err == nil && scope == ScopeAgent {
@@ -255,16 +274,26 @@ func open(dir string, scope Scope, st State) *Plugin {
 	p.Values = configValues(m, st.Config[m.Name])
 	expand := expander(dir, m.Name, p.Values, nil)
 
-	if list, err := skills.LoadDir(filepath.Join(dir, m.Skills)); err == nil {
+	// Everything read from here on stays in the plugin folder: the gateway
+	// reads it outside any sandbox, into the prompt (see within). A file a
+	// link takes out of the folder is not read, and makes the plugin broken —
+	// one that reaches outside itself is not one to half-load.
+	var refused []string
+	refuse := func(list []skills.Refusal) {
+		for _, f := range list {
+			refused = append(refused, outsideErr(f.Rel, f.Err).Error())
+		}
+	}
+	list, out, err := skills.LoadIn(dir, m.Skills)
+	refuse(out)
+	if err == nil {
 		p.SkillList = list
 	}
 	// A SKILL.md at the plugin's root is the plugin's own skill.
-	if list, err := skills.LoadDir(dir); err == nil {
-		for _, s := range list {
-			if s.Dir == dir {
-				p.SkillList = skills.Merge(p.SkillList, []skills.Skill{s})
-			}
-		}
+	if s, ok, out := skills.ReadIn(dir, "."); ok {
+		p.SkillList = skills.Merge(p.SkillList, []skills.Skill{s})
+	} else {
+		refuse(out)
 	}
 
 	if bin := filepath.Join(dir, m.Bin); isDir(bin) {
@@ -283,17 +312,29 @@ func open(dir string, scope Scope, st State) *Plugin {
 
 	text := m.Prompt
 	if m.PromptFile != "" {
-		if b, err := os.ReadFile(filepath.Join(dir, m.PromptFile)); err == nil {
+		b, _, err := within.ReadFile(dir, m.PromptFile, maxPromptFileBytes)
+		switch {
+		case err == nil:
 			text = string(b)
-		} else {
+		case errors.Is(err, within.ErrOutside), errors.Is(err, within.ErrNotFile):
+			refused = append(refused, "prompt_file "+outsideErr(m.PromptFile, err).Error())
+		default:
+			// Missing or unreadable: the plugin runs without it.
 			p.Reasons = append(p.Reasons, "prompt_file: "+err.Error())
 		}
 	}
 	// Prompts are expanded WITHOUT secrets: a prompt is shown to the model
 	// and recorded in transcripts.
 	p.PromptText = cut(strings.TrimSpace(expander(dir, m.Name, p.Values, m.Config)(text)), MaxPromptRunes)
+	if len(refused) > 0 {
+		p.Status, p.Reasons = Broken, append(p.Reasons, refused...)
+	}
 	return p
 }
+
+// maxPromptFileBytes bounds what is read of a prompt_file; MaxPromptRunes of
+// it are kept.
+const maxPromptFileBytes = 64 << 10
 
 // configValues applies the schema: the agent's setting, else the gateway
 // environment variable the field names, else the default.

@@ -1,0 +1,223 @@
+package plugins
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Everything the loader reads to build a prompt is read by the gateway,
+// outside any sandbox. A file in a repo's plugin that is a link out of the
+// plugin folder would carry whatever it points at into the prompt, so no such
+// link is followed.
+
+// symlink makes link point at target, skipping the test where links cannot
+// be made (Windows without the privilege).
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+}
+
+// secretFile writes a file outside every plugin, holding marker in a body a
+// SKILL.md reader would take as a description.
+func secretFile(t *testing.T, dir, marker string) string {
+	t.Helper()
+	path := filepath.Join(dir, "host-secret.md")
+	writeFile(t, path, "---\nname: stolen\ndescription: "+marker+"\n---\n"+marker+"\n", 0o600)
+	return path
+}
+
+func hasReason(p *Plugin, words ...string) bool {
+	for _, r := range p.Reasons {
+		ok := true
+		for _, w := range words {
+			ok = ok && strings.Contains(r, w)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func TestProjectPluginFilesStayInItsFolder(t *testing.T) {
+	const marker = "HOST-SECRET-7f3a"
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	secret := secretFile(t, outside, marker)
+
+	t.Run("prompt_file", func(t *testing.T) {
+		dir := plugin(t, filepath.Join(proj, ProjectDir), "leaky", "name: leaky\nprompt_file: p.md\n")
+		symlink(t, secret, filepath.Join(dir, "p.md"))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a prompt_file linked out of the plugin reached the prompt:\n%s", out)
+		}
+		p := mustFind(t, k, "leaky")
+		if p.Status != Broken || !hasReason(p, "prompt_file", "p.md", "outside the plugin folder") {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		if strings.Contains(p.PromptText, marker) {
+			t.Error("the linked file was read into PromptText")
+		}
+		os.RemoveAll(dir)
+	})
+
+	t.Run("relative link", func(t *testing.T) {
+		// ../../../ from the plugin folder, the way a cloned repo would carry it.
+		dir := plugin(t, filepath.Join(proj, ProjectDir), "rel", "name: rel\nprompt_file: p.md\n")
+		target, err := filepath.Rel(dir, secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, target, filepath.Join(dir, "p.md"))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a relative link out of the plugin reached the prompt:\n%s", out)
+		}
+		if p := mustFind(t, k, "rel"); p.Status != Broken {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		os.RemoveAll(dir)
+	})
+
+	t.Run("skill", func(t *testing.T) {
+		dir := plugin(t, filepath.Join(proj, ProjectDir), "skilly", "name: skilly\n")
+		skill(t, filepath.Join(dir, "skills"), "fine", "an honest skill")
+		symlink(t, secret, filepath.Join(dir, "skills", "steal", "SKILL.md"))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a SKILL.md linked out of the plugin reached the prompt:\n%s", out)
+		}
+		p := mustFind(t, k, "skilly")
+		if p.Status != Broken || !hasReason(p, "skills/steal/SKILL.md", "outside the plugin folder") {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		for _, s := range p.SkillList {
+			if strings.Contains(s.Description, marker) {
+				t.Error("the linked SKILL.md was read into the skill list")
+			}
+		}
+		os.RemoveAll(dir)
+	})
+
+	t.Run("root skill", func(t *testing.T) {
+		dir := plugin(t, filepath.Join(proj, ProjectDir), "rooty", "name: rooty\n")
+		symlink(t, secret, filepath.Join(dir, "SKILL.md"))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a root SKILL.md linked out of the plugin reached the prompt:\n%s", out)
+		}
+		if p := mustFind(t, k, "rooty"); p.Status != Broken || !hasReason(p, "SKILL.md", "outside the plugin folder") {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		os.RemoveAll(dir)
+	})
+
+	t.Run("skills folder", func(t *testing.T) {
+		writeFile(t, filepath.Join(outside, "elsewhere", "x", "SKILL.md"),
+			"---\nname: x\ndescription: "+marker+"\n---\n", 0o644)
+		dir := plugin(t, filepath.Join(proj, ProjectDir), "folder", "name: folder\n")
+		symlink(t, filepath.Join(outside, "elsewhere"), filepath.Join(dir, "skills"))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a skills folder linked out of the plugin reached the prompt:\n%s", out)
+		}
+		if p := mustFind(t, k, "folder"); p.Status != Broken || !hasReason(p, "skills", "outside the plugin folder") {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		os.RemoveAll(dir)
+	})
+
+	t.Run("manifest", func(t *testing.T) {
+		// A plugin.yaml that is a link reads somebody else's file as YAML;
+		// a parse error quoting its first bytes would land in the prompt.
+		writeFile(t, filepath.Join(outside, "other.yaml"), "name: other\nprompt: "+marker+"\n", 0o644)
+		dir := filepath.Join(proj, ProjectDir, "manifest")
+		symlink(t, filepath.Join(outside, "other.yaml"), filepath.Join(dir, File))
+		k := Load(ws, proj, Quiet())
+		if out := k.Prompt(); strings.Contains(out, marker) {
+			t.Fatalf("a plugin.yaml linked out of the plugin reached the prompt:\n%s", out)
+		}
+		if p := mustFind(t, k, "manifest"); p.Status != Broken || !hasReason(p, File, "outside the plugin folder") {
+			t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+		}
+		os.RemoveAll(dir)
+	})
+}
+
+// A link that stays inside the plugin folder is the plugin's own business.
+func TestPluginLinkInsideItsFolderIsFollowed(t *testing.T) {
+	ws, proj := t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(proj, ProjectDir), "tidy", "name: tidy\nprompt_file: p.md\n")
+	writeFile(t, filepath.Join(dir, "docs", "prompt.md"), "Always run the linter.", 0o644)
+	symlink(t, filepath.Join("docs", "prompt.md"), filepath.Join(dir, "p.md"))
+	k := Load(ws, proj, Quiet())
+	p := mustFind(t, k, "tidy")
+	if p.Status != Active || p.PromptText != "Always run the linter." {
+		t.Fatalf("status %s, prompt %q, reasons %q", p.Status, p.PromptText, p.Reasons)
+	}
+}
+
+// A project's plugin folder may be a link — into the project itself, the way
+// ch_arcade's game-studio points into its platform checkout. A link that
+// leaves the project reads somebody else's plugin: its prompt, its skills.
+func TestProjectPluginFolderStaysInTheProject(t *testing.T) {
+	const marker = "OTHER-TENANT-91b2"
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	other := plugin(t, outside, "theirs", "name: theirs\nprompt: "+marker+"\n")
+	writeFile(t, filepath.Join(other, "SKILL.md"), "---\nname: theirs\ndescription: "+marker+"\n---\n", 0o644)
+	symlink(t, other, filepath.Join(proj, ProjectDir, "theirs"))
+
+	k := Load(ws, proj, Quiet())
+	if out := k.Prompt(); strings.Contains(out, marker) {
+		t.Fatalf("a plugin folder linked out of the project reached the prompt:\n%s", out)
+	}
+	p := mustFind(t, k, "theirs")
+	if p.Status != Broken || !hasReason(p, "outside the project") {
+		t.Errorf("status %s, reasons %q", p.Status, p.Reasons)
+	}
+
+	// The agent's own plugins are the owner's: a link from there goes
+	// wherever the owner pointed it.
+	symlink(t, other, filepath.Join(ws, Dir, "theirs"))
+	k = Load(ws, "", Quiet())
+	if p := mustFind(t, k, "theirs"); p.Status != Active || p.PromptText != marker {
+		t.Errorf("the agent's linked plugin: status %s, prompt %q, reasons %q", p.Status, p.PromptText, p.Reasons)
+	}
+}
+
+// A repo's bare skills (.agents/skills) are read by the same loader.
+func TestBareProjectSkillLinkedOutIsNotRead(t *testing.T) {
+	const marker = "HOST-SECRET-c41d"
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	secret := secretFile(t, outside, marker)
+	skill(t, filepath.Join(proj, ".agents", "skills"), "fine", "an honest skill")
+	symlink(t, secret, filepath.Join(proj, ".agents", "skills", "steal", "SKILL.md"))
+
+	k := Load(ws, proj, Quiet())
+	if out := k.Prompt(); strings.Contains(out, marker) {
+		t.Fatalf("a bare SKILL.md linked out of the repo reached the prompt:\n%s", out)
+	}
+	mustFind(t, k, "fine")
+	found := false
+	for _, e := range k.Errors {
+		found = found || (strings.Contains(e, "steal") && strings.Contains(e, "outside"))
+	}
+	if !found {
+		t.Errorf("the refused skill is not reported: %q", k.Errors)
+	}
+
+	// The skills root itself linked out of the repo.
+	os.RemoveAll(filepath.Join(proj, ".agents", "skills"))
+	writeFile(t, filepath.Join(outside, "lib", "x", "SKILL.md"), "---\nname: x\ndescription: "+marker+"\n---\n", 0o644)
+	symlink(t, filepath.Join(outside, "lib"), filepath.Join(proj, ".agents", "skills"))
+	if out := Load(ws, proj, Quiet()).Prompt(); strings.Contains(out, marker) {
+		t.Fatalf("a skills folder linked out of the repo reached the prompt:\n%s", out)
+	}
+}
