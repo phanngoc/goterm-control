@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // Project-scoped plugins (plans/plugin-theo-du-an.md §3): a project says in
@@ -26,6 +28,10 @@ import (
 // ProjectFile is the project file plugins are declared in, beside "preview",
 // "deploy" and "connectors" (connectors.Manifest is the same file).
 const ProjectFile = "bomclaw.json"
+
+// MaxProjectFileBytes bounds what is read of a bomclaw.json. One that
+// declares a project's plugins, preview, deploy and connectors is a few KB.
+const MaxProjectFileBytes = 256 << 10
 
 // ScopedEnv carries the flag into a turn, so the agent's own `bomclaw
 // plugins` — run from the project's folder, where the gateway's config is
@@ -88,7 +94,7 @@ func (p *ProjectPlugin) UnmarshalJSON(b []byte) error {
 // ProjectPlugins is what a project's bomclaw.json declares, in its order.
 // No file, or no "plugins" key: none.
 func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
-	raw, err := os.ReadFile(filepath.Join(projectDir, ProjectFile))
+	raw, err := readProjectFile(projectDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -102,6 +108,24 @@ func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
 		return nil, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
 	return mf.Plugins, nil
+}
+
+// readProjectFile reads the bomclaw.json in dir: only a regular file inside
+// dir, opened without blocking, at most MaxProjectFileBytes of it. The loader
+// reads it on every turn with plugins.project_scoped on, in the gateway and
+// outside any sandbox, and the repo decides what it is: a link to /dev/zero
+// was read forever, growing memory, and a FIFO's open never returned, hanging
+// every turn in the room before its CLI started (see package within). No file
+// is an fs.ErrNotExist error, as from os.ReadFile.
+func readProjectFile(dir string) ([]byte, error) {
+	data, size, err := within.ReadFile(dir, ProjectFile, MaxProjectFileBytes+1)
+	if err != nil {
+		return nil, err
+	}
+	if size > MaxProjectFileBytes || int64(len(data)) > MaxProjectFileBytes {
+		return nil, fmt.Errorf("%s is %d bytes (max %d)", ProjectFile, max(size, int64(len(data))), MaxProjectFileBytes)
+	}
+	return data, nil
 }
 
 // SetProjectPlugin turns a plugin on or off for a project by editing its
@@ -119,7 +143,7 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 	}
 	path := ProjectFileFor(projectDir)
 	var doc []member
-	raw, err := os.ReadFile(path)
+	raw, err := readProjectFile(filepath.Dir(path))
 	switch {
 	case err == nil:
 		if doc, err = readObject(raw); err != nil {
