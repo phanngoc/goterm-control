@@ -138,6 +138,13 @@ type Task struct {
 	// for work that is not a ticket. It decides what `task start` asks for;
 	// claiming and finishing ignore it. See ticket.go.
 	Level string `json:"level,omitempty"`
+
+	// v43: where the ticket stands in the workflow beyond its state — today
+	// only StageReview, "a PR is waiting for review" — and the PR. Stage is
+	// cleared when the task completes; PRURL stays, as the record of what
+	// delivered it. See review.go.
+	Stage string `json:"stage,omitempty"`
+	PRURL string `json:"pr_url,omitempty"`
 }
 
 // SessionRef names the CLI session a task's work lives in. Both CLIs keep the
@@ -176,7 +183,7 @@ const taskCols = `id, context_id, created_by, assigned_to, claimed_by, state,
 	max_attempts, depth, created_at, updated_at,
 	parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
 	max_continuations, blocked_on, fail_reason, reported_at, acceptance, channel_id,
-	fruitless_waves, question, level`
+	fruitless_waves, question, level, stage, pr_url`
 
 // TaskEvent is an append-only record of one state transition.
 type TaskEvent struct {
@@ -458,20 +465,61 @@ func (db *DB) RenewLease(taskID, agentID string) error {
 // attempts is the value seen at claim time and acts as a fencing token: if the
 // task was reassigned meanwhile the update matches nothing and the caller is
 // told to drop its result instead of overwriting the new owner's work.
+//
+// Completing a task whose children are still open is refused with an
+// *OpenChildrenError: a parent is done when its children are. It alone reads
+// their results, so finishing first leaves them working for nobody. Any task
+// with children, not only an epic or a story. Giving up (fail, reject) is
+// still allowed — that is not a claim the work is finished.
 func (db *DB) FinishTask(taskID, agentID, state, result string, attempts int) error {
+	return db.finishTask(taskID, agentID, state, result, attempts, true)
+}
+
+func (db *DB) finishTask(taskID, agentID, state, result string, attempts int, waitForChildren bool) error {
 	switch state {
 	case TaskCompleted, TaskFailed, TaskCanceled, TaskRejected, TaskInputRequired:
 	default:
 		return fmt.Errorf("coord: %q is not a terminal state", state)
 	}
+	guard := waitForChildren && state == TaskCompleted
+	openErr := func() error {
+		open, err := db.OpenChildren(taskID)
+		if err != nil {
+			return err
+		}
+		if len(open) > 0 {
+			return &OpenChildrenError{TaskID: taskID, Open: open}
+		}
+		return nil
+	}
+	if guard {
+		if err := openErr(); err != nil {
+			return err
+		}
+	}
 
-	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
-		WHERE id = ? AND claimed_by = ? AND attempts = ?`,
-		state, result, ts(time.Now()), taskID, agentID, attempts)
+	// Completing ends the review: the stage says "waiting on a review", and
+	// a finished task waits on nothing. The PR link stays.
+	q := `UPDATE tasks SET state = ?, result = ?, updated_at = ?,
+			stage = CASE WHEN ? = ? THEN '' ELSE stage END
+		WHERE id = ? AND claimed_by = ? AND attempts = ?`
+	args := []any{state, result, ts(time.Now()), state, TaskCompleted, taskID, agentID, attempts}
+	if guard {
+		// Again in the write itself: a child made between the check above and
+		// here must not be left behind either.
+		q += ` AND NOT EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.state NOT IN (?, ?, ?, ?))`
+		args = append(args, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
+	}
+	res, err := db.conn.Exec(q, args...)
 	if err != nil {
 		return fmt.Errorf("finish task: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if guard {
+			if err := openErr(); err != nil {
+				return err
+			}
+		}
 		_ = db.appendEvent(taskID, agentID, TaskWorking, TaskWorking,
 			"result discarded: lease was lost to another agent")
 		return ErrLostLease
@@ -1009,7 +1057,7 @@ func scanTask(s scanner) (*Task, error) {
 		&lease, &t.Attempts, &t.MaxAttempts, &t.Depth, &created, &updated,
 		&t.ParentID, &t.Kind, &t.ScheduleID, &t.Checkpoint, &t.SessionRef, &t.Continuations,
 		&t.MaxContinuations, &t.BlockedOn, &t.FailReason, &t.ReportedAt, &t.Acceptance,
-		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level); err != nil {
+		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level, &t.Stage, &t.PRURL); err != nil {
 		return nil, err
 	}
 	t.LeaseUntil = parseTS(lease)

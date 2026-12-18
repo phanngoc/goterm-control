@@ -165,6 +165,13 @@ func (db *DB) StartTask(taskID, byAgent string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An epic or story leaves the backlog by itself the moment it is split
+	// (parkOnChildren): it waits on its children, which is what starting it
+	// would have led to. Starting it is then already done, not an error — the
+	// workflow written before that (sub, then start) still runs.
+	if t.State == TaskBlocked && t.BlockedOn == BlockedOnChildren && (t.Level == LevelEpic || t.Level == LevelStory) {
+		return t, nil
+	}
 	if t.State != TaskBacklog {
 		return nil, fmt.Errorf("coord: %s is %s, not in the backlog — only a backlog ticket is started", taskID, t.State)
 	}

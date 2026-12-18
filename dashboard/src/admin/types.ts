@@ -127,6 +127,11 @@ export interface Task {
   // The ticket's size in the workflow (coord/ticket.go); absent for work that
   // is not a ticket.
   level?: 'epic' | 'story' | 'task'
+  // Where the ticket stands beside its state (coord/review.go): 'review' while
+  // its PR waits for a review — set by tasks.review, cleared when it is done.
+  // pr_url stays after that, as the PR that delivered it.
+  stage?: 'review'
+  pr_url?: string
 }
 
 export interface TaskEvent {

@@ -133,17 +133,24 @@ func TestPendingReportsReportsRootTasksOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Finish the child only.
-	c, _ := db.ClaimTask("a1")
-	for c.ParentID == "" { // claim order is not guaranteed; find the child
-		if err := db.FinishTask(c.ID, "a1", TaskCompleted, "root done", c.Attempts); err != nil {
+	// Finish both, the child first: a parent is not done while its child
+	// is open (FinishTask refuses it).
+	held := map[string]*Task{}
+	for i := 0; i < 2; i++ { // claim order is not guaranteed
+		c, err := db.ClaimTask("a1")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if c, err = db.ClaimTask("a1"); err != nil {
-			t.Fatal(err)
-		}
+		held[c.ParentID] = c
 	}
-	if err := db.FinishTask(c.ID, "a1", TaskCompleted, "child done", c.Attempts); err != nil {
+	child, root := held[parent.ID], held[""]
+	if child == nil || root == nil {
+		t.Fatalf("claimed %+v", held)
+	}
+	if err := db.FinishTask(child.ID, "a1", TaskCompleted, "child done", child.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.FinishTask(root.ID, "a1", TaskCompleted, "root done", root.Attempts); err != nil {
 		t.Fatal(err)
 	}
 

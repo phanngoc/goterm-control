@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -144,7 +145,46 @@ func (db *DB) CreateSubTask(parentID, byAgent string, n NewTask) (*Task, error) 
 		}
 	}
 	_ = db.appendEvent(parentID, byAgent, parent.State, parent.State, "child created: "+child.ID+" "+truncateNote(child.Title))
+	db.parkOnChildren(parent, byAgent, child.ID)
 	return child, nil
+}
+
+// parkOnChildren moves an epic or story that nobody holds onto its children
+// the moment it has one. Epics and stories do not do the work themselves:
+// they wait for their pieces and are woken when the last one finishes. Left
+// in the queue, the first agent to claim one spent a whole run typing
+// `task block --on children` — the only thing it could do.
+//
+// Only when nobody holds it: submitted or backlog. A working parent's holder
+// blocks it themselves, and doing it under them would fail their fenced
+// writes; a blocked one is already waiting. A task, or work with no level,
+// is left alone — it may well do work of its own alongside its children.
+//
+// Called after the child exists, never before: a parent blocked on no
+// children is one the next WakeParents sweep wakes straight back up. Best
+// effort, because the child is already made — an error here must not read as
+// "the child was not created" and be retried into a duplicate. The UPDATE is
+// guarded on the state read, so a claim that won the race keeps the task and
+// its holder blocks it the old way.
+func (db *DB) parkOnChildren(parent *Task, byAgent, childID string) {
+	if parent.Level != LevelEpic && parent.Level != LevelStory {
+		return
+	}
+	if parent.State != TaskSubmitted && parent.State != TaskBacklog {
+		return
+	}
+	now := ts(time.Now())
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = ?, lease_until = ?, updated_at = ?
+		WHERE id = ? AND state = ?`,
+		TaskBlocked, BlockedOnChildren, now, now, parent.ID, parent.State)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	_ = db.appendEvent(parent.ID, byAgent, parent.State, TaskBlocked,
+		"blocked on children: a "+parent.Level+" waits for its children (first: "+childID+"); the last one to finish wakes it")
 }
 
 // Children lists a task's children, oldest first.
@@ -155,6 +195,55 @@ func (db *DB) Children(parentID string) ([]Task, error) {
 	}
 	defer rows.Close()
 	out := []Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+// OpenChildrenError is a parent refused `task done` while children of it are
+// still open. Their results are only ever read by the parent — a sub-task is
+// never reported on its own (PendingReports takes root tasks) — so a parent
+// that finishes first leaves that work running for nobody.
+type OpenChildrenError struct {
+	TaskID string
+	Open   []Task
+}
+
+func (e *OpenChildrenError) Error() string {
+	var items []string
+	for i, c := range e.Open {
+		if i == 5 {
+			items = append(items, fmt.Sprintf("… và %d con nữa", len(e.Open)-i))
+			break
+		}
+		items = append(items, fmt.Sprintf("%s [%s] %s", c.ID, c.State, truncateRunes(c.Title, 60)))
+	}
+	return fmt.Sprintf("coord: %s còn %d con chưa xong: %s — chờ chúng (bomclaw task block --id %s --on children), "+
+		"hoặc đóng con không cần nữa (bomclaw task close --id <con> --reason …)",
+		e.TaskID, len(e.Open), strings.Join(items, "; "), e.TaskID)
+}
+
+// OpenChildren lists a task's children that have not finished, oldest first.
+func (db *DB) OpenChildren(parentID string) ([]Task, error) {
+	return db.openChildrenQ(db.conn, parentID)
+}
+
+// openChildrenQ is OpenChildren on a connection or a transaction.
+func (db *DB) openChildrenQ(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, parentID string) ([]Task, error) {
+	rows, err := q.Query(`SELECT `+taskCols+` FROM tasks WHERE parent_id = ? AND state NOT IN (?, ?, ?, ?)
+		ORDER BY created_at`, parentID, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
+	if err != nil {
+		return nil, fmt.Errorf("open children of %s: %w", parentID, err)
+	}
+	defer rows.Close()
+	var out []Task
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {

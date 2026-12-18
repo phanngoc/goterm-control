@@ -78,3 +78,47 @@ func TestTasksStartIsReachable(t *testing.T) {
 		t.Fatalf("tasks.start: member=%v detached=%v", memberMethods["tasks.start"], DetachedMethods["tasks.start"])
 	}
 }
+
+// The dashboard marks a ticket's PR as in review, as `bomclaw task review`
+// does, held to the room like tasks.start; and takes it out again.
+func TestDashboardMarksATicketInReview(t *testing.T) {
+	f := newWSFixture(t)
+	task, err := f.deps.Coord.CreateTask(coord.NewTask{CreatedBy: "bomclaw", Title: "fix", Level: "task", ChannelID: f.acmeGe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.chi, "tasks.review", map[string]any{"id": task.ID, "pr": "12"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another workspace marking it: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "not a pr"}); err == nil {
+		t.Fatal("a PR that is not one was accepted")
+	}
+	raw, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got coord.Task
+	_ = json.Unmarshal(raw, &got)
+	if got.Stage != coord.StageReview || got.PRURL != "https://github.com/acme/app/pull/12" || got.State != coord.TaskSubmitted {
+		t.Fatalf("review: stage %q pr %q state %s", got.Stage, got.PRURL, got.State)
+	}
+	evs, _ := f.deps.Coord.TaskEvents(task.ID)
+	if last := evs[len(evs)-1]; last.AgentID != "an" {
+		t.Errorf("review attributed to %q, want the person who clicked", last.AgentID)
+	}
+	raw, err = f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "clear": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cleared coord.Task
+	_ = json.Unmarshal(raw, &cleared)
+	if cleared.Stage != "" || cleared.PRURL == "" {
+		t.Fatalf("cleared: stage %q pr %q", cleared.Stage, cleared.PRURL)
+	}
+}
+
+func TestTasksReviewIsReachable(t *testing.T) {
+	if !memberMethods["tasks.review"] || !DetachedMethods["tasks.review"] {
+		t.Fatalf("tasks.review: member=%v detached=%v", memberMethods["tasks.review"], DetachedMethods["tasks.review"])
+	}
+}

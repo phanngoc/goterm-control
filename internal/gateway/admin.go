@@ -553,6 +553,44 @@ func handleTaskStart(ctx context.Context, deps Deps, params json.RawMessage) (js
 	return json.Marshal(task)
 }
 
+type taskReviewParams struct {
+	ID string `json:"id"`
+	// PR is its link, its number (resolved against the project's primary
+	// repo), or owner/name#N. Clear takes the task out of review instead.
+	PR    string `json:"pr,omitempty"`
+	Clear bool   `json:"clear,omitempty"`
+}
+
+// handleTaskReview is the dashboard's half of `bomclaw task review`: the
+// ticket's PR is waiting for a review (stage review), or — with clear — no
+// longer is. The task's state is not touched; `task done` ends the review.
+func handleTaskReview(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
+	if deps.Coord == nil {
+		return nil, errNoCoord()
+	}
+	var p taskReviewParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	by := deps.AgentID
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		by = me.Username
+	}
+	var (
+		task *coord.Task
+		err  error
+	)
+	if p.Clear {
+		task, err = deps.Coord.ClearTaskReview(p.ID, by)
+	} else {
+		task, err = deps.Coord.SetTaskReview(p.ID, by, p.PR)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(task)
+}
+
 func handleTaskCancel(deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
