@@ -322,3 +322,32 @@ func TestStaleTrustReasonAndListener(t *testing.T) {
 		t.Fatalf("reason without a record = %q", p.UntrustedReason)
 	}
 }
+
+// A plugin the agent installed that shares its name with one the project
+// trusted is other code, not changed code: it is not "stale", and the room
+// hears nothing — least of all while the agent's own trust runs it.
+func TestInstalledNamesakeIsNotStale(t *testing.T) {
+	project, agent := t.TempDir(), t.TempDir()
+	link := gameStudio(t, project)
+	projectFP := mustFingerprint(t, link)
+	os.RemoveAll(filepath.Join(project, ProjectDir)) // only the installed one is found
+	dir := plugin(t, filepath.Join(agent, Dir), "game-studio", "name: game-studio\nenv: {OTHER: \"1\"}\n")
+	writeFile(t, filepath.Join(dir, SourceFile), "url: https://example.com/game-studio.git\n", 0o644)
+	withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_arcade",
+		Plugins: map[string]string{"game-studio": projectFP}}})
+	var heard []StaleTrust
+	SetStaleTrustListener(func(s StaleTrust) { heard = append(heard, s) })
+	t.Cleanup(func() { SetStaleTrustListener(nil) })
+
+	p := mustFind(t, Load(agent, project), "game-studio")
+	if p.Scope != ScopeInstalled || !p.Untrusted || p.TrustStale || len(heard) != 0 {
+		t.Fatalf("untrusted namesake: scope=%s untrusted=%v stale=%v heard=%d", p.Scope, p.Untrusted, p.TrustStale, len(heard))
+	}
+	st := State{}
+	st.SetTrusted("game-studio", true)
+	st.Save(agent)
+	p = mustFind(t, Load(agent, project), "game-studio")
+	if p.Untrusted || p.TrustedBy != TrustedByAgent || p.TrustStale || len(heard) != 0 {
+		t.Fatalf("agent-trusted namesake: untrusted=%v by=%q stale=%v heard=%d", p.Untrusted, p.TrustedBy, p.TrustStale, len(heard))
+	}
+}

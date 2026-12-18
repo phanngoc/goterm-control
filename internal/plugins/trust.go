@@ -189,6 +189,9 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 	}
 	p.Untrusted = p.TrustedBy == ""
 	if !p.Untrusted {
-		p.UntrustedReason = "" // the agent's own trust still runs it
+		// The agent's own trust still runs it: nothing is off, so nothing
+		// for the room to hear about.
+		p.UntrustedReason = ""
+		p.TrustStale = false
 	}
 }
