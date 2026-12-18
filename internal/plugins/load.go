@@ -47,8 +47,9 @@ const (
 	// skills and prompt always, code only when the agent trusts it.
 	ScopeProject Scope = "project"
 	// ScopeInstalled is a plugin fetched from elsewhere into the agent's own
-	// folder (it carries a SourceFile). Same rule as a project plugin: it is
-	// someone else's code until the owner says otherwise.
+	// folder (it carries a SourceFile), or into the machine library
+	// (library.go). Same rule as a project plugin: it is someone else's code
+	// until the owner says otherwise.
 	ScopeInstalled Scope = "installed"
 )
 
@@ -80,6 +81,14 @@ type Plugin struct {
 	// untrusted now: "code đổi từ lần trust 18/12/2026 (owner) — cần trust
 	// lại". Empty for a plugin nobody has trusted yet.
 	UntrustedReason string `json:"untrusted_reason,omitempty"`
+	// Library: found in the machine library (library.go), the folder of the
+	// ref its project declares.
+	Library bool `json:"library,omitempty"`
+	// SourceMismatch says the project declares this plugin by source, and
+	// the copy this turn uses is another one — the agent's own, which beats
+	// the library on a name (plan §3.3). It is a note, not a blocker: the
+	// plugin still loads. Empty when the copy is the one declared.
+	SourceMismatch string `json:"source_mismatch,omitempty"`
 	// inAgentFolder: found under the agent's own workspace (its plugins/ or
 	// a repo checked out there), not in the folder of the turn's project.
 	inAgentFolder bool
@@ -107,7 +116,8 @@ type Plugin struct {
 // needs and against the agent's switches.
 //
 // Later roots win a name collision, as they do for skills: the project's way
-// of doing a thing beats the general one.
+// of doing a thing beats the general one. A scoped load reads the machine
+// library (library.go) before them all.
 //
 // Never fails. A plugin that cannot be read is listed as broken; a root that
 // cannot be read is reported in Kit.Errors. A broken toolkit must not take the
@@ -132,6 +142,29 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	if err != nil {
 		k.Errors = append(k.Errors, "plugins: project trust unavailable, using the agent's own trust list: "+err.Error())
 		pt = nil
+	}
+
+	// plugins.project_scoped: the process's setting, unless this load says.
+	scoped := ProjectScopedDefault()
+	if o.scoped != nil {
+		scoped = *o.scoped
+	}
+	var sc *projectScope
+	if scoped {
+		sc = scopeFor(turnWorkspace, pt, &k.Errors)
+		k.Scoped, k.Project = true, sc.ref
+		lib := LibraryDir()
+		if o.library != nil {
+			lib = *o.library
+		}
+		// The library is the owner's: read in their rooms only — not in a
+		// guest workspace's, not in a folder that is no room, not when the
+		// lookup failed (review #396 I5).
+		if pt != nil && pt.Owner {
+			sc.library = lib
+		} else if lib != "" {
+			sc.notOwners = true
+		}
 	}
 
 	type root struct {
@@ -169,6 +202,22 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			order = append(order, p.Name)
 		}
 		byName[p.Name] = p
+	}
+	// The machine library first, so that the agent's copy and the project's
+	// beat it on a name (plan §3.3). Only a scoped load reads it: with the
+	// flag off a turn loads what it did before.
+	if sc != nil && sc.library != "" {
+		for _, e := range sc.fromLibrary(readLibrary(sc.library, &k.Errors)) {
+			p := open(e.dir, ScopeInstalled, st)
+			if p.Status == Broken {
+				p.Name = e.name
+			} else if p.Name != e.name {
+				k.Errors = append(k.Errors, fmt.Sprintf("plugins: %s names itself %q, not %q — left out", e.dir, p.Name, e.name))
+				continue
+			}
+			p.Library = true
+			add(p)
+		}
 	}
 	for _, r := range roots {
 		if r.bare {
@@ -214,16 +263,9 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		}
 	}
 
-	// plugins.project_scoped: the process's setting, unless this load says.
-	scoped := ProjectScopedDefault()
-	if o.scoped != nil {
-		scoped = *o.scoped
-	}
-	var sc *projectScope
-	if scoped {
-		sc = scopeFor(turnWorkspace, pt, &k.Errors)
-		k.Scoped, k.Project = true, sc.ref
-		for _, p := range sc.missing(byName) {
+	var wanted []LibraryRequest
+	if sc != nil {
+		for _, p := range sc.missing(byName, &wanted) {
 			add(p)
 		}
 	}
@@ -232,10 +274,16 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 		k.Plugins = append(k.Plugins, byName[name])
 	}
 	sort.Slice(k.Plugins, func(i, j int) bool { return k.Plugins[i].Name < k.Plugins[j].Name })
+	if sc != nil {
+		for _, p := range k.Plugins {
+			p.SourceMismatch = sc.shadowed(p)
+		}
+	}
 	resolve(k.Plugins, st, turnWorkspace, pt, sc)
 	k.build()
 	if !o.quiet {
 		announceStale(k.Plugins, pt)
+		requestInstalls(wanted)
 	}
 	return k
 }

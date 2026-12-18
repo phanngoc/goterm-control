@@ -108,6 +108,7 @@ func runDashboard(args []string) {
 	// so it reads project trust, and plugins.project_scoped, as they do.
 	gateway.InstallPluginTrust(coordDB)
 	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
+	plugins.SetLibraryDir(plugins.DefaultLibraryDir()) // the hub lists what the library holds
 	// Where the dashboard is reached, so a command line that saves a wiki page
 	// (bomclaw wiki put) can print the link a person opens it at. The
 	// dashboard writes it, not the gateways: each gateway has a public host of

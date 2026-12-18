@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -74,36 +75,92 @@ func Install(workspace string, src Source, opt InstallOptions) (*Installed, erro
 	if workspace == "" {
 		return nil, fmt.Errorf("plugins: this agent has no workspace")
 	}
+	inst, err := installInto(installSpec{
+		root: filepath.Join(workspace, Dir), src: src, name: opt.Name, replace: opt.Replace,
+		folder: func(name string) string { return name },
+	})
+	if err != nil {
+		return nil, err
+	}
+	st, err := LoadState(workspace)
+	if err != nil {
+		return nil, err
+	}
+	st.SetTrusted(inst.Name, opt.Trust)
+	if err := st.Save(workspace); err != nil {
+		return nil, err
+	}
+	inst.Trusted = opt.Trust
+	return inst, nil
+}
+
+// installSpec is where and how installInto puts a plugin.
+type installSpec struct {
+	root string // the folder plugins are installed in
+	src  Source
+	// name overrides the manifest's name; "" keeps it.
+	name string
+	// folder is the plugin's folder in root, from its name.
+	folder  func(name string) string
+	replace bool
+	anon    bool // fetch as a stranger would (LibraryOptions.Anonymous)
+}
+
+// existsError: the plugin's folder is there already and was not to be
+// replaced.
+type existsError struct{ dest, name string }
+
+func (e *existsError) Error() string {
+	return fmt.Sprintf("plugins: %s already exists (replace it with --replace, or `plugins update %s`)", e.dest, e.name)
+}
+
+// installInto fetches src and puts the plugin it holds in spec.root.
+func installInto(spec installSpec) (*Installed, error) {
+	src := spec.src
 	if src.Path != "" && !local(src.Path) {
 		return nil, fmt.Errorf("plugins: path %q must stay inside the repository", src.Path)
 	}
 
-	fetched, commit, cleanup, err := fetch(src)
+	fetched, commit, cleanup, err := fetch(src, spec.anon)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
 	src.Commit = commit
 
-	from := filepath.Join(fetched, src.Path)
+	// What was fetched is someone else's tree, links included. The plugin is
+	// read from inside it, never through a link out of it: "#kits/x" with
+	// kits a link to a folder of this machine would install that folder, and
+	// a plugin.yaml linked to /dev/zero would be read until memory runs out
+	// — by a gateway fetching on its own, at every start (review #396 C1).
+	from, err := insideFetched(fetched, filepath.Join(fetched, src.Path))
+	if err != nil {
+		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
+	}
+	if info, err := os.Lstat(filepath.Join(from, File)); err != nil || !info.Mode().IsRegular() {
+		if err == nil {
+			err = fmt.Errorf("%s is not a regular file", File)
+		}
+		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
+	}
 	m, err := ParseManifest(from)
 	if err != nil {
 		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
 	}
 	name := m.Name
-	if opt.Name != "" {
-		name = opt.Name
+	if spec.name != "" {
+		name = spec.name
 	}
 	if !ValidName(name) {
 		return nil, fmt.Errorf("plugins: %q is not usable — lowercase letters, digits, - and _", name)
 	}
 
-	root := filepath.Join(workspace, Dir)
-	dest := filepath.Join(root, name)
+	root := spec.root
+	dest := filepath.Join(root, spec.folder(name))
 	_, statErr := os.Stat(dest)
 	exists := statErr == nil
-	if exists && !opt.Replace {
-		return nil, fmt.Errorf("plugins: %s already exists (replace it with --replace, or `plugins update %s`)", dest, name)
+	if exists && !spec.replace {
+		return nil, &existsError{dest, name}
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
@@ -124,24 +181,19 @@ func Install(workspace string, src Source, opt InstallOptions) (*Installed, erro
 	if err := writeSource(stage, src); err != nil {
 		return nil, err
 	}
-	if opt.Name != "" && opt.Name != m.Name {
-		if err := renameManifest(stage, opt.Name); err != nil {
+	if spec.name != "" && spec.name != m.Name {
+		if err := renameManifest(stage, spec.name); err != nil {
 			return nil, err
 		}
 	}
 	if err := swapIn(stage, dest, exists); err != nil {
+		if !exists && isDir(dest) {
+			// Someone else put it there while this one was fetching.
+			return nil, &existsError{dest, name}
+		}
 		return nil, err
 	}
-
-	st, err := LoadState(workspace)
-	if err != nil {
-		return nil, err
-	}
-	st.SetTrusted(name, opt.Trust)
-	if err := st.Save(workspace); err != nil {
-		return nil, err
-	}
-	return &Installed{Name: name, Dir: dest, Source: src, Trusted: opt.Trust, Skipped: skipped, Replaced: exists}, nil
+	return &Installed{Name: name, Dir: dest, Source: src, Skipped: skipped, Replaced: exists}, nil
 }
 
 // Update re-installs a plugin from the source it was installed from.
@@ -208,12 +260,34 @@ func Copy(fromWorkspace, toWorkspace, name string) (*Installed, error) {
 // ReadSource returns where an installed plugin came from.
 func ReadSource(dir string) (Source, error) {
 	var s Source
-	data, err := os.ReadFile(filepath.Join(dir, SourceFile))
+	// A few lines, read on every scoped turn and every library listing: not
+	// through a link, not a FIFO or a device, not without end (review #396
+	// N3).
+	path := filepath.Join(dir, SourceFile)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return s, err
 	}
+	if !info.Mode().IsRegular() {
+		return s, fmt.Errorf("%s is not a regular file", SourceFile)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return s, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSourceFile+1))
+	if err != nil {
+		return s, err
+	}
+	if len(data) > maxSourceFile {
+		return s, fmt.Errorf("%s is over %d bytes", SourceFile, maxSourceFile)
+	}
 	return s, yaml.Unmarshal(data, &s)
 }
+
+// maxSourceFile bounds what ReadSource reads.
+const maxSourceFile = 64 << 10
 
 func writeSource(dir string, s Source) error {
 	data, err := yaml.Marshal(s)
@@ -223,20 +297,27 @@ func writeSource(dir string, s Source) error {
 	return os.WriteFile(filepath.Join(dir, SourceFile), data, 0o644)
 }
 
-// fetch makes the source available as a local folder.
-func fetch(src Source) (dir, commit string, cleanup func(), err error) {
+// fetch makes the source available as a local folder. anon fetches as a
+// stranger would: see LibraryOptions.Anonymous.
+func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error) {
 	cleanup = func() {}
 	u := strings.TrimSpace(src.URL)
 	if u == "" {
 		return "", "", cleanup, fmt.Errorf("plugins: nothing to install from")
 	}
-	localDir := isDir(u)
+	if anon && !anonymousURL(u) {
+		return "", "", cleanup, fmt.Errorf("plugins: %q is not fetched without a person: only %s URLs are — install it with `bomclaw plugins install --project`", u, strings.Join(anonymousSchemes, ", "))
+	}
+	localDir := !anon && isDir(u)
 	if localDir && src.Ref == "" {
 		abs, _ := filepath.Abs(u)
 		return abs, "", cleanup, nil
 	}
 	if !localDir && !gitURL(u) {
 		return "", "", cleanup, fmt.Errorf("plugins: %q is neither a folder nor a git URL (https://, ssh://, git@host:repo)", u)
+	}
+	if src.Ref != "" && !validRef(src.Ref) {
+		return "", "", cleanup, fmt.Errorf("plugins: %q is not a git ref", src.Ref)
 	}
 	tmp, err := os.MkdirTemp("", "bomclaw-plugin-*")
 	if err != nil {
@@ -246,22 +327,158 @@ func fetch(src Source) (dir, commit string, cleanup func(), err error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), cloneTimeout)
 	defer cancel()
-	// ext:: runs arbitrary commands, and a URL is user input.
-	args := []string{"-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet"}
+	var anonHome string
+	if anon {
+		// An empty home: git and curl find no .gitconfig, no .netrc there.
+		if anonHome, err = os.MkdirTemp("", "bomclaw-anon-home-*"); err != nil {
+			cleanup()
+			return "", "", func() {}, err
+		}
+		defer os.RemoveAll(anonHome)
+	}
+	git := func(args ...string) error {
+		// ext:: runs arbitrary commands, and a URL is user input.
+		pre := []string{"-c", "protocol.ext.allow=never"}
+		if anon {
+			// No credential helper — the user's, or the machine's
+			// (osxkeychain sits in the system config) — hands over a stored
+			// token, and no protocol but the anonymous ones is spoken, so an
+			// insteadOf cannot turn the URL into one that uses an SSH key.
+			// The system config is otherwise kept: on Windows it is where
+			// https finds its certificates.
+			pre = append(pre, "-c", "credential.helper=", "-c", "protocol.allow=never")
+			for _, scheme := range anonymousSchemes {
+				pre = append(pre, "-c", "protocol."+strings.TrimSuffix(scheme, "://")+".allow=always")
+			}
+		}
+		cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
+		if anon {
+			cmd.Env = append(anonymousEnv(os.Environ(), anonHome), "GIT_TERMINAL_PROMPT=0")
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	args := []string{"clone", "--depth", "1", "--quiet"}
 	if src.Ref != "" {
 		args = append(args, "--branch", src.Ref)
 	}
-	args = append(args, "--", u, tmp)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
-	if out, err := cmd.CombinedOutput(); err != nil {
+	err = git(append(args, "--", u, tmp)...)
+	if err != nil && isCommitID(src.Ref) {
+		// A commit is not a branch or a tag: fetch it by its id.
+		if rerr := os.RemoveAll(tmp); rerr == nil {
+			err = git("init", "--quiet", tmp)
+		}
+		if err == nil {
+			err = git("-C", tmp, "fetch", "--depth", "1", "--quiet", "--", u, src.Ref)
+		}
+		if err == nil {
+			err = git("-C", tmp, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+		}
+	}
+	if err != nil {
 		cleanup()
-		return "", "", func() {}, fmt.Errorf("plugins: git clone %s: %v: %s", u, err, strings.TrimSpace(string(out)))
+		return "", "", func() {}, fmt.Errorf("plugins: git clone %s: %v", describe(Source{URL: u, Ref: src.Ref}), err)
 	}
 	if out, err := exec.Command("git", "-C", tmp, "rev-parse", "HEAD").Output(); err == nil {
 		commit = strings.TrimSpace(string(out))
 	}
 	return tmp, commit, cleanup, nil
+}
+
+// anonymousEnv is the environment of an anonymous git: the process's,
+// less everything that would let git or curl act as the user — the home it
+// reads .gitconfig and .netrc from (curl sends a .netrc login to whatever
+// host asks, credential helper or not), and every GIT_* variable: the
+// configuration passed in the environment, the programs it would ask for a
+// password, a client certificate (GIT_SSL_CERT/KEY), and GIT_ALLOW_PROTOCOL,
+// which overrides protocol.allow and would let an insteadOf reach ssh or a
+// file again (review #396 M6). Only the certificates git is to believe are
+// kept, and the protocols are set again from anonymousSchemes.
+func anonymousEnv(env []string, home string) []string {
+	out := make([]string, 0, len(env)+4)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch u := strings.ToUpper(k); {
+		case u == "GIT_SSL_CAINFO", u == "GIT_SSL_CAPATH":
+			// whom to believe, not who this is
+		case strings.HasPrefix(u, "GIT_"),
+			u == "HOME", u == "XDG_CONFIG_HOME", u == "USERPROFILE", u == "HOMEDRIVE", u == "HOMEPATH",
+			u == "NETRC", u == "CURL_HOME", u == "SSH_ASKPASS":
+			continue
+		}
+		out = append(out, kv)
+	}
+	protocols := make([]string, 0, len(anonymousSchemes))
+	for _, scheme := range anonymousSchemes {
+		protocols = append(protocols, strings.TrimSuffix(scheme, "://"))
+	}
+	out = append(out, "HOME="+home, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ALLOW_PROTOCOL="+strings.Join(protocols, ":"))
+	if runtime.GOOS == "windows" {
+		out = append(out, "USERPROFILE="+home)
+	}
+	return out
+}
+
+// insideFetched resolves path, which names something in the fetched tree
+// root, and refuses it when a link takes it out of root.
+func insideFetched(root, path string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRoot, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leads outside the repository (a link)", filepath.ToSlash(strings.TrimPrefix(strings.TrimPrefix(path, root), string(filepath.Separator))))
+	}
+	return real, nil
+}
+
+// anonymousSchemes are the URLs an anonymous fetch takes. A variable so a
+// test can fetch a repository on disk.
+var anonymousSchemes = []string{"https://"}
+
+func anonymousURL(u string) bool {
+	for _, p := range anonymousSchemes {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// validRef is a ref git would take, and one that cannot be read as an
+// option or reach outside a folder name (LibraryFolder).
+func validRef(ref string) bool {
+	if ref == "" || len(ref) > 200 || strings.HasPrefix(ref, "-") || strings.HasPrefix(ref, ".") ||
+		strings.Contains(ref, "..") || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".lock") {
+		return false
+	}
+	for _, r := range ref {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// isCommitID says ref is a whole commit id, SHA-1 or SHA-256.
+func isCommitID(ref string) bool {
+	if len(ref) != 40 && len(ref) != 64 {
+		return false
+	}
+	for _, r := range ref {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
 }
 
 func gitURL(u string) bool {

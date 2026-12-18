@@ -64,7 +64,10 @@ type HubPlugin struct {
 	Provides   []string        `json:"provides,omitempty"`
 	Injects    []string        `json:"injects,omitempty"`
 	Source     *plugins.Source `json:"source,omitempty"`
-	Settings   []HubSetting    `json:"settings,omitempty"`
+	// Library: from the machine library (~/.bomclaw/plugins/<name>@<ref>),
+	// where a project's bomclaw.json had it fetched.
+	Library  bool         `json:"library,omitempty"`
+	Settings []HubSetting `json:"settings,omitempty"`
 	// UntrustedReason: why a plugin the project trusted is off now ("code
 	// đổi từ lần trust … — cần trust lại").
 	UntrustedReason string `json:"untrusted_reason,omitempty"`
@@ -257,6 +260,7 @@ func hubRow(p *plugins.Plugin, st plugins.State) HubPlugin {
 		if src, err := plugins.ReadSource(p.Dir); err == nil {
 			h.Source = &src
 		}
+		h.Library = p.Library
 		keys := make([]string, 0, len(p.Config))
 		for key := range p.Config {
 			keys = append(keys, key)

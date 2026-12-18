@@ -29,6 +29,11 @@ const pluginsUsage = `Usage: bomclaw plugins <command> [flags]
   prompt                     The block the agent receives on its next turn
   new <name>                 Scaffold a plugin in this agent's workspace
   install <git-url|folder>   Fetch a plugin (--ref, --path, --name, --replace, --trust)
+  install --project <room id|folder>
+                             Fetch what the project's bomclaw.json declares by
+                             source ({name, source, ref}) into the machine
+                             library ~/.bomclaw/plugins/<name>@<ref>, for every
+                             agent; one already there is not fetched again
   update <name>              Re-fetch an installed plugin from its source (--trust)
   uninstall <name>           Remove a plugin and forget its switches and settings
   migrate                    Move skill folders from skills/ into plugins/ (also runs at gateway start)
@@ -104,13 +109,16 @@ func runPlugins(args []string) {
 		}
 	}
 
-	// plugins.project_scoped, as the agent's turns have it.
+	// plugins.project_scoped, as the agent's turns have it, and the machine
+	// library its scoped loads read.
 	plugins.SetProjectScoped(*scoped || cliProjectScoped(*configPath))
+	plugins.SetLibraryDir(plugins.DefaultLibraryDir())
 
 	projectTrust := (sub == "trust" || sub == "untrust") && *project != ""
 	projectEnable := (sub == "enable" || sub == "disable") && *project != ""
+	projectInstall := sub == "install" && *project != "" && len(pos) == 0
 	var ws string
-	if projectTrust || projectEnable {
+	if projectTrust || projectEnable || projectInstall {
 		// The project's decision, for every agent: no agent's folder needed,
 		// though one is used to find a plugin it installed.
 		ws = optionalWorkspace(*workspace, *configPath)
@@ -123,6 +131,11 @@ func runPlugins(args []string) {
 	} else if st, err := os.Stat(turn); (err != nil || !st.IsDir()) && db != nil && !projectTrust && !projectEnable {
 		c, err := gateway.ResolveProject(db, turn)
 		exitIf(err)
+		// A turn fetches for its own workspace's rooms only, as enable
+		// edits only theirs: the library is the whole machine's.
+		if sc := turnScope(); projectInstall && sc != nil && !channelInScope(db, sc, c.ID) {
+			exitIf(fmt.Errorf("%s is not reachable from this turn", *project))
+		}
 		turn = c.Workspace
 	}
 	need := func(n int) {
@@ -146,6 +159,10 @@ func runPlugins(args []string) {
 		exitIf(err)
 		fmt.Printf("created %s\nEdit %s, then `bomclaw plugins show %s`.\n", dir, plugins.File, pos[0])
 	case "install":
+		if projectInstall {
+			installForProject(turn, *project, *asJSON)
+			return
+		}
 		need(1)
 		inst, err := plugins.Install(ws, plugins.Source{URL: pos[0], Ref: *ref, Path: *subPath},
 			plugins.InstallOptions{Name: *asName, Replace: *replace, Trust: *trust})
@@ -328,6 +345,84 @@ func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (strin
 	return out, notes, nil
 }
 
+// installForProject fetches into the machine library what the project in
+// dir declares by source. A person's install fetches with their git
+// credentials, so a private source works; an agent's, on its turn, is
+// anonymous like the gateway's own. Fetching gives a plugin's code nothing:
+// it waits for the project's trust.
+func installForProject(dir, label string, asJSON bool) {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		exitIf(fmt.Errorf("%q is neither a project folder nor a room this machine knows", label))
+	}
+	// The library is the whole machine's and the owner's turns read it: a
+	// guest workspace's turn does not add to it (review #396 I2).
+	if sc := turnScope(); sc != nil && sc.Workspace != coord.DefaultWorkspaceID {
+		exitIf(fmt.Errorf("the machine's plugin library is filled by the owner's projects only; this turn's workspace (%s) cannot add to it", sc.Workspace))
+	}
+	// From a turn the fetch is anonymous, as the gateway's own: the turn
+	// was told to run this by a line a bomclaw.json put in its prompt, and a
+	// file in a repository must not get the owner's keys used for it
+	// (review #396 I4). A private or SSH source is a person's to install,
+	// in their own terminal.
+	opt := plugins.LibraryOptions{Anonymous: inAgentTurn()}
+	results, err := plugins.InstallDeclared(dir, plugins.LibraryDir(), opt)
+	exitIf(err)
+	failed := false
+	for _, r := range results {
+		if r.Outcome == plugins.LibraryFailed || r.Outcome == plugins.LibraryConflict || r.Outcome == plugins.LibraryBusy {
+			failed = true
+		}
+	}
+	defer func() {
+		if failed {
+			os.Exit(1)
+		}
+	}()
+	if asJSON {
+		b, _ := json.MarshalIndent(results, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	if len(results) == 0 {
+		fmt.Printf("%s declares no plugins in %s — nothing to install\n", label, plugins.ProjectFile)
+		return
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "PLUGIN\tOUTCOME\tWHERE / WHY")
+	var trust []string
+	for _, r := range results {
+		what := r.Dir
+		switch r.Outcome {
+		case plugins.LibraryNoSource:
+			what = "declared by name: the agent's copy, else the library's"
+		case plugins.LibraryInstalled:
+			if r.Commit != "" {
+				what += fmt.Sprintf(" (commit %.12s)", r.Commit)
+			}
+			if r.NeedsTrust {
+				trust = append(trust, r.Plugin.Name)
+			}
+		case plugins.LibraryFailed, plugins.LibraryConflict, plugins.LibraryBusy:
+			what = r.Error
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref), r.Outcome, truncate(what, 110))
+	}
+	w.Flush()
+	for _, name := range trust {
+		fmt.Fprintf(os.Stderr, "note: %s brings code — its commands, env and MCP servers run once the project trusts it: "+
+			"`bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", name, name, label)
+	}
+	if failed && opt.Anonymous {
+		fmt.Fprintf(os.Stderr, "note: from an agent's turn the fetch is anonymous (https, no stored credentials): a private or SSH source is installed by a person — `bomclaw plugins install --project %s` in their own terminal\n", label)
+	}
+	if !plugins.ReadsLibrary(dir) {
+		fmt.Fprintf(os.Stderr, "note: %s is no room of the owner's workspace: turns there do not read the machine library\n", label)
+	}
+	if !plugins.ProjectScopedDefault() {
+		fmt.Fprintln(os.Stderr, "note: plugins.project_scoped is off: turns read the library once it is on")
+	}
+}
+
 // projectTrustCmd records or withdraws a project's trust in a plugin. A
 // person's decision: from inside an agent's turn it is refused, as
 // `bomclaw approve yes` is — an agent that could trust code for itself would
@@ -426,6 +521,8 @@ func pluginList(k *plugins.Kit, asJSON bool) {
 			note = strings.Join(p.Reasons, "; ")
 		} else if p.Untrusted && p.UntrustedReason != "" {
 			note = p.UntrustedReason
+		} else if p.SourceMismatch != "" {
+			note = p.SourceMismatch
 		}
 		status := string(p.Status)
 		if p.Untrusted {
@@ -487,6 +584,9 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 	fmt.Printf("\n%s\n%s\n", p.Dir, orDash(p.Description))
 	for _, r := range p.Reasons {
 		fmt.Printf("  ! %s\n", r)
+	}
+	if p.SourceMismatch != "" {
+		fmt.Printf("  ! %s\n", p.SourceMismatch)
 	}
 	switch {
 	case p.Untrusted && p.UntrustedReason != "" && !p.TrustStale:
