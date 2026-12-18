@@ -306,7 +306,13 @@ func NewMethodHandler(deps Deps) MethodHandler {
 		case "tasks.create":
 			return handleTaskCreate(deps, params)
 		case "tasks.cancel":
-			return handleTaskCancel(deps, params)
+			return handleTaskCancel(ctx, deps, params)
+		case "tasks.restart":
+			return handleTaskRestart(ctx, deps, params)
+		case "tasks.pause":
+			return handleTasksPause(ctx, deps, params)
+		case "tasks.paused":
+			return handleTasksPaused(deps)
 		case "tasks.start":
 			return handleTaskStart(ctx, deps, params)
 		case "tasks.project":

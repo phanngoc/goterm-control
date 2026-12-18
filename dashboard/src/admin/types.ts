@@ -135,6 +135,19 @@ export interface Task {
   // delivered it; it is always https://github.com/<owner>/<repo>/pull/<n>.
   stage?: 'review'
   pr_url?: string
+  // Set when a person cancelled it (coord v43): who, and — on a task taken
+  // down with its parent — the task whose cancel did it. tasks.restart takes
+  // a task with canceled_by and no canceled_with, and brings the rest back.
+  canceled_by?: string
+  canceled_with?: string
+  canceled_from?: string
+}
+
+// The queue's pause switch (tasks.paused / tasks.pause).
+export interface TasksPause {
+  paused: boolean
+  by?: string
+  at?: string
 }
 
 export interface TaskEvent {

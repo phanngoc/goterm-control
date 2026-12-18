@@ -138,6 +138,15 @@ type Task struct {
 	// for work that is not a ticket. It decides what `task start` asks for;
 	// claiming and finishing ignore it. See ticket.go.
 	Level string `json:"level,omitempty"`
+	// CanceledBy is the person who cancelled the task — "" when an agent or
+	// the system did. CanceledWith is the task whose cancel took this one
+	// down with it; "" for the one that was cancelled itself. See
+	// RestartTask.
+	CanceledBy   string `json:"canceled_by,omitempty"`
+	CanceledWith string `json:"canceled_with,omitempty"`
+	// CanceledFrom is the state the cancel took it out of, so a restart puts
+	// a backlog ticket back in the backlog rather than into the queue.
+	CanceledFrom string `json:"canceled_from,omitempty"`
 }
 
 // SessionRef names the CLI session a task's work lives in. Both CLIs keep the
@@ -176,7 +185,7 @@ const taskCols = `id, context_id, created_by, assigned_to, claimed_by, state,
 	max_attempts, depth, created_at, updated_at,
 	parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
 	max_continuations, blocked_on, fail_reason, reported_at, acceptance, channel_id,
-	fruitless_waves, question, level`
+	fruitless_waves, question, level, canceled_by, canceled_with, canceled_from`
 
 // TaskEvent is an append-only record of one state transition.
 type TaskEvent struct {
@@ -432,7 +441,7 @@ func claimSQL(agentID string, channelIDs []string, extra string, extraArgs ...an
 			  AND lease_until <= ?
 			  AND attempts < max_attempts
 			  AND (assigned_to = ? OR (assigned_to = '' AND ` + openToAgent + `))
-			  AND NOT (kind = 'mention' AND continuations = 0)` + in + extra + depsReady + `
+			  AND NOT (kind = 'mention' AND continuations = 0)` + in + extra + depsReady + notPaused + `
 			ORDER BY priority DESC, created_at
 			LIMIT 1
 		)
@@ -502,10 +511,18 @@ func (db *DB) CancelTask(taskID, byAgent string) error {
 // history, not waste. A running child's agent finds out at the end of its run:
 // FinishRun sees the terminal state and records the run against it.
 func (db *DB) CancelTaskTree(taskID, byAgent string) ([]string, error) {
+	return db.cancelTree(taskID, byAgent, "")
+}
+
+// cancelTree is CancelTaskTree with the person who asked for it, if one did:
+// person lands in canceled_by, which is what lets RestartTask bring the tree
+// back. Every descendant it cancels carries canceled_with = taskID.
+func (db *DB) cancelTree(taskID, byAgent, person string) ([]string, error) {
 	now := ts(time.Now())
-	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?,
+			canceled_by = ?, canceled_with = '', canceled_from = state
 		WHERE id = ? AND state IN (?, ?, ?, ?, ?)`,
-		TaskCanceled, now, taskID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
+		TaskCanceled, now, person, taskID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
 	if err != nil {
 		return nil, fmt.Errorf("cancel task: %w", err)
 	}
@@ -521,7 +538,7 @@ func (db *DB) CancelTaskTree(taskID, byAgent string) ([]string, error) {
 	for depth := 0; len(frontier) > 0 && depth < MaxDepth; depth++ {
 		var next []string
 		for _, parent := range frontier {
-			ids, err := db.cancelOpenChildren(parent, now)
+			ids, err := db.cancelOpenChildren(parent, taskID, person, now)
 			if err != nil {
 				return canceled, err
 			}
@@ -536,10 +553,11 @@ func (db *DB) CancelTaskTree(taskID, byAgent string) ([]string, error) {
 	return canceled, nil
 }
 
-func (db *DB) cancelOpenChildren(parentID, now string) ([]string, error) {
-	rows, err := db.conn.Query(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?
+func (db *DB) cancelOpenChildren(parentID, rootID, person, now string) ([]string, error) {
+	rows, err := db.conn.Query(`UPDATE tasks SET state = ?, blocked_on = '', question = '', updated_at = ?,
+			canceled_by = ?, canceled_with = ?, canceled_from = state
 		WHERE parent_id = ? AND state IN (?, ?, ?, ?, ?) RETURNING id`,
-		TaskCanceled, now, parentID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
+		TaskCanceled, now, person, rootID, parentID, TaskSubmitted, TaskWorking, TaskInputRequired, TaskBlocked, TaskBacklog)
 	if err != nil {
 		return nil, fmt.Errorf("cancel children of %s: %w", parentID, err)
 	}
@@ -1009,7 +1027,7 @@ func scanTask(s scanner) (*Task, error) {
 		&lease, &t.Attempts, &t.MaxAttempts, &t.Depth, &created, &updated,
 		&t.ParentID, &t.Kind, &t.ScheduleID, &t.Checkpoint, &t.SessionRef, &t.Continuations,
 		&t.MaxContinuations, &t.BlockedOn, &t.FailReason, &t.ReportedAt, &t.Acceptance,
-		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level); err != nil {
+		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level, &t.CanceledBy, &t.CanceledWith, &t.CanceledFrom); err != nil {
 		return nil, err
 	}
 	t.LeaseUntil = parseTS(lease)

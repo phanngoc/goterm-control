@@ -1097,6 +1097,15 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Se
 				abort(ErrStopped)
 				return
 			}
+			// The queue was paused: stop, and the run goes back to the
+			// queue with its attempt refunded (ErrStopped → RunCanceled).
+			// Read here rather than left as a stop row, which a run that
+			// ended first would leave behind for its next run to trip on.
+			if r.db.TasksPaused().Paused {
+				log.Printf("taskrunner: %s: tasks paused; handing the run back to the queue", taskID)
+				abort(ErrStopped)
+				return
+			}
 			if r.db.WantsInterrupt(taskID) {
 				log.Printf("taskrunner: %s: owner interrupted the run to steer it", taskID)
 				abort(ErrSteered)
