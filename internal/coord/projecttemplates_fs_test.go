@@ -42,7 +42,7 @@ func TestTemplateDoesNotFollowALinkedManifestInACustomerTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(secret, filepath.Join(folder, ProjectManifest)); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 
 	_, err = f.db.CreateProjectWith(f.ws, "leak", "", "an", "", nil, ProjectOptions{Template: "webapp"})
@@ -89,7 +89,7 @@ func TestTemplateDoesNotWriteIntoAnotherTenantThroughALinkedFolder(t *testing.T)
 
 	l, _ := f.db.WorkspaceLayout(f.ws)
 	if err := os.Symlink(victim.Workspace, filepath.Join(l.Projects, "evil")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, tpl := range []string{"webapp", ""} {
 		if _, err := f.db.CreateProjectWith(f.ws, "evil", "PURPOSE-FROM-ACME", "an", "", nil, ProjectOptions{Template: tpl}); err == nil {
@@ -116,7 +116,7 @@ func TestABriefIsNotWrittenThroughADanglingLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(folder, AgentsFile)); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	_, _ = f.db.CreateProjectIn(f.ws, "brief", "GUEST-CONTROLLED-LINE", "an", "", nil)
 	if _, err := os.Lstat(outside); err == nil {
@@ -132,7 +132,7 @@ func TestALinkedFolderInTheOperatorsTreeIsMadeAsBefore(t *testing.T) {
 	dir := t.TempDir()
 	target := t.TempDir()
 	if err := os.Symlink(target, filepath.Join(dir, "linked")); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	if _, err := db.CreateProject("linked", "", "bomclaw", dir, nil); err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestTemplateRefusesALinkedManifestInTheOperatorsTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(shared, filepath.Join(folder, ProjectManifest)); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	if _, err := db.CreateProjectWith(DefaultWorkspaceID, "Shop", "", "bomclaw", dir, nil, ProjectOptions{Template: "webapp"}); err == nil {
 		t.Fatal("a linked bomclaw.json was replaced")
@@ -218,7 +218,7 @@ func TestALinkedProjectsFolderLeadsNowhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Dir(victim.Workspace), l.Projects); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, tpl := range []string{"webapp", ""} {
 		_, err := f.db.CreateProjectWith(f.ws, "site", "", "an", "", nil, ProjectOptions{Template: tpl})
