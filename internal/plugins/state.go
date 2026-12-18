@@ -44,11 +44,18 @@ type State struct {
 	Global []string `yaml:"global,omitempty"`
 }
 
-// SetGlobal marks name global, or takes the mark off.
+// SetGlobal marks name global, or takes the mark off. Marking it global
+// unpins it: a plugin is in every turn or in some projects, not both, so
+// whoever sets one — the CLI's `scope --global` or the hub — undoes the
+// other, and the flag on or off cannot read them two ways.
 func (st *State) SetGlobal(name string, on bool) {
 	st.Global = remove(st.Global, name)
 	if on {
 		st.Global = append(st.Global, name)
+		delete(st.Only, name)
+		if len(st.Only) == 0 {
+			st.Only = nil
+		}
 	}
 	if len(st.Global) == 0 {
 		st.Global = nil
@@ -57,7 +64,9 @@ func (st *State) SetGlobal(name string, on bool) {
 
 func (st State) global(name string) bool { return contains(st.Global, name) }
 
-// SetOnly pins name to the given project folders; none makes it global again.
+// SetOnly pins name to the given project folders; none makes it global again
+// with the flag off (with it on, global is SetGlobal's mark). Pinning takes
+// the global mark off: see SetGlobal.
 func (st *State) SetOnly(name string, dirs []string) {
 	if st.Only == nil {
 		st.Only = map[string][]string{}
@@ -73,6 +82,7 @@ func (st *State) SetOnly(name string, dirs []string) {
 		delete(st.Only, name)
 	} else {
 		st.Only[name] = clean
+		st.SetGlobal(name, false)
 	}
 	if len(st.Only) == 0 {
 		st.Only = nil

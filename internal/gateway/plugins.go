@@ -343,7 +343,12 @@ func handlePluginsMutate(deps Deps, method string, params json.RawMessage) (json
 			st.SetTrusted(p.Name, *p.Trusted)
 		}
 		if p.Projects != nil {
+			// No project is the hub's "global (mọi nơi)": every turn, also
+			// once plugins.project_scoped is on — the CLI's `scope --global`.
 			st.SetOnly(p.Name, pinTo)
+			if len(pinTo) == 0 {
+				st.SetGlobal(p.Name, true)
+			}
 		}
 		if err := st.Save(ws); err != nil {
 			return nil, err

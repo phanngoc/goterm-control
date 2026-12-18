@@ -146,3 +146,27 @@ func TestCLIProjectScoped(t *testing.T) {
 		t.Error("the turn's variable is not read")
 	}
 }
+
+// Inside a turn, `enable --project <room>` reaches only the rooms of the
+// turn's workspace: the file it edits is read by every agent working there
+// (review #388 M5).
+func TestEnableForProjectHeldToTheTurnsWorkspace(t *testing.T) {
+	db := threadTestDB(t)
+	p, dir := testProject(t, db, "trading")
+	ws := t.TempDir()
+	scopeOnce.Do(func() {})
+	t.Cleanup(func() { scopeVal = nil })
+
+	scopeVal = &coord.Scope{Workspace: "w_guest", Agent: "bomclaw"}
+	if _, _, err := enableForProject(db, p.ID, "preview", true, ws); err == nil || !strings.Contains(err.Error(), "not reachable") {
+		t.Fatalf("a guest workspace's turn edited %s: %v", p.ID, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, plugins.ProjectFile)); !os.IsNotExist(err) {
+		t.Fatal("the refused call wrote bomclaw.json")
+	}
+
+	scopeVal = &coord.Scope{Workspace: coord.DefaultWorkspaceID, Agent: "bomclaw"}
+	if out, _, err := enableForProject(db, p.ID, "preview", true, ws); err != nil || !strings.Contains(out, "enabled for") {
+		t.Fatalf("own workspace's turn: %q %v", out, err)
+	}
+}

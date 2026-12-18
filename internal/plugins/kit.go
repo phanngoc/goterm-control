@@ -201,6 +201,21 @@ func (k *Kit) ApplyEnv(env []string) []string {
 	if k.AgentWorkspace != "" {
 		env = append(env, WorkspaceEnv+"="+k.AgentWorkspace)
 	}
+	// The flag is the kit's to say: a gateway started from inside a scoped
+	// turn inherits ScopedEnv=1, and its own turns must not read it.
+	// A copy, not in place: the caller's slice may be shared.
+	for i, kv := range env {
+		if strings.HasPrefix(kv, ScopedEnv+"=") {
+			kept := append([]string(nil), env[:i]...)
+			for _, kv := range env[i+1:] {
+				if !strings.HasPrefix(kv, ScopedEnv+"=") {
+					kept = append(kept, kv)
+				}
+			}
+			env = kept
+			break
+		}
+	}
 	if k.Scoped {
 		env = append(env, ScopedEnv+"=1")
 	}

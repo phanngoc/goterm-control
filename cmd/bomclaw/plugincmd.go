@@ -235,6 +235,8 @@ func runPlugins(args []string) {
 		switch {
 		case len(dirs) == 0 && !*global && plugins.ProjectScopedDefault():
 			fmt.Printf("%s: only in projects that enable it (bomclaw.json \"plugins\") — from the next turn\n", pos[0])
+		case len(dirs) == 0 && !*global:
+			fmt.Printf("%s is global — every turn has it, from the next turn (once plugins.project_scoped is on, only projects that enable it: add --global to keep it in every turn)\n", pos[0])
 		case len(dirs) == 0:
 			fmt.Printf("%s is global — every turn has it, from the next turn\n", pos[0])
 		default:
@@ -279,6 +281,11 @@ func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (strin
 		if err != nil {
 			return "", nil, err
 		}
+		// A turn edits the bomclaw.json of its own workspace's rooms only:
+		// the file is read by every agent that works there.
+		if sc := turnScope(); sc != nil && !channelInScope(db, sc, c.ID) {
+			return "", nil, fmt.Errorf("%s is not reachable from this turn", ref)
+		}
 		dir, label = c.Workspace, c.ID
 	}
 	dir, _ = filepath.Abs(dir)
@@ -297,7 +304,7 @@ func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (strin
 	if err != nil {
 		return "", nil, err
 	}
-	file := filepath.Join(dir, plugins.ProjectFile)
+	file := plugins.ProjectFileFor(dir)
 	var out string
 	switch {
 	case on && changed:

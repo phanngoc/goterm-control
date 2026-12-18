@@ -117,7 +117,7 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 	if st, err := os.Stat(projectDir); err != nil || !st.IsDir() {
 		return false, fmt.Errorf("%s is not a project folder", projectDir)
 	}
-	path := filepath.Join(projectDir, ProjectFile)
+	path := ProjectFileFor(projectDir)
 	var doc []member
 	raw, err := os.ReadFile(path)
 	switch {
@@ -169,19 +169,33 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 		if m.key != "plugins" {
 			next = append(next, m)
 		} else if i == at && len(out) > 0 {
-			b, _ := json.Marshal(out)
-			next = append(next, member{"plugins", b})
+			next = append(next, member{"plugins", rawList(out)})
 		}
 	}
 	if at < 0 && len(out) > 0 {
-		b, _ := json.Marshal(out)
-		next = append(next, member{"plugins", b})
+		next = append(next, member{"plugins", rawList(out)})
 	}
 	b, err := writeObject(next)
 	if err != nil {
 		return false, err
 	}
 	return true, writeAtomic(path, b)
+}
+
+// rawList is a JSON array of entries as they were written. json.Marshal
+// would compact them and escape <, > and & — a git URL's "&" would come back
+// as \u0026 the next time any plugin is turned on.
+func rawList(entries []json.RawMessage) json.RawMessage {
+	var b bytes.Buffer
+	b.WriteByte('[')
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(e)
+	}
+	b.WriteByte(']')
+	return b.Bytes()
 }
 
 // member is one key of a JSON object, its value as written.
@@ -314,6 +328,18 @@ func scopeFor(turn string, pt *ProjectTrust, errs *[]string) *projectScope {
 	return sc
 }
 
+// ProjectFileFor is the bomclaw.json that decides what loads in dir: the
+// nearest one at or above it, as the loader reads it, or dir's own when there
+// is none yet. Writing anywhere else would add a file that shadows it — so
+// enabling a plugin for a subfolder enables it for the whole project the
+// file belongs to, which is what the loader does with it anyway.
+func ProjectFileFor(dir string) string {
+	if d := findProjectFile(dir); d != "" {
+		return filepath.Join(d, ProjectFile)
+	}
+	return filepath.Join(dir, ProjectFile)
+}
+
 // findProjectFile is the folder of the nearest bomclaw.json at or above
 // turn, stopping below the home folder, which is nobody's project.
 func findProjectFile(turn string) string {
@@ -350,10 +376,15 @@ func (sc *projectScope) leftOut(p *Plugin, st State) string {
 		return "" // the project's repo brought it: being there is opting in
 	case sc.declared[p.Name].Name != "":
 		return ""
+	case len(st.Only[p.Name]) > 0:
+		// `only:` is a list of projects that use it, and a pin wins over a
+		// global mark left from before it (SetOnly clears the mark; a state
+		// file edited by hand may still carry both), as it does flag off.
+		if !st.pinnedAway(p.Name, sc.turn) {
+			return ""
+		}
 	case st.global(p.Name):
 		return ""
-	case len(st.Only[p.Name]) > 0 && !st.pinnedAway(p.Name, sc.turn):
-		return "" // `only:` is a list of projects that use it
 	}
 	if dirs := st.Only[p.Name]; len(dirs) > 0 {
 		names := make([]string, len(dirs))
@@ -416,7 +447,23 @@ func (k *Kit) libraryLine() string {
 	ref := k.Project
 	if ref == "" {
 		ref = "<phòng>"
+	} else if !plainArg(ref) {
+		ref = shellQuote(ref) // a folder with a space would break the command
 	}
 	return "\nCó trong thư viện, không nạp ở đây: " + list +
 		". Bật: `bomclaw plugins enable <tên> --project " + ref + "`\n"
+}
+
+// plainArg says a shell takes s as one word as it is: a room id, or a folder
+// path without spaces or quotes.
+func plainArg(s string) bool {
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("_-./~@+:,", r):
+		default:
+			return false
+		}
+	}
+	return s != ""
 }
