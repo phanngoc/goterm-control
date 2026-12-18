@@ -92,8 +92,8 @@ func (db *DB) templateManifest(p *projectPlace, t *ProjectTemplate) (*pendingFil
 	case err == nil && !st.Mode().IsRegular():
 		return nil, fmt.Errorf("template %s: %s is a link or not a file; a template does not replace it", t.ID, ProjectManifest)
 	case err == nil:
-		if raw, err = p.fs.ReadFile(name); err != nil {
-			return nil, fmt.Errorf("template %s: read %s: %w", t.ID, ProjectManifest, p.clean(err))
+		if raw, err = p.readSmall(name, maxManifest); err != nil {
+			return nil, fmt.Errorf("template %s: read %s: %w", t.ID, ProjectManifest, err)
 		}
 		perm = st.Mode().Perm()
 	case !os.IsNotExist(err):
@@ -108,6 +108,11 @@ func (db *DB) templateManifest(p *projectPlace, t *ProjectTemplate) (*pendingFil
 	}
 	return &pendingFile{name: name, data: out, perm: perm}, nil
 }
+
+// maxManifest is the largest bomclaw.json a template reads. The file is a
+// few hundred bytes; one a customer's turn made huge is not read into the
+// host's memory.
+const maxManifest = 1 << 20
 
 // ProjectOptions is what a project can be made with beyond its name.
 type ProjectOptions struct {

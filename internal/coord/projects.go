@@ -116,6 +116,13 @@ func (db *DB) CreateProjectWith(workspaceID, name, purpose, createdBy, projectsD
 		return nil, err
 	}
 	if manifest != nil {
+		// Read again now the room exists: the file is the project's, and a
+		// change made since the check above is kept, not written over.
+		if manifest, err = db.templateManifest(place, tpl); err != nil {
+			return nil, err
+		}
+	}
+	if manifest != nil {
 		if err := place.replace(manifest); err != nil {
 			return nil, fmt.Errorf("template %s: write %s: %w", tpl.ID, ProjectManifest, err)
 		}

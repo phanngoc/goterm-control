@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A customer's sandboxed turn writes anywhere under its tree, projects/
@@ -193,4 +194,104 @@ func TestTemplateKeepsTheManifestAsWritten(t *testing.T) {
 	if !strings.Contains(s, `"preview", "publish", "connectors"`) && !strings.Contains(s, `"preview",`) {
 		t.Errorf("plugins not added:\n%s", s)
 	}
+}
+
+// The whole projects/ folder of a customer's tree linked to another tenant's
+// projects: nothing is made there, with or without a template, and the error
+// does not show where the host keeps either tree.
+func TestALinkedProjectsFolderLeadsNowhere(t *testing.T) {
+	f := newCustomerFixture(t)
+	binh, err := f.db.CreateAccount(NewAccount{Username: "binh", PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.db.CreateWorkspace("Other", "", binh.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	victim, err := f.db.CreateProjectIn(other.ID, "site", "", binh.ID, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := f.db.WorkspaceLayout(f.ws)
+	if err := os.RemoveAll(l.Projects); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(victim.Workspace), l.Projects); err != nil {
+		t.Fatal(err)
+	}
+	for _, tpl := range []string{"webapp", ""} {
+		_, err := f.db.CreateProjectWith(f.ws, "site", "", "an", "", nil, ProjectOptions{Template: tpl})
+		if err == nil {
+			t.Fatalf("template %q: a project was made through a linked projects/", tpl)
+		}
+		if strings.Contains(err.Error(), f.root) {
+			t.Errorf("template %q: the error shows a host path: %v", tpl, err)
+		}
+		noRoom(t, f.db, f.ws, "site")
+	}
+	if _, err := os.Lstat(filepath.Join(victim.Workspace, ProjectManifest)); err == nil {
+		t.Error("CROSS-TENANT WRITE: the other workspace's project got a bomclaw.json")
+	}
+}
+
+// A customer's tree where a folder the layout needs is a file: the error says
+// so without the host's path.
+func TestABrokenCustomerTreeShowsNoHostPath(t *testing.T) {
+	f := newCustomerFixture(t)
+	l, _ := f.db.WorkspaceLayout(f.ws)
+	if err := os.RemoveAll(l.Tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.Tmp, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.db.CreateProjectWith(f.ws, "shop", "", "an", "", nil, ProjectOptions{Template: "webapp"})
+	if err == nil {
+		t.Fatal("a tree with a file for tmp/ was accepted")
+	}
+	if strings.Contains(err.Error(), f.root) {
+		t.Errorf("the error shows a host path: %v", err)
+	}
+}
+
+// bomclaw.json as a FIFO or a huge file: refused, and the host neither
+// hangs reading it nor reads it whole.
+func TestTemplateRefusesAManifestItCannotSafelyRead(t *testing.T) {
+	f := newCustomerFixture(t)
+	l, _ := f.db.WorkspaceLayout(f.ws)
+
+	fifo := filepath.Join(l.Projects, "pipe")
+	if err := os.MkdirAll(fifo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := mkfifo(filepath.Join(fifo, ProjectManifest)); err != nil {
+		t.Skipf("no FIFO here: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.db.CreateProjectWith(f.ws, "pipe", "", "an", "", nil, ProjectOptions{Template: "webapp"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("a FIFO bomclaw.json was accepted")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("making a project hung on a FIFO bomclaw.json")
+	}
+
+	big := filepath.Join(l.Projects, "big")
+	if err := os.MkdirAll(big, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	huge := "{\"x\": \"" + strings.Repeat("a", 2<<20) + "\"}"
+	if err := os.WriteFile(filepath.Join(big, ProjectManifest), []byte(huge), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.CreateProjectWith(f.ws, "big", "", "an", "", nil, ProjectOptions{Template: "webapp"}); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("a 2 MB bomclaw.json: %v, want too large", err)
+	}
+	noRoom(t, f.db, f.ws, "big")
 }

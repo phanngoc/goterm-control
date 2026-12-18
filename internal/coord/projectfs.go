@@ -3,11 +3,13 @@ package coord
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -78,10 +80,51 @@ func (p *projectPlace) show() string {
 // clean takes the host's path out of an error about a file in a customer's
 // tree.
 func (p *projectPlace) clean(err error) error {
-	if err == nil || !p.tree {
+	if !p.tree {
 		return err
 	}
-	return errors.New(strings.ReplaceAll(err.Error(), p.base+string(filepath.Separator), ""))
+	return stripRoot(err, p.base)
+}
+
+// stripRoot is err with a customer tree's root taken out of the paths it
+// names: what is under it stays, relative; the root itself reads as ".".
+func stripRoot(err error, root string) error {
+	if err == nil || root == "" {
+		return err
+	}
+	root = filepath.Clean(root)
+	msg := strings.ReplaceAll(err.Error(), root+string(filepath.Separator), "")
+	return errors.New(strings.ReplaceAll(msg, root, "."))
+}
+
+// readSmall reads a regular file of at most max bytes. One open, then a
+// check of what was opened: a FIFO or a device swapped in after an Lstat is
+// neither waited on (O_NONBLOCK) nor read, and a file grown huge is refused
+// rather than read whole.
+func (p *projectPlace) readSmall(name string, max int64) ([]byte, error) {
+	f, err := p.fs.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, p.clean(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, p.clean(err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", filepath.Base(name))
+	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("%s is too large (%d bytes, at most %d)", filepath.Base(name), st.Size(), max)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, p.clean(err)
+	}
+	if int64(len(raw)) > max {
+		return nil, fmt.Errorf("%s is too large (more than %d bytes)", filepath.Base(name), max)
+	}
+	return raw, nil
 }
 
 // placeProject is where workspaceID's project name gets its folder. The
@@ -102,7 +145,7 @@ func (db *DB) placeProject(workspaceID, name, projectsDir string) (*projectPlace
 			// A customer's projects live in its own tree, where its turns and
 			// its publish builds can reach them (layout.go).
 			if err := l.Ensure(); err != nil {
-				return nil, err
+				return nil, stripRoot(err, l.Root)
 			}
 			ws = filepath.Join(l.Projects, slug(name))
 			rel, err := filepath.Rel(l.Root, ws)
@@ -111,7 +154,7 @@ func (db *DB) placeProject(workspaceID, name, projectsDir string) (*projectPlace
 			}
 			root, err := os.OpenRoot(l.Root)
 			if err != nil {
-				return nil, fmt.Errorf("workspace %s: %w", workspaceID, err)
+				return nil, fmt.Errorf("workspace %s: %w", workspaceID, stripRoot(err, l.Root))
 			}
 			return &projectPlace{ws: ws, fs: root, rel: rel, tree: true, base: filepath.Clean(l.Root)}, nil
 		}
