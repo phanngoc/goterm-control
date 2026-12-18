@@ -47,6 +47,19 @@ func (db *DB) CreateProject(name, purpose, createdBy, projectsDir string, member
 // folders stay where they always were; another workspace's live under a folder
 // named for it, so two companies' "website" projects are two folders.
 func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir string, members []Member) (*Channel, error) {
+	return db.CreateProjectWith(workspaceID, name, purpose, createdBy, projectsDir, members, ProjectOptions{})
+}
+
+// CreateProjectWith is CreateProjectIn with options: a template writes the
+// plugins its kind of project uses into the new folder's bomclaw.json
+// (projecttemplates.go). An unknown template is refused before the room
+// exists. A project that already exists is returned as it is, template or
+// not — what it declares by now is its own.
+func (db *DB) CreateProjectWith(workspaceID, name, purpose, createdBy, projectsDir string, members []Member, opt ProjectOptions) (*Channel, error) {
+	tpl, err := opt.projectTemplate()
+	if err != nil {
+		return nil, err
+	}
 	c, err := db.CreateChannelIn(workspaceID, name, ChannelPublic, purpose, createdBy, members)
 	if err != nil {
 		return nil, err
@@ -83,6 +96,11 @@ func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir
 	}
 	if err := seedAgentsFile(ws, c, purpose); err != nil {
 		return nil, err
+	}
+	if tpl != nil {
+		if err := seedProjectPlugins(ws, db.templatePlugins(tpl)); err != nil {
+			return nil, fmt.Errorf("template %s: %w", tpl.ID, err)
+		}
 	}
 	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, StorePath(ws), c.ID); err != nil {
 		return nil, fmt.Errorf("record workspace for %s: %w", c.ID, err)

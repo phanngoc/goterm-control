@@ -172,11 +172,19 @@ func runChannel(args []string) {
 		members := fs.String("members", "", "Comma-separated agent ids to add (the owner is always in)")
 		plain := fs.Bool("no-workspace", false, "A room with no project folder behind it")
 		projectsDir := fs.String("projects-dir", "", "Where project folders live (default ~/goterm-projects)")
+		template := fs.String("template", "", "Kind of project, which writes the plugins it uses into its bomclaw.json: "+
+			strings.Join(coord.ProjectTemplateIDs(), ", "))
 		name, _ := parseLeading(fs, rest)
 		if name == "" {
-			fmt.Fprintln(os.Stderr, "Usage: bomclaw ch new <name> [--purpose ...] [--members a,b]")
+			fmt.Fprintln(os.Stderr, "Usage: bomclaw ch new <name> [--purpose ...] [--members a,b] [--template "+
+				strings.Join(coord.ProjectTemplateIDs(), "|")+"]")
 			os.Exit(1)
 		}
+		if *plain && strings.TrimSpace(*template) != "" {
+			fmt.Fprintln(os.Stderr, "ch new: --template writes the project folder's bomclaw.json, and --no-workspace makes a room with no folder; drop one")
+			os.Exit(1)
+		}
+		opt := coord.ProjectOptions{Template: *template}
 
 		db := openCoord(*dbPath)
 		defer db.Close()
@@ -201,8 +209,9 @@ func runChannel(args []string) {
 		// the work to land. --no-workspace opts out for a room that is only a
 		// room, the way #general is.
 		var (
-			c   *coord.Channel
-			err error
+			c       *coord.Channel
+			err     error
+			existed bool // a project already: what it declares is its own
 		)
 		switch {
 		case sc != nil:
@@ -221,12 +230,17 @@ func runChannel(args []string) {
 			if *plain {
 				c, err = db.CreateChannelIn(sc.Workspace, name, coord.ChannelPublic, *purpose, me, list)
 			} else {
-				c, err = db.CreateProjectIn(sc.Workspace, name, *purpose, me, "", list)
+				c, err = db.CreateProjectWith(sc.Workspace, name, *purpose, me, "", list, opt)
 			}
 		case *plain:
 			c, err = db.CreateChannel("", name, coord.ChannelPublic, *purpose, me, list)
 		default:
-			c, err = db.CreateProject(name, *purpose, me, *projectsDir, list)
+			if id, e := db.ChannelIDIn(coord.DefaultWorkspaceID, name); e == nil {
+				if old, e := db.GetChannel(id); e == nil && old.Workspace != "" {
+					existed = true
+				}
+			}
+			c, err = db.CreateProjectWith(coord.DefaultWorkspaceID, name, *purpose, me, *projectsDir, list, opt)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ch new: %v\n", err)
@@ -243,6 +257,9 @@ func runChannel(args []string) {
 				fmt.Printf("preview:   declared in %s\n", gateway.PreviewManifest)
 			} else {
 				fmt.Printf("preview:   none yet. Once there is something to look at: bomclaw preview init %s (skill: preview)\n", c.ID)
+			}
+			if tpl, ok := coord.ProjectTemplateByID(*template); ok {
+				printTemplatePlugins(c.Workspace, tpl.ID, existed)
 			}
 		}
 
@@ -598,4 +615,22 @@ Usage: bomclaw ch <command>
 A channel is a place: everyone in it reads everything, so another agent can
 pick up what you are doing without being told. Only an @mention wakes anybody
 — write @bomclaw2 when you need an answer, and just post when you do not.`))
+}
+
+// printTemplatePlugins says what a template turned on, read back from the
+// file: that list, not the template's, is what the project's turns load.
+func printTemplatePlugins(dir, template string, existed bool) {
+	if existed {
+		fmt.Printf("plugins:   template %s not applied: the project already existed\n", template)
+		return
+	}
+	names, err := coord.DeclaredPlugins(dir)
+	switch {
+	case err != nil:
+		fmt.Printf("plugins:   %v\n", err)
+	case len(names) == 0:
+		fmt.Printf("plugins:   none (template %s)\n", template)
+	default:
+		fmt.Printf("plugins:   %s (template %s, in %s)\n", strings.Join(names, ", "), template, coord.ProjectManifest)
+	}
 }
