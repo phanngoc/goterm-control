@@ -88,11 +88,7 @@ func (d Deps) later(f func()) {
 		go f()
 		return
 	}
-	d.Background.Add(1)
-	go func() {
-		defer d.Background.Done()
-		f()
-	}()
+	d.Background.Go(f)
 }
 
 // PokeHandler is the HTTP side of the doorbell. poke is the local runner's

@@ -23,20 +23,31 @@ import (
 func TestRingsAfterTheAnswerAreCountedInBackground(t *testing.T) {
 	cases := []struct {
 		method string
-		params func(cdb *coord.DB) map[string]any
+		params func(t *testing.T, cdb *coord.DB) map[string]any
 	}{
-		{"tasks.unblock", func(cdb *coord.DB) map[string]any {
+		{"tasks.unblock", func(t *testing.T, cdb *coord.DB) map[string]any {
 			blockedTask(t, cdb)
-			waiting, _ := cdb.WaitingOnPerson(1)
+			waiting, err := cdb.WaitingOnPerson(1)
+			if err != nil || len(waiting) != 1 {
+				t.Fatalf("waiting on a person: %v, %d tasks", err, len(waiting))
+			}
 			return map[string]any{"id": waiting[0].Task.ID, "note": "làm đi"}
 		}},
-		{"tasks.create", func(*coord.DB) map[string]any {
+		{"tasks.create", func(*testing.T, *coord.DB) map[string]any {
 			return map[string]any{"title": "dựng trang", "assigned_to": "bomclaw2"}
 		}},
-		{"tasks.resume", func(cdb *coord.DB) map[string]any {
-			task, _ := cdb.CreateTask(coord.NewTask{Title: "x", CreatedBy: "owner", AssignedTo: "bomclaw2"})
-			c, _ := cdb.ClaimTask("bomclaw2")
-			_ = cdb.FinishTask(c.ID, "bomclaw2", coord.TaskFailed, "hết lượt", c.Attempts)
+		{"tasks.resume", func(t *testing.T, cdb *coord.DB) map[string]any {
+			task, err := cdb.CreateTask(coord.NewTask{Title: "x", CreatedBy: "owner", AssignedTo: "bomclaw2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := cdb.ClaimTask("bomclaw2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cdb.FinishTask(c.ID, "bomclaw2", coord.TaskFailed, "hết lượt", c.Attempts); err != nil {
+				t.Fatal(err)
+			}
 			return map[string]any{"id": task.ID}
 		}},
 	}
@@ -50,21 +61,26 @@ func TestRingsAfterTheAnswerAreCountedInBackground(t *testing.T) {
 				_, _ = w.Write(pokeResult)
 			}))
 			defer door.Close()
-			defer close(release)
 
+			// Deferred in reverse so that, on a failing path too, the ring is
+			// released, then waited for, and only then is the database closed:
+			// otherwise a red run also prints the very TempDir error this test
+			// guards against.
 			cdb, err := coord.Open(filepath.Join(t.TempDir(), "coord.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer cdb.Close()
+			bg := new(sync.WaitGroup)
+			defer bg.Wait()
+			defer close(release)
 			addr := "ws://" + strings.TrimPrefix(door.URL, "http://") + "/ws"
 			if err := cdb.RegisterAgent(coord.Agent{ID: "bomclaw2", WSAddr: addr}); err != nil {
 				t.Fatal(err)
 			}
 
-			bg := new(sync.WaitGroup)
 			call := NewMethodHandler(Deps{Coord: cdb, AgentID: "bomclaw", Background: bg})
-			raw, _ := json.Marshal(tc.params(cdb))
+			raw, _ := json.Marshal(tc.params(t, cdb))
 			if _, err := call(context.Background(), tc.method, raw); err != nil {
 				t.Fatalf("%s: %v", tc.method, err)
 			}
