@@ -214,16 +214,29 @@ func TestPluginsInstallForProjectCLI(t *testing.T) {
 
 	lib := filepath.Join(dir, "library")
 	ws := t.TempDir()
-	env := []string{plugins.LibraryEnv + "=" + lib}
+	// A person in their own terminal: runCLI is an agent's turn otherwise.
+	env := []string{plugins.LibraryEnv + "=" + lib, "BOMCLAW_AGENT_ID="}
 
 	// A guest workspace's turn does not fetch for another workspace's room:
-	// the library is the whole machine's (as enable, review #388 M5).
+	// the library is the whole machine's (as enable, review #388 M5)…
 	guest := append([]string{`BOMCLAW_SCOPE={"workspace":"w_guest","agent":"bomclaw","via":"turn"}`}, env...)
 	if out, errOut, code := runCLIEnv(t, dbPath, guest, "plugins", "install", "--project", p.ID); code == 0 || !strings.Contains(errOut, "not reachable") {
 		t.Fatalf("a guest turn installed for %s: exit %d\n%s\n%s", p.ID, code, out, errOut)
 	}
-	if _, err := os.Stat(lib); !os.IsNotExist(err) {
-		t.Fatalf("the refused install touched the library: %v", err)
+	// …nor for a folder: the owner's turns read what it would put there
+	// (review #396 I2).
+	if out, errOut, code := runCLIEnv(t, dbPath, guest, "plugins", "install", "--project", proj); code == 0 || !strings.Contains(errOut, "owner's projects only") {
+		t.Fatalf("a guest turn installed for a folder: exit %d\n%s\n%s", code, out, errOut)
+	}
+	// An agent's turn fetches anonymously: https only, so the file:// source
+	// here is refused, with a word on who installs it (review #396 I4).
+	turn := []string{plugins.LibraryEnv + "=" + lib}
+	if out, errOut, code := runCLIEnv(t, dbPath, turn, "plugins", "install", "--project", p.ID); code != 1 ||
+		!strings.Contains(out, "failed") || !strings.Contains(errOut, "installed by a person") {
+		t.Fatalf("a turn fetched with the user's git: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(lib, "forge@v1.0.0")); !os.IsNotExist(err) {
+		t.Fatalf("the refused installs touched the library: %v", err)
 	}
 
 	out, errOut, code := runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)

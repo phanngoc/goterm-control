@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -127,7 +128,21 @@ func installInto(spec installSpec) (*Installed, error) {
 	defer cleanup()
 	src.Commit = commit
 
-	from := filepath.Join(fetched, src.Path)
+	// What was fetched is someone else's tree, links included. The plugin is
+	// read from inside it, never through a link out of it: "#kits/x" with
+	// kits a link to a folder of this machine would install that folder, and
+	// a plugin.yaml linked to /dev/zero would be read until memory runs out
+	// — by a gateway fetching on its own, at every start (review #396 C1).
+	from, err := insideFetched(fetched, filepath.Join(fetched, src.Path))
+	if err != nil {
+		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
+	}
+	if info, err := os.Lstat(filepath.Join(from, File)); err != nil || !info.Mode().IsRegular() {
+		if err == nil {
+			err = fmt.Errorf("%s is not a regular file", File)
+		}
+		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
+	}
 	m, err := ParseManifest(from)
 	if err != nil {
 		return nil, fmt.Errorf("plugins: %s is not a usable plugin: %w", describe(src), err)
@@ -290,6 +305,15 @@ func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error
 
 	ctx, cancel := context.WithTimeout(context.Background(), cloneTimeout)
 	defer cancel()
+	var anonHome string
+	if anon {
+		// An empty home: git and curl find no .gitconfig, no .netrc there.
+		if anonHome, err = os.MkdirTemp("", "bomclaw-anon-home-*"); err != nil {
+			cleanup()
+			return "", "", func() {}, err
+		}
+		defer os.RemoveAll(anonHome)
+	}
 	git := func(args ...string) error {
 		// ext:: runs arbitrary commands, and a URL is user input.
 		pre := []string{"-c", "protocol.ext.allow=never"}
@@ -308,8 +332,7 @@ func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error
 		cmd := exec.CommandContext(ctx, "git", append(pre, args...)...)
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0") // never hang on a password prompt
 		if anon {
-			// Not the user's own configuration: its helpers, its insteadOf.
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull)
+			cmd.Env = append(anonymousEnv(os.Environ(), anonHome), "GIT_TERMINAL_PROMPT=0")
 		}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
@@ -341,6 +364,50 @@ func fetch(src Source, anon bool) (dir, commit string, cleanup func(), err error
 		commit = strings.TrimSpace(string(out))
 	}
 	return tmp, commit, cleanup, nil
+}
+
+// anonymousEnv is the environment of an anonymous git: the process's,
+// less everything that would let git or curl act as the user — the home it
+// reads .gitconfig and .netrc from (curl sends a .netrc login to whatever
+// host asks, credential helper or not), the configuration passed in the
+// environment, and the programs it would ask for a password.
+func anonymousEnv(env []string, home string) []string {
+	out := make([]string, 0, len(env)+3)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch {
+		case strings.EqualFold(k, "HOME"), strings.EqualFold(k, "XDG_CONFIG_HOME"),
+			strings.EqualFold(k, "USERPROFILE"), strings.EqualFold(k, "HOMEDRIVE"), strings.EqualFold(k, "HOMEPATH"),
+			strings.EqualFold(k, "NETRC"), strings.EqualFold(k, "CURL_HOME"),
+			strings.EqualFold(k, "GIT_ASKPASS"), strings.EqualFold(k, "SSH_ASKPASS"),
+			strings.HasPrefix(strings.ToUpper(k), "GIT_CONFIG"), strings.HasPrefix(strings.ToUpper(k), "GIT_SSH"):
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "HOME="+home, "GIT_CONFIG_GLOBAL="+os.DevNull)
+	if runtime.GOOS == "windows" {
+		out = append(out, "USERPROFILE="+home)
+	}
+	return out
+}
+
+// insideFetched resolves path, which names something in the fetched tree
+// root, and refuses it when a link takes it out of root.
+func insideFetched(root, path string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRoot, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s leads outside the repository (a link)", filepath.ToSlash(strings.TrimPrefix(strings.TrimPrefix(path, root), string(filepath.Separator))))
+	}
+	return real, nil
 }
 
 // anonymousSchemes are the URLs an anonymous fetch takes. A variable so a

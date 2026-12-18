@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/url"
@@ -128,9 +129,16 @@ func gitHubName(s string) bool {
 }
 
 // sameSource says an installed plugin came from where src points.
+// No ref and "HEAD" are one folder (LibraryFolder), so one ref.
 func sameSource(installed, src Source) bool {
 	norm := func(u string) string { return strings.TrimSuffix(strings.TrimSuffix(u, "/"), ".git") }
-	return norm(installed.URL) == norm(src.URL) && strings.Trim(installed.Path, "/") == src.Path && installed.Ref == src.Ref
+	ref := func(r string) string {
+		if r == headRef {
+			return ""
+		}
+		return r
+	}
+	return norm(installed.URL) == norm(src.URL) && strings.Trim(installed.Path, "/") == src.Path && ref(installed.Ref) == ref(src.Ref)
 }
 
 // libraryEntry is one folder of the library.
@@ -193,13 +201,17 @@ func (sc *projectScope) fromLibrary(entries []libraryEntry) []libraryEntry {
 			want := LibraryFolder(d.Name, d.Ref)
 			src, err := ParseSource(d.Source, d.Ref)
 			for _, e := range list {
-				if filepath.Base(e.dir) != want {
-					continue
-				}
-				if err == nil && sameSource(e.src, src) {
+				base := filepath.Base(e.dir)
+				switch {
+				case err != nil:
+				case base == want && sameSource(e.src, src):
 					out = append(out, e)
-				} else if err == nil {
+				case base == want:
 					sc.conflict[name] = fmt.Sprintf("thư viện máy đã có %s nhưng từ nguồn khác (%s), không dùng", want, orUnknown(describe(e.src)))
+				case strings.EqualFold(base, want) && sameFolder(filepath.Join(filepath.Dir(e.dir), want), e.dir):
+					// A file system that folds case — macOS by default — has
+					// one folder for both refs: installing would only find it.
+					sc.conflict[name] = fmt.Sprintf("thư viện máy đã có %s, cùng một thư mục với %s trên ổ không phân biệt hoa/thường; không dùng — sửa ref trong %s cho khớp", base, want, ProjectFile)
 				}
 			}
 			continue
@@ -213,6 +225,16 @@ func (sc *projectScope) fromLibrary(entries []libraryEntry) []libraryEntry {
 		out = append(out, list[0])
 	}
 	return out
+}
+
+// sameFolder says two paths name one folder.
+func sameFolder(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
 }
 
 func orUnknown(s string) string {
@@ -384,15 +406,33 @@ func libraryHas(dir string, src Source) (bool, string) {
 }
 
 // lockLibraryFolder takes the install lock of one library folder: a file
-// created exclusively beside it, dot-named so Load passes it by.
+// created exclusively beside it, dot-named so Load passes it by. The lock
+// holds a token of its own, and unlock removes it only while it still holds
+// that token: a process that took over a lock it found stale must not have
+// it removed by the one it took it from.
 func lockLibraryFolder(root, folder string) (func(), error) {
 	path := filepath.Join(root, "."+folder+".lock")
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return nil, err
+	}
+	token := fmt.Sprintf("%d %s %x\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339), b)
 	for attempt := 0; attempt < 2; attempt++ {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
-			fmt.Fprintf(f, "%d %s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
-			f.Close()
-			return func() { os.Remove(path) }, nil
+			_, werr := f.WriteString(token)
+			if cerr := f.Close(); werr == nil {
+				werr = cerr
+			}
+			if werr != nil {
+				os.Remove(path)
+				return nil, werr
+			}
+			return func() {
+				if got, err := os.ReadFile(path); err == nil && string(got) == token {
+					os.Remove(path)
+				}
+			}, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -406,11 +446,35 @@ func lockLibraryFolder(root, folder string) (func(), error) {
 	return nil, errLibraryBusy
 }
 
-// InstallDeclared fetches into the library at root every plugin the project
-// at dir declares with a source and the library lacks — `bomclaw plugins
-// install --project`, and a gateway's sweep at start. The bomclaw.json is
-// the one a turn in dir reads: dir's own, or the nearest above it.
-func InstallDeclared(dir, root string, opt LibraryOptions) ([]LibraryResult, error) {
+// CleanLibrary removes what a process that died mid-install left in the
+// library — a staging folder (.install-*) or a lock — once it is older than
+// any install may take. Load passes them by; nothing else would remove them.
+func CleanLibrary(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var gone []string
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasPrefix(n, ".install-") && !(strings.HasPrefix(n, ".") && strings.HasSuffix(n, ".lock")) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < libraryLockStale {
+			continue
+		}
+		if os.RemoveAll(filepath.Join(root, n)) == nil {
+			gone = append(gone, n)
+		}
+	}
+	return gone
+}
+
+// DeclaredPlugins is what a turn in dir reads from bomclaw.json "plugins":
+// dir's own file or the nearest above it, a name declared twice being its
+// last declaration — in the order names first appear.
+func DeclaredPlugins(dir string) ([]ProjectPlugin, error) {
 	pf := findProjectFile(absOrEmpty(dir))
 	if pf == "" {
 		return nil, nil
@@ -419,7 +483,6 @@ func InstallDeclared(dir, root string, opt LibraryOptions) ([]LibraryResult, err
 	if err != nil {
 		return nil, err
 	}
-	// As scopeFor reads it: a name declared twice is the last declaration.
 	last := map[string]ProjectPlugin{}
 	var order []string
 	for _, pp := range list {
@@ -428,9 +491,25 @@ func InstallDeclared(dir, root string, opt LibraryOptions) ([]LibraryResult, err
 		}
 		last[pp.Name] = pp
 	}
-	out := make([]LibraryResult, 0, len(order))
+	out := make([]ProjectPlugin, 0, len(order))
 	for _, name := range order {
-		out = append(out, InstallToLibrary(root, last[name], opt))
+		out = append(out, last[name])
+	}
+	return out, nil
+}
+
+// InstallDeclared fetches into the library at root every plugin the project
+// at dir declares with a source and the library lacks — `bomclaw plugins
+// install --project`. The declarations are the ones a turn in dir reads
+// (DeclaredPlugins).
+func InstallDeclared(dir, root string, opt LibraryOptions) ([]LibraryResult, error) {
+	list, err := DeclaredPlugins(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LibraryResult, 0, len(list))
+	for _, pp := range list {
+		out = append(out, InstallToLibrary(root, pp, opt))
 	}
 	return out, nil
 }

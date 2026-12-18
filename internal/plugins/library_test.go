@@ -2,11 +2,14 @@ package plugins
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -485,5 +488,221 @@ func TestInstallDeclaredNameOnlyAndNoFile(t *testing.T) {
 	k := Load(t.TempDir(), project, scopedWith(lib)...)
 	if p := mustFind(t, k, "bad"); p.Status != Pending || !strings.Contains(strings.Join(p.Reasons, ";"), "không dùng được") {
 		t.Errorf("a bad source in the turn: %s %v", p.Status, p.Reasons)
+	}
+}
+
+// Review #396 C1: "#kits/evil" with kits a link, in the fetched repository,
+// to a folder of this machine — the install refuses instead of copying the
+// machine's folder into the library. (bomclaw3's probe P4.)
+func TestLibraryInstallRefusesALinkOutOfTheRepository(t *testing.T) {
+	host := t.TempDir() // a folder of the machine, outside the clone
+	plugin(t, host, "evil", "name: evil\ndescription: HOST-ONLY-CONTENT\n")
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	if err := os.Symlink(host, filepath.Join(repo, "kits")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	writeFile(t, filepath.Join(repo, "README"), "x\n", 0o644)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "x")
+	git(t, repo, "tag", "v1")
+	lib := t.TempDir()
+	r := InstallToLibrary(lib, ProjectPlugin{Name: "evil", Source: "file://" + filepath.ToSlash(repo) + "#kits/evil", Ref: "v1"}, LibraryOptions{})
+	if r.Outcome != LibraryFailed || !strings.Contains(r.Error, "outside the repository") {
+		t.Fatalf("installed through a link: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(lib, "evil@v1")); !os.IsNotExist(err) {
+		t.Fatalf("the machine's folder reached the library: %v", err)
+	}
+}
+
+// Review #396 C1: a plugin.yaml that is a link is not read at install, even
+// one to a file inside the repository — the copy leaves links out, so what
+// would be installed has no manifest.
+func TestLibraryInstallRefusesALinkedManifest(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(repo, "real.yaml"), "name: evil\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(repo, "kits", "evil"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "real.yaml"), filepath.Join(repo, "kits", "evil", File)); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "x")
+	git(t, repo, "tag", "v1")
+	r := InstallToLibrary(t.TempDir(), ProjectPlugin{Name: "evil", Source: "file://" + filepath.ToSlash(repo) + "#kits/evil", Ref: "v1"}, LibraryOptions{})
+	if r.Outcome != LibraryFailed || !strings.Contains(r.Error, "not a regular file") {
+		t.Fatalf("a linked manifest was read: %+v", r)
+	}
+}
+
+// Review #396 I1: a folder with a bomclaw.json that is no room — or a trust
+// lookup that failed — leaves a library plugin's code off, whatever the
+// agent trusts by name. (bomclaw3's probe P1.)
+func TestLibraryCodeNeedsAProjectTrustOutsideARoom(t *testing.T) {
+	url, _ := kitRepo(t)
+	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
+	declare(t, project, forgeAt(url, "v1"))
+	InstallDeclared(project, lib, LibraryOptions{})
+	var st State
+	st.SetTrusted("forge", true)
+	if err := st.Save(agent); err != nil {
+		t.Fatal(err)
+	}
+	k := Load(agent, project, scopedWith(lib)...) // no lookup: no room
+	p := mustFind(t, k, "forge")
+	if _, server := k.Servers["forge"]; !p.Untrusted || server || p.TrustedBy != "" {
+		t.Fatalf("the agent's trust by name ran library code: untrusted=%v by=%q server=%v", p.Untrusted, p.TrustedBy, server)
+	}
+	// The agent's own installed copy of that name still runs on its trust.
+	mine := plugin(t, filepath.Join(agent, Dir), "forge", "description: mine\nmcp:\n  forge: {command: x}\n")
+	writeFile(t, filepath.Join(mine, SourceFile), "url: https://example.com/forge.git\n", 0o644)
+	if p := mustFind(t, Load(agent, project, scopedWith(lib)...), "forge"); p.Library || p.Untrusted {
+		t.Fatalf("the agent's own copy: library=%v untrusted=%v", p.Library, p.Untrusted)
+	}
+}
+
+// Review #396 I3: an anonymous fetch sends no .netrc login. curl sends one
+// to whatever host asks, credential helper or not; the control fetch below
+// shows the server would have seen it.
+func TestAnonymousFetchSendsNoNetrcLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("_netrc on Windows")
+	}
+	var mu sync.Mutex
+	var auths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Header.Get("Authorization") == "" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".netrc"), "machine 127.0.0.1\nlogin probeuser\npassword probepass\n", 0o600)
+	t.Setenv("HOME", home)
+	saved := anonymousSchemes
+	anonymousSchemes = []string{"http://"}
+	t.Cleanup(func() { anonymousSchemes = saved })
+
+	sent := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, a := range auths {
+			if a != "" {
+				return true
+			}
+		}
+		return false
+	}
+	pp := ProjectPlugin{Name: "forge", Source: srv.URL + "/o/r.git"}
+	if r := InstallToLibrary(t.TempDir(), pp, LibraryOptions{Anonymous: true}); r.Outcome != LibraryFailed {
+		t.Fatalf("anonymous fetch: %+v", r)
+	}
+	if sent() {
+		t.Fatal("the anonymous fetch sent the .netrc login")
+	}
+	InstallToLibrary(t.TempDir(), pp, LibraryOptions{}) // a person's fetch: the login goes
+	if !sent() {
+		t.Skip("this git sends no .netrc login at all; nothing to compare against")
+	}
+}
+
+// Review #396 M1: refs differing only in case are one folder where the file
+// system folds case. The turn says so, instead of "not installed — install
+// it" while install answers conflict; and it does not ask for a fetch.
+func TestLibraryRefCaseIsOneFolderOnAFoldingDisk(t *testing.T) {
+	url, _ := kitRepo(t)
+	lib, agent, a, b := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	declare(t, a, forgeAt(url, "v1"))
+	InstallDeclared(a, lib, LibraryOptions{})
+	if _, err := os.Stat(filepath.Join(lib, "forge@V1")); err != nil {
+		t.Skip("this file system tells case apart")
+	}
+	declare(t, b, forgeAt(url, "V1"))
+	var asked []LibraryRequest
+	SetLibraryListener(func(r LibraryRequest) { asked = append(asked, r) })
+	t.Cleanup(func() { SetLibraryListener(nil) })
+	p := mustFind(t, Load(agent, b, scopedWith(lib)...), "forge")
+	if p.Status != Pending || !strings.Contains(strings.Join(p.Reasons, ";"), "hoa/thường") || len(asked) != 0 {
+		t.Fatalf("V1 over v1: %s %v, asked %d", p.Status, p.Reasons, len(asked))
+	}
+	if res, _ := InstallDeclared(b, lib, LibraryOptions{}); res[0].Outcome != LibraryConflict {
+		t.Fatalf("install: %+v", res[0])
+	}
+}
+
+// No ref and "HEAD" name one folder, so one ref.
+func TestLibraryNoRefIsHEAD(t *testing.T) {
+	src, _ := ParseSource("https://example.com/kits.git", "")
+	if !sameSource(Source{URL: src.URL, Ref: "HEAD"}, src) || !sameSource(Source{URL: src.URL}, Source{URL: src.URL, Ref: "HEAD"}) {
+		t.Error(`"" and "HEAD" are not the same ref`)
+	}
+}
+
+// Review #396 M2: a lock taken over as stale is not removed by the process
+// it was taken from.
+func TestLibraryUnlockLeavesSomeoneElsesLock(t *testing.T) {
+	lib := t.TempDir()
+	unlock, err := lockLibraryFolder(lib, "forge@v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(lib, ".forge@v1.lock")
+	writeFile(t, path, "4242 later another\n", 0o644) // taken over meanwhile
+	unlock()
+	if got, _ := os.ReadFile(path); string(got) != "4242 later another\n" {
+		t.Fatalf("unlock removed or changed another's lock: %q", got)
+	}
+}
+
+// Review #396 M3: what the sweep asks for is what a turn reads — the
+// nearest bomclaw.json, each name once, the last declaration.
+func TestDeclaredPluginsIsWhatATurnReads(t *testing.T) {
+	project := t.TempDir()
+	declare(t, project, map[string]string{"name": "forge", "source": "github:o/r", "ref": "v1"}, "preview",
+		map[string]string{"name": "forge", "source": "github:o/r", "ref": "v2"})
+	sub := filepath.Join(project, "app", "web")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list, err := DeclaredPlugins(sub)
+	if err != nil || len(list) != 2 || list[0].Name != "forge" || list[0].Ref != "v2" || list[1].Name != "preview" {
+		t.Fatalf("DeclaredPlugins = %+v %v", list, err)
+	}
+}
+
+// Review #396 M4: what a process that died mid-install left is cleared once
+// it is older than any install may take; nothing else is.
+func TestCleanLibrary(t *testing.T) {
+	lib := t.TempDir()
+	old := time.Now().Add(-libraryLockStale - time.Minute)
+	for _, n := range []string{".install-forge-1", ".forge@v1.lock"} {
+		p := filepath.Join(lib, n)
+		writeFile(t, filepath.Join(p, "x"), "", 0o644)
+		if n == ".forge@v1.lock" {
+			os.RemoveAll(p)
+			writeFile(t, p, "1 then\n", 0o644)
+		}
+		os.Chtimes(p, old, old)
+	}
+	writeFile(t, filepath.Join(lib, ".install-forge-2", "x"), "", 0o644) // under way
+	plugin(t, lib, "forge@v1", "name: forge\n")
+	os.Chtimes(filepath.Join(lib, "forge@v1"), old, old)
+	gone := CleanLibrary(lib)
+	if strings.Join(gone, ",") != ".forge@v1.lock,.install-forge-1" {
+		t.Fatalf("removed %v", gone)
+	}
+	for _, keep := range []string{".install-forge-2", "forge@v1"} {
+		if _, err := os.Stat(filepath.Join(lib, keep)); err != nil {
+			t.Errorf("%s was removed", keep)
+		}
 	}
 }

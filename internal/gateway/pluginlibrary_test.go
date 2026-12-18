@@ -139,3 +139,60 @@ func TestTrustLibraryPluginForProject(t *testing.T) {
 		t.Fatalf("after: untrusted=%v by=%q fp=%s want %s", p.Untrusted, p.TrustedBy, p.Fingerprint, tr.Fingerprint)
 	}
 }
+
+// Review #396 I2: the machine's library is shared by every agent's turns
+// and runs on a project's trust, so only the owner's projects fill it
+// unattended. A guest workspace's room declaring a source is neither swept
+// at start nor fetched when its turn asks.
+func TestLibraryIsFilledForTheOwnersProjectsOnly(t *testing.T) {
+	db := testCoordDB(t)
+	lib := t.TempDir()
+	mine := project(t, db, "kits")
+	guest, err := db.CreateWorkspace("Acme Co", "acme", "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := db.CreateProjectIn(guest.ID, "theirs", "", "u1", t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if theirs.WorkspaceID == coord.DefaultWorkspaceID || theirs.Workspace == "" {
+		t.Fatalf("guest room: %+v", theirs)
+	}
+	for _, c := range []*coord.Channel{mine, theirs} {
+		writeTestFile(t, filepath.Join(c.Workspace, plugins.ProjectFile),
+			`{"plugins": [{"name": "forge", "source": "github:someone/kits#forge", "ref": "`+c.Name+`"}]}`, 0o644)
+	}
+
+	outcome := plugins.LibraryInstalled
+	release := make(chan struct{})
+	close(release)
+	li, calls, _ := fakeInstaller(&outcome, release)
+	li.Sweep(db, lib) // the sweep skips the guest's room on its own
+	li.Wait()
+	if len(*calls) != 1 || (*calls)[0].Ref != "kits" {
+		t.Fatalf("sweep fetched %+v, want the owner's kits only", *calls)
+	}
+	li.owners = ownersProjects(db)
+
+	// A turn in the guest's room (or in a subfolder of it) asks: refused.
+	ask := func(dir, ref string) {
+		li.Request(plugins.LibraryRequest{Library: lib, Project: dir,
+			Plugin: plugins.ProjectPlugin{Name: "forge", Source: "github:someone/kits#forge", Ref: ref}})
+		li.Wait()
+	}
+	ask(filepath.Join(theirs.Workspace, "app"), "theirs")
+	ask(t.TempDir(), "nowhere") // a folder that is no room
+	if len(*calls) != 1 {
+		t.Fatalf("fetched for a guest or a folder that is no room: %+v", *calls)
+	}
+	ask(filepath.Join(mine.Workspace, "app"), "kits2")
+	if len(*calls) != 2 {
+		t.Fatalf("the owner's subfolder was refused: %+v", *calls)
+	}
+	// Without a coordination database nothing is the owner's.
+	t.Cleanup(func() { plugins.SetLibraryListener(nil) })
+	if li := StartPluginLibrary(nil, lib); li.owners(mine.Workspace) {
+		t.Fatal("no database, yet a folder counted as the owner's")
+	}
+}

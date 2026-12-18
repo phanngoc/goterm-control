@@ -20,10 +20,11 @@ import (
 //     repo checked out there — runs code when the project trusts it, or when
 //     the agent trusts it as before: it is the agent's, not the project's.
 //   - a plugin from the machine library (library.go) runs code only when the
-//     project trusts it: the project's bomclaw.json put it there.
+//     project trusts it: the project's bomclaw.json put it there. Outside a
+//     project, or when the lookup fails, it runs none.
 //
 // Outside every project, with no lookup installed, or when the lookup fails,
-// trust is the agent's list by name, as it always was.
+// trust is the agent's list by name, as it always was — the library aside.
 
 // ProjectTrust is what one project trusts.
 type ProjectTrust struct {
@@ -197,7 +198,12 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 		if p.TrustedBy == "" && (p.Scope == ScopeInstalled && !p.Library || p.inAgentFolder) && st.trusted(p.Name) {
 			p.TrustedBy = TrustedByAgent
 		}
-	} else if st.trusted(p.Name) {
+	} else if !p.Library && st.trusted(p.Name) {
+		// Not the library's either: with no project answer — a folder with
+		// a bomclaw.json that is no room, or a lookup that failed — its code
+		// would run on a name the agent trusted for some other plugin
+		// (review #396 I1). A tool an agent wants everywhere is installed
+		// into its own folder.
 		p.TrustedBy = TrustedByAgent
 	}
 	p.Untrusted = p.TrustedBy == ""

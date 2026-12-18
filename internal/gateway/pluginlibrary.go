@@ -34,8 +34,15 @@ const libraryFetches = 2
 // LibraryInstaller fetches declared plugins into the library, once each.
 type LibraryInstaller struct {
 	install func(root string, pp plugins.ProjectPlugin) plugins.LibraryResult
-	now     func() time.Time
-	slots   chan struct{}
+	// owners says the folder of a bomclaw.json is a project of the owner's
+	// workspace. Only those fill the library unattended: it is the whole
+	// machine's, read by the owner's turns, and a guest workspace's
+	// declaration must not choose what they read, nor have this process
+	// fetch for it outside the workspace's sandbox and its internet policy
+	// (review #396 I2). nil lets every folder in.
+	owners func(dir string) bool
+	now    func() time.Time
+	slots  chan struct{}
 
 	mu     sync.Mutex
 	busy   map[string]bool      // library folder → being fetched by this process
@@ -90,6 +97,19 @@ func (li *LibraryInstaller) claim(r plugins.LibraryRequest) (string, bool) {
 }
 
 func (li *LibraryInstaller) run(key string, r plugins.LibraryRequest) {
+	if li.owners != nil && !li.owners(r.Project) {
+		// Asked again only after libraryRetryAfter, like a failure.
+		li.mu.Lock()
+		delete(li.busy, key)
+		_, told := li.failed[key]
+		li.failed[key] = li.now()
+		li.mu.Unlock()
+		if !told {
+			log.Printf("plugins: not fetching %s for %s: only the owner's projects fill the library unattended — `bomclaw plugins install --project` in a terminal",
+				plugins.LibraryFolder(r.Plugin.Name, r.Plugin.Ref), r.Project)
+		}
+		return
+	}
 	li.slots <- struct{}{}
 	res := li.install(r.Library, r.Plugin)
 	<-li.slots
@@ -108,12 +128,17 @@ func (li *LibraryInstaller) run(key string, r plugins.LibraryRequest) {
 // Wait blocks until every fetch started so far is over: for tests.
 func (li *LibraryInstaller) Wait() { li.wg.Wait() }
 
-// Sweep asks for every plugin a project room declares by source and the
-// library lacks. Run once at gateway start, in the background: a project
-// declared while the gateway was down is fetched before its first turn.
+// Sweep asks for every plugin a project room of the owner's workspace
+// declares by source and the library lacks, after clearing what a process
+// that died mid-install left there. Run once at gateway start, in the
+// background: a project declared while the gateway was down is fetched
+// before its first turn.
 func (li *LibraryInstaller) Sweep(db *coord.DB, library string) {
 	if db == nil || library == "" {
 		return
+	}
+	for _, n := range plugins.CleanLibrary(library) {
+		log.Printf("plugins: removed %s from the library, left by an install that did not finish", n)
 	}
 	rooms, err := db.ProjectRooms()
 	if err != nil {
@@ -121,7 +146,12 @@ func (li *LibraryInstaller) Sweep(db *coord.DB, library string) {
 		return
 	}
 	for _, c := range rooms {
-		list, err := plugins.ProjectPlugins(c.Workspace)
+		if c.WorkspaceID != coord.DefaultWorkspaceID {
+			continue // see owners
+		}
+		// What a turn in the room reads: its bomclaw.json or the nearest
+		// above, each name once.
+		list, err := plugins.DeclaredPlugins(c.Workspace)
 		if err != nil {
 			log.Printf("plugins: library sweep: %s: %v", c.ID, err)
 			continue
@@ -132,6 +162,15 @@ func (li *LibraryInstaller) Sweep(db *coord.DB, library string) {
 			}
 			li.Request(plugins.LibraryRequest{Library: library, Project: c.Workspace, Plugin: pp})
 		}
+	}
+}
+
+// ownersProjects is LibraryInstaller.owners read from db: dir is inside a
+// project room of the default workspace.
+func ownersProjects(db *coord.DB) func(string) bool {
+	return func(dir string) bool {
+		c, err := db.ProjectForDir(dir)
+		return err == nil && c != nil && c.WorkspaceID == coord.DefaultWorkspaceID
 	}
 }
 
@@ -168,6 +207,11 @@ func StartPluginLibrary(db *coord.DB, library string) *LibraryInstaller {
 		return nil
 	}
 	li := NewLibraryInstaller()
+	if db != nil {
+		li.owners = ownersProjects(db)
+	} else {
+		li.owners = func(string) bool { return false }
+	}
 	plugins.SetLibraryListener(li.Request)
 	go li.Sweep(db, library)
 	return li

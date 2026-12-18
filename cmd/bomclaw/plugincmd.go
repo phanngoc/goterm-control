@@ -346,15 +346,26 @@ func enableForProject(db *coord.DB, ref, name string, on bool, ws string) (strin
 }
 
 // installForProject fetches into the machine library what the project in
-// dir declares by source. A person's install, or an agent's on its turn: it
-// fetches with their git credentials, so a private source works — unlike
-// the gateway's own fetches, which are anonymous. Fetching gives a plugin's
-// code nothing: it waits for the project's trust.
+// dir declares by source. A person's install fetches with their git
+// credentials, so a private source works; an agent's, on its turn, is
+// anonymous like the gateway's own. Fetching gives a plugin's code nothing:
+// it waits for the project's trust.
 func installForProject(dir, label string, asJSON bool) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		exitIf(fmt.Errorf("%q is neither a project folder nor a room this machine knows", label))
 	}
-	results, err := plugins.InstallDeclared(dir, plugins.LibraryDir(), plugins.LibraryOptions{})
+	// The library is the whole machine's and the owner's turns read it: a
+	// guest workspace's turn does not add to it (review #396 I2).
+	if sc := turnScope(); sc != nil && sc.Workspace != coord.DefaultWorkspaceID {
+		exitIf(fmt.Errorf("the machine's plugin library is filled by the owner's projects only; this turn's workspace (%s) cannot add to it", sc.Workspace))
+	}
+	// From a turn the fetch is anonymous, as the gateway's own: the turn
+	// was told to run this by a line a bomclaw.json put in its prompt, and a
+	// file in a repository must not get the owner's keys used for it
+	// (review #396 I4). A private or SSH source is a person's to install,
+	// in their own terminal.
+	opt := plugins.LibraryOptions{Anonymous: inAgentTurn()}
+	results, err := plugins.InstallDeclared(dir, plugins.LibraryDir(), opt)
 	exitIf(err)
 	failed := false
 	for _, r := range results {
@@ -400,6 +411,9 @@ func installForProject(dir, label string, asJSON bool) {
 	for _, name := range trust {
 		fmt.Fprintf(os.Stderr, "note: %s brings code — its commands, env and MCP servers run once the project trusts it: "+
 			"`bomclaw plugins trust %s --project %s` (owner/admin, in their own terminal)\n", name, name, label)
+	}
+	if failed && opt.Anonymous {
+		fmt.Fprintf(os.Stderr, "note: from an agent's turn the fetch is anonymous (https, no stored credentials): a private or SSH source is installed by a person — `bomclaw plugins install --project %s` in their own terminal\n", label)
 	}
 	if !plugins.ProjectScopedDefault() {
 		fmt.Fprintln(os.Stderr, "note: plugins.project_scoped is off: turns read the library once it is on")
