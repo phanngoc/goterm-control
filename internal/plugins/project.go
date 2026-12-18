@@ -441,6 +441,8 @@ func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) 
 	ref := sc.ref
 	if ref == "" {
 		ref = "<phòng>"
+	} else if !plainArg(ref) {
+		ref = shellQuote(ref) // a folder with a space would break the command
 	}
 	why := "khai báo trong " + where + " nhưng chưa cài vào máy này — `bomclaw plugins install --project " + ref + "`"
 	if sc.library != "" {
