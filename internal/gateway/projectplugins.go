@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,10 +345,50 @@ func pathScrubber(c *coord.Channel, agents []coord.Agent, id *auth.Identity) fun
 	sort.SliceStable(reps, func(i, j int) bool { return len(reps[i].from) > len(reps[j].from) })
 	return func(s string) string {
 		for _, r := range reps {
-			s = strings.ReplaceAll(s, r.from, r.to)
+			s = replaceFolder(s, r.from, r.to)
 		}
 		return s
 	}
+}
+
+// replaceFolder replaces from in s where it names a whole folder: followed
+// by the end, a separator or punctuation — not by more of a name, so
+// ~/goterm-workspace-3 is not told as ~/goterm-workspace.
+func replaceFolder(s, from, to string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, from)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := i + len(from)
+		if strings.HasSuffix(from, string(filepath.Separator)) || !continuesName(s[end:]) {
+			b.WriteString(s[:i])
+			b.WriteString(to)
+		} else {
+			b.WriteString(s[:end])
+		}
+		s = s[end:]
+	}
+}
+
+// continuesName says rest goes on with more of a file name: a letter, a
+// digit, - or _, or a dot followed by one of those (".bak", not the period
+// ending a sentence).
+func continuesName(rest string) bool {
+	name := func(c byte) bool {
+		return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+	}
+	switch {
+	case rest == "":
+		return false
+	case name(rest[0]):
+		return true
+	case rest[0] == '.' && len(rest) > 1:
+		return name(rest[1]) || rest[1] == '.'
+	}
+	return false
 }
 
 // scrub retells everything in the view that can carry a path: reasons come
@@ -372,6 +413,9 @@ func (v *ProjectPluginsView) scrub(f func(string) string) {
 		if r.Install != nil {
 			src := *r.Install
 			src.URL, src.Path = f(src.URL), f(src.Path)
+			if filepath.IsAbs(src.URL) {
+				src.URL = filepath.Base(src.URL) // a local folder no known root holds
+			}
 			r.Install = &src
 		}
 		for j := range r.Agents {
@@ -537,6 +581,17 @@ func projectPluginsView(db *coord.DB, c *coord.Channel, agents []coord.Agent, id
 			}
 		}
 	}
+	// Declared, and on no agent: listed all the same — a typo or a plugin
+	// still to be installed must be seen to be fixed. (A load with
+	// plugins.project_scoped on lists it as pending; off, it does not.)
+	for _, name := range v.Declared {
+		if rows[name] != nil || plugins.IsCore(name) {
+			continue
+		}
+		rows[name] = &ProjectPluginRow{Name: name, Kind: plugins.KindPlugin, Source: "project", Enabled: true,
+			Declared: true, Origin: "missing", DeclaredSource: declaredSource(declared[name]), Agents: []ProjectPluginAgent{}}
+		order = append(order, name)
+	}
 	sort.Strings(order)
 	for _, name := range order {
 		r := rows[name]
@@ -569,12 +624,7 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 		r.Source = "library"
 	}
 	r.Enabled = r.Source != "library"
-	if d.Source != "" {
-		r.DeclaredSource = d.Source
-		if d.Ref != "" {
-			r.DeclaredSource += "@" + d.Ref
-		}
-	}
+	r.DeclaredSource = declaredSource(d)
 
 	switch {
 	case p.Dir == "":
@@ -587,6 +637,7 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 	case p.Scope == plugins.ScopeInstalled:
 		r.Origin = "installed"
 		if src, err := plugins.ReadSource(p.Dir); err == nil {
+			src.URL = withoutCredentials(src.URL)
 			r.Install = &src
 		}
 	case isBundled(p.Name):
@@ -640,6 +691,35 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 		r.Settings = append(r.Settings, s)
 	}
 	return r
+}
+
+// declaredSource is where bomclaw.json says to get a plugin, "url@ref",
+// without credentials; "" when it names no source.
+func declaredSource(d plugins.ProjectPlugin) string {
+	if d.Source == "" {
+		return ""
+	}
+	out := withoutCredentials(d.Source)
+	if d.Ref != "" {
+		out += "@" + d.Ref
+	}
+	return out
+}
+
+// withoutCredentials is a source URL as it may be shown: no user or password
+// (https://x-access-token:ghp_…@github.com/…), no query (?access_token=…).
+// The plugin's .source.yaml keeps the URL as given — an update fetches with
+// it — but nobody reads it off a panel.
+func withoutCredentials(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+		u.User, u.RawQuery, u.ForceQuery = nil, "", false
+		return u.String()
+	}
+	// scp-like git: user@host:path
+	if at := strings.Index(raw, "@"); at > 0 && !strings.ContainsAny(raw[:at], "/:") && strings.Contains(raw[at:], ":") {
+		return raw[at+1:]
+	}
+	return raw
 }
 
 // isBundled says a plugin of this name ships with bomclaw.

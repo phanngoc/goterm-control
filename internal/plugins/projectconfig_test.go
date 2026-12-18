@@ -91,3 +91,33 @@ config:
 		t.Errorf("the secret is quoted: %v", p.Reasons)
 	}
 }
+
+// Redact hides a plugin's secret values in what is shown of its code — the
+// MCP arguments and hook lines `bomclaw plugins show` prints.
+func TestRedactHidesSecretValues(t *testing.T) {
+	ws := t.TempDir()
+	plugin(t, filepath.Join(ws, Dir), "tool", `
+name: tool
+description: T.
+config:
+  key: {description: k, secret: true}
+  region: {description: r}
+mcp:
+  tool: {command: tool-mcp, args: ["--key=${config.key}", "--region=${config.region}"]}
+`)
+	st := State{}
+	st.SetConfig("tool", "key", "hunter2-secret")
+	st.SetConfig("tool", "region", "eu")
+	if err := st.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	p := mustFind(t, Load(ws, ""), "tool")
+	line := strings.Join(p.Servers["tool"].Args, " ")
+	if !strings.Contains(line, "hunter2-secret") {
+		t.Fatalf("the turn's MCP args lost the key: %q", line)
+	}
+	got := p.Redact(line)
+	if strings.Contains(got, "hunter2-secret") || !strings.Contains(got, "--region=eu") || !strings.Contains(got, "$"+ConfigEnvName("tool", "key")) {
+		t.Errorf("Redact(%q) = %q", line, got)
+	}
+}

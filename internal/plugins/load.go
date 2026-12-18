@@ -479,6 +479,25 @@ func unmet(p *Plugin) []string {
 	return out
 }
 
+// Redact hides the plugin's secret settings in s, for showing what its code
+// runs with — MCP arguments, hook lines — to a person or in a transcript:
+// each secret value becomes the variable that carries it.
+func (p *Plugin) Redact(s string) string {
+	type secret struct{ value, name string }
+	var list []secret
+	for key, f := range p.Config {
+		if v := p.Values[key]; f.Secret && v != "" {
+			list = append(list, secret{v, "<secret: $" + ConfigEnvName(p.Name, key) + ">"})
+		}
+	}
+	// Longest first: a secret that contains another is hidden whole.
+	sort.Slice(list, func(i, j int) bool { return len(list[i].value) > len(list[j].value) })
+	for _, x := range list {
+		s = strings.ReplaceAll(s, x.value, x.name)
+	}
+	return s
+}
+
 func (p *Plugin) runsCode() bool {
 	return len(p.Commands) > 0 || len(p.EnvVars) > 0 || len(p.Servers) > 0 || len(p.HookList) > 0
 }

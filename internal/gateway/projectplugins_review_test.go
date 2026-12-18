@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ngocp/goterm-control/internal/auth"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
 )
@@ -220,5 +221,78 @@ func TestProjectPluginConfigSealsAValueThatBecameSecret(t *testing.T) {
 		if r.Key == "token" && (!r.Secret || !strings.HasPrefix(r.Value, "v1:")) {
 			t.Errorf("token is still stored in the clear: %+v", r)
 		}
+	}
+}
+
+// Round 2, I3: an installed plugin's source URL is shown without the
+// credentials it was fetched with — to a member and to the operator alike —
+// and a local source outside the known folders shows only its name.
+func TestProjectPluginsInstallURLHasNoCredentials(t *testing.T) {
+	deps, arcade, ws := arcadeLike(t)
+	db := deps.Coord
+	if err := db.AddWorkspaceMember(coord.DefaultWorkspaceID, coord.MemberUser, "u_member", coord.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.JoinChannel(arcade.ID, coord.MemberUser, "u_member"); err != nil {
+		t.Fatal(err)
+	}
+	const token = "ghp_PROBEtoken123"
+	agentPlugin(t, ws["bomclaw"], "privtool", "description: Private.\n")
+	writeTestFile(t, filepath.Join(ws["bomclaw"], plugins.Dir, "privtool", plugins.SourceFile),
+		"url: https://x-access-token:"+token+"@github.com/acme/privtool.git?access_token="+token+"\nref: v1\n", 0o644)
+	agentPlugin(t, ws["bomclaw"], "localtool", "description: Local.\n")
+	writeTestFile(t, filepath.Join(ws["bomclaw"], plugins.Dir, "localtool", plugins.SourceFile),
+		"url: /opt/plugin-src/localtool\n", 0o644)
+	writeTestFile(t, filepath.Join(arcade.Workspace, plugins.ProjectFile),
+		`{"plugins": [{"name": "remote", "source": "https://bot:`+token+`@git.example.com/r.git", "ref": "main"}]}`+"\n", 0o644)
+
+	for who, ctx := range map[string]context.Context{"member": asAccount("u_member", coord.RoleMember), "operator": context.Background()} {
+		raw, err := callAs(t, deps, ctx, "projects.plugins.list", map[string]string{"channel_id": arcade.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), token) {
+			t.Errorf("%s: a source's credentials are shown: %s", who, grab(string(raw), token))
+		}
+		v := decodeView(t, raw)
+		if r := v.row(t, "privtool"); r.Install == nil || r.Install.URL != "https://github.com/acme/privtool.git" || r.Install.Ref != "v1" {
+			t.Errorf("%s: privtool install = %+v", who, r.Install)
+		}
+		if r := v.row(t, "remote"); r.DeclaredSource != "https://git.example.com/r.git@main" {
+			t.Errorf("%s: remote declared source = %q", who, r.DeclaredSource)
+		}
+		want := "/opt/plugin-src/localtool"
+		if who == "member" {
+			want = "localtool"
+		}
+		if r := v.row(t, "localtool"); r.Install == nil || r.Install.URL != want {
+			t.Errorf("%s: localtool install = %+v, want url %q", who, r.Install, want)
+		}
+	}
+}
+
+// Round 2, M6: a folder is hidden only as a whole path segment — a sibling
+// whose name starts the same (goterm-workspace, goterm-workspace-3) is not
+// told as the other agent's.
+func TestPathScrubberMatchesWholeFolders(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "proj")
+	agent := filepath.Join(root, "ws")
+	scrub := pathScrubber(&coord.Channel{Workspace: project}, []coord.Agent{{ID: "bomclaw", Workspace: agent}},
+		&auth.Identity{AccountID: "u_member"})
+	for in, want := range map[string]string{
+		agent + "/plugins/x/plugin.yaml":   "<bomclaw>/plugins/x/plugin.yaml",
+		"in " + agent + ": broken":         "in <bomclaw>: broken",
+		agent + "-3/plugins/x":             agent + "-3/plugins/x",
+		project + "/.agents/plugins/y":     ".agents/plugins/y",
+		project + "-old/.agents/plugins/y": project + "-old/.agents/plugins/y",
+		"(" + project + ")":                "(.)",
+	} {
+		if got := scrub(in); got != want {
+			t.Errorf("scrub(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if pathScrubber(&coord.Channel{Workspace: project}, nil, nil) != nil {
+		t.Error("the operator's answers are scrubbed")
 	}
 }

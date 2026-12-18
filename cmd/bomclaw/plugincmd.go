@@ -490,10 +490,11 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 	var srv []string
 	for _, n := range sortedNames(p.Servers) {
 		s := p.Servers[n]
+		// Shown redacted: what is printed lands in transcripts and traces.
 		if s.URL != "" {
-			srv = append(srv, n+" → "+s.URL)
+			srv = append(srv, n+" → "+p.Redact(s.URL))
 		} else {
-			srv = append(srv, n+" → "+strings.Join(append([]string{s.Command}, s.Args...), " "))
+			srv = append(srv, n+" → "+p.Redact(strings.Join(append([]string{s.Command}, s.Args...), " ")))
 		}
 	}
 	section("mcp", srv)
@@ -503,7 +504,7 @@ func pluginShow(k *plugins.Kit, name string, asJSON bool) {
 		if m == "" {
 			m = "every tool"
 		}
-		line := fmt.Sprintf("%s on %s → %s (%ds", h.Event, m, h.Run, h.Timeout)
+		line := fmt.Sprintf("%s on %s → %s (%ds", h.Event, m, p.Redact(h.Run), h.Timeout)
 		if h.FailClosed {
 			line += ", fail-closed"
 		}
