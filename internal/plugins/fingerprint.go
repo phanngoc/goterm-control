@@ -166,6 +166,13 @@ func (fp *fingerprinter) add(rel, path string) error {
 	if err != nil {
 		return fmt.Errorf("fingerprint: %w", err)
 	}
+	if !info.Mode().IsRegular() {
+		// A device, FIFO or socket — a repo can carry a link to one. Read,
+		// /dev/zero never ends and a FIFO's open never returns, with a turn
+		// waiting on it. Its kind is recorded instead: adding one is a change.
+		fp.files[rel] = fileSum{sum: "special:" + info.Mode().Type().String()}
+		return nil
+	}
 	fp.bytes += info.Size()
 	if fp.bytes > fingerprintMaxBytes {
 		return fmt.Errorf("fingerprint: more than %d MB of code", fingerprintMaxBytes>>20)
@@ -291,7 +298,12 @@ func fileHash(path string, info os.FileInfo) (string, error) {
 	if v, ok := fileHashes.Load(key); ok && id != "" {
 		return v.(string), nil
 	}
-	f, err := os.Open(path)
+	f, opened, err := openRegular(path)
+	if opened != nil && !opened.Mode().IsRegular() {
+		// It stopped being a file since the stat (add checked): its kind,
+		// as add records it, and nothing cached.
+		return "special:" + opened.Mode().Type().String(), nil
+	}
 	if err != nil {
 		return "", err
 	}

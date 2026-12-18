@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { tokens } from '../format'
-import { RunIOView } from './IOView'
+import { PluginsOrIO } from './PluginsView'
 import type { TraceIO } from './hooks/useTraceIO'
 import { dur, usd } from './lib/fmt'
 import { summarise } from './lib/payload'
@@ -66,7 +66,7 @@ export default function TraceLog({ tree, selectedId, matches, bounds, io, now, o
               </div>
               {isOpen && (
                 <div className="px-3 pb-3 pl-8">
-                  <RunIOView run={r} io={io.get(r.id)} error={io.error(r.id)} onRetry={() => io.retry(r.id)} />
+                  <PluginsOrIO run={r} io={io.get(r.id)} error={io.error(r.id)} onRetry={() => io.retry(r.id)} />
                 </div>
               )}
             </div>

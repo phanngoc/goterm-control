@@ -6,10 +6,12 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/models"
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // Turn records one provider call's structure under its llm span, from the
@@ -30,7 +32,20 @@ type Turn struct {
 	tools   map[string]*Span // tool_use_id → tool
 	genN    map[string]int
 	genCost float64
+
+	// The plugins the call loaded: the event that records them, what it
+	// says (JSON, to skip a retry that loaded the same kit) and which plugin
+	// each MCP server came from, for when the CLI reports its tools.
+	plugins     *Span
+	loadout     *plugins.Loadout
+	loadoutJSON string
+	mcpOwner    map[string]string
 }
+
+// PluginsEvent names the event under a call that lists the plugins it
+// loaded; its output is a plugins.Loadout as JSON. The dashboard finds it by
+// this name.
+const PluginsEvent = "plugins"
 
 // NewTurn records under call, the llm span of one provider call. A nil call
 // gives a Turn that does nothing.
@@ -85,6 +100,18 @@ func (t *Turn) Handle(ev chat.TraceEvent) {
 			t.tools[ev.ID] = sp
 		}
 
+	case chat.TracePlugins:
+		t.recordPlugins(ev)
+
+	case chat.TraceMCP:
+		if t.loadout == nil || t.plugins == nil {
+			return // a backend that sent no kit: nothing to add it to
+		}
+		t.loadout.SetMCP(ev.MCPStatus, ev.Tools, t.mcpOwner)
+		if b, err := json.Marshal(t.loadout); err == nil {
+			t.plugins.SetOutputs(string(b))
+		}
+
 	case chat.TraceToolEnd:
 		sp := t.tools[ev.ID]
 		if sp == nil {
@@ -96,6 +123,32 @@ func (t *Turn) Handle(ev chat.TraceEvent) {
 		}
 		sp.EndAt(ev.At, ev.Output, err, EndOpts{})
 	}
+}
+
+// recordPlugins writes the call's plugins as an event under it. The kit is
+// described here, so a call nobody traces (a nil call: Handle returned
+// already) never reads the disk for it. A retry inside the same call that
+// loaded the same kit is not written again; one that loaded a different kit
+// is, and the MCP report that follows is added to it.
+func (t *Turn) recordPlugins(ev chat.TraceEvent) {
+	if ev.Kit == nil {
+		return
+	}
+	l := ev.Kit.Loadout()
+	b, err := json.Marshal(l)
+	if err != nil || string(b) == t.loadoutJSON {
+		return
+	}
+	at := ev.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	owner := map[string]string{}
+	for server, plugin := range ev.Kit.Owner {
+		owner[server] = plugin
+	}
+	t.loadout, t.loadoutJSON, t.mcpOwner = l, string(b), owner
+	t.plugins = t.call.Event(PluginsEvent, at, string(b))
 }
 
 // scopeParent is where a scope's work hangs: the agent's under the call, a

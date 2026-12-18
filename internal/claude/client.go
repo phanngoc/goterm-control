@@ -202,6 +202,31 @@ type streamEvent struct {
 	// agent's and every other model the CLI called, a goal's judge among
 	// them. Usage covers the agent's own calls only.
 	ModelUsage map[string]cliModelUsage `json:"modelUsage,omitempty"`
+	// Subtype tells "system" lines apart; on "init", Tools and MCPServers
+	// say what the CLI came up with. Raw, decoded only there: a field of
+	// the wrong shape on some other line must not cost that line.
+	Subtype    string          `json:"subtype,omitempty"`
+	Tools      json.RawMessage `json:"tools,omitempty"`
+	MCPServers json.RawMessage `json:"mcp_servers,omitempty"`
+}
+
+// mcpReport is the "init" line's account of the call's MCP servers and
+// tools, as a chat.TraceMCP event; ok is false when it carries none.
+func (ev *streamEvent) mcpReport() (chat.TraceEvent, bool) {
+	if ev.Subtype != "init" || (len(ev.Tools) == 0 && len(ev.MCPServers) == 0) {
+		return chat.TraceEvent{}, false
+	}
+	out := chat.TraceEvent{Kind: chat.TraceMCP, MCPStatus: map[string]string{}}
+	_ = json.Unmarshal(ev.Tools, &out.Tools)
+	var servers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal(ev.MCPServers, &servers)
+	for _, s := range servers {
+		out.MCPStatus[s.Name] = s.Status
+	}
+	return out, true
 }
 
 // cliModelUsage is one model's share of a call, on the result line.
@@ -430,6 +455,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
+	cb.TracePlugins(kit)
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
 	effort := c.effort
 	if e := sess.Effort(); e != "" {
@@ -606,6 +632,8 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	metered := map[string]bool{}
 	// judged is set once a goal's judge has spoken in this call.
 	judged := false
+	// mcpReported: the CLI's init line has been passed to the trace.
+	mcpReported := false
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 4*1024*1024), 4*1024*1024)
@@ -678,6 +706,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			}
 
 		case "system":
+			if own && !mcpReported {
+				if mcp, ok := ev.mcpReport(); ok {
+					mcpReported = true
+					cb.Trace(mcp)
+				}
+			}
 			if readyAt.IsZero() {
 				readyAt = time.Now()
 				phase(chat.PhaseCLIStart, spawned, readyAt, "")

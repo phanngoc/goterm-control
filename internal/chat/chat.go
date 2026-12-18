@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/tools"
 )
@@ -60,6 +61,17 @@ func (cb StreamCallbacks) Trace(ev TraceEvent) {
 	cb.OnTrace(ev)
 }
 
+// TracePlugins tells OnTrace which plugins a call starts with. Nothing is
+// sent for a nil kit (no toolkit wired). The kit itself is sent, not its
+// Loadout: describing it reads the disk (fingerprints), which only a
+// listener that records anything should pay for (trace.Turn).
+func (cb StreamCallbacks) TracePlugins(kit *plugins.Kit) {
+	if kit == nil {
+		return
+	}
+	cb.Trace(TraceEvent{Kind: TracePlugins, Kit: kit})
+}
+
 // TraceKind names what a TraceEvent reports.
 type TraceKind int
 
@@ -72,6 +84,12 @@ const (
 	TraceToolStart
 	// TraceToolEnd is that call's result.
 	TraceToolEnd
+	// TracePlugins is the toolkit the call was started with (Kit), sent
+	// once the kit is resolved, before the CLI starts.
+	TracePlugins
+	// TraceMCP is what the CLI said of that toolkit once it came up: each
+	// MCP server's status (MCPStatus) and every tool it offers (Tools).
+	TraceMCP
 )
 
 // TraceEvent is one structural event of a provider call.
@@ -103,6 +121,14 @@ type TraceEvent struct {
 	// StopReason is why the request ended, when the provider says
 	// (end_turn, tool_use, max_tokens).
 	StopReason string
+
+	// Kit is the call's toolkit (TracePlugins). Read it, never change it:
+	// the call runs on it.
+	Kit *plugins.Kit
+	// MCPStatus maps an MCP server to the status the CLI reported for it,
+	// and Tools lists the tools the CLI offers the model (TraceMCP).
+	MCPStatus map[string]string
+	Tools     []string
 }
 
 // GenUsage is one API request's token usage.

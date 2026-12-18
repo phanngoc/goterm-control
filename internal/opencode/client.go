@@ -132,6 +132,7 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		cmd.Env = append(cmd.Env, fn(cmd.Env)...)
 	}
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
+	cb.TracePlugins(kit)
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	// opencode takes extra config only as a whole document in this variable.
 	// An operator who already set it keeps theirs: merging two JSON configs
