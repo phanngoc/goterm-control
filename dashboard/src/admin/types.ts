@@ -508,6 +508,7 @@ export interface PluginSource {
   installed_at: string
 }
 
+// available: on this machine but not turned on for the project (plugins.project_scoped).
 export type PluginStatus = 'active' | 'pending' | 'disabled' | 'broken' | 'elsewhere' | 'available'
 
 export interface HubPlugin {
@@ -522,6 +523,11 @@ export interface HubPlugin {
   trusted: boolean
   untrusted: boolean
   needs_trust: boolean
+  // "project": trusted by the project, for every agent; "agent": this
+  // agent's own list. trust_stale: the project trusted code it no longer has.
+  trusted_by?: 'project' | 'agent'
+  trust_stale?: boolean
+  untrusted_reason?: string
   skills?: PluginSkill[]
   commands?: string[]
   mcp?: string[]
@@ -535,6 +541,53 @@ export interface HubPlugin {
   only?: ProjectRef[]
   // Lives in this project's repo; loads only for turns in it.
   project?: ProjectRef
+}
+
+// A project's plugins (projects.plugins.list): what a turn inside the project
+// loads, computed by the same plugins.Load a turn calls, once per agent.
+export interface ProjectPluginsView {
+  channel_id: string
+  project: string
+  dir: string
+  // plugins.project_scoped on this machine; false = bomclaw.json "plugins" is
+  // written but turns do not follow it yet.
+  scoped: boolean
+  can_manage: boolean // set: turn a plugin on or off here
+  can_trust: boolean  // trust and config: owner/admin of the workspace
+  plugins: ProjectPlugin[]
+  load: ProjectLoad[]
+  // The same agent's turn outside any project, to compare against.
+  load_dm?: { prompt_chars: number; mcp_servers: number }
+  hints?: string[]
+}
+
+export interface ProjectLoad {
+  agent_id: string
+  prompt_chars: number
+  mcp_servers: number
+  // Tools of the MCP servers whose tool list is known (first-party ones);
+  // null: none known. tools_unknown: servers whose tools are not counted.
+  tools: number | null
+  tools_unknown?: number
+}
+
+export type ProjectPluginOrigin = 'core' | 'repo' | 'declared' | 'library'
+
+export interface ProjectPlugin extends Omit<HubPlugin, 'status' | 'reasons'> {
+  // core: always on; repo: in the project's .agents/plugins; declared: in
+  // bomclaw.json "plugins"; library: on the machine, can be turned on here.
+  origin: ProjectPluginOrigin
+  enabled: boolean
+  fingerprint?: string        // of the code as it is now, when it runs code
+  trust_fingerprint?: string  // of the code the project trusted
+  agents: ProjectPluginAgent[]
+}
+
+export interface ProjectPluginAgent {
+  agent_id: string
+  online: boolean
+  status: PluginStatus
+  reasons?: string[]
 }
 
 export interface ProjectRef {
