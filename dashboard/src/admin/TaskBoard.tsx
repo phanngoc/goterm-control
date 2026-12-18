@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentMessage, Channel, Task, TaskDetail } from './types'
 import { ago, runLivenessStyle, taskStateStyle, truncate } from './format'
 import { useArtifactOpener } from './ArtifactView'
@@ -6,16 +6,13 @@ import MessageMarkdown from '../components/MessageMarkdown'
 import TaskSession from './TaskSession'
 import { useStore } from '../stores/store'
 import { goHome, isDenied } from '../lib/route'
+import {
+  DONE_WINDOWS, LANES, LANE_LABEL, LANE_STYLE, LEVEL_LABEL, LEVEL_STYLE,
+  buildTree, childrenIndex, finishedWithin, laneOf, prOf, progressOf, stripLevel, waitingFor,
+  type DoneWindow, type LaneKey, type Progress, type TreeNode,
+} from './board'
 
 type Call = (method: string, params?: any) => Promise<any>
-
-// Lanes group the seven task states into what a person actually wants to see:
-// waiting, in flight, and finished.
-const LANES: { key: string; label: string; states: string[] }[] = [
-  { key: 'queued', label: 'Queued', states: ['backlog', 'submitted'] },
-  { key: 'active', label: 'In flight', states: ['working', 'input-required', 'blocked'] },
-  { key: 'done', label: 'Finished', states: ['completed', 'failed', 'canceled', 'rejected'] },
-]
 
 // FAIL_REASON says why the SYSTEM gave up, in words a person acts on.
 const FAIL_REASON: Record<string, string> = {
@@ -24,62 +21,111 @@ const FAIL_REASON: Record<string, string> = {
   'empty-exhausted': 'kept returning nothing',
 }
 
-// childCounts summarises a parent's children for its card: how many, how many
-// finished. Built from the flat task list, so the board needs no extra call.
-function childCounts(tasks: Task[], id: string): { total: number; done: number } | null {
-  const kids = tasks.filter(t => t.parent_id === id)
-  if (kids.length === 0) return null
-  const done = kids.filter(t => ['completed', 'failed', 'canceled', 'rejected'].includes(t.state)).length
-  return { total: kids.length, done }
+function LevelBadge({ level }: { level?: Task['level'] }) {
+  if (!level) return null
+  return (
+    <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded ring-1 shrink-0 ${LEVEL_STYLE[level]}`}>
+      {LEVEL_LABEL[level]}
+    </span>
+  )
 }
 
-function TaskCard({ task, kids, onOpen }: { task: Task; kids: { total: number; done: number } | null; onOpen: () => void }) {
+// PRLink opens the PR, not the card: it sits inside a clickable card, so the
+// click stops here.
+function PRLink({ task }: { task: Task }) {
+  const pr = prOf(task)
+  if (!pr) return null
+  const cls = 'text-[12px] font-mono shrink-0'
+  return pr.url ? (
+    <a
+      href={pr.url} target="_blank" rel="noopener noreferrer"
+      onClick={e => e.stopPropagation()}
+      title={pr.url}
+      className={`${cls} text-indigo-300 hover:underline`}
+    >
+      {pr.label} ↗
+    </a>
+  ) : (
+    <span className={`${cls} text-gray-500`} title="số PR, không có link">{pr.label}</span>
+  )
+}
+
+// ProgressBar is a parent's children at a glance: done, in flight, failed.
+// The count says "n/m xong", m leaving out what was decided against.
+function ProgressBar({ p, unit = 'con', className = '' }: { p: Progress; unit?: string; className?: string }) {
+  const pct = (n: number) => (p.total ? (n / p.total) * 100 : 0)
+  const full = p.total > 0 && p.done === p.total
+  return (
+    <div className={`flex items-center gap-2 ${className}`} title={
+      `${p.done} xong · ${p.active} đang chạy · ${p.failed} thất bại · ${p.total - p.done - p.active - p.failed} chưa bắt đầu`
+      + (p.dropped ? ` · ${p.dropped} không làm (không tính)` : '')
+    }>
+      <div className="flex-1 h-1.5 rounded-full bg-gray-800 overflow-hidden flex min-w-[48px]">
+        <div className="h-full bg-emerald-500" style={{ width: `${pct(p.done)}%` }} />
+        <div className="h-full bg-amber-500/70" style={{ width: `${pct(p.active)}%` }} />
+        <div className="h-full bg-red-500/80" style={{ width: `${pct(p.failed)}%` }} />
+      </div>
+      <span className={`text-[12px] tabular-nums shrink-0 ${full ? 'text-emerald-300' : 'text-gray-400'}`}>
+        {p.done}/{p.total} {unit} xong
+      </span>
+    </div>
+  )
+}
+
+function TaskCard({ task, lane, parent, kids, onOpen }: {
+  task: Task; lane: LaneKey; parent?: Task; kids: Progress | null; onOpen: () => void
+}) {
   // A lapsed lease on a task that still has attempts WILL be reclaimed. One
   // that has none is failed by the reaper and shows up as failed — the old
   // "will be reclaimed" on an exhausted task was a lie.
   const leaseExpired = task.state === 'working' && new Date(task.lease_until).getTime() < Date.now()
+  const waiting = lane === 'waiting' ? waitingFor(task, kids) : null
   return (
-    <button
+    // A div, not a button: the PR link inside it is an <a>, and an <a> inside
+    // a <button> is not allowed.
+    <div
+      role="button" tabIndex={0} data-task={task.id}
       onClick={onOpen}
-      className="w-full text-left rounded-lg bg-gray-900 ring-1 ring-gray-800 hover:ring-gray-700 p-3 transition-colors"
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } }}
+      className="w-full text-left rounded-lg bg-gray-900 ring-1 ring-gray-800 hover:ring-gray-700 focus:outline-none focus-visible:ring-indigo-500/60 p-3 transition-colors cursor-pointer"
     >
-      <div className="flex items-start gap-2">
-        <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>
-          {task.state}
-        </span>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <LevelBadge level={task.level} />
+        {/* The column already says where it stands; the state is only news
+            where one column holds several. */}
+        {lane === 'dropped' && (
+          <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${taskStateStyle(task.state)}`}>{task.state}</span>
+        )}
         {task.priority > 0 && (
           <span className="text-[11px] px-1.5 py-0.5 rounded ring-1 ring-amber-500/30 bg-amber-500/10 text-amber-300 shrink-0">
             P{task.priority}
           </span>
         )}
+        <span className="ml-auto" />
+        <PRLink task={task} />
       </div>
-      <div className="mt-2 text-sm text-gray-100 leading-snug">
-        {task.parent_id && <span className="text-gray-500 mr-1" title={`sub-task of ${task.parent_id}`}>↳</span>}
-        {truncate(task.title, 90)}
+      <div className="mt-2 text-sm text-gray-100 leading-snug break-words">
+        {truncate(task.level ? stripLevel(task.title) : task.title, 110)}
       </div>
-      {kids && (
-        <div className="mt-1 text-[12px] text-gray-500" title="child tasks split off this one">
-          {kids.done}/{kids.total} children finished
-          {task.state === 'blocked' && task.blocked_on === 'children' && kids.done < kids.total && ' — wakes when they all have'}
+      {task.parent_id && (
+        <div className="mt-1 text-[12px] text-gray-500 truncate" title={parent ? parent.title : `sub-task of ${task.parent_id}`}>
+          ↳ {parent ? truncate(stripLevel(parent.title), 60) : 'ticket con'}
         </div>
       )}
-      <div className="mt-2 flex items-center gap-2 text-[12px] text-gray-500">
-        <span className="font-mono">{task.created_by}</span>
-        <span>→</span>
-        <span className="font-mono">{task.claimed_by || task.assigned_to || 'any'}</span>
-        <span className="ml-auto">{ago(task.created_at)}</span>
+      {kids && <ProgressBar p={kids} className="mt-2" />}
+      {waiting && (
+        <div className="mt-1.5 text-[12px] text-violet-300 break-words">
+          {task.blocked_on === 'human' ? <>{truncate(waiting, 120)} — bấm để trả lời</> : waiting}
+        </div>
+      )}
+      <div className="mt-2 flex items-center gap-2 text-[12px] text-gray-500 min-w-0">
+        <span className="font-mono truncate">{task.claimed_by || task.assigned_to || 'any'}</span>
+        <span className="ml-auto shrink-0" title={lane === 'done' ? `xong ${task.updated_at}` : `tạo ${task.created_at}`}>
+          {lane === 'done' ? `xong ${ago(task.updated_at)}` : ago(task.created_at)}
+        </span>
       </div>
       {task.state === 'failed' && task.fail_reason && (
         <div className="mt-1.5 text-[12px] text-red-400">{FAIL_REASON[task.fail_reason] ?? task.fail_reason}</div>
-      )}
-      {task.state === 'blocked' && (
-        <div className="mt-1.5 text-[12px] text-violet-300">
-          {task.blocked_on === 'human'
-            ? /* Says what to do, not just what is true — this is the one state
-                 on the board that needs a person and can be cleared by one. */
-              'waiting on you — click to answer'
-            : `waiting on ${task.blocked_on || 'a person'}`}
-        </div>
       )}
       {task.state !== 'failed' && (task.attempts > 1 || task.continuations > 0 || leaseExpired) && (
         <div className="mt-1.5 text-[12px] text-amber-400">
@@ -91,7 +137,224 @@ function TaskCard({ task, kids, onOpen }: { task: Task; kids: { total: number; d
               ].filter(Boolean).join(' · ')}
         </div>
       )}
-    </button>
+    </div>
+  )
+}
+
+// Columns is the workflow, left to right. On a phone the columns scroll
+// sideways one at a time; on a wide screen they share the width.
+function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string) => void }) {
+  const [doneWindow, setDoneWindow] = useState<DoneWindow>(() => {
+    const v = localStorage.getItem('bomclaw.board.done') as DoneWindow | null
+    return v && DONE_WINDOWS.some(w => w.key === v) ? v : '7d'
+  })
+  const [droppedOpen, setDroppedOpen] = useState(false)
+  const byID = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks])
+  const kids = useMemo(() => childrenIndex(tasks), [tasks])
+  const lanes = useMemo(() => {
+    const m = new Map<LaneKey, Task[]>(LANES.map(l => [l.key, []]))
+    for (const t of tasks) m.get(laneOf(t))!.push(t)
+    return m
+  }, [tasks])
+
+  const pickWindow = (w: DoneWindow) => {
+    setDoneWindow(w)
+    try { localStorage.setItem('bomclaw.board.done', w) } catch { /* not remembered */ }
+  }
+
+  return (
+    <div className="h-full flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 lg:snap-none px-4 py-4">
+      {LANES.map(lane => {
+        const all = lanes.get(lane.key) ?? []
+        const rows = lane.key === 'done' ? all.filter(t => finishedWithin(t, doneWindow)) : all
+        if (lane.key === 'dropped' && !droppedOpen) {
+          // Folded: a strip on a wide screen, a line on a phone — what was
+          // dropped is worth a count, not a column's width.
+          return (
+            <section key={lane.key} data-lane={lane.key} className="snap-start shrink-0 w-[70vw] sm:w-48 lg:w-9">
+              <button
+                onClick={() => setDroppedOpen(true)}
+                title="Mở cột Không làm: thất bại, huỷ, từ chối"
+                className="w-full flex lg:flex-col items-center gap-2 rounded-lg ring-1 ring-dashed ring-gray-800 px-3 py-2 lg:px-0 lg:py-3 text-xs text-gray-500 hover:text-gray-300"
+              >
+                <span>▸</span>
+                <span className="uppercase tracking-wider lg:[writing-mode:vertical-rl]">{lane.label}</span>
+                <span className="tabular-nums text-gray-600">{all.length}</span>
+              </button>
+            </section>
+          )
+        }
+        return (
+          <section
+            key={lane.key}
+            data-lane={lane.key}
+            className="snap-start shrink-0 flex flex-col min-h-0 w-[85vw] sm:w-72 lg:w-auto lg:flex-1 lg:min-w-[170px]"
+          >
+            <div className="flex items-center gap-2 mb-2 min-h-[26px]">
+              {lane.key === 'dropped' ? (
+                <button
+                  onClick={() => setDroppedOpen(false)}
+                  className="flex items-center gap-2 text-xs uppercase tracking-wider text-gray-500 hover:text-gray-300"
+                  title="Thu gọn"
+                >
+                  <span>▾</span>
+                  <span>{lane.label}</span>
+                  <span className="text-gray-600 tabular-nums normal-case">{all.length}</span>
+                </button>
+              ) : (
+                <>
+                  <h3 className="text-xs uppercase tracking-wider text-gray-500" title={lane.hint}>{lane.label}</h3>
+                  <span className="text-xs text-gray-600 tabular-nums">
+                    {rows.length}{rows.length !== all.length && <span title="trong cửa sổ đang chọn / tất cả">/{all.length}</span>}
+                  </span>
+                </>
+              )}
+              {lane.key === 'done' && (
+                <select
+                  value={doneWindow}
+                  onChange={e => pickWindow(e.target.value as DoneWindow)}
+                  aria-label="Xong trong khoảng"
+                  className="ml-auto px-1.5 py-0.5 text-[12px] bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
+                >
+                  {DONE_WINDOWS.map(w => <option key={w.key} value={w.key}>{w.label}</option>)}
+                </select>
+              )}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5 pb-2">
+              {rows.length === 0 && (
+                <div className="rounded-lg ring-1 ring-dashed ring-gray-800 p-4 text-xs text-gray-600">trống</div>
+              )}
+              {rows.map(t => {
+                const children = kids.get(t.id)
+                return (
+                  <TaskCard
+                    key={t.id} task={t} lane={lane.key}
+                    parent={t.parent_id ? byID.get(t.parent_id) : undefined}
+                    kids={children?.length ? progressOf(children) : null}
+                    onOpen={() => onOpenTask(t.id)}
+                  />
+                )
+              })}
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+// TreeRow is one ticket in the epic view, with its children under it.
+function TreeRow({ node, depth, open, toggle, onOpenTask }: {
+  node: TreeNode; depth: number
+  open: Set<string>; toggle: (id: string) => void
+  onOpenTask: (id: string) => void
+}) {
+  const t = node.task
+  const lane = laneOf(t)
+  const expanded = open.has(t.id)
+  const hasKids = node.children.length > 0
+  return (
+    <li data-node={t.id}>
+      <div className={`flex items-start gap-2 py-2 pr-2 ${depth === 0 ? 'pl-2' : ''} rounded hover:bg-gray-900/60`}>
+        <button
+          onClick={() => hasKids && toggle(t.id)}
+          disabled={!hasKids}
+          aria-label={expanded ? 'Thu gọn' : 'Mở'}
+          className={`w-5 shrink-0 text-gray-500 ${hasKids ? 'hover:text-gray-200' : 'opacity-0 cursor-default'}`}
+        >
+          {expanded ? '▾' : '▸'}
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <LevelBadge level={t.level} />
+            <span className={`text-[11px] px-1.5 py-0.5 rounded ring-1 shrink-0 ${LANE_STYLE[lane]}`}>{LANE_LABEL[lane]}</span>
+            <button
+              onClick={() => onOpenTask(t.id)}
+              className="min-w-0 text-left text-sm text-gray-100 hover:underline break-words"
+            >
+              {t.level ? stripLevel(t.title) : t.title}
+            </button>
+          </div>
+          <div className="mt-1 flex items-center gap-x-3 gap-y-1 flex-wrap text-[12px] text-gray-500">
+            {node.progress && <ProgressBar p={node.progress} unit={t.level === 'epic' ? 'story' : 'con'} className="w-full sm:w-64" />}
+            {node.leaves && (
+              <span className="tabular-nums" title="các task lá dưới mọi story">
+                {node.leaves.done}/{node.leaves.total} task xong
+              </span>
+            )}
+            {lane === 'waiting' && <span className="text-violet-300">{waitingFor(t, node.progress)}</span>}
+            <PRLink task={t} />
+            <span className="font-mono">{t.claimed_by || t.assigned_to || 'any'}</span>
+            {node.orphan && <span className="text-amber-400/80" title={t.parent_id}>cha không có trong danh sách</span>}
+          </div>
+        </div>
+      </div>
+      {hasKids && expanded && (
+        <ol className="ml-4 sm:ml-6 pl-2 border-l border-gray-800">
+          {node.children.map(c => (
+            <TreeRow key={c.task.id} node={c} depth={depth + 1} open={open} toggle={toggle} onOpenTask={onOpenTask} />
+          ))}
+        </ol>
+      )}
+    </li>
+  )
+}
+
+// EpicTree is the board read top-down: each epic with its stories and their
+// tasks, and how far each parent has got.
+function EpicTree({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string) => void }) {
+  const { roots, loose } = useMemo(() => buildTree(tasks), [tasks])
+  // Open trees start expanded, finished ones folded; a person's own toggles
+  // win from then on.
+  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map())
+  const open = useMemo(() => {
+    const s = new Set<string>()
+    const walk = (n: TreeNode) => {
+      const def = !['completed', 'failed', 'canceled', 'rejected'].includes(n.task.state)
+      if (toggled.get(n.task.id) ?? def) s.add(n.task.id)
+      n.children.forEach(walk)
+    }
+    roots.forEach(walk)
+    return s
+  }, [roots, toggled])
+  const toggle = (id: string) => setToggled(m => new Map(m).set(id, !open.has(id)))
+  const [looseOpen, setLooseOpen] = useState(false)
+
+  if (roots.length === 0 && loose.length === 0) {
+    return (
+      <div className="p-6 text-sm text-gray-500">
+        Chưa có epic hay story nào ở đây. Ticket có cấp được tạo bằng <code className="font-mono">bomclaw task new --level epic|story|task</code>.
+      </div>
+    )
+  }
+  return (
+    <div className="p-4 max-w-5xl space-y-3">
+      <ol className="space-y-3">
+        {roots.map(n => (
+          <li key={n.task.id} className="rounded-lg bg-gray-900/40 ring-1 ring-gray-800">
+            <ol><TreeRow node={n} depth={0} open={open} toggle={toggle} onOpenTask={onOpenTask} /></ol>
+          </li>
+        ))}
+      </ol>
+      {loose.length > 0 && (
+        <div className="rounded-lg ring-1 ring-gray-800">
+          <button
+            onClick={() => setLooseOpen(o => !o)}
+            className="w-full text-left px-3 py-2 text-xs uppercase tracking-wider text-gray-500 hover:text-gray-300"
+          >
+            {looseOpen ? '▾' : '▸'} Task lẻ — không thuộc epic hay story nào · {loose.length}
+          </button>
+          {looseOpen && (
+            <ol className="px-1 pb-1">
+              {loose.map(t => (
+                <TreeRow key={t.id} node={{ task: t, children: [], progress: null, leaves: null, orphan: !!t.parent_id }}
+                  depth={0} open={open} toggle={toggle} onOpenTask={onOpenTask} />
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -763,6 +1026,15 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
   const [project, setProject] = useState('')
   const [projects, setProjects] = useState<Channel[]>([])
 
+  // Columns read where each ticket stands; the epic view reads how far each
+  // epic has got. Remembered, since a person usually wants one of the two.
+  const [view, setView] = useState<'columns' | 'epics'>(() =>
+    localStorage.getItem('bomclaw.board.view') === 'epics' ? 'epics' : 'columns')
+  const pickView = (v: 'columns' | 'epics') => {
+    setView(v)
+    try { localStorage.setItem('bomclaw.board.view', v) } catch { /* not remembered */ }
+  }
+
   const loadProjects = useCallback(() => {
     call('channels.list')
       // The operator's board files work under projects (rooms with a
@@ -772,12 +1044,19 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
   }, [call, operator])
   useEffect(() => { loadProjects() }, [loadProjects])
 
+  // Only the newest load may write the board: switching project starts a new
+  // one while the old (a bigger list, for every project) may still be on its
+  // way, and it used to land last and show the wrong project's tasks.
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
-      setTasks((await call('tasks.list', { limit: 200, ...(project ? { channel_id: project } : {}) })) || [])
+      const list = await call('tasks.list', { limit: 200, ...(project ? { channel_id: project } : {}) })
+      if (seq !== loadSeq.current) return
+      setTasks(list || [])
       setErr(null)
     } catch (e: any) {
-      setErr(String(e?.message ?? e))
+      if (seq === loadSeq.current) setErr(String(e?.message ?? e))
     }
   }, [call, project])
 
@@ -815,27 +1094,41 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
   return (
     <div className="h-full flex flex-col">
       <div className="p-4 border-b border-gray-800 bg-gray-900/40 space-y-2">
-        {projects.length > 0 && (
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-gray-500">dự án</span>
-            <select
-              value={project}
-              onChange={e => setProject(e.target.value)}
-              className="px-2 py-1 bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none"
-            >
-              <option value="">tất cả</option>
-              {projects.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              {operator && <option value="-">việc lẻ (không thuộc dự án nào)</option>}
-            </select>
+        {/* pl-8: on a phone the menu button floats over this corner. */}
+        <div className="flex items-center gap-2 text-xs flex-wrap pl-8 md:pl-0">
+          {projects.length > 0 && (
+            <>
+              <span className="text-gray-500">dự án</span>
+              <select
+                value={project}
+                onChange={e => setProject(e.target.value)}
+                className="px-2 py-1 bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none max-w-[55vw]"
+              >
+                <option value="">tất cả</option>
+                {projects.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {operator && <option value="-">việc lẻ (không thuộc dự án nào)</option>}
+              </select>
+            </>
+          )}
+          <div className="ml-auto flex rounded ring-1 ring-gray-800 overflow-hidden" role="tablist" aria-label="Cách xem">
+            {([['columns', 'Theo cột'], ['epics', 'Theo epic']] as const).map(([k, label]) => (
+              <button
+                key={k} role="tab" aria-selected={view === k}
+                onClick={() => pickView(k)}
+                className={`px-2.5 py-1 ${view === k ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-        )}
+        </div>
         <div className="flex gap-2">
           <input
             value={title}
             onChange={e => setTitle(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create() }}
             placeholder={needsRoom ? 'Chọn một phòng ở trên để giao việc trong đó…' : 'Give an agent something to do…'}
-            className="flex-1 px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
+            className="flex-1 min-w-0 px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
           />
           <select
             value={to}
@@ -859,31 +1152,17 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
           onChange={e => setBody(e.target.value)}
           placeholder="Details (optional)"
           rows={2}
-          className="mt-2 w-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600 resize-none"
+          // On a phone the box costs a third of the board; it shows once
+          // there is a title to give details for.
+          className={`w-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600 resize-none ${title || body ? '' : 'hidden sm:block'}`}
         />
-        {err && <div className="mt-2 text-xs text-red-300">{err}</div>}
+        {err && <div className="text-xs text-red-300">{err}</div>}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {LANES.map(lane => {
-            const rows = tasks.filter(t => lane.states.includes(t.state))
-            return (
-              <div key={lane.key}>
-                <div className="flex items-baseline gap-2 mb-2">
-                  <h3 className="text-xs uppercase tracking-wider text-gray-500">{lane.label}</h3>
-                  <span className="text-xs text-gray-600 tabular-nums">{rows.length}</span>
-                </div>
-                <div className="space-y-2">
-                  {rows.length === 0 && (
-                    <div className="rounded-lg ring-1 ring-dashed ring-gray-800 p-4 text-xs text-gray-600">empty</div>
-                  )}
-                  {rows.map(t => <TaskCard key={t.id} task={t} kids={childCounts(tasks, t.id)} onOpen={() => onOpenTask(t.id)} />)}
-                </div>
-              </div>
-            )
-          })}
-        </div>
+      <div className={`flex-1 min-h-0 ${view === 'epics' ? 'overflow-y-auto' : ''}`}>
+        {view === 'columns'
+          ? <Columns tasks={tasks} onOpenTask={onOpenTask} />
+          : <EpicTree tasks={tasks} onOpenTask={onOpenTask} />}
       </div>
 
       {openID && (
