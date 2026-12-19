@@ -75,6 +75,12 @@ function codeFrom(p: ProjectPlugin): string {
   }
 }
 
+// Loaded in a turn here: on for the project — or, while plugins.project_scoped
+// is off, on any agent that has it (every agent plugin loads then). Trust,
+// untrust and config act on what is loaded, not only on what is declared.
+const loaded = (p: ProjectPlugin, scoped: boolean) =>
+  p.enabled || (!scoped && p.agents.some(a => a.status === 'active' || a.status === 'pending'))
+
 // A trust the project holds, but for code the plugin no longer has.
 const staleTrust = (p: ProjectPlugin) => !!p.trust_stale || (!p.trusted && !!p.trusted_by)
 // Agents whose next turn here would leave its code off for want of a trust.
@@ -137,7 +143,14 @@ export function ProjectPluginsDialog({ call, channelID, projectName, onClose }: 
   }, [call, channelID])
   useEffect(() => { void reload() }, [reload])
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    // Escape in a field leaves the field (a half-typed config stays); anywhere
+    // else it closes the dialog.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('input, select, textarea')) { t.blur(); return }
+      onClose()
+    }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
@@ -251,7 +264,7 @@ export function ProjectPluginsDialog({ call, channelID, projectName, onClose }: 
         {data && !data.can_manage && (
           <p className="text-[12px] text-gray-500">Bạn xem được; bật/tắt dành cho người quản lý phòng, tin cậy và cấu hình cho owner/admin của workspace.</p>
         )}
-        {data?.can_trust && (
+        {data?.dir && (
           <a href="/app/plugins" className="inline-block text-[12px] text-indigo-300">Plugin của từng agent (cài, chép, phạm vi) →</a>
         )}
       </div>
@@ -291,7 +304,7 @@ function LoadLine({ agents }: { agents: ProjectAgentLoad[] }) {
 function Dots({ p, online, open, onToggle }: { p: ProjectPlugin; online: Map<string, boolean>; open: boolean; onToggle: () => void }) {
   if (!p.agents.length) return null
   const title = p.agents.map(a =>
-    `${a.agent_id}${online.get(a.agent_id) === false ? ' (offline)' : ''}: ${statusLabel(a.status)}` +
+    `${a.agent_id}${online.get(a.agent_id) === false ? ' (offline)' : ''}: ${statusLabel(a.status)}${a.untrusted ? ' — code chưa chạy (chưa tin cậy)' : ''}` +
     (a.reasons?.length ? '\n  • ' + a.reasons.join('\n  • ') : '')).join('\n')
   return (
     <button type="button" onClick={onToggle} title={title} aria-expanded={open}
@@ -300,7 +313,8 @@ function Dots({ p, online, open, onToggle }: { p: ProjectPlugin; online: Map<str
       className="flex items-center gap-1 h-6 px-1 rounded hover:bg-gray-800/60 cursor-pointer">
       {p.agents.map(a => (
         <span key={a.agent_id} data-agent={a.agent_id} data-status={a.status}
-          className={`h-2.5 w-2.5 rounded-full ${DOT[a.status] ?? 'bg-gray-600'} ${online.get(a.agent_id) === false ? 'opacity-50' : ''}`} />
+          data-untrusted={a.untrusted ? 'true' : undefined}
+          className={`h-2.5 w-2.5 rounded-full ${a.untrusted && a.status === 'active' ? 'bg-amber-400' : DOT[a.status] ?? 'bg-gray-600'} ${online.get(a.agent_id) === false ? 'opacity-50' : ''}`} />
       ))}
     </button>
   )
@@ -319,15 +333,23 @@ function Switch({ on, disabled, title, onChange, label }: {
   )
 }
 
-function TrustChip({ p }: { p: ProjectPlugin }) {
-  if (!p.needs_trust || !p.enabled) return null
+function TrustChip({ p, scoped }: { p: ProjectPlugin; scoped: boolean }) {
+  if (!p.needs_trust || !loaded(p, scoped)) return null
+  const off = untrustedAgents(p)
+  if (p.trusted && off.length > 0) {
+    return <Chip tone="amber" title={`Dự án đã tin cậy bản code ${short(p.fingerprint)}, nhưng ${off.map(a => a.agent_id).join(', ')} có bản khác — code ở đó chưa chạy`}>{`đã tin cậy · ${off.length} agent bản khác`}</Chip>
+  }
   if (p.trusted) {
     return <Chip tone="sky" title={`Dự án đã tin cậy cho mọi agent${p.trusted_by ? ` — ${p.trusted_by}` : ''}${p.trusted_at ? `, ${when(p.trusted_at)}` : ''} · vân tay ${short(p.fingerprint)}`}>đã tin cậy</Chip>
   }
   if (staleTrust(p)) {
     return <Chip tone="amber" title={p.untrusted_reason || `Dự án đã tin cậy bản code trước${p.trusted_by ? ` (${p.trusted_by})` : ''}; code đổi nên cần tin cậy lại`}>code đã đổi</Chip>
   }
-  if (untrustedAgents(p).length === 0) {
+  // untrusted is only decided for an agent that loads it: a plugin every
+  // agent has off (disabled, pinned elsewhere) is untrusted nowhere and
+  // trusted nowhere either.
+  const loading = p.agents.filter(a => a.status === 'active' || a.status === 'pending')
+  if (loading.length > 0 && untrustedAgents(p).length === 0) {
     return <Chip title="Mỗi agent đang tự tin cậy nó trong danh sách của mình — dự án chưa tin cậy cho mọi agent">agent tự tin cậy</Chip>
   }
   return <Chip tone="amber" title="Lệnh, env, MCP và hook chưa chạy cho tới khi tin cậy">chưa tin cậy</Chip>
@@ -337,10 +359,14 @@ function Row({ p, data, online, busy, act }: {
   p: ProjectPlugin; data: ProjectPluginsView; online: Map<string, boolean>; busy: boolean; act: Act
 }) {
   const [why, setWhy] = useState(false)
-  const [trusting, setTrusting] = useState(false)
+  // The code the trust box opened on: what the person is reading. A redraw
+  // (another row's action) may bring newer code; the box then says so, and
+  // the click still sends this one, so the server refuses what was not read.
+  const [trusting, setTrusting] = useState<string | null>(null)
   const [config, setConfig] = useState(false)
   const locked = SWITCH_LOCKED[p.source]
-  const wantsTrust = p.enabled && p.needs_trust && !p.trusted && p.origin !== 'missing'
+  const isLoaded = loaded(p, data.project_scoped)
+  const wantsTrust = isLoaded && p.needs_trust && !p.trusted && p.origin !== 'missing'
   const trouble = p.agents.filter(a => a.status === 'pending' || a.status === 'broken')
   // SettingsForm is the hub's: "configured" there is "the project holds a value" here.
   const settings: HubSetting[] = useMemo(() => (p.settings ?? []).map(s => ({ ...s, configured: s.set })), [p.settings])
@@ -360,11 +386,11 @@ function Row({ p, data, online, busy, act }: {
         {p.origin === 'installed' && <Chip title={codeFrom(p)}>git</Chip>}
         {p.origin === 'missing' && <Chip tone="amber" title={codeFrom(p)}>chưa cài</Chip>}
         {p.version && <span className="text-[11px] text-gray-600 font-mono">v{p.version}</span>}
-        <TrustChip p={p} />
+        <TrustChip p={p} scoped={data.project_scoped} />
 
         <div className="ml-auto flex items-center gap-1.5">
           <Dots p={p} online={online} open={why} onToggle={() => setWhy(w => !w)} />
-          {settings.length > 0 && p.enabled && (
+          {settings.length > 0 && isLoaded && (
             <button type="button" onClick={() => setConfig(c => !c)} aria-expanded={config}
               title="Cấu hình của plugin ở dự án này — đè giá trị của từng agent"
               className={`px-1.5 py-0.5 text-[12px] rounded ring-1 ${missingRequired
@@ -373,14 +399,14 @@ function Row({ p, data, online, busy, act }: {
             </button>
           )}
           {wantsTrust && (
-            <button type="button" disabled={busy || !data.can_trust || !p.fingerprint} onClick={() => setTrusting(t => !t)} aria-expanded={trusting}
+            <button type="button" disabled={busy || !data.can_trust || !p.fingerprint} onClick={() => setTrusting(t => (t ? null : p.fingerprint ?? null))} aria-expanded={!!trusting}
               title={!data.can_trust ? 'Chỉ owner hoặc admin của workspace tin cậy được'
                 : !p.fingerprint ? 'Không đọc được code của plugin để lấy vân tay' : 'Tin cậy cho mọi agent trong dự án — xem trước những gì sẽ chạy'}
               className="px-1.5 py-0.5 text-[12px] rounded ring-1 ring-amber-500/40 text-amber-300 hover:bg-amber-500/10 disabled:opacity-40 disabled:cursor-not-allowed">
               {staleTrust(p) ? 'tin cậy lại…' : 'tin cậy…'}
             </button>
           )}
-          {p.enabled && p.trusted && data.can_trust && (
+          {isLoaded && (p.trusted || !!p.trusted_by) && data.can_trust && (
             <button type="button" disabled={busy}
               onClick={() => { if (confirm(`Bỏ tin cậy "${p.name}" ở dự án ${data.project}?\n\nLệnh, env, MCP và hook của nó dừng ở lượt kế tiếp của mọi agent; skill và prompt vẫn dùng.`)) void act('projects.plugins.trust', { name: p.name, trusted: false }, () => `Đã bỏ tin cậy ${p.name}`) }}
               title="Bỏ tin cậy cho cả dự án"
@@ -411,32 +437,35 @@ function Row({ p, data, online, busy, act }: {
             <li key={a.agent_id} className="flex gap-2">
               <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${DOT[a.status] ?? 'bg-gray-600'}`} />
               <span className="font-mono text-gray-300">{a.agent_id}</span>
-              <span className="text-gray-500 break-words min-w-0">{statusLabel(a.status)}{online.get(a.agent_id) === false ? ' · offline' : ''}{a.reasons?.length ? ' — ' + a.reasons.join('; ') : ''}</span>
+              <span className="text-gray-500 break-words min-w-0">{statusLabel(a.status)}{a.untrusted ? ' — code chưa chạy (chưa tin cậy)' : ''}{online.get(a.agent_id) === false ? ' · offline' : ''}{a.reasons?.length ? ' — ' + a.reasons.join('; ') : ''}</span>
             </li>
           ))}
           <li className="text-gray-600 pl-4">code: {codeFrom(p)}</li>
         </ul>
       )}
-      {!why && p.enabled && trouble.map(a => (
+      {!why && isLoaded && trouble.map(a => (
         <p key={a.agent_id} className={`mt-0.5 text-[12px] break-words ${a.status === 'broken' ? 'text-red-300' : 'text-amber-300'}`}>
           • {a.agent_id}: {a.reasons?.join('; ') || statusLabel(a.status)}
         </p>
       ))}
-      {p.enabled && p.untrusted_reason && <p className="mt-0.5 text-[12px] text-amber-300/80 break-words">• {p.untrusted_reason}</p>}
+      {isLoaded && p.untrusted_reason && <p className="mt-0.5 text-[12px] text-amber-300/80 break-words">• {p.untrusted_reason}</p>}
 
       {trusting && wantsTrust && (
-        <TrustBox p={p} project={data.project} busy={busy} onCancel={() => setTrusting(false)}
+        <TrustBox p={p} project={data.project} busy={busy} opened={trusting} onCancel={() => setTrusting(null)}
+          onReread={() => setTrusting(p.fingerprint ?? null)}
           onTrust={async () => {
-            const ok = await act('projects.plugins.trust', { name: p.name, trusted: true, fingerprint: p.fingerprint },
+            const ok = await act('projects.plugins.trust', { name: p.name, trusted: true, fingerprint: trusting },
               () => `Đã tin cậy ${p.name} cho mọi agent trong dự án`)
-            if (ok) setTrusting(false)
+            // Refused as "vừa đổi": the list reloads and the box asks for a
+            // re-read before the newer code can be trusted.
+            if (ok) setTrusting(null)
           }} />
       )}
 
       {config && settings.length > 0 && (
         data.can_trust
           ? <SettingsForm settings={settings} busy={busy}
-              onSave={values => void act('projects.plugins.config', { name: p.name, values }, () => `Đã lưu cấu hình ${p.name} cho dự án`)} />
+              onSave={values => act('projects.plugins.config', { name: p.name, values }, () => `Đã lưu cấu hình ${p.name} cho dự án`)} />
           : <p className="mt-1 text-[12px] text-gray-500">Chỉ owner hoặc admin của workspace sửa cấu hình được.</p>
       )}
     </li>
@@ -446,13 +475,19 @@ function Row({ p, data, online, busy, act }: {
 // TrustBox says exactly what will start running, for every agent in the
 // project, before the click that lets it — and which code that is. The trust
 // is held to that code: the fingerprint shown is the one sent.
-function TrustBox({ p, project, busy, onTrust, onCancel }: {
-  p: ProjectPlugin; project: string; busy: boolean; onTrust: () => void; onCancel: () => void
+function TrustBox({ p, project, busy, opened, onTrust, onCancel, onReread }: {
+  p: ProjectPlugin; project: string; busy: boolean; opened: string
+  onTrust: () => void; onCancel: () => void; onReread: () => void
 }) {
+  const moved = !!p.fingerprint && p.fingerprint !== opened
   const runs: [string, string[] | undefined][] = [
     ['lệnh', p.commands], ['MCP', p.mcp], ['hook', p.hooks],
   ]
-  const envs = (p.settings ?? []).map(s => s.var).filter(Boolean)
+  // env: what the manifest sets in every turn (NODE_OPTIONS, PATH… run code
+  // on their own). The settings' variables are only values handed to it.
+  const envs = p.env ?? []
+  const vars = (p.settings ?? []).map(s => s.var).filter(Boolean)
+  const listed = runs.some(([, l]) => l?.length) || envs.length > 0
   return (
     <div role="group" aria-label={`Tin cậy ${p.name}`} className="mt-2 rounded-md ring-1 ring-amber-500/30 bg-amber-500/5 p-3 space-y-1.5 text-[12px]">
       <p className="text-gray-200">
@@ -462,8 +497,10 @@ function TrustBox({ p, project, busy, onTrust, onCancel }: {
         {runs.filter(([, l]) => l?.length).map(([k, l]) => (
           <li key={k} className="text-gray-400">{k}: <span className="font-mono text-gray-200 break-all">{l!.join(k === 'hook' ? ' · ' : ', ')}</span></li>
         ))}
-        {envs.length > 0 && <li className="text-gray-400">env: <span className="font-mono text-gray-200 break-all">{envs.map(v => '$' + v).join(' ')}</span></li>}
-        {runs.every(([, l]) => !l?.length) && envs.length === 0 && <li className="text-gray-500">không có lệnh, MCP hay hook khai báo</li>}
+        {envs.length > 0 && <li className="text-gray-400">env của mọi lượt: <span className="font-mono text-gray-200 break-all">{envs.join(' ')}</span></li>}
+        {vars.length > 0 && <li className="text-gray-400">cấu hình nhận qua: <span className="font-mono text-gray-200 break-all">{vars.map(v => '$' + v).join(' ')}</span></li>}
+        {/* needs_trust says it runs code: never tell the person nothing will. */}
+        {!listed && <li className="text-amber-300/90">Plugin này chạy code mà danh sách không kể ra (env, thư mục bin/) — đọc plugin.yaml trước khi tin cậy.</li>}
       </ul>
       {p.hooks?.length ? <p className="text-amber-300/90">Hook chạy trước hoặc sau MỌI lần agent gọi tool khớp.</p> : null}
       <p className="text-gray-400">
@@ -471,8 +508,14 @@ function TrustBox({ p, project, busy, onTrust, onCancel }: {
         {staleTrust(p) && p.trusted_by && <> · lần trước do {p.trusted_by} tin cậy, cho bản code cũ</>}
       </p>
       <p className="text-gray-500 break-words">Gắn với đúng code này: code đổi thì phải tin cậy lại. Code {codeFrom(p)}.</p>
+      {moved && (
+        <p role="alert" className="text-amber-300">
+          Code vừa đổi khi hộp này đang mở ({short(opened)} → {short(p.fingerprint)}) — đọc lại danh sách trên rồi xác nhận.{' '}
+          <button type="button" onClick={onReread} className="underline">Đã đọc lại</button>
+        </p>
+      )}
       <div className="flex gap-2 pt-1">
-        <button type="button" disabled={busy} onClick={onTrust}
+        <button type="button" disabled={busy || moved} onClick={onTrust}
           className="h-7 px-3 rounded-lg text-xs font-medium ring-1 ring-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 disabled:opacity-40">Tin cậy cho cả dự án</button>
         <button type="button" onClick={onCancel} className="h-7 px-2 text-xs text-gray-400 hover:text-gray-200">huỷ</button>
       </div>

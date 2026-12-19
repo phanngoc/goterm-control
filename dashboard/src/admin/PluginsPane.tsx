@@ -76,7 +76,9 @@ export function Contributions({ p }: { p: Pick<HubPlugin, 'kind' | 'commands' | 
 // SettingsForm edits a plugin's config against its schema. Only fields the
 // person touched are sent; a secret is never shown, only whether it is set.
 export function SettingsForm({ settings, onSave, busy }: {
-  settings: HubSetting[]; busy: boolean; onSave: (values: Record<string, string>) => void
+  settings: HubSetting[]; busy: boolean
+  /** false (or a promise of it): not saved — the draft stays, so nothing typed is lost. */
+  onSave: (values: Record<string, string>) => void | boolean | Promise<boolean | void>
 }) {
   const [draft, setDraft] = useState<Record<string, string>>({})
   const changed = Object.keys(draft).length > 0
@@ -135,7 +137,7 @@ export function SettingsForm({ settings, onSave, busy }: {
       <div className="flex items-center gap-2 pt-1">
         <button
           disabled={!changed || busy}
-          onClick={() => { onSave(draft); setDraft({}) }}
+          onClick={async () => { const sent = draft; if (await onSave(sent) !== false) setDraft(d => (d === sent ? {} : d)) }}
           className="px-2.5 py-1 text-xs rounded bg-gray-100 text-gray-900 font-medium hover:bg-white disabled:opacity-40"
         >
           Lưu

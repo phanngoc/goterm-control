@@ -590,6 +590,7 @@ export interface ProjectPlugin {
   commands?: string[]
   mcp?: string[]
   hooks?: string[]
+  env?: string[] // names the manifest's env: sets in every turn (values not sent)
   // needs_trust: its commands, env, MCP servers or hooks run only once the
   // project trusts it. trusted: the project does, at the code it has now.
   needs_trust: boolean
