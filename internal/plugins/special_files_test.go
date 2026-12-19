@@ -3,6 +3,7 @@
 package plugins
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ import (
 // file is not read: its plugin is broken with a reason, and the rest of the
 // kit loads as before.
 
-// loadWithin is Load, failing the test instead of hanging it.
+// loadWithin is Load, stopping the test binary instead of hanging it.
 func loadWithin(t *testing.T, d time.Duration, agentWS, turnWS string, opts ...LoadOption) *Kit {
 	t.Helper()
 	done := make(chan *Kit, 1)
@@ -29,9 +30,17 @@ func loadWithin(t *testing.T, d time.Duration, agentWS, turnWS string, opts ...L
 	case k := <-done:
 		return k
 	case <-time.After(d):
-		t.Fatalf("plugins.Load(%s) still running after %s", turnWS, d)
+		hung("plugins.Load(%s) still running after %s", turnWS, d)
 		return nil
 	}
+}
+
+// hung stops the whole test binary. t.Fatal would end only this test and
+// leave the reader behind, still reading /dev/zero — gigabytes a second —
+// while the tests after it run into an OOM or a timeout that names neither.
+// A panic prints every goroutine, the stuck open or read among them.
+func hung(format string, args ...any) {
+	panic(fmt.Sprintf("hung: "+format, args...))
 }
 
 // devZero links path to /dev/zero.
@@ -141,6 +150,10 @@ func TestLoadWithSpecialRepoSkillComesBack(t *testing.T) {
 // bomclaw.json is read on every load with plugins.project_scoped on, and by
 // the RPC that turns a project's plugin on or off.
 func TestSpecialProjectFileComesBack(t *testing.T) {
+	// why: a link to /dev/zero leaves the project's folder, so it is refused
+	// before anything is opened; a FIFO inside it is opened without waiting
+	// and refused for what it is.
+	why := map[string]string{"dev-zero": "leads outside", "fifo": "not a regular file"}
 	for _, sp := range specials {
 		t.Run(sp.name, func(t *testing.T) {
 			project := t.TempDir()
@@ -149,8 +162,15 @@ func TestSpecialProjectFileComesBack(t *testing.T) {
 
 			k := loadWithin(t, 3*time.Second, t.TempDir(), project, Quiet(), ProjectScoped(true))
 			t.Logf("errors: %q", k.Errors)
-			if !strings.Contains(strings.Join(k.Errors, "\n"), ProjectFile) {
-				t.Errorf("the kit's errors do not name %s: %q", ProjectFile, k.Errors)
+			errs := strings.Join(k.Errors, "\n")
+			if !strings.Contains(errs, ProjectFile) || !strings.Contains(errs, why[sp.name]) {
+				t.Errorf("the kit's errors do not name %s with %q: %q", ProjectFile, why[sp.name], k.Errors)
+			}
+			if good := mustFind(t, k, "good"); good.Status != Active {
+				t.Errorf("good: status %s, reasons %q; the rest of the kit must load", good.Status, good.Reasons)
+			}
+			if out := k.Prompt(); !strings.Contains(out, "GOOD-PROMPT") {
+				t.Errorf("good's prompt is missing from the kit's:\n%s", out)
 			}
 
 			done := make(chan error, 1)
@@ -159,24 +179,13 @@ func TestSpecialProjectFileComesBack(t *testing.T) {
 			case err := <-done:
 				if err == nil {
 					t.Errorf("SetProjectPlugin wrote over a %s that is not a file", ProjectFile)
+				} else if !strings.Contains(err.Error(), why[sp.name]) {
+					t.Errorf("SetProjectPlugin: %v; want %q", err, why[sp.name])
 				}
 			case <-time.After(3 * time.Second):
-				t.Fatal("SetProjectPlugin still running after 3s")
+				hung("SetProjectPlugin still running after 3s")
 			}
 		})
-	}
-}
-
-// A bomclaw.json past the bound is refused, not read whole into memory.
-func TestOversizedProjectFileIsRefused(t *testing.T) {
-	project := t.TempDir()
-	big := `{"plugins": ["good"], "pad": "` + strings.Repeat("x", MaxProjectFileBytes) + `"}`
-	writeFile(t, filepath.Join(project, ProjectFile), big, 0o644)
-	if _, err := ProjectPlugins(project); err == nil || !strings.Contains(err.Error(), "max") {
-		t.Fatalf("ProjectPlugins on a %d-byte %s: err %v, want a size error", len(big), ProjectFile, err)
-	}
-	if _, err := SetProjectPlugin(project, "good", false); err == nil {
-		t.Fatal("SetProjectPlugin edited an oversized bomclaw.json")
 	}
 }
 

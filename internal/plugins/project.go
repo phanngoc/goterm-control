@@ -94,7 +94,7 @@ func (p *ProjectPlugin) UnmarshalJSON(b []byte) error {
 // ProjectPlugins is what a project's bomclaw.json declares, in its order.
 // No file, or no "plugins" key: none.
 func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
-	raw, err := readProjectFile(projectDir)
+	raw, err := ReadProjectFile(projectDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -110,14 +110,15 @@ func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
 	return mf.Plugins, nil
 }
 
-// readProjectFile reads the bomclaw.json in dir: only a regular file inside
-// dir, opened without blocking, at most MaxProjectFileBytes of it. The loader
-// reads it on every turn with plugins.project_scoped on, in the gateway and
-// outside any sandbox, and the repo decides what it is: a link to /dev/zero
-// was read forever, growing memory, and a FIFO's open never returned, hanging
-// every turn in the room before its CLI started (see package within). No file
-// is an fs.ErrNotExist error, as from os.ReadFile.
-func readProjectFile(dir string) ([]byte, error) {
+// ReadProjectFile reads the bomclaw.json in dir: only a regular file inside
+// dir, opened without blocking, at most MaxProjectFileBytes of it. Whatever
+// reads a project's bomclaw.json in the gateway reads it through here. The
+// loader reads it on every turn with plugins.project_scoped on, outside any
+// sandbox, and the repo decides what it is: a link to /dev/zero was read
+// forever, growing memory, and a FIFO's open never returned, hanging every
+// turn in the room before its CLI started (see package within). No file is
+// an fs.ErrNotExist error, as from os.ReadFile.
+func ReadProjectFile(dir string) ([]byte, error) {
 	data, size, err := within.ReadFile(dir, ProjectFile, MaxProjectFileBytes+1)
 	if err != nil {
 		return nil, err
@@ -143,7 +144,7 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 	}
 	path := ProjectFileFor(projectDir)
 	var doc []member
-	raw, err := readProjectFile(filepath.Dir(path))
+	raw, err := ReadProjectFile(filepath.Dir(path))
 	switch {
 	case err == nil:
 		if doc, err = readObject(raw); err != nil {
