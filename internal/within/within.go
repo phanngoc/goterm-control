@@ -37,10 +37,10 @@ var (
 	ErrNotFile = errors.New("is not a regular file")
 )
 
-// escapes is the text of os.Root's refusal to leave its folder. The error
-// itself is unexported; if its wording ever changes, TestReadFileStaysInside
-// fails, and until then a refusal is still a refusal — it is only reported
-// with os.Root's words instead of ErrOutside.
+// escapes is the text of os.Root's refusal to leave its folder (os
+// errPathEscapes, unexported; checked against Go 1.26). If its wording ever
+// changes, TestReadFileStaysInside fails, and until then a refusal is still a
+// refusal — it is only reported with os.Root's words instead of ErrOutside.
 const escapes = "path escapes from parent"
 
 // Open opens rel, a path inside dir, for reading. See OpenIn.
@@ -121,7 +121,9 @@ func Sub(root *os.Root, rel string) (*os.Root, error) {
 }
 
 // List returns the entries of the folder rel inside root, sorted by name.
-// The entries themselves are not followed: a link is listed as a link.
+// The entries themselves are not followed: a link is listed as a link. Do
+// not call Info on them: Go stats a DirEntry by its path, outside root —
+// stat through root (root.Lstat) instead.
 func List(root *os.Root, rel string) ([]fs.DirEntry, error) {
 	if !local(rel) {
 		return nil, fmt.Errorf("%s %w", filepath.ToSlash(rel), ErrOutside)
