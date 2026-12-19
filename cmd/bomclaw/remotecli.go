@@ -69,7 +69,7 @@ const (
 // list` checks its subcommand itself).
 var remoteCommands = map[string]map[string]bool{
 	"ch":       {"list": true, "read": true, "post": true, "mentions": true, "new": true, "join": true, "repo": true},
-	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true, "plan": true, "start": true, "accept": true, "after": true},
+	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true, "plan": true, "start": true, "accept": true, "after": true, "review": true},
 	"artifact": {"put": true, "get": true, "list": true},
 	"note":     {"add": true, "search": true, "list": true},
 	"msg":      {"": true},
@@ -265,6 +265,23 @@ func runRemote(args []string) bool {
 		req.Stdin = b
 	case "artifact get":
 		out, rest = takeFlag(rest, "out")
+	case "task review":
+		// A bare PR number picks among the project's repos by the folder it
+		// was typed in — the sandbox's, which the host cannot see. Its
+		// origin is read here and sent as --origin (owner/name only: the
+		// URL may carry a token).
+		if pr, _ := hasFlag(rest, "pr"); isBarePR(pr) {
+			if _, set := hasFlag(rest, "origin"); !set {
+				repo, present := gitOrigin(".")
+				if present && repo == "" {
+					fmt.Fprintln(os.Stderr, "task review: this folder's git origin is not a GitHub repo, so a PR number names nothing — give the PR's link")
+					os.Exit(1)
+				}
+				if repo != "" {
+					rest = append(rest, "--origin", repo)
+				}
+			}
+		}
 	}
 	if len(req.Stdin) > opsMaxContent {
 		fmt.Fprintf(os.Stderr, "bomclaw %s %s: %s is more than a sandboxed turn can send (%s)\n",
@@ -290,6 +307,20 @@ func runRemote(args []string) bool {
 		os.Stdout.Write(resp.Stdout)
 	}
 	os.Exit(resp.Code)
+	return true
+}
+
+// isBarePR is a PR given by number alone: "123" or "#123".
+func isBarePR(pr string) bool {
+	s := strings.TrimPrefix(strings.TrimSpace(pr), "#")
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
 	return true
 }
 

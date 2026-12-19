@@ -51,6 +51,10 @@ type RunOutcome struct {
 	SessionRef   SessionRef // the CLI session this run used; recorded for --resume
 	BlockedOn    string     // for RunBlocked: children | human
 	Note         string     // short human-readable reason (error text, cap hit…)
+	// ReplyOnly is a RunAdvanced for a run that only replied: it wrote no
+	// progress and typed none of the commands that end a task. Such a run on
+	// a task whose children are still moving waits for them (FinishRun).
+	ReplyOnly bool
 }
 
 // ErrTaskFinished means the task reached a terminal state (canceled by a
@@ -154,12 +158,22 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		if err := closeRun(RunBlocked, "blocked on "+t.BlockedOn); err != nil {
 			return nil, err
 		}
+		// Blocking is not a failed attempt, so it is given back — the same
+		// refund, for the same reason, as notDone below. Without it each
+		// wave of children spent one of three attempts, and the third wake
+		// put the parent back with none left: unclaimable, and failed as
+		// stranded by the next ReapExhausted the moment its children were
+		// done (t_78004e4d, 2026-09-26). A task asking a person on its last
+		// attempt met the same end when the answer came.
+		if t.Attempts > 0 {
+			t.Attempts--
+		}
 		if o.ResetSession || o.SessionRef.SessionID != "" {
 			t.SessionRef = o.SessionRef.String()
-			if _, err := tx.Exec(`UPDATE tasks SET session_ref = ?, updated_at = ? WHERE id = ?`,
-				t.SessionRef, ts(now), t.ID); err != nil {
-				return nil, fmt.Errorf("finish run: keep session: %w", err)
-			}
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET session_ref = ?, attempts = ?, updated_at = ? WHERE id = ?`,
+			t.SessionRef, t.Attempts, ts(now), t.ID); err != nil {
+			return nil, fmt.Errorf("finish run: keep session: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
@@ -235,13 +249,94 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		return nil
 	}
 
+	// A reply is not the end of a task whose children still hold it: they
+	// report to it, and nothing else reads them. `task done` is refused for
+	// the same reason (FinishTask); this is the run that ended on a reply
+	// without typing it. What it does instead depends on the children
+	// (ChildWait): with some still moving it waits for them, as `task block
+	// --on children` would; when all that holds it waits on the backlog
+	// (ChildWait.Stuck) nothing would ever wake it, so it asks a person to
+	// start or close those tickets.
+	var waits ChildWait
+	if o.Liveness == RunCompleted || (o.Liveness == RunAdvanced && o.ReplyOnly) {
+		if waits, err = db.childWaitQ(tx, t.ID); err != nil {
+			return nil, fmt.Errorf("finish run: %w", err)
+		}
+	}
+	replyNote := func(head string) string {
+		if r := strings.TrimSpace(o.Result); r != "" {
+			head += "\nReply of that run: " + truncateRunes(r, ChildResultRunes)
+		}
+		return head
+	}
+	// Both are a block, so both give the attempt back, as a typed block does
+	// (above): a parent that waits wave after wave by replying must not run
+	// out of attempts by its third wake.
+	refund := func() {
+		if t.Attempts > 0 {
+			t.Attempts--
+		}
+	}
+	waitOnChildren := func() {
+		refund()
+		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnChildren, now
+		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
+			"The run ended with a reply while %d child task(s) were still open, so this task waits "+
+				"for them instead of finishing; the last one to finish wakes it.", len(waits.Holding()))))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(waits.Holding())))
+	}
+	askAboutBacklog := func() {
+		refund()
+		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnHuman, now
+		t.Question = backlogQuestion(t.ID, waits)
+		stuck := len(waits.Backlog) + len(waits.Parked)
+		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
+			"The run ended with a reply while %d child task(s) waited on the backlog (in it, or queued "+
+				"behind a ticket that is). They hold this task (it is not done before them) but nothing "+
+				"starts them, so a person is asked: start them (bomclaw task start --id <ticket>) and wait, "+
+				"or close them and finish.", stuck)))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) waiting on the backlog", stuck))
+	}
+
 	liveness := o.Liveness
 	switch liveness {
 	case RunCompleted:
-		t.State, t.Result, t.FailReason = TaskCompleted, o.Result, ""
-		event(TaskWorking, TaskCompleted, "")
+		switch {
+		case len(waits.Moving) > 0:
+			liveness = RunBlocked
+			waitOnChildren()
+		case waits.Stuck():
+			liveness = RunBlocked
+			askAboutBacklog()
+		default:
+			if err := closeWedgedChildren(tx, t.ID, run.AgentID, waits.Wedged, ts(now)); err != nil {
+				return nil, fmt.Errorf("finish run: %w", err)
+			}
+			t.State, t.Result, t.FailReason = TaskCompleted, o.Result, ""
+			note := ""
+			if len(waits.Wedged) > 0 {
+				note = fmt.Sprintf("closed %d child task(s) waiting on a dependency that will not complete", len(waits.Wedged))
+			}
+			event(TaskWorking, TaskCompleted, note)
+		}
 
 	case RunAdvanced:
+		// A task with criteria that only replied is called back until it
+		// types `task done` (classify). With children still moving, calling
+		// it back only to be refused is a run spent on nothing — up to
+		// MaxContinuations of them: it waits for them instead. With only the
+		// backlog holding it, every call back is refused the same way, so a
+		// person is asked, as for a plain reply.
+		if o.ReplyOnly && len(waits.Moving) > 0 {
+			liveness = RunBlocked
+			waitOnChildren()
+			break
+		}
+		if o.ReplyOnly && waits.Stuck() {
+			liveness = RunBlocked
+			askAboutBacklog()
+			break
+		}
 		_ = notDone(fmt.Sprintf("advanced (continuation %d)", t.Continuations+1))
 
 	case RunPlanOnly:
@@ -275,6 +370,11 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		if t.BlockedOn == "" {
 			t.BlockedOn = BlockedOnHuman
 		}
+		// Not a failure either (credit cap, criteria never written): the
+		// attempt is given back, as for a block the agent typed above.
+		if t.Attempts > 0 {
+			t.Attempts--
+		}
 		event(TaskWorking, TaskBlocked, "blocked on "+t.BlockedOn+": "+truncateNote(o.Note))
 
 	case RunFailed:
@@ -302,11 +402,11 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 	if _, err := tx.Exec(`UPDATE tasks SET
 			state = ?, result = ?, assigned_to = ?, lease_until = ?, attempts = ?,
 			checkpoint = ?, session_ref = ?, continuations = ?, blocked_on = ?,
-			fail_reason = ?, updated_at = ?
+			fail_reason = ?, question = ?, updated_at = ?
 		WHERE id = ?`,
 		t.State, t.Result, t.AssignedTo, ts(t.LeaseUntil), t.Attempts,
 		t.Checkpoint, t.SessionRef, t.Continuations, t.BlockedOn,
-		t.FailReason, ts(now), t.ID); err != nil {
+		t.FailReason, t.Question, ts(now), t.ID); err != nil {
 		return nil, fmt.Errorf("finish run: update task: %w", err)
 	}
 	if err := closeRun(liveness, o.Note); err != nil {
@@ -316,6 +416,9 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		return nil, fmt.Errorf("finish run: commit: %w", err)
 	}
 	t.UpdatedAt = now
+	if isTerminal(t.State) {
+		t.Stage = "" // tasks_stage_ends_v1 did the same to the row
+	}
 	return t, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -268,7 +269,12 @@ func runTask(args []string) {
 		// promise would be false; backlogHint says what to do instead.
 		if child.State == coord.TaskBacklog {
 			backlogHint(child)
-		} else {
+		}
+		if p, err := db.GetTask(*parent); err == nil && p.State == coord.TaskBlocked && p.BlockedOn == coord.BlockedOnChildren {
+			// An epic or story nobody held is parked by the split itself
+			// (coord.parkOnChildren); one already waiting stays waiting.
+			fmt.Fprintf(os.Stderr, "(%s waits on its children; the last one to finish wakes it with their results)\n", *parent)
+		} else if child.State != coord.TaskBacklog {
 			fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
 		}
 
@@ -378,6 +384,72 @@ func runTask(args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("%s plan v%d: %s\n", *id, version, a.ID)
+
+	case "review":
+		// Step 4 of the workflow on the board: the ticket's PR is waiting for
+		// a review. A stage beside the state, not a state — the task stays
+		// open, and `task done` ends the review. See coord/review.go.
+		fs := flag.NewFlagSet("task review", flag.ExitOnError)
+		agent, dbPath := agentFlag(fs), dbFlag(fs)
+		id := fs.String("id", "", "Task id (required)")
+		pr := fs.String("pr", "", "The PR in review: its link, owner/name#N, or its number (the project's repo this folder's git origin is, else its primary repo)")
+		clear := fs.Bool("clear", false, "Take it out of review without finishing it (changes asked for, PR closed)")
+		originFlag := fs.String("origin", "", "owner/name of the GitHub origin a bare --pr number was typed under (a sandbox's client sets it; on the host it is read from git)")
+		fs.Parse(rest)
+		if *id == "" || (*pr == "") == !*clear {
+			fmt.Fprintln(os.Stderr, "Usage: bomclaw task review --id <task> (--pr <url|owner/name#N|N> | --clear)")
+			os.Exit(1)
+		}
+		db := openCoord(*dbPath)
+		defer db.Close()
+		scopedTask(db, "task review", *id)
+		by := *agent
+		if strings.TrimSpace(by) == "" {
+			by = "human"
+		}
+		if turnScope() != nil {
+			by = requireAgent(by)
+		}
+		var (
+			task *coord.Task
+			err  error
+		)
+		if *clear {
+			task, err = db.ClearTaskReview(*id, by)
+		} else {
+			// A bare number picks among the project's repos by the folder it
+			// was typed in: `git remote origin` here (coord.ResolvePR). Not
+			// for a sandboxed turn's command, which runs in the gateway's
+			// folder — its client read the sandbox's origin and passed it as
+			// --origin (runRemote).
+			origin := strings.TrimSpace(*originFlag)
+			if origin != "" {
+				if _, err := coord.ParseGitHubRepo(origin); err != nil {
+					fmt.Fprintf(os.Stderr, "task review: --origin: %v\n", err)
+					os.Exit(1)
+				}
+			} else if turnScope() == nil && isBarePR(*pr) {
+				repo, present := gitOrigin(".")
+				if present && repo == "" {
+					fmt.Fprintln(os.Stderr, "task review: this folder's git origin is not a GitHub repo, so a PR number names nothing — give the PR's link")
+					os.Exit(1)
+				}
+				origin = repo
+			}
+			var link string
+			channel := ""
+			if t, gerr := db.GetTask(*id); gerr == nil {
+				channel = t.ChannelID
+			}
+			if link, err = db.ResolvePR(channel, origin, *pr); err == nil {
+				task, err = db.SetTaskReview(*id, by, link)
+			}
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "task review: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s [%s] %s\n", task.ID, task.State, stageLine(task))
 
 	case "claim":
 		fs := flag.NewFlagSet("task claim", flag.ExitOnError)
@@ -576,15 +648,19 @@ func runTask(args []string) {
 		}
 		fmt.Printf("%s → blocked on %s\n", *id, *on)
 		// The wake comes when every child has finished, and a child in the
-		// backlog is never claimed, so it never finishes on its own. Said
-		// now, while the agent can still act on it, rather than discovered
-		// as a parent that waits forever.
+		// backlog is never claimed, so it never finishes on its own — nor
+		// does one queued behind it (coord.ChildWait). Said now, while the
+		// agent can still act on it, rather than discovered as a parent
+		// that waits forever.
 		if *on == coord.BlockedOnChildren {
-			if backlog, _, err := db.BacklogChildren(*id); err == nil && len(backlog) > 0 {
-				fmt.Fprintf(os.Stderr, "warning: %d child task(s) are still in the backlog — nothing claims them, so %s is not woken "+
-					"until they are started and finish:\n", len(backlog), *id)
-				for _, c := range backlog {
-					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c)
+			if w, err := db.WaitOnChildren(*id); err == nil && len(w.Backlog)+len(w.Parked) > 0 {
+				fmt.Fprintf(os.Stderr, "warning: %d child task(s) wait on the backlog — nothing claims them, so %s is not woken "+
+					"until they are started and finish:\n", len(w.Backlog)+len(w.Parked), *id)
+				for _, c := range w.Backlog {
+					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c.ID)
+				}
+				for _, c := range w.Parked {
+					fmt.Fprintf(os.Stderr, "  %s waits on a ticket in the backlog (bomclaw task show --id %s)\n", c.ID, c.ID)
 				}
 			}
 		}
@@ -681,8 +757,12 @@ func runTask(args []string) {
 			if to == "" {
 				to = "any"
 			}
+			state := t.State
+			if t.Stage != "" {
+				state += "·" + t.Stage
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s→%s\t%s\t%s\n",
-				t.ID, t.State, orDash(t.Level), t.CreatedBy, to, age(t.CreatedAt), truncate(t.Title, 50))
+				t.ID, state, orDash(t.Level), t.CreatedBy, to, age(t.CreatedAt), truncate(t.Title, 50))
 		}
 		w.Flush()
 
@@ -802,6 +882,9 @@ func runTask(args []string) {
 			fmt.Printf("   level %s", task.Level)
 		}
 		fmt.Println()
+		if task.Stage != "" || task.PRURL != "" {
+			fmt.Println(stageLine(task))
+		}
 		if task.State == coord.TaskBacklog {
 			// What `task start` would say, before anyone has to run it.
 			if missing, err := db.StartMissing(task); err == nil && len(missing) > 0 {
@@ -889,6 +972,36 @@ func runTask(args []string) {
 		taskUsage()
 		os.Exit(1)
 	}
+}
+
+// gitOrigin reads `git remote origin` in dir: owner/name when it is a GitHub
+// repo, and whether there is an origin at all — present with no repo is an
+// origin elsewhere (GitLab, a form ParseGitHubRepo does not read), which a
+// caller refuses rather than guess. The URL itself is never returned: it may
+// carry a token.
+func gitOrigin(dir string) (repo string, present bool) {
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return "", false
+	}
+	repo, err = coord.ParseGitHubRepo(strings.TrimSpace(string(out)))
+	if err != nil {
+		return "", true
+	}
+	return repo, true
+}
+
+// stageLine is a task's workflow stage and PR, for `task show` and `task review`.
+func stageLine(t *coord.Task) string {
+	stage := t.Stage
+	if stage == "" {
+		stage = "—"
+	}
+	line := "stage: " + stage
+	if t.PRURL != "" {
+		line += " · PR: " + t.PRURL
+	}
+	return line
 }
 
 // currentAttempts reads the fencing token off the row when the caller did not
@@ -1044,15 +1157,18 @@ func taskUsage() {
   new    --title T [--body B] [--to agent] [--acceptance A]  create work (a goal is one with criteria)
          [--level epic|story|task] [--backlog]              a ticket; --backlog parks it until "start"
          [--after id1,id2]                                  nobody claims it until those are completed
-  sub    --parent ID --title T --body B [--acceptance A]    split a piece off a task you hold (max 8 open)
+  sub    --parent ID --title T --body B [--acceptance A]    split a piece off a task (max 8 open); an epic/story
+                                                            nobody holds then waits on its children by itself
          [--to agent] [--input a_id,a_id]                   the body must stand alone: another agent may claim it
          [--level epic|story|task] [--backlog] [--after id1,id2]
   after  --id ID (--on id1,id2 | --drop id1,id2)            make a ticket wait for others, or stop waiting
   plan   --id ID --file plan.md                             attach the ticket's plan (a new version each time)
   start  --id ID                                            backlog → queue; a task needs plan + acceptance,
                                                             an epic/story at least one child
+  review --id ID (--pr <url|owner/name#N|N> | --clear)     its PR is waiting for review (stage review); N takes the
+                                                            repo of this folder's git origin; --clear ends it
   claim  [--json]                                           take the next claimable task
-  done   --id ID [--result R] [--attempts N]                finish it
+  done   --id ID [--result R] [--attempts N]                finish it (refused while a child is open; ends review)
   fail   --id ID [--result R] [--attempts N]                give up on it
   cancel --id ID                                            (person) stop it, and every unfinished child with it
   close --id ID --reason R                                  end a task that should not run (duplicate, done, obsolete)

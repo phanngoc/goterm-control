@@ -147,6 +147,13 @@ type Task struct {
 	// CanceledFrom is the state the cancel took it out of, so a restart puts
 	// a backlog ticket back in the backlog rather than into the queue.
 	CanceledFrom string `json:"canceled_from,omitempty"`
+
+	// v45: where the ticket stands in the workflow beyond its state — today
+	// only StageReview, "a PR is waiting for review" — and the PR. Stage is
+	// cleared when the task completes; PRURL stays, as the record of what
+	// delivered it. See review.go.
+	Stage string `json:"stage,omitempty"`
+	PRURL string `json:"pr_url,omitempty"`
 }
 
 // SessionRef names the CLI session a task's work lives in. Both CLIs keep the
@@ -185,7 +192,8 @@ const taskCols = `id, context_id, created_by, assigned_to, claimed_by, state,
 	max_attempts, depth, created_at, updated_at,
 	parent_id, kind, schedule_id, checkpoint, session_ref, continuations,
 	max_continuations, blocked_on, fail_reason, reported_at, acceptance, channel_id,
-	fruitless_waves, question, level, canceled_by, canceled_with, canceled_from`
+	fruitless_waves, question, level, canceled_by, canceled_with, canceled_from,
+	stage, pr_url`
 
 // TaskEvent is an append-only record of one state transition.
 type TaskEvent struct {
@@ -467,11 +475,29 @@ func (db *DB) RenewLease(taskID, agentID string) error {
 // attempts is the value seen at claim time and acts as a fencing token: if the
 // task was reassigned meanwhile the update matches nothing and the caller is
 // told to drop its result instead of overwriting the new owner's work.
+//
+// Completing a task whose children still hold it (ChildWait.Holding) is
+// refused with an *OpenChildrenError: a parent is done when its children are.
+// It alone reads their results, so finishing first leaves them working for
+// nobody. Any task with children, not only an epic or a story. Children
+// wedged behind a dependency that will not complete do not hold it — the
+// sweep woke it counting them as finished — and are closed with it. Giving up
+// (fail, reject) is still allowed: that is not a claim the work is finished.
+//
+// A terminal state also ends a review (stage); the trigger
+// tasks_stage_ends_v1 does that for every path that finishes a task. See review.go.
 func (db *DB) FinishTask(taskID, agentID, state, result string, attempts int) error {
+	return db.finishTask(taskID, agentID, state, result, attempts, true)
+}
+
+func (db *DB) finishTask(taskID, agentID, state, result string, attempts int, waitForChildren bool) error {
 	switch state {
 	case TaskCompleted, TaskFailed, TaskCanceled, TaskRejected, TaskInputRequired:
 	default:
 		return fmt.Errorf("coord: %q is not a terminal state", state)
+	}
+	if waitForChildren && state == TaskCompleted {
+		return db.completeParent(taskID, agentID, result, attempts)
 	}
 
 	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
@@ -487,6 +513,50 @@ func (db *DB) FinishTask(taskID, agentID, state, result string, attempts int) er
 	}
 	_ = db.appendEvent(taskID, agentID, TaskWorking, state, "")
 	return nil
+}
+
+// completeParent is FinishTask(completed) for a task that may have children:
+// the check, the fenced write and closing the wedged children in one
+// transaction, so a child made meanwhile cannot be left behind (Begin is
+// BEGIN IMMEDIATE: nothing else writes in between).
+func (db *DB) completeParent(taskID, agentID, result string, attempts int) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("finish task: begin: %w", err)
+	}
+	defer tx.Rollback()
+	w, err := db.childWaitQ(tx, taskID)
+	if err != nil {
+		return err
+	}
+	if hold := w.Holding(); len(hold) > 0 {
+		return &OpenChildrenError{TaskID: taskID, Open: hold, Wait: w}
+	}
+	now := ts(time.Now())
+	res, err := tx.Exec(`UPDATE tasks SET state = ?, result = ?, updated_at = ?
+		WHERE id = ? AND claimed_by = ? AND attempts = ?`,
+		TaskCompleted, result, now, taskID, agentID, attempts)
+	if err != nil {
+		return fmt.Errorf("finish task: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		tx.Rollback()
+		_ = db.appendEvent(taskID, agentID, TaskWorking, TaskWorking,
+			"result discarded: lease was lost to another agent")
+		return ErrLostLease
+	}
+	if err := closeWedgedChildren(tx, taskID, agentID, w.Wedged, now); err != nil {
+		return err
+	}
+	note := ""
+	if len(w.Wedged) > 0 {
+		note = fmt.Sprintf("closed %d child task(s) waiting on a dependency that will not complete", len(w.Wedged))
+	}
+	if _, err := tx.Exec(`INSERT INTO task_events (task_id, agent_id, from_state, to_state, note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, taskID, agentID, TaskWorking, TaskCompleted, note, now); err != nil {
+		return fmt.Errorf("finish task: event: %w", err)
+	}
+	return tx.Commit()
 }
 
 // AttachTrace links a task to the trace of the run that executed it, so the
@@ -550,6 +620,9 @@ func (db *DB) cancelTree(taskID, byAgent, person string) ([]string, error) {
 		canceled = append(canceled, next...)
 		frontier = next
 	}
+	// A ticket closed on the board may be what a waiting ancestor was asked
+	// about; see releaseBacklogWaits.
+	db.releaseBacklogWaits(taskID, byAgent)
 	return canceled, nil
 }
 
@@ -1027,7 +1100,8 @@ func scanTask(s scanner) (*Task, error) {
 		&lease, &t.Attempts, &t.MaxAttempts, &t.Depth, &created, &updated,
 		&t.ParentID, &t.Kind, &t.ScheduleID, &t.Checkpoint, &t.SessionRef, &t.Continuations,
 		&t.MaxContinuations, &t.BlockedOn, &t.FailReason, &t.ReportedAt, &t.Acceptance,
-		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level, &t.CanceledBy, &t.CanceledWith, &t.CanceledFrom); err != nil {
+		&t.ChannelID, &t.FruitlessWaves, &t.Question, &t.Level, &t.CanceledBy, &t.CanceledWith, &t.CanceledFrom,
+		&t.Stage, &t.PRURL); err != nil {
 		return nil, err
 	}
 	t.LeaseUntil = parseTS(lease)

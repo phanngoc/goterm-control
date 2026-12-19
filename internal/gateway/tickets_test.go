@@ -78,3 +78,80 @@ func TestTasksStartIsReachable(t *testing.T) {
 		t.Fatalf("tasks.start: member=%v detached=%v", memberMethods["tasks.start"], DetachedMethods["tasks.start"])
 	}
 }
+
+// The dashboard marks a ticket's PR as in review, as `bomclaw task review`
+// does, held to the room like tasks.start; and takes it out again.
+func TestDashboardMarksATicketInReview(t *testing.T) {
+	f := newWSFixture(t)
+	task, err := f.deps.Coord.CreateTask(coord.NewTask{CreatedBy: "bomclaw", Title: "fix", Level: "task", ChannelID: f.acmeGe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as(f.chi, "tasks.review", map[string]any{"id": task.ID, "pr": "12"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("another workspace marking it: %v, want forbidden", err)
+	}
+	// The API takes a link, the one form the board shows: a number alone, or
+	// a link anywhere but a GitHub PR, is refused.
+	for _, bad := range []string{"not a pr", "12", "https://evil.example/acme/app/pull/12", "http://github.com/acme/app/pull/12"} {
+		if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": bad}); err == nil {
+			t.Fatalf("PR %q was accepted", bad)
+		}
+	}
+	if _, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/12", "clear": true}); err == nil {
+		t.Fatal("pr and clear together were accepted")
+	}
+	raw, err := f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got coord.Task
+	_ = json.Unmarshal(raw, &got)
+	if got.Stage != coord.StageReview || got.PRURL != "https://github.com/acme/app/pull/12" || got.State != coord.TaskSubmitted {
+		t.Fatalf("review: stage %q pr %q state %s", got.Stage, got.PRURL, got.State)
+	}
+	evs, _ := f.deps.Coord.TaskEvents(task.ID)
+	if last := evs[len(evs)-1]; last.AgentID != "an" {
+		t.Errorf("review attributed to %q, want the person who clicked", last.AgentID)
+	}
+	raw, err = f.as(f.an, "tasks.review", map[string]any{"id": task.ID, "clear": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cleared coord.Task
+	_ = json.Unmarshal(raw, &cleared)
+	if cleared.Stage != "" || cleared.PRURL == "" {
+		t.Fatalf("cleared: stage %q pr %q", cleared.Stage, cleared.PRURL)
+	}
+}
+
+func TestTasksReviewIsReachable(t *testing.T) {
+	if !memberMethods["tasks.review"] || !DetachedMethods["tasks.review"] {
+		t.Fatalf("tasks.review: member=%v detached=%v", memberMethods["tasks.review"], DetachedMethods["tasks.review"])
+	}
+}
+
+// Marking a review is speaking in the ticket's room: a member of a read-only
+// room cannot, its manager can.
+func TestAReadOnlyRoomsTicketIsNotMarkedByAMember(t *testing.T) {
+	f := newWSFixture(t)
+	task, err := f.deps.Coord.CreateTask(coord.NewTask{CreatedBy: "bomclaw", Title: "fix", Level: "task", ChannelID: f.acmeGe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.JoinChannel(f.acmeGe, coord.MemberUser, f.binh.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.deps.Coord.SetChannelReadOnly(f.acmeGe, true); err != nil {
+		t.Fatal(err)
+	}
+	pr := map[string]any{"id": task.ID, "pr": "https://github.com/acme/app/pull/3"}
+	if _, err := f.as(f.binh, "tasks.review", pr); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("tasks.review in a read-only room by a member: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.binh, "tasks.review", map[string]any{"id": task.ID, "clear": true}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("clearing in a read-only room by a member: %v, want forbidden", err)
+	}
+	if _, err := f.as(f.an, "tasks.review", pr); err != nil {
+		t.Fatalf("the workspace owner: %v", err)
+	}
+}

@@ -132,13 +132,21 @@ func TestStartEpicNeedsAChild(t *testing.T) {
 	if child.State != TaskBacklog || child.Level != LevelStory || child.Title != "[Story] story one" {
 		t.Fatalf("child: state=%s level=%s title=%q", child.State, child.Level, child.Title)
 	}
-	if _, err := db.StartTask(epic.ID, "bomclaw"); err != nil {
+	// Split, it left the backlog by itself to wait on its children
+	// (parkOnChildren), so starting it is already done — not an error, and
+	// it does not put it back in the queue.
+	got, err := db.StartTask(epic.ID, "bomclaw")
+	if err != nil {
 		t.Fatalf("epic with a child: %v", err)
 	}
-	// A canceled child is not a split.
+	if got.State != TaskBlocked || got.BlockedOn != BlockedOnChildren {
+		t.Fatalf("start of a split epic: %s on %q, want blocked on children", got.State, got.BlockedOn)
+	}
+	// A canceled child is not a split. A row from before parkOnChildren — a
+	// story still in the backlog with a child — is what the gate still sees.
 	story, _ := db.CreateTask(NewTask{CreatedBy: "bomclaw", Title: "s", Level: "story", Backlog: true})
-	c2, _ := db.CreateSubTask(story.ID, "bomclaw", NewTask{Title: "t", Backlog: true,
-		Body: strings.Repeat("enough of a brief to stand alone. ", 3), Acceptance: "1. done"})
+	c2, _ := db.CreateTask(NewTask{CreatedBy: "bomclaw", Title: "t", Backlog: true, ParentID: story.ID,
+		ContextID: story.ContextID, Kind: KindSub, Depth: 1})
 	if err := db.CancelTask(c2.ID, "bomclaw"); err != nil {
 		t.Fatal(err)
 	}

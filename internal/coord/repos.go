@@ -72,6 +72,9 @@ func ParseGitHubRepo(in string) (string, error) {
 		return "", fmt.Errorf("coord: %q is not owner/name or a GitHub URL", in)
 	}
 	for _, p := range parts[:2] {
+		if p == "." || p == ".." {
+			return "", fmt.Errorf("coord: %q is not a valid GitHub name", p)
+		}
 		for _, r := range p {
 			if !(r == '-' || r == '_' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
 				return "", fmt.Errorf("coord: %q is not a valid GitHub name", p)

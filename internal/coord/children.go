@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -144,7 +145,54 @@ func (db *DB) CreateSubTask(parentID, byAgent string, n NewTask) (*Task, error) 
 		}
 	}
 	_ = db.appendEvent(parentID, byAgent, parent.State, parent.State, "child created: "+child.ID+" "+truncateNote(child.Title))
+	db.parkOnChildren(parent, byAgent, child.ID)
 	return child, nil
+}
+
+// parkOnChildren moves an epic or story that nobody holds onto its children
+// the moment it has one. Epics and stories do not do the work themselves:
+// they wait for their pieces and are woken when the last one finishes. Left
+// in the queue, the first agent to claim one spent a whole run typing
+// `task block --on children` — the only thing it could do.
+//
+// Only when nobody holds it: submitted or backlog. A working parent's holder
+// blocks it themselves, and doing it under them would fail their fenced
+// writes; a blocked one is already waiting. A task, or work with no level,
+// is left alone — it may well do work of its own alongside its children.
+//
+// Called after the child exists, never before: a parent blocked on no
+// children is one the next WakeParents sweep wakes straight back up. Best
+// effort, because the child is already made — an error here must not read as
+// "the child was not created" and be retried into a duplicate. The UPDATE is
+// guarded on the state read, so a claim that won the race keeps the task and
+// its holder blocks it the old way.
+func (db *DB) parkOnChildren(parent *Task, byAgent, childID string) {
+	if parent.Level != LevelEpic && parent.Level != LevelStory {
+		return
+	}
+	if parent.State != TaskSubmitted && parent.State != TaskBacklog {
+		return
+	}
+	now := ts(time.Now())
+	res, err := db.conn.Exec(`UPDATE tasks SET state = ?, blocked_on = ?, lease_until = ?, updated_at = ?
+		WHERE id = ? AND state = ?`,
+		TaskBlocked, BlockedOnChildren, now, now, parent.ID, parent.State)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return
+	}
+	_ = db.appendEvent(parent.ID, byAgent, parent.State, TaskBlocked,
+		"blocked on children: "+article(parent.Level)+" "+parent.Level+" waits for its children (first: "+childID+"); the last one to finish wakes it")
+}
+
+// article is "an" before epic, "a" before story.
+func article(word string) string {
+	if word != "" && strings.ContainsRune("aeiou", rune(word[0])) {
+		return "an"
+	}
+	return "a"
 }
 
 // Children lists a task's children, oldest first.
@@ -163,6 +211,288 @@ func (db *DB) Children(parentID string) ([]Task, error) {
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// OpenChildrenError is a parent refused `task done` while children of it are
+// still open. Their results are only ever read by the parent — a sub-task is
+// never reported on its own (PendingReports takes root tasks) — so a parent
+// that finishes first leaves that work running for nobody.
+//
+// Open lists the children that hold it (ChildWait.Holding). A child wedged
+// behind a dependency that will not complete is not among them — see
+// ChildWait. Wait says which of them move by themselves, which only says
+// what the ways out are.
+type OpenChildrenError struct {
+	TaskID string
+	Open   []Task
+	Wait   ChildWait
+}
+
+func (e *OpenChildrenError) Error() string {
+	var items []string
+	for i, c := range e.Open {
+		if i == 5 {
+			items = append(items, fmt.Sprintf("… và %d con nữa", len(e.Open)-i))
+			break
+		}
+		items = append(items, fmt.Sprintf("%s [%s] %s", c.ID, c.State, truncateRunes(c.Title, 60)))
+	}
+	// Only the ways out that lead somewhere. Waiting on children that all
+	// wait for the backlog waits for nothing: no sweep starts a backlog
+	// ticket.
+	var ways []string
+	if len(e.Wait.Moving) > 0 {
+		ways = append(ways, fmt.Sprintf("chờ chúng (bomclaw task block --id %s --on children)", e.TaskID))
+	}
+	if len(e.Wait.Backlog)+len(e.Wait.Parked) > 0 {
+		ways = append(ways, "start ticket đang ở backlog (bomclaw task start --id <ticket>)")
+	}
+	ways = append(ways, "đóng con không cần nữa (bomclaw task close --id <con> --reason …)")
+	return fmt.Sprintf("coord: %s còn %d con chưa xong: %s — %s",
+		e.TaskID, len(e.Open), strings.Join(items, "; "), strings.Join(ways, ", hoặc "))
+}
+
+// ChildWait sorts a parent's open children by what they leave the parent to
+// do. One definition, read by everything that asks "is this parent waiting on
+// something?" — `task done` (FinishTask), a run that ends on a reply
+// (FinishRun) and the sweep that wakes a parent (WakeParents) — because three
+// answers to that question are how a parent loops or stalls: done refused for
+// a child the sweep counts as finished, or a wait no sweep will ever end.
+type ChildWait struct {
+	// Moving will reach an end by themselves: queued, running, or waiting on
+	// their own children (that move) or on a person who is asked.
+	Moving []Task
+	// Backlog is parked until someone starts it. It holds the parent — the
+	// work is not done — but no sweep moves it, so waiting on it alone waits
+	// for nothing unless a person knows.
+	Backlog []Task
+	// Parked is not in the backlog itself but waits on it: queued --after a
+	// ticket that is (gatedCTE), or waiting on children of its own that are
+	// all backlog or parked. It holds the parent the way Backlog does.
+	Parked []Task
+	// Wedged is queued behind a dependency that failed, was closed or is gone
+	// (wedgedCTE). It will never run, so it does not hold the parent:
+	// WakeParents counts it as finished, and a parent that then finishes
+	// closes it rather than leave it queued for a result nobody reads.
+	Wedged []Task
+}
+
+// Holding is every child that keeps the parent from being done.
+func (w ChildWait) Holding() []Task {
+	out := make([]Task, 0, len(w.Moving)+len(w.Backlog)+len(w.Parked))
+	out = append(out, w.Moving...)
+	out = append(out, w.Backlog...)
+	return append(out, w.Parked...)
+}
+
+// Stuck is true when children hold the parent and none of them moves: only a
+// person starting (or closing) a backlog ticket ends the wait.
+func (w ChildWait) Stuck() bool {
+	return len(w.Moving) == 0 && len(w.Backlog)+len(w.Parked) > 0
+}
+
+// BacklogQuestionPrefix opens the question FinishRun asks a person when all
+// that holds a task waits on the backlog. Starting or closing one of those
+// tickets on the board is an answer too (releaseBacklogWaits), and this is
+// how that question is told from any other.
+const BacklogQuestionPrefix = "Chờ ticket backlog:"
+
+// backlogQuestion is what a person is asked when all that holds taskID waits
+// on the backlog (w.Stuck): which tickets, and that starting them on the
+// board is answer enough.
+func backlogQuestion(taskID string, w ChildWait) string {
+	stuck := append(append([]Task{}, w.Backlog...), w.Parked...)
+	var ids []string
+	for i, c := range stuck {
+		if i == 3 {
+			ids = append(ids, fmt.Sprintf("… +%d", len(stuck)-i))
+			break
+		}
+		how := "backlog"
+		if c.State != TaskBacklog {
+			how = "chờ ticket backlog"
+		}
+		ids = append(ids, fmt.Sprintf("%s (%s, %s)", c.ID, truncateRunes(c.Title, 40), how))
+	}
+	return fmt.Sprintf("%s còn %d con không tự chạy được: %s. Start ticket ở backlog thì %s tự chạy tiếp "+
+		"khi chúng xong; đóng chúng thì nó xong được. Hay trả lời ở đây.",
+		BacklogQuestionPrefix, len(stuck), strings.Join(ids, ", "), taskID)
+}
+
+// releaseBacklogWaits runs when a ticket leaves the backlog or is closed.
+// Every ancestor of it that was asked about its backlog (BacklogQuestionPrefix)
+// and is no longer stuck goes back to waiting on its children, question
+// cleared: WakeParents ends that wait like any other, rather than the task
+// waiting for a reply to a question the board has already answered. Best
+// effort — the start or close itself has happened.
+func (db *DB) releaseBacklogWaits(taskID, byAgent string) {
+	id := taskID
+	for depth := 0; depth <= MaxDepth; depth++ {
+		var parent string
+		if err := db.conn.QueryRow(`SELECT parent_id FROM tasks WHERE id = ?`, id).Scan(&parent); err != nil || parent == "" {
+			return
+		}
+		id = parent
+		p, err := db.GetTask(parent)
+		if err != nil {
+			return
+		}
+		if p.State != TaskBlocked || p.BlockedOn != BlockedOnHuman || !strings.HasPrefix(p.Question, BacklogQuestionPrefix) {
+			continue
+		}
+		w, err := db.WaitOnChildren(parent)
+		if err != nil || w.Stuck() {
+			continue
+		}
+		res, err := db.conn.Exec(`UPDATE tasks SET blocked_on = ?, question = '', reminded_at = '', updated_at = ?
+			WHERE id = ? AND state = ? AND blocked_on = ? AND question = ?`,
+			BlockedOnChildren, ts(time.Now()), parent, TaskBlocked, BlockedOnHuman, p.Question)
+		if err != nil {
+			return
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			_ = db.appendEvent(parent, byAgent, TaskBlocked, TaskBlocked,
+				"blocked on children: "+taskID+" moved the backlog it was asked about; it waits for its children again")
+		}
+	}
+}
+
+// gatedCTE names every queued ticket that waits — directly or along a chain
+// of --after — on a ticket in the backlog. Unlike wedgedCTE it will run, but
+// only once a person starts that ticket; nothing else moves it.
+const gatedCTE = `WITH RECURSIVE gated(id) AS (
+		SELECT d.task_id FROM task_deps d
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+		  JOIN tasks n ON n.id = d.needs_id AND n.state = '` + TaskBacklog + `'
+		UNION
+		SELECT d.task_id FROM gated g
+		  JOIN task_deps d ON d.needs_id = g.id
+		  JOIN tasks t ON t.id = d.task_id AND t.state = '` + TaskSubmitted + `'
+	) `
+
+// queryer is a connection or a transaction.
+type queryer interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+// OpenChildren lists a task's children that have not finished, oldest first.
+func (db *DB) OpenChildren(parentID string) ([]Task, error) {
+	return db.openChildrenQ(db.conn, parentID)
+}
+
+// WaitOnChildren is ChildWait for parentID.
+func (db *DB) WaitOnChildren(parentID string) (ChildWait, error) {
+	return db.childWaitQ(db.conn, parentID)
+}
+
+// childWaitQ is WaitOnChildren on a connection or a transaction.
+func (db *DB) childWaitQ(q queryer, parentID string) (ChildWait, error) {
+	return db.childWaitDepth(q, parentID, 0)
+}
+
+// childIDs is which of parentID's children the recursive CTE cte names in
+// its table name (wedgedCTE → "wedged", gatedCTE → "gated").
+func childIDs(q queryer, cte, name, parentID string) (map[string]bool, error) {
+	rows, err := q.Query(cte+`SELECT x.id FROM tasks x WHERE x.parent_id = ? AND x.id IN (SELECT id FROM `+name+`)`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
+func (db *DB) childWaitDepth(q queryer, parentID string, depth int) (ChildWait, error) {
+	var w ChildWait
+	open, err := db.openChildrenQ(q, parentID)
+	if err != nil || len(open) == 0 {
+		return w, err
+	}
+	wedged, err := childIDs(q, wedgedCTE, "wedged", parentID)
+	if err != nil {
+		return w, fmt.Errorf("wedged children of %s: %w", parentID, err)
+	}
+	gated, err := childIDs(q, gatedCTE, "gated", parentID)
+	if err != nil {
+		return w, fmt.Errorf("gated children of %s: %w", parentID, err)
+	}
+	for _, c := range open {
+		switch {
+		case wedged[c.ID]:
+			w.Wedged = append(w.Wedged, c)
+		case c.State == TaskBacklog:
+			w.Backlog = append(w.Backlog, c)
+		case gated[c.ID]:
+			w.Parked = append(w.Parked, c)
+		case c.State == TaskBlocked && c.BlockedOn == BlockedOnChildren && depth < MaxDepth:
+			// A story waiting on children that themselves only wait for the
+			// backlog moves no more than they do.
+			sub, err := db.childWaitDepth(q, c.ID, depth+1)
+			if err != nil {
+				return w, err
+			}
+			if sub.Stuck() {
+				w.Parked = append(w.Parked, c)
+			} else {
+				w.Moving = append(w.Moving, c)
+			}
+		default:
+			w.Moving = append(w.Moving, c)
+		}
+	}
+	return w, nil
+}
+
+// openChildrenQ is OpenChildren on a connection or a transaction.
+func (db *DB) openChildrenQ(q queryer, parentID string) ([]Task, error) {
+	rows, err := q.Query(`SELECT `+taskCols+` FROM tasks WHERE parent_id = ? AND state NOT IN (?, ?, ?, ?)
+		ORDER BY created_at`, parentID, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
+	if err != nil {
+		return nil, fmt.Errorf("open children of %s: %w", parentID, err)
+	}
+	defer rows.Close()
+	var out []Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+// closeWedgedChildren closes the children a finishing parent leaves wedged,
+// inside the transaction that finishes it. They were waiting on a dependency
+// that will not complete, for a parent that no longer reads them; left queued,
+// resuming that dependency later would run them for nobody. Guarded on
+// submitted, the only state wedgedCTE names.
+func closeWedgedChildren(tx *sql.Tx, parentID, byAgent string, wedged []Task, now string) error {
+	note := "closed: parent " + parentID + " finished while this waited on a dependency that will not complete"
+	for _, c := range wedged {
+		res, err := tx.Exec(`UPDATE tasks SET state = ?, blocked_on = '', question = '',
+				result = CASE WHEN result = '' THEN ? ELSE result || char(10) || ? END, updated_at = ?
+			WHERE id = ? AND state = ?`,
+			TaskCanceled, note, note, now, c.ID, TaskSubmitted)
+		if err != nil {
+			return fmt.Errorf("close wedged child %s: %w", c.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO task_events (task_id, agent_id, from_state, to_state, note, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, c.ID, byAgent, TaskSubmitted, TaskCanceled, note, now); err != nil {
+			return fmt.Errorf("close wedged child %s: event: %w", c.ID, err)
+		}
+	}
+	return nil
 }
 
 func (db *DB) openChildren(parentID string) (int, error) {
@@ -301,7 +631,72 @@ func (db *DB) WakeParents(now time.Time) (woken []WokenParent, stalled []Task, e
 		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskSubmitted, note)
 		woken = append(woken, WokenParent{TaskID: p.ID, AssignedTo: assigned})
 	}
-	return woken, stalled, nil
+	asked, err := db.askStuckParents(now)
+	return woken, append(stalled, asked...), err
+}
+
+// askStuckParents finds the parents a wait on their children has left
+// waiting on the backlog alone: they waited on children that moved, those
+// finished, and what is left only waits for someone to start a ticket. No
+// sweep would wake them and nobody was asked. They are asked now — once, the
+// guarded UPDATE sees to that — as a reply in that state is (FinishRun), and
+// returned with the stalled so the person hears of it.
+//
+// Only after a child finished since the parent began to wait (updated_at): an
+// epic or story parked on the backlog it was just given (parkOnChildren) is a
+// tree being built, and asking then would interrupt whoever is building it.
+func (db *DB) askStuckParents(now time.Time) ([]Task, error) {
+	rows, err := db.conn.Query(`SELECT `+taskCols+` FROM tasks p
+		WHERE p.state = ? AND p.blocked_on = ?
+		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state IN (?, ?, ?, ?)
+		              AND c.updated_at > p.updated_at)
+		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?))`,
+		TaskBlocked, BlockedOnChildren, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected,
+		TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
+	if err != nil {
+		return nil, fmt.Errorf("stuck parents: %w", err)
+	}
+	var parents []Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		parents = append(parents, *t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var asked []Task
+	for _, p := range parents {
+		w, err := db.WaitOnChildren(p.ID)
+		if err != nil {
+			return asked, err
+		}
+		if !w.Stuck() {
+			continue
+		}
+		q := backlogQuestion(p.ID, w)
+		checkpoint := appendNote(p.Checkpoint, fmt.Sprintf("The children that were moving have finished; the "+
+			"%d left wait on the backlog, which nothing starts by itself, so a person is asked.",
+			len(w.Backlog)+len(w.Parked)))
+		res, err := db.conn.Exec(`UPDATE tasks SET blocked_on = ?, question = ?, reminded_at = '', checkpoint = ?, updated_at = ?
+			WHERE id = ? AND state = ? AND blocked_on = ?`,
+			BlockedOnHuman, q, checkpoint, ts(now), p.ID, TaskBlocked, BlockedOnChildren)
+		if err != nil {
+			return asked, fmt.Errorf("ask about %s's backlog: %w", p.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue // another sweep asked first
+		}
+		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskBlocked,
+			"blocked on human: what is left of its children waits on the backlog")
+		p.BlockedOn, p.Question, p.Checkpoint, p.UpdatedAt = BlockedOnHuman, q, checkpoint, now
+		asked = append(asked, p)
+	}
+	return asked, nil
 }
 
 // remainingLine says what is left in the tree, for the parent that has just

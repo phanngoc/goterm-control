@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 44
+const schemaVersion = 45
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -920,6 +920,25 @@ func (db *DB) migrate() error {
 	// sealed. See pluginconfig.go.
 	if _, err := db.conn.Exec(pluginConfigSchema); err != nil {
 		return fmt.Errorf("project plugin config: %w", err)
+	}
+	// v45: a ticket's workflow stage (review) and its PR; see review.go.
+	if err := db.ensureColumn("tasks", "stage", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.ensureColumn("tasks", "pr_url", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	// A review ends with the task, by whatever path it ends: done, fail,
+	// close, cancel, reject, a reaper. One trigger rather than a clause in
+	// each of those writes — and it holds for a binary that predates the
+	// stage, too, while a deploy has both running. Versioned in its name:
+	// IF NOT EXISTS would keep an old body forever, so a changed one is a new
+	// name (and a DROP of the old).
+	if _, err := db.conn.Exec(`CREATE TRIGGER IF NOT EXISTS tasks_stage_ends_v1
+		AFTER UPDATE OF state ON tasks
+		WHEN NEW.stage != '' AND NEW.state IN ('` + TaskCompleted + `', '` + TaskFailed + `', '` + TaskCanceled + `', '` + TaskRejected + `')
+		BEGIN UPDATE tasks SET stage = '' WHERE id = NEW.id; END`); err != nil {
+		return fmt.Errorf("tasks stage trigger: %w", err)
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.
