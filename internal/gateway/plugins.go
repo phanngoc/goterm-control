@@ -264,13 +264,12 @@ func hubRow(p *plugins.Plugin, st plugins.State) HubPlugin {
 		sort.Strings(keys)
 		for _, key := range keys {
 			f := p.Config[key]
-			v, set := p.Values[key]
+			// Set: its code gets a value. Value: only one its prompt could
+			// show too (plugins.Setting).
+			v, set := p.Setting(key)
 			s := HubSetting{Key: key, Description: f.Description, Required: f.Required, Secret: f.Secret,
 				Enum: f.Enum, Default: f.Default, Env: f.Env, Var: plugins.ConfigEnvName(p.Name, key), Set: set,
-				Configured: st.Config[p.Name][key] != ""}
-			if !f.Secret {
-				s.Value = v
-			}
+				Configured: st.Config[p.Name][key] != "", Value: v}
 			h.Settings = append(h.Settings, s)
 		}
 		return h
