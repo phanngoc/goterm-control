@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/skills"
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // The plugins hub: every agent's toolkit, as the agent's next turn will see
@@ -425,8 +427,17 @@ type pluginFilesParams struct {
 	Path string `json:"path,omitempty"`
 }
 
+// beforePluginRead, set only by tests, runs once the hub has pinned the
+// plugin's folder and before it reads anything in it: the moment a folder
+// swapped behind the hub's back would be read if it were opened by its path.
+var beforePluginRead func()
+
 // handlePluginFiles lets the hub look inside a plugin: the whole tree in one
 // call (plugins are small), then one file at a time. Read-only.
+//
+// The folder is pinned once, as the loader pins it, and everything is read
+// through that handle: Load having looked at a path says nothing about what
+// the path leads to a moment later.
 func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
@@ -443,12 +454,20 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if pl == nil {
 		return nil, fmt.Errorf("%s has no plugin %q", p.AgentID, p.Name)
 	}
-	if pl.Outside {
-		// The loader read nothing in it; neither does the hub.
+	root, err := plugins.Pin(ws, pl)
+	if errors.Is(err, within.ErrOutside) {
+		// The loader reads nothing in it; neither does the hub.
 		return nil, fmt.Errorf("%s: the plugin folder leads outside the project; not shown", p.Name)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.Name, err)
+	}
+	defer root.Close()
+	if beforePluginRead != nil {
+		beforePluginRead()
+	}
 	if p.Path == "" {
-		entries, truncated, err := plugins.Tree(pl.Dir)
+		entries, truncated, err := plugins.TreeIn(root)
 		if err != nil {
 			return nil, err
 		}
@@ -457,7 +476,7 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		}
 		return json.Marshal(map[string]any{"dir": pl.Dir, "entries": entries, "truncated": truncated})
 	}
-	body, truncated, binary, err := plugins.ReadFile(pl.Dir, p.Path)
+	body, truncated, binary, err := plugins.ReadFileIn(root, p.Path)
 	if err != nil {
 		return nil, err
 	}
