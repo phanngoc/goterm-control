@@ -297,6 +297,28 @@ func (w ChildWait) Stuck() bool {
 // how that question is told from any other.
 const BacklogQuestionPrefix = "Chờ ticket backlog:"
 
+// backlogQuestion is what a person is asked when all that holds taskID waits
+// on the backlog (w.Stuck): which tickets, and that starting them on the
+// board is answer enough.
+func backlogQuestion(taskID string, w ChildWait) string {
+	stuck := append(append([]Task{}, w.Backlog...), w.Parked...)
+	var ids []string
+	for i, c := range stuck {
+		if i == 3 {
+			ids = append(ids, fmt.Sprintf("… +%d", len(stuck)-i))
+			break
+		}
+		how := "backlog"
+		if c.State != TaskBacklog {
+			how = "chờ ticket backlog"
+		}
+		ids = append(ids, fmt.Sprintf("%s (%s, %s)", c.ID, truncateRunes(c.Title, 40), how))
+	}
+	return fmt.Sprintf("%s còn %d con không tự chạy được: %s. Start ticket ở backlog thì %s tự chạy tiếp "+
+		"khi chúng xong; đóng chúng thì nó xong được. Hay trả lời ở đây.",
+		BacklogQuestionPrefix, len(stuck), strings.Join(ids, ", "), taskID)
+}
+
 // releaseBacklogWaits runs when a ticket leaves the backlog or is closed.
 // Every ancestor of it that was asked about its backlog (BacklogQuestionPrefix)
 // and is no longer stuck goes back to waiting on its children, question
@@ -609,7 +631,72 @@ func (db *DB) WakeParents(now time.Time) (woken []WokenParent, stalled []Task, e
 		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskSubmitted, note)
 		woken = append(woken, WokenParent{TaskID: p.ID, AssignedTo: assigned})
 	}
-	return woken, stalled, nil
+	asked, err := db.askStuckParents(now)
+	return woken, append(stalled, asked...), err
+}
+
+// askStuckParents finds the parents a wait on their children has left
+// waiting on the backlog alone: they waited on children that moved, those
+// finished, and what is left only waits for someone to start a ticket. No
+// sweep would wake them and nobody was asked. They are asked now — once, the
+// guarded UPDATE sees to that — as a reply in that state is (FinishRun), and
+// returned with the stalled so the person hears of it.
+//
+// Only after a child finished since the parent began to wait (updated_at): an
+// epic or story parked on the backlog it was just given (parkOnChildren) is a
+// tree being built, and asking then would interrupt whoever is building it.
+func (db *DB) askStuckParents(now time.Time) ([]Task, error) {
+	rows, err := db.conn.Query(`SELECT `+taskCols+` FROM tasks p
+		WHERE p.state = ? AND p.blocked_on = ?
+		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state IN (?, ?, ?, ?)
+		              AND c.updated_at > p.updated_at)
+		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?))`,
+		TaskBlocked, BlockedOnChildren, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected,
+		TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
+	if err != nil {
+		return nil, fmt.Errorf("stuck parents: %w", err)
+	}
+	var parents []Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		parents = append(parents, *t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var asked []Task
+	for _, p := range parents {
+		w, err := db.WaitOnChildren(p.ID)
+		if err != nil {
+			return asked, err
+		}
+		if !w.Stuck() {
+			continue
+		}
+		q := backlogQuestion(p.ID, w)
+		checkpoint := appendNote(p.Checkpoint, fmt.Sprintf("The children that were moving have finished; the "+
+			"%d left wait on the backlog, which nothing starts by itself, so a person is asked.",
+			len(w.Backlog)+len(w.Parked)))
+		res, err := db.conn.Exec(`UPDATE tasks SET blocked_on = ?, question = ?, reminded_at = '', checkpoint = ?, updated_at = ?
+			WHERE id = ? AND state = ? AND blocked_on = ?`,
+			BlockedOnHuman, q, checkpoint, ts(now), p.ID, TaskBlocked, BlockedOnChildren)
+		if err != nil {
+			return asked, fmt.Errorf("ask about %s's backlog: %w", p.ID, err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue // another sweep asked first
+		}
+		_ = db.appendEvent(p.ID, "system", TaskBlocked, TaskBlocked,
+			"blocked on human: what is left of its children waits on the backlog")
+		p.BlockedOn, p.Question, p.Checkpoint, p.UpdatedAt = BlockedOnHuman, q, checkpoint, now
+		asked = append(asked, p)
+	}
+	return asked, nil
 }
 
 // remainingLine says what is left in the tree, for the parent that has just

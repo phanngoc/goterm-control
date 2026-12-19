@@ -286,30 +286,16 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on children: replied with %d child task(s) still open", len(waits.Holding())))
 	}
 	askAboutBacklog := func() {
-		stuck := append(append([]Task{}, waits.Backlog...), waits.Parked...)
-		var ids []string
-		for i, c := range stuck {
-			if i == 3 {
-				ids = append(ids, fmt.Sprintf("… +%d", len(stuck)-i))
-				break
-			}
-			how := "backlog"
-			if c.State != TaskBacklog {
-				how = "chờ ticket backlog"
-			}
-			ids = append(ids, fmt.Sprintf("%s (%s, %s)", c.ID, truncateRunes(c.Title, 40), how))
-		}
 		refund()
 		t.State, t.BlockedOn, t.LeaseUntil = TaskBlocked, BlockedOnHuman, now
-		t.Question = fmt.Sprintf("%s còn %d con không tự chạy được: %s. Start ticket ở backlog thì %s tự chạy tiếp "+
-			"khi chúng xong; đóng chúng thì nó xong được. Hay trả lời ở đây.",
-			BacklogQuestionPrefix, len(stuck), strings.Join(ids, ", "), t.ID)
+		t.Question = backlogQuestion(t.ID, waits)
+		stuck := len(waits.Backlog) + len(waits.Parked)
 		t.Checkpoint = appendNote(t.Checkpoint, replyNote(fmt.Sprintf(
 			"The run ended with a reply while %d child task(s) waited on the backlog (in it, or queued "+
 				"behind a ticket that is). They hold this task (it is not done before them) but nothing "+
 				"starts them, so a person is asked: start them (bomclaw task start --id <ticket>) and wait, "+
-				"or close them and finish.", len(stuck))))
-		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) waiting on the backlog", len(stuck)))
+				"or close them and finish.", stuck)))
+		event(TaskWorking, TaskBlocked, fmt.Sprintf("blocked on human: replied with %d child task(s) waiting on the backlog", stuck))
 	}
 
 	liveness := o.Liveness

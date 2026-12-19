@@ -648,15 +648,19 @@ func runTask(args []string) {
 		}
 		fmt.Printf("%s → blocked on %s\n", *id, *on)
 		// The wake comes when every child has finished, and a child in the
-		// backlog is never claimed, so it never finishes on its own. Said
-		// now, while the agent can still act on it, rather than discovered
-		// as a parent that waits forever.
+		// backlog is never claimed, so it never finishes on its own — nor
+		// does one queued behind it (coord.ChildWait). Said now, while the
+		// agent can still act on it, rather than discovered as a parent
+		// that waits forever.
 		if *on == coord.BlockedOnChildren {
-			if backlog, _, err := db.BacklogChildren(*id); err == nil && len(backlog) > 0 {
-				fmt.Fprintf(os.Stderr, "warning: %d child task(s) are still in the backlog — nothing claims them, so %s is not woken "+
-					"until they are started and finish:\n", len(backlog), *id)
-				for _, c := range backlog {
-					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c)
+			if w, err := db.WaitOnChildren(*id); err == nil && len(w.Backlog)+len(w.Parked) > 0 {
+				fmt.Fprintf(os.Stderr, "warning: %d child task(s) wait on the backlog — nothing claims them, so %s is not woken "+
+					"until they are started and finish:\n", len(w.Backlog)+len(w.Parked), *id)
+				for _, c := range w.Backlog {
+					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c.ID)
+				}
+				for _, c := range w.Parked {
+					fmt.Fprintf(os.Stderr, "  %s waits on a ticket in the backlog (bomclaw task show --id %s)\n", c.ID, c.ID)
 				}
 			}
 		}

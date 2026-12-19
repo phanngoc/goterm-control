@@ -574,10 +574,7 @@ func handleTaskReview(ctx context.Context, deps Deps, params json.RawMessage) (j
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	by := deps.AgentID
-	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
-		by = me.Username
-	}
+	by := personOf(ctx)
 	if p.Clear && strings.TrimSpace(p.PR) != "" {
 		return nil, fmt.Errorf("invalid params: pr and clear do not go together — one marks a review, the other ends it")
 	}

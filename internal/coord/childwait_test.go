@@ -453,3 +453,91 @@ func TestStartingTheBacklogAnswersTheQuestion(t *testing.T) {
 		t.Fatalf("an unrelated question was cleared: %s q=%q", got.BlockedOn, got.Question)
 	}
 }
+
+// finishChildAs claims id for agent and completes it.
+func finishChildAs(t *testing.T, db *DB, agent, id string) {
+	t.Helper()
+	c := claimAs(t, db, agent, id)
+	if err := db.FinishTask(c.ID, agent, TaskCompleted, "ok", c.Attempts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A parent that began waiting on a child that moved, beside one in the
+// backlog, is left waiting on the backlog alone once the first finishes. The
+// sweep asks a person then — once — instead of leaving it silent (review of
+// #394 round 3, I1). The story path (reply-only, criteria) the same way.
+func TestTheSweepAsksWhenOnlyTheBacklogIsLeft(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		task NewTask
+		out  RunOutcome
+	}{
+		{"plain reply", NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"},
+			RunOutcome{Liveness: RunCompleted, Result: "my part"}},
+		{"story reply-only", NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "S", Level: "story", Acceptance: "1. x"},
+			RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "wave 1 split"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := testDB(t)
+			parent := mustTask(t, db, c.task)
+			p := claimAs(t, db, "a1", parent.ID)
+			t1, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "T1", AssignedTo: "a2", Body: brief})
+			t2, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "T2", AssignedTo: "a2", Body: brief, Backlog: true})
+			run, _ := db.StartRun(p.ID, "a1", p.Attempts, "")
+			if got, err := db.FinishRun(run.ID, c.out); err != nil || got.BlockedOn != BlockedOnChildren {
+				t.Fatalf("after the reply: %+v %v", got, err)
+			}
+			// Nothing has finished yet: nobody is asked.
+			if woken, stalled, _ := db.WakeParents(time.Now()); len(woken)+len(stalled) != 0 {
+				t.Fatalf("asked before anything finished: %v %v", woken, stalled)
+			}
+			finishChildAs(t, db, "a2", t1.ID)
+			woken, stalled, err := db.WakeParents(time.Now())
+			if err != nil || len(woken) != 0 || len(stalled) != 1 || stalled[0].ID != p.ID {
+				t.Fatalf("sweep: woken %v stalled %v, %v", woken, stalled, err)
+			}
+			if q := stalled[0].Question; !strings.HasPrefix(q, BacklogQuestionPrefix) || !strings.Contains(q, t2.ID) {
+				t.Errorf("question: %q", q)
+			}
+			got, _ := db.GetTask(p.ID)
+			if got.State != TaskBlocked || got.BlockedOn != BlockedOnHuman || got.Question != stalled[0].Question {
+				t.Fatalf("row: %s/%s q=%q", got.State, got.BlockedOn, got.Question)
+			}
+			// Once.
+			if _, stalled, _ := db.WakeParents(time.Now().Add(time.Hour)); len(stalled) != 0 {
+				t.Fatalf("asked twice: %v", stalled)
+			}
+			// Starting T2 on the board answers it, and its finish wakes P.
+			if _, err := db.StartTask(t2.ID, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := db.GetTask(p.ID); got.BlockedOn != BlockedOnChildren || got.Question != "" {
+				t.Fatalf("after the start: %s q=%q", got.BlockedOn, got.Question)
+			}
+			finishChildAs(t, db, "a2", t2.ID)
+			if woken, _, _ := db.WakeParents(time.Now()); len(woken) != 1 || woken[0].TaskID != p.ID {
+				t.Fatalf("wake: %v", woken)
+			}
+		})
+	}
+}
+
+// A story parked on the backlog it was just given is a tree being built: the
+// sweep leaves it alone, however long it waits, until a child of it finishes.
+func TestTheSweepLeavesAFreshlyParkedStoryAlone(t *testing.T) {
+	db := testDB(t)
+	story := mustTask(t, db, NewTask{CreatedBy: "bomclaw", Title: "S", Level: "story", Acceptance: "1. x"})
+	if _, err := db.CreateSubTask(story.ID, "bomclaw", NewTask{Title: "T1", Body: brief, Backlog: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateSubTask(story.ID, "bomclaw", NewTask{Title: "T2", Body: brief, Backlog: true}); err != nil {
+		t.Fatal(err)
+	}
+	if woken, stalled, _ := db.WakeParents(time.Now().Add(30 * 24 * time.Hour)); len(woken)+len(stalled) != 0 {
+		t.Fatalf("a story being built was woken or asked: %v %v", woken, stalled)
+	}
+	if got, _ := db.GetTask(story.ID); got.BlockedOn != BlockedOnChildren || got.Question != "" {
+		t.Fatalf("story: %s q=%q", got.BlockedOn, got.Question)
+	}
+}
