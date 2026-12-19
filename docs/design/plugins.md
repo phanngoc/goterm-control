@@ -83,6 +83,12 @@ all, gets its own defaults and the settings its project stored for it
 (`projects.plugins.config`, which are the project's and shown as such), and
 its status is checked against those.
 
+The two never meet in one plugin. A project's settings do not reach a plugin
+the agent vouches for, not even for a key the agent left to its default: that
+code holds the agent's settings, and whoever manages a project (a guest
+workspace's admin too) does not configure it. It runs as the agent configured
+it, with a note among its reasons that the project's settings were left out.
+
 This is not isolation between plugins. A turn has one environment, so the
 code of every plugin that runs in it, a project-trusted one included, sees
 the `$BOMCLAW_<PLUGIN>_<KEY>` of every vouched plugin in that turn: trusting
