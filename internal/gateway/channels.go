@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ngocp/goterm-control/internal/auth"
@@ -164,6 +165,10 @@ type channelCreateParams struct {
 	// is. The default is a project, because that is what people are making
 	// when they create a room: somewhere for a piece of work to live.
 	Plain bool `json:"plain,omitempty"`
+	// Template is a coord.ProjectTemplate id ("game", "webapp", "docs"): the
+	// plugins that kind of project uses are written into its bomclaw.json.
+	// "" makes the project as before.
+	Template string `json:"template,omitempty"`
 }
 
 func handleChannelCreate(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -173,6 +178,9 @@ func handleChannelCreate(ctx context.Context, deps Deps, params json.RawMessage)
 	var p channelCreateParams
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
+	}
+	if p.Plain && strings.TrimSpace(p.Template) != "" {
+		return nil, fmt.Errorf("a template writes the project folder's bomclaw.json; a plain room has no folder")
 	}
 	_, creator := author(ctx, deps, "")
 	wsID := coord.DefaultWorkspaceID
@@ -199,7 +207,8 @@ func handleChannelCreate(ctx context.Context, deps Deps, params json.RawMessage)
 	if p.Plain {
 		c, err = deps.Coord.CreateChannelIn(wsID, p.Name, coord.ChannelPublic, p.Purpose, creator, members)
 	} else {
-		c, err = deps.Coord.CreateProjectIn(wsID, p.Name, p.Purpose, creator, deps.ProjectsDir, members)
+		c, err = deps.Coord.CreateProjectWith(wsID, p.Name, p.Purpose, creator, deps.ProjectsDir, members,
+			coord.ProjectOptions{Template: p.Template})
 	}
 	if err != nil {
 		return nil, err

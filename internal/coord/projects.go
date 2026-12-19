@@ -47,6 +47,56 @@ func (db *DB) CreateProject(name, purpose, createdBy, projectsDir string, member
 // folders stay where they always were; another workspace's live under a folder
 // named for it, so two companies' "website" projects are two folders.
 func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir string, members []Member) (*Channel, error) {
+	return db.CreateProjectWith(workspaceID, name, purpose, createdBy, projectsDir, members, ProjectOptions{})
+}
+
+// CreateProjectWith is CreateProjectIn with options: a template writes the
+// plugins its kind of project uses into the new folder's bomclaw.json
+// (projecttemplates.go).
+//
+// What can be refused is refused before the room exists — an unknown
+// template, a folder that is a link in a customer's tree (projectfs.go), a
+// bomclaw.json that cannot take the template's plugins — so a refusal leaves
+// nothing half-made. A project that already exists is given back as it is;
+// asked for with a template, it is refused instead, since what it declares
+// by now is its own.
+func (db *DB) CreateProjectWith(workspaceID, name, purpose, createdBy, projectsDir string, members []Member, opt ProjectOptions) (*Channel, error) {
+	tpl, err := opt.projectTemplate()
+	if err != nil {
+		return nil, err
+	}
+	var (
+		place    *projectPlace
+		manifest *pendingFile
+	)
+	prepare := func() error {
+		if place, err = db.placeProject(workspaceID, name, projectsDir); err != nil {
+			return err
+		}
+		if err := place.check(); err != nil {
+			return err
+		}
+		if tpl != nil {
+			if manifest, err = db.templateManifest(place, tpl); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	defer func() {
+		if place != nil {
+			place.Close()
+		}
+	}()
+	if id := db.projectID(workspaceID, name); id == "" {
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+	} else if tpl != nil {
+		return nil, fmt.Errorf("%s already exists, and a template only sets up a new project; "+
+			"turn a plugin on for it with `bomclaw plugins enable <name> --project %s`", id, id)
+	}
+
 	c, err := db.CreateChannelIn(workspaceID, name, ChannelPublic, purpose, createdBy, members)
 	if err != nil {
 		return nil, err
@@ -54,51 +104,54 @@ func (db *DB) CreateProjectIn(workspaceID, name, purpose, createdBy, projectsDir
 	if c.Workspace != "" {
 		return c, nil // already a project; leave its folder alone
 	}
-	if projectsDir == "" {
-		projectsDir = DefaultProjectsDir()
-	}
-	ws := filepath.Join(projectsDir, slug(name))
-	if workspaceID != "" && workspaceID != DefaultWorkspaceID {
-		l, err := db.WorkspaceLayout(workspaceID)
-		if err != nil {
+	if place == nil {
+		if err := prepare(); err != nil {
 			return nil, err
 		}
-		if l.Isolated() {
-			// A customer's projects live in its own tree, where its turns and
-			// its publish builds can reach them (layout.go).
-			if err := l.Ensure(); err != nil {
-				return nil, err
-			}
-			ws = filepath.Join(l.Projects, slug(name))
-		} else {
-			w, err := db.WorkspaceByID(workspaceID)
-			if err != nil {
-				return nil, err
-			}
-			ws = filepath.Join(projectsDir, w.Slug, slug(name))
-		}
 	}
-	if err := os.MkdirAll(ws, 0o755); err != nil {
-		return nil, fmt.Errorf("project folder %s: %w", ws, err)
+	if err := place.fs.MkdirAll(place.rel, 0o755); err != nil {
+		return nil, fmt.Errorf("project folder %s: %w", place.show(), place.clean(err))
 	}
-	if err := seedAgentsFile(ws, c, purpose); err != nil {
+	if err := seedAgentsFile(place, c, purpose); err != nil {
 		return nil, err
 	}
-	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, StorePath(ws), c.ID); err != nil {
+	if manifest != nil {
+		// Read again now the room exists: the file is the project's, and a
+		// change made since the check above is kept, not written over.
+		if manifest, err = db.templateManifest(place, tpl); err != nil {
+			return nil, err
+		}
+	}
+	if manifest != nil {
+		if err := place.replace(manifest); err != nil {
+			return nil, fmt.Errorf("template %s: write %s: %w", tpl.ID, ProjectManifest, err)
+		}
+	}
+	if _, err := db.conn.Exec(`UPDATE channels SET workspace = ? WHERE id = ?`, StorePath(place.ws), c.ID); err != nil {
 		return nil, fmt.Errorf("record workspace for %s: %w", c.ID, err)
 	}
-	c.Workspace = ws
+	c.Workspace = place.ws
 	return c, nil
+}
+
+// projectID is the id of workspaceID's project name when it is one already
+// (a room with a folder), else "".
+func (db *DB) projectID(workspaceID, name string) string {
+	id, err := db.ChannelIDIn(workspaceID, name)
+	if err != nil {
+		return ""
+	}
+	if c, err := db.GetChannel(id); err == nil && c.Workspace != "" {
+		return id
+	}
+	return ""
 }
 
 // seedAgentsFile writes the starting brief, and never overwrites one that is
 // already there — a project folder that outlived its row still holds the only
-// copy of what people wrote about it.
-func seedAgentsFile(workspace string, c *Channel, purpose string) error {
-	path := filepath.Join(workspace, AgentsFile)
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	}
+// copy of what people wrote about it. A link there counts as there, dangling
+// or not: writing would follow it.
+func seedAgentsFile(p *projectPlace, c *Channel, purpose string) error {
 	if purpose == "" {
 		purpose = "_(chưa mô tả — sửa file này)_"
 	}
@@ -113,7 +166,10 @@ func seedAgentsFile(workspace string, c *Channel, purpose string) error {
 		"nhánh git, cách chạy, chỗ không được đụng vào._\n\n")
 	b.WriteString("## Preview\n\n_Nút Preview chạy theo `bomclaw.json` (skill `preview`). Ghi ở đây nó chạy gì, ví dụ\n" +
 		"\"Vite app trong `web/`\". Thiết lập: `bomclaw preview init " + c.ID + "`; kiểm tra: `bomclaw preview check " + c.ID + "`._\n")
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	if _, err := p.writeNew(filepath.Join(p.rel, AgentsFile), []byte(b.String())); err != nil {
+		return fmt.Errorf("%s: %w", AgentsFile, err)
+	}
+	return nil
 }
 
 // WriteProjectBrief replaces a project's AGENTS.md.

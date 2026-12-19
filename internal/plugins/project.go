@@ -95,6 +95,11 @@ func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ProjectPluginsFromBytes(raw)
+}
+
+// ProjectPluginsFromBytes is ProjectPlugins of a bomclaw.json already read.
+func ProjectPluginsFromBytes(raw []byte) ([]ProjectPlugin, error) {
 	var mf struct {
 		Plugins []ProjectPlugin `json:"plugins"`
 	}
@@ -118,17 +123,88 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 		return false, fmt.Errorf("%s is not a project folder", projectDir)
 	}
 	path := ProjectFileFor(projectDir)
-	var doc []member
 	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if doc, err = readObject(raw); err != nil {
-			return false, fmt.Errorf("%s is not a JSON object, not touching it: %w", ProjectFile, err)
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	if errors.Is(err, os.ErrNotExist) {
+		raw, err = nil, nil
+	}
+	if err != nil {
 		return false, err
 	}
+	b, changed, err := editPlugins(raw, func(list []json.RawMessage) ([]json.RawMessage, bool, error) {
+		has := false
+		out := list[:0:0]
+		for _, raw := range list {
+			var p ProjectPlugin
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, false, fmt.Errorf("%s: %w", ProjectFile, err)
+			}
+			if p.Name == name {
+				has = true
+				if !on {
+					continue
+				}
+			}
+			out = append(out, raw)
+		}
+		if has == on {
+			return nil, false, nil
+		}
+		if on {
+			b, _ := json.Marshal(name)
+			out = append(out, b)
+		}
+		return out, true, nil
+	})
+	if err != nil || !changed {
+		return false, err
+	}
+	return true, writeAtomic(path, b)
+}
 
+// AddProjectPlugins is a bomclaw.json's bytes with names added to its
+// "plugins" — those not listed yet, after the ones that are. raw nil is no
+// file. Like SetProjectPlugin it keeps the rest as written; it does no I/O,
+// so a caller that must write the file its own way (inside a workspace's
+// tree, say) can. changed is false when every name was there already.
+func AddProjectPlugins(raw []byte, names []string) (out []byte, changed bool, err error) {
+	for _, n := range names {
+		if !ValidName(n) {
+			return nil, false, fmt.Errorf("%q is not a plugin name", n)
+		}
+	}
+	return editPlugins(raw, func(list []json.RawMessage) ([]json.RawMessage, bool, error) {
+		have := map[string]bool{}
+		for _, raw := range list {
+			var p ProjectPlugin
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, false, fmt.Errorf("%s: %w", ProjectFile, err)
+			}
+			have[p.Name] = true
+		}
+		out := append(list[:0:0], list...)
+		for _, n := range names {
+			if !have[n] {
+				b, _ := json.Marshal(n)
+				out = append(out, b)
+				have[n] = true
+			}
+		}
+		return out, len(out) > len(list), nil
+	})
+}
+
+// editPlugins rewrites the "plugins" of a bomclaw.json's bytes (nil: no
+// file) with edit. Every other key stays as it was, in its place: the file is
+// the project's, committed with its code, and a tool that reordered it would
+// put noise in every diff. A list left empty drops the key.
+func editPlugins(raw []byte, edit func([]json.RawMessage) ([]json.RawMessage, bool, error)) ([]byte, bool, error) {
+	var doc []member
+	if raw != nil {
+		var err error
+		if doc, err = readObject(raw); err != nil {
+			return nil, false, fmt.Errorf("%s is not a JSON object, not touching it: %w", ProjectFile, err)
+		}
+	}
 	at := -1
 	var list []json.RawMessage
 	for i, m := range doc {
@@ -137,33 +213,14 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 				at = i
 			}
 			if err := json.Unmarshal(m.val, &list); err != nil {
-				return false, fmt.Errorf("%s: \"plugins\" is not a list: %w", ProjectFile, err)
+				return nil, false, fmt.Errorf("%s: \"plugins\" is not a list: %w", ProjectFile, err)
 			}
 		}
 	}
-	has := false
-	out := list[:0:0]
-	for _, raw := range list {
-		var p ProjectPlugin
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return false, fmt.Errorf("%s: %w", ProjectFile, err)
-		}
-		if p.Name == name {
-			has = true
-			if !on {
-				continue
-			}
-		}
-		out = append(out, raw)
+	out, changed, err := edit(list)
+	if err != nil || !changed {
+		return nil, false, err
 	}
-	if has == on {
-		return false, nil
-	}
-	if on {
-		b, _ := json.Marshal(name)
-		out = append(out, b)
-	}
-
 	var next []member
 	for i, m := range doc {
 		if m.key != "plugins" {
@@ -177,9 +234,9 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 	}
 	b, err := writeObject(next)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return true, writeAtomic(path, b)
+	return b, true, nil
 }
 
 // rawList is a JSON array of entries as they were written. json.Marshal
