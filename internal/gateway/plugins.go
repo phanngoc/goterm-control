@@ -425,6 +425,11 @@ type pluginFilesParams struct {
 	Path string `json:"path,omitempty"`
 }
 
+// beforePluginRead, set only by tests, runs once the hub has found the plugin
+// and before it reads anything in it: the moment a folder swapped behind the
+// hub's back would be read.
+var beforePluginRead func()
+
 // handlePluginFiles lets the hub look inside a plugin: the whole tree in one
 // call (plugins are small), then one file at a time. Read-only.
 func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -446,6 +451,9 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if pl.Outside {
 		// The loader read nothing in it; neither does the hub.
 		return nil, fmt.Errorf("%s: the plugin folder leads outside the project; not shown", p.Name)
+	}
+	if beforePluginRead != nil {
+		beforePluginRead()
 	}
 	if p.Path == "" {
 		entries, truncated, err := plugins.Tree(pl.Dir)
