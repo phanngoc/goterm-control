@@ -378,7 +378,10 @@ func replaceFolder(s, from, to string) string {
 			return b.String()
 		}
 		end := i + len(from)
-		if strings.HasSuffix(from, string(filepath.Separator)) || !continuesName(s[end:]) {
+		// A from that ends in a separator already ends a folder; on Windows
+		// that is / as well as \ (pathScrubber adds both), and what follows
+		// it — .agents — is a new name, not more of this one.
+		if strings.HasSuffix(from, "/") || strings.HasSuffix(from, `\`) || !continuesName(s[end:]) {
 			b.WriteString(s[:i])
 			b.WriteString(to)
 		} else {

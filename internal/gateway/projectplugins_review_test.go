@@ -331,4 +331,17 @@ func TestPathScrubberMatchesWholeFolders(t *testing.T) {
 	if pathScrubber(&coord.Channel{Workspace: project}, nil, nil) != nil {
 		t.Error("the operator's answers are scrubbed")
 	}
+	// A folder given with its separator, / or \ whatever the OS (Windows
+	// gets both): a dot-name after it is the next segment, not more of the
+	// folder's name.
+	for _, c := range []struct{ s, from, want string }{
+		{`C:\p/.agents/plugins/y`, `C:\p/`, ".agents/plugins/y"},
+		{`C:\p\.agents\plugins\y`, `C:\p\`, `.agents\plugins\y`},
+		{"/p/.agents/plugins/y", "/p/", ".agents/plugins/y"},
+		{"/p.bak/x", "/p", "/p.bak/x"},
+	} {
+		if got := replaceFolder(c.s, c.from, ""); got != c.want {
+			t.Errorf("replaceFolder(%q, %q) = %q, want %q", c.s, c.from, got, c.want)
+		}
+	}
 }
