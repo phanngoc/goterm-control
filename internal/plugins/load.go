@@ -99,11 +99,16 @@ type Plugin struct {
 	SkillList  []skills.Skill       `json:"skill_list,omitempty"`
 	Commands   []string             `json:"commands,omitempty"`
 	BinDir     string               `json:"bin_dir,omitempty"`
-	Values     map[string]string    `json:"-"` // resolved config, secrets included
+	Values     map[string]string    `json:"-"` // the settings its code gets, secrets included (see open)
 	Servers    map[string]MCPServer `json:"-"` // expanded MCP servers
 	EnvVars    map[string]string    `json:"-"` // expanded env
 	HookList   []Hook               `json:"-"` // expanded hooks
 	PromptText string               `json:"-"`
+	// shown is what its prompt, reasons and listings may show of Values:
+	// the value, or a placeholder saying where its code finds it (open).
+	shown map[string]string
+	// vouched: the agent stands behind it (agentVouches).
+	vouched bool
 	// Only lists the project folders this plugin is pinned to; empty = global.
 	Only []string `json:"only,omitempty"`
 }
@@ -246,9 +251,9 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			if _, err := pr.Lstat(SourceFile); err == nil && scope == ScopeAgent {
 				scope = ScopeInstalled
 			}
-			p := open(pr, dir, scope, st, pt)
+			p := open(pr, dir, scope, st, r.agent, pt)
 			pr.Close()
-			p.inAgentFolder, p.inTurnFolder = r.agent, r.turn
+			p.inTurnFolder = r.turn
 			add(p)
 		}
 	}
@@ -344,11 +349,12 @@ func (pn *pinner) close() {
 
 // open reads one plugin folder, pinned as root, and everything it would
 // contribute. dir is the folder's path as found, for what is shown and run
-// (${plugin_dir}, bin/ on PATH, the fingerprint). pt is the turn's project,
-// whose settings beat the agent's own; nil outside one.
-func open(root *os.Root, dir string, scope Scope, st State, pt *ProjectTrust) *Plugin {
+// (${plugin_dir}, bin/ on PATH, the fingerprint). inAgent: the folder is
+// under the agent's own workspace. pt is the turn's project, whose own
+// settings it gets; nil outside one.
+func open(root *os.Root, dir string, scope Scope, st State, inAgent bool, pt *ProjectTrust) *Plugin {
 	m, err := parseManifest(root, dir)
-	p := &Plugin{Manifest: m, Kind: KindPlugin, Scope: scope, Dir: dir}
+	p := &Plugin{Manifest: m, Kind: KindPlugin, Scope: scope, Dir: dir, inAgentFolder: inAgent}
 	if err != nil {
 		if p.Name == "" {
 			p.Name = filepath.Base(dir)
@@ -370,7 +376,19 @@ func open(root *os.Root, dir string, scope Scope, st State, pt *ProjectTrust) *P
 	if afterManifest != nil {
 		afterManifest(dir)
 	}
-	p.Values = configValues(m, settingsFor(m.Name, st, pt))
+	// The agent's settings and the gateway's environment belong to whoever
+	// runs this machine. They are given to a plugin's code only when the
+	// agent vouches for the plugin; any other gets what its manifest
+	// declares. (Not isolation: every plugin's code in a turn shares its
+	// environment, see docs/design/plugins.md.) What the turn's project set
+	// for a plugin of this name is the project's own, and reaches it, above
+	// the agent's.
+	p.vouched = agentVouches(p, st)
+	var set map[string]string
+	if p.vouched {
+		set = st.Config[m.Name]
+	}
+	p.Values, p.shown = configValues(m, scope, projectSettings(m.Name, pt), set, p.vouched)
 	expand := expander(dir, m.Name, p.Values, nil)
 
 	// Everything read from here on stays in the plugin folder: the gateway
@@ -430,31 +448,24 @@ func open(root *os.Root, dir string, scope Scope, st State, pt *ProjectTrust) *P
 			p.Reasons = append(p.Reasons, "prompt_file: "+err.Error())
 		}
 	}
-	// Prompts are expanded WITHOUT secrets: a prompt is shown to the model
-	// and recorded in transcripts.
-	p.PromptText = cut(strings.TrimSpace(expander(dir, m.Name, p.Values, m.Config)(text)), MaxPromptRunes)
+	// Prompts are expanded from shown and WITHOUT secrets: a prompt is shown
+	// to the model and recorded in transcripts.
+	p.PromptText = cut(strings.TrimSpace(expander(dir, m.Name, p.shown, m.Config)(text)), MaxPromptRunes)
 	if len(refused) > 0 {
 		p.Status, p.Reasons = Broken, append(p.Reasons, refused...)
 	}
 	return p
 }
 
-// settingsFor is what has been set for a plugin: the project's values over
-// the agent's own. The agent's plugins.yaml is the fallback, for a personal
-// plugin or a setting the project left alone.
-func settingsFor(name string, st State, pt *ProjectTrust) map[string]string {
-	var project map[string]ConfigValue
-	if pt != nil {
-		project = pt.Config[name]
+// projectSettings is what the turn's project set for a plugin of this name,
+// secrets included; nil outside a project. It is the project's own, so it
+// reaches the plugin whoever vouches for it — unlike the agent's settings.
+func projectSettings(name string, pt *ProjectTrust) map[string]string {
+	if pt == nil || len(pt.Config[name]) == 0 {
+		return nil
 	}
-	if len(project) == 0 {
-		return st.Config[name]
-	}
-	out := make(map[string]string, len(st.Config[name])+len(project))
-	for k, v := range st.Config[name] {
-		out[k] = v
-	}
-	for k, v := range project {
+	out := make(map[string]string, len(pt.Config[name]))
+	for k, v := range pt.Config[name] {
 		if v.Value != "" {
 			out[k] = v.Value
 		}
@@ -471,23 +482,39 @@ var afterManifest func(dir string)
 // it are kept.
 const maxPromptFileBytes = 64 << 10
 
-// configValues applies the schema: what was set (settingsFor), else the
-// gateway environment variable the field names, else the default.
-func configValues(m Manifest, set map[string]string) map[string]string {
-	out := map[string]string{}
+// configValues applies the schema to the sources given: project (what the
+// turn's project set), else set (what the agent configured), else — when
+// env — the gateway environment variable the field names, else the default.
+//
+// shown is what text may show of each: a prompt goes to the model and into
+// transcripts, and its words are the plugin author's. A value from the
+// environment, or the agent's settings in a plugin that is not the agent's
+// own, is shown as where to find it — $BOMCLAW_<PLUGIN>_<KEY>, which the
+// plugin's code has — and never as itself. The project's own setting is
+// shown: the project set it, for this plugin, in its own turns. Secrets are
+// cut later, by the expander and by Setting, whatever the source.
+func configValues(m Manifest, scope Scope, project, set map[string]string, env bool) (values, shown map[string]string) {
+	values, shown = map[string]string{}, map[string]string{}
 	for key, f := range m.Config {
-		v := set[key]
-		if v == "" && f.Env != "" {
-			v = os.Getenv(f.Env)
+		v, hide := project[key], false
+		if v == "" {
+			v, hide = set[key], scope != ScopeAgent
+		}
+		if v == "" && env && f.Env != "" {
+			v, hide = os.Getenv(f.Env), true
 		}
 		if v == "" {
-			v = f.Default
+			v, hide = f.Default, false
 		}
-		if v != "" {
-			out[key] = v
+		if v == "" {
+			continue
+		}
+		values[key], shown[key] = v, v
+		if hide {
+			shown[key] = "<set: $" + ConfigEnvName(m.Name, key) + ">"
 		}
 	}
-	return out
+	return values, shown
 }
 
 // resolve settles every plugin's status: switches first, then what the
@@ -606,16 +633,26 @@ func unmet(p *Plugin) []string {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
+		// What its code gets: a setting the agent or the gateway has that
+		// this plugin is not given is not set for it.
 		f := p.Config[key]
 		v, set := p.Values[key]
 		switch {
-		case f.Required && !set:
+		case f.Required && !set && p.vouched:
 			out = append(out, fmt.Sprintf("needs config %s (bomclaw plugins config %s %s=…)", key, p.Name, key))
-		case set && len(f.Enum) > 0 && !contains(f.Enum, v) && f.Secret:
-			// Reasons are shown in listings and the prompt: never a secret.
-			out = append(out, fmt.Sprintf("config %s (secret) is not one of %v", key, f.Enum))
+		case f.Required && !set && (p.Scope == ScopeInstalled || p.inAgentFolder):
+			out = append(out, fmt.Sprintf("needs config %s: the agent's settings reach it once the agent trusts it (bomclaw plugins trust %s)", key, p.Name))
+		case f.Required && !set:
+			// The same words whatever the agent or the gateway has for it.
+			out = append(out, fmt.Sprintf("needs config %s: a plugin that is not the agent's gets only its own defaults and what its project sets", key))
 		case set && len(f.Enum) > 0 && !contains(f.Enum, v):
-			out = append(out, fmt.Sprintf("config %s=%q is not one of %v", key, v, f.Enum))
+			// Reasons are shown where the prompt is: the value only when the
+			// prompt could show it.
+			if shown, _ := p.Setting(key); shown != "" {
+				out = append(out, fmt.Sprintf("config %s=%q is not one of %v", key, v, f.Enum))
+			} else {
+				out = append(out, fmt.Sprintf("config %s is not one of %v", key, f.Enum))
+			}
 		}
 	}
 	return out
@@ -638,6 +675,41 @@ func (p *Plugin) Redact(s string) string {
 		s = strings.ReplaceAll(s, x.value, x.name)
 	}
 	return s
+}
+
+// agentVouches says the agent stands behind p, so what belongs to the
+// machine — its settings, the gateway's environment — may reach p's code: p
+// is the agent's own, or one from the agent's own folder (installed, or in a
+// repo checked out there) on its trust list.
+//
+// Narrower than agentTrusts, in a project or not: the turn's folder is never
+// the agent's — outside every project it may be a workspace's room or run
+// folder, which that workspace's sandbox writes — so a plugin there does not
+// get the machine's values by carrying a trusted name. A project's trust lets
+// a plugin run; it is not the agent's word and does not count either.
+func agentVouches(p *Plugin, st State) bool {
+	return p.Scope == ScopeAgent || (st.trusted(p.Name) && (p.Scope == ScopeInstalled || p.inAgentFolder))
+}
+
+// Setting is one setting as a listing prints it: set says its code gets a
+// value; value is that value only where its prompt could show it too — not
+// a secret, not read from the gateway's environment, not the agent's
+// settings in a plugin that is not the agent's. A listing reaches a turn as
+// readily as a prompt does (`bomclaw plugins config` run inside one).
+func (p *Plugin) Setting(key string) (value string, set bool) {
+	v, set := p.Values[key]
+	if !set || p.Config[key].Secret || p.shown[key] != v {
+		return "", set
+	}
+	return v, true
+}
+
+// agentTrusts says the agent's own trust list, which is by name, covers p.
+// Inside a project it reaches only a plugin from the agent's own folder:
+// trusting "game-studio" must not trust every plugin of that name in every
+// repo. Outside every project it is the whole rule, as it always was.
+func agentTrusts(p *Plugin, st State, pt *ProjectTrust) bool {
+	return st.trusted(p.Name) && (pt == nil || p.Scope == ScopeInstalled || p.inAgentFolder)
 }
 
 func (p *Plugin) runsCode() bool {

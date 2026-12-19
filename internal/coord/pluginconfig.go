@@ -12,7 +12,9 @@ import (
 // Settings used to live only in each agent's plugins.yaml, so the three
 // agents of one project could run one plugin with three different values,
 // and a person setting it had to do it three times. A row here is the
-// project's value; the loader puts it above the agent's own (plugins.Load).
+// project's value; the loader puts it above the agent's own and gives it to
+// the plugin whether or not the agent vouches for it — the agent's own
+// reach only a plugin it vouches for (plugins.Load, agentVouches).
 //
 // A secret's value is stored sealed (vault.Keyring, by the caller): this
 // table never holds one in the clear, and nothing reads it back out but the

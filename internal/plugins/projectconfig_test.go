@@ -7,8 +7,10 @@ import (
 )
 
 // A project's setting reaches every agent working in it, above the agent's
-// own value; outside the project, the agent's own value is what it gets
-// (plans/plugin-theo-du-an.md §3.5).
+// own value (plans/plugin-theo-du-an.md §3.5). The agent's own settings do
+// not fill what the project left unset: a project's plugin is not one the
+// agent vouches for (#399, agentVouches) — the project's are its only
+// settings besides its defaults.
 func TestProjectConfigBeatsAgentConfig(t *testing.T) {
 	project := t.TempDir()
 	dir := plugin(t, filepath.Join(project, ProjectDir), "tracker", `
@@ -56,14 +58,14 @@ mcp:
 		if strings.Contains(k.Prompt(), "s3cret-project") {
 			t.Errorf("agent %d: the project's secret reached the prompt", i)
 		}
-	}
-	// What the project does not set, the agent's own value still fills.
-	if got := mustFind(t, Load(agents[0], project), "tracker").Values["region"]; got != "eu" {
-		t.Errorf("region = %q, want the agent's own eu", got)
-	}
-	// A project plugin with no project value falls back to the default.
-	if got := mustFind(t, Load(agents[1], project), "tracker").Values["region"]; got != "" {
-		t.Errorf("region = %q for an agent that never set it", got)
+		// The project's own value is shown as itself, not as a placeholder.
+		if !strings.Contains(k.Prompt(), "Tracker at https://project;") {
+			t.Errorf("agent %d: the prompt does not show the project's base_url:\n%s", i, k.Prompt())
+		}
+		// What the project does not set, the agent's own value does not fill.
+		if got, ok := p.Values["region"]; ok {
+			t.Errorf("agent %d: region = %q, want unset (the agent's eu stays the agent's)", i, got)
+		}
 	}
 }
 
@@ -119,5 +121,46 @@ mcp:
 	got := p.Redact(line)
 	if strings.Contains(got, "hunter2-secret") || !strings.Contains(got, "--region=eu") || !strings.Contains(got, "$"+ConfigEnvName("tool", "key")) {
 		t.Errorf("Redact(%q) = %q", line, got)
+	}
+}
+
+// With #399: the project's own setting reaches a plugin the project trusts,
+// while the agent's settings and the gateway's environment still do not —
+// not for the keys the project left unset, and not by its storing another.
+func TestProjectSettingsAreAllAProjectPluginGets(t *testing.T) {
+	t.Setenv(gatewayVar, "gw-value-p390")
+	agent, project := t.TempDir(), t.TempDir()
+	dir := plugin(t, filepath.Join(project, ProjectDir), "runner", `
+prompt: "host ${config.host}, org ${config.org}, url ${config.url}"
+config:
+  host: {}
+  org: {}
+  url: {env: `+gatewayVar+`}
+env: {RUNNER_HOST: "${config.host}", RUNNER_ORG: "${config.org}", RUNNER_URL: "${config.url}"}
+`)
+	writeFile(t, filepath.Join(dir, "bin", cmdFile("run")), "#!/bin/sh\n", 0o755)
+	st := State{}
+	st.SetConfig("runner", "org", "agent-org-p390")
+	if err := st.Save(agent); err != nil {
+		t.Fatal(err)
+	}
+	withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_p",
+		Plugins: map[string]string{"runner": mustFingerprint(t, dir)},
+		Config:  map[string]map[string]ConfigValue{"runner": {"host": {Value: "project-host"}}}}})
+	k := Load(agent, project)
+	p := mustFind(t, k, "runner")
+	if p.Status != Active {
+		t.Fatalf("runner = %s %v", p.Status, p.Reasons)
+	}
+	if got := k.Env[ConfigEnvName("runner", "host")]; got != "project-host" {
+		t.Errorf("host = %q, want the project's", got)
+	}
+	if !strings.Contains(k.Prompt(), "host project-host") {
+		t.Errorf("the prompt does not show the project's host:\n%s", k.Prompt())
+	}
+	for _, v := range []string{"gw-value-p390", "agent-org-p390"} {
+		if where := leaks(k, v); where != "" {
+			t.Errorf("%s: %s", v, where)
+		}
 	}
 }

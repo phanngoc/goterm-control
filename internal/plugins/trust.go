@@ -36,7 +36,8 @@ type ProjectTrust struct {
 	// Config holds the project's plugin settings, by plugin name then key,
 	// secrets opened (coord: project_plugin_config). They sit above the
 	// agent's own plugins.yaml values in every turn inside the project, so
-	// every agent runs a plugin with the same settings (plan §3.5).
+	// every agent runs a plugin with the same settings (plan §3.5); and
+	// unlike those they reach a plugin the agent does not vouch for.
 	Config map[string]map[string]ConfigValue
 }
 
@@ -199,10 +200,10 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 				p.UntrustedReason = "không tính được vân tay code: " + err.Error()
 			}
 		}
-		if p.TrustedBy == "" && (p.Scope == ScopeInstalled || p.inAgentFolder) && st.trusted(p.Name) {
+		if p.TrustedBy == "" && agentTrusts(p, st, pt) {
 			p.TrustedBy = TrustedByAgent
 		}
-	} else if st.trusted(p.Name) {
+	} else if agentTrusts(p, st, pt) {
 		p.TrustedBy = TrustedByAgent
 	}
 	p.Untrusted = p.TrustedBy == ""

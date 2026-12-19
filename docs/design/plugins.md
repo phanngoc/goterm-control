@@ -72,6 +72,31 @@ commands but can't shadow `git`. Secret settings are replaced with a
 placeholder anywhere they would reach the prompt. `plugins.yaml` is written
 with mode 0600.
 
+Settings follow the same line (2026-12-18). The agent's settings and a field's
+`env:` (read from the gateway's environment) belong to whoever runs the
+machine, so they are given to a plugin's commands, env, MCP servers and hooks
+only when the agent vouches for it: its own plugin, or one from the agent's
+own folder (installed, or in a repo checked out there) on its trust list.
+That holds in a project or not: a plugin in the turn's folder never gets them
+by its name. Any other plugin, trusted by its project or needing no trust at
+all, gets its own defaults and the settings its project stored for it
+(`projects.plugins.config`, which are the project's and shown as such), and
+its status is checked against those.
+
+This is not isolation between plugins. A turn has one environment, so the
+code of every plugin that runs in it, a project-trusted one included, sees
+the `$BOMCLAW_<PLUGIN>_<KEY>` of every vouched plugin in that turn: trusting
+code in a project is trusting it with those too.
+
+A prompt, a pending reason and a settings listing (`bomclaw plugins config`,
+the hub's settings) never show a value read from the environment, and show
+the agent's settings only in the agent's own plugins; where a plugin's code
+has such a value, its prompt says `<set: $BOMCLAW_<PLUGIN>_<KEY>>` instead.
+`bomclaw plugins show` and `list --json` still print a vouched plugin's MCP
+servers and hooks as expanded for its code. `requires.env` is still checked
+against the gateway's environment, so a plugin's status says whether a
+variable it names is set there, never its value.
+
 ## Deliberately not ported
 
 - **Waterfall hooks around tool execution** (`tools/pre-execute`). The tools

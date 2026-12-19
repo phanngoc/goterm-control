@@ -535,7 +535,7 @@ func pluginConfig(k *plugins.Kit, name string) {
 	fmt.Fprintln(w, "SETTING\tVALUE\tENV\tABOUT")
 	for _, key := range sortedNames(p.Config) {
 		f := p.Config[key]
-		v, set := p.Values[key]
+		v, set := p.Setting(key)
 		switch {
 		case !set && f.Required:
 			v = "(required, unset)"
@@ -543,6 +543,8 @@ func pluginConfig(k *plugins.Kit, name string) {
 			v = "-"
 		case f.Secret:
 			v = "(set, secret)"
+		case v == "":
+			v = "(set)"
 		}
 		about := f.Description
 		if len(f.Enum) > 0 {
