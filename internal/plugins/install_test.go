@@ -197,10 +197,21 @@ func TestShownURLDropsCredentials(t *testing.T) {
 		"https://bot:" + tok + "@git.example.com:84x/r.git":        "https://git.example.com:84x/r.git", // bad port
 		"https://bot:a#" + tok + "@github.com/r.git":               "https://github.com/r.git",          // # in the password
 		" https://bot:" + tok + "@github.com/r.git\n":              "https://github.com/r.git",
-		"git@github.com:acme/r.git":                                "github.com:acme/r.git",
-		"https://github.com/acme/r.git":                            "https://github.com/acme/r.git",
-		"/opt/plugin-src/x":                                        "/opt/plugin-src/x",
-		"file:///opt/plugin-src/x":                                 "file:///opt/plugin-src/x",
+		// a # or ? in a password after what url.Parse takes for a port:
+		// it parses, with the token as the fragment or the query
+		"https://bot:#" + tok + "@github.com/r.git":   "https://github.com/r.git",
+		"https://bot:12#" + tok + "@github.com/r.git": "https://github.com/r.git",
+		"https://bot:12?" + tok + "@github.com/r.git": "https://github.com/r.git",
+		"https://" + tok + "#x@github.com/r.git":      "https://github.com/r.git",
+		"git@github.com:acme/r.git":                   "github.com:acme/r.git",
+		"bot:" + tok + "@github.com:acme/r.git":       "github.com:acme/r.git",
+		"bot:" + tok + "@github.com/acme/r.git":       "github.com/acme/r.git",
+		"https://github.com/acme/r.git":               "https://github.com/acme/r.git",
+		"https://github.com/acme/r.git#plugins/x":     "https://github.com/acme/r.git#plugins/x",
+		"github:acme/r#plugins/x":                     "github:acme/r#plugins/x",
+		"/opt/plugin-src/x":                           "/opt/plugin-src/x",
+		"file:///opt/plugin-src/x":                    "file:///opt/plugin-src/x",
+		`C:\plugin-src\me@corp\x`:                     `C:\plugin-src\me@corp\x`,
 	} {
 		if got := ShownURL(in); got != want {
 			t.Errorf("ShownURL(%q) = %q, want %q", in, got, want)
