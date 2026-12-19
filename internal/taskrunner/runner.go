@@ -627,17 +627,27 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	if task.ChannelID != "" {
 		sess.SetEnv("BOMCLAW_TASK_CHANNEL", task.ChannelID)
 	}
-	resumed := false
+	resumed, coldFresh := false, false
+	priorRuns, err := r.db.TaskRuns(task.ID)
+	if err != nil {
+		log.Printf("taskrunner: runs of %s: %v", task.ID, err)
+	}
 	if ref := coord.ParseSessionRef(task.SessionRef); ref.Provider != "" {
 		// Only the same CLI can resume its own session; a ref from the other
 		// backend (after a provider switch) is simply not used.
 		if ref.Provider == r.llm.Name() {
-			sess.SetSessionID(ref.SessionID)
 			sess.SetProvider(ref.Provider)
 			if ref.Account != "" {
 				sess.SetAccount(ref.Account) // the credential pool honours the pin
 			}
-			resumed = ref.SessionID != ""
+			if ref.SessionID != "" && coldResume(ref, lastEnded(priorRuns), task.Checkpoint, time.Now()) {
+				coldFresh = true
+				log.Printf("taskrunner: %s: not resuming %s (%d tokens, cache cold) — fresh session from the checkpoint",
+					task.ID, ref.SessionID, ref.ContextTokens)
+			} else {
+				sess.SetSessionID(ref.SessionID)
+				resumed = ref.SessionID != ""
+			}
 		}
 	}
 
@@ -664,7 +674,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		SessionID: sess.ID,
 		Model:     model,
 		Provider:  r.llm.Name(),
-		Tags:      trace.Tags(bt.Decision.Tags()...),
+		Tags:      trace.Tags(append(bt.Decision.Tags(), coldTag(coldFresh))...),
 		ChannelID: task.ChannelID,
 	})
 	// A task this run hands on remembers it came from here.
@@ -676,7 +686,10 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	children, _ := r.db.Children(task.ID)
 	inbox := r.taskMail(task.ID)
 	prompt := taskPrompt(task, r.cfg.Timeout, resumed, children, inbox, r.peers(), workspace, r.db.RunspacePath(task.ContextID), shared)
-	if runs, err := r.db.TaskRuns(task.ID); err == nil && len(runs) > 0 && runs[len(runs)-1].Liveness == coord.RunEmpty {
+	if coldFresh {
+		prompt += coldFreshNote
+	}
+	if len(priorRuns) > 0 && priorRuns[len(priorRuns)-1].Liveness == coord.RunEmpty {
 		prompt += emptyRunNote
 	}
 	// What the owner typed into this task's session while it waited or ran.
@@ -810,6 +823,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		isGoal(task, workspace, shared))
 	outcome.SessionRef = coord.SessionRef{
 		Provider: r.llm.Name(), SessionID: sess.GetSessionID(), Account: sess.GetAccount(),
+		ContextTokens: sess.LastContextTokens(),
 	}
 
 	if errors.Is(sendErr, chat.ErrSessionNotFound) {
