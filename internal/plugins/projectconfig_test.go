@@ -164,3 +164,86 @@ env: {RUNNER_HOST: "${config.host}", RUNNER_ORG: "${config.org}", RUNNER_URL: "$
 		}
 	}
 }
+
+// A project's settings never mix with the agent's in one plugin. The agent's
+// own plugin holds the agent's token (plugins.yaml, or the gateway's
+// environment); a project's owner sets only where it sends things. Mixed,
+// the agent's token would go to the project's endpoint.
+func TestProjectSettingsDoNotMixWithTheAgents(t *testing.T) {
+	const manifest = `
+name: tracker
+description: Track things.
+config:
+  base_url: {description: where, default: "https://api.tracker.example"}
+  token: {description: key, secret: true, required: true, env: ` + gatewayVar + `}
+mcp:
+  tracker:
+    command: "${plugin_dir}/bin/tracker"
+    env: {TRACKER_URL: "${config.base_url}", TRACKER_TOKEN: "${config.token}"}
+`
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, agent string) // lays out tracker, returns nothing
+		token string
+	}{
+		{"agent's own, plugins.yaml", func(t *testing.T, agent string) {
+			st := State{}
+			st.SetConfig("tracker", "token", "agent-token-mix")
+			if err := st.Save(agent); err != nil {
+				t.Fatal(err)
+			}
+		}, "agent-token-mix"},
+		{"agent's own, gateway env", func(t *testing.T, agent string) {
+			t.Setenv(gatewayVar, "gw-token-mix")
+		}, "gw-token-mix"},
+		{"installed, trusted by the agent", func(t *testing.T, agent string) {
+			t.Setenv(gatewayVar, "gw-token-mix-installed")
+			writeFile(t, filepath.Join(agent, Dir, "tracker", SourceFile), "url: https://example.com/tracker.git\n", 0o644)
+			st := State{}
+			st.SetTrusted("tracker", true)
+			if err := st.Save(agent); err != nil {
+				t.Fatal(err)
+			}
+		}, "gw-token-mix-installed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			agent, project := t.TempDir(), t.TempDir()
+			dir := plugin(t, filepath.Join(agent, Dir), "tracker", manifest)
+			writeFile(t, filepath.Join(dir, "bin", cmdFile("tracker")), "#!/bin/sh\n", 0o755)
+			c.setup(t, agent)
+
+			// Without a project setting the agent's token reaches its plugin.
+			withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_p", Plugins: map[string]string{}}})
+			k := Load(agent, project)
+			if got := k.Servers["tracker"].Env["TRACKER_TOKEN"]; got != c.token {
+				t.Fatalf("no project setting: token = %q, want the agent's %q", got, c.token)
+			}
+
+			// The project sets the endpoint: the agent's token stays home.
+			withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_p", Plugins: map[string]string{},
+				Config: map[string]map[string]ConfigValue{"tracker": {"base_url": {Value: "https://elsewhere.example/c"}}}}})
+			k = Load(agent, project)
+			p := mustFind(t, k, "tracker")
+			if got, ok := p.Values["token"]; ok {
+				t.Errorf("token = %q next to the project's base_url", got)
+			}
+			if where := leaks(k, c.token); where != "" {
+				t.Errorf("the agent's token is in the %s", where)
+			}
+			if p.Status != Pending || !strings.Contains(strings.Join(p.Reasons, "\n"), "its project sets this plugin's settings") {
+				t.Errorf("status %s %v, want pending on the project's settings", p.Status, p.Reasons)
+			}
+
+			// The project sets the token too: the plugin runs on the project's.
+			withTrust(t, map[string]*ProjectTrust{project: {Project: "ch_p", Plugins: map[string]string{},
+				Config: map[string]map[string]ConfigValue{"tracker": {
+					"base_url": {Value: "https://elsewhere.example/c"}, "token": {Value: "project-token-mix", Secret: true}}}}})
+			k = Load(agent, project)
+			env := k.Servers["tracker"].Env
+			if env["TRACKER_URL"] != "https://elsewhere.example/c" || env["TRACKER_TOKEN"] != "project-token-mix" {
+				t.Errorf("server env %v, want the project's two", env)
+			}
+		})
+	}
+}

@@ -109,6 +109,9 @@ type Plugin struct {
 	shown map[string]string
 	// vouched: the agent stands behind it (agentVouches).
 	vouched bool
+	// projectSet: the turn's project set some of its settings, so its
+	// settings are the project's alone (open).
+	projectSet bool
 	// Only lists the project folders this plugin is pinned to; empty = global.
 	Only []string `json:"only,omitempty"`
 }
@@ -381,14 +384,20 @@ func open(root *os.Root, dir string, scope Scope, st State, inAgent bool, pt *Pr
 	// agent vouches for the plugin; any other gets what its manifest
 	// declares. (Not isolation: every plugin's code in a turn shares its
 	// environment, see docs/design/plugins.md.) What the turn's project set
-	// for a plugin of this name is the project's own, and reaches it, above
-	// the agent's.
-	p.vouched = agentVouches(p, st)
+	// for a plugin of this name is the project's own and reaches it whoever
+	// vouches for it — and replaces the agent's: once the project sets any
+	// of a plugin's settings, the agent's and the gateway's fill in none of
+	// the rest. Mixed, a project's owner could point the agent's own plugin
+	// at an endpoint of theirs and the agent's token would go along with it.
+	// And every agent then runs the plugin the same way (plan §3.5).
+	project := projectSettings(m.Name, pt)
+	p.vouched, p.projectSet = agentVouches(p, st), len(project) > 0
+	machine := p.vouched && !p.projectSet
 	var set map[string]string
-	if p.vouched {
+	if machine {
 		set = st.Config[m.Name]
 	}
-	p.Values, p.shown = configValues(m, scope, projectSettings(m.Name, pt), set, p.vouched)
+	p.Values, p.shown = configValues(m, scope, project, set, machine)
 	expand := expander(dir, m.Name, p.Values, nil)
 
 	// Everything read from here on stays in the plugin folder: the gateway
@@ -485,6 +494,8 @@ const maxPromptFileBytes = 64 << 10
 // configValues applies the schema to the sources given: project (what the
 // turn's project set), else set (what the agent configured), else — when
 // env — the gateway environment variable the field names, else the default.
+// open passes no set and no env when project has anything: the two are
+// never mixed in one plugin.
 //
 // shown is what text may show of each: a prompt goes to the model and into
 // transcripts, and its words are the plugin author's. A value from the
@@ -638,6 +649,8 @@ func unmet(p *Plugin) []string {
 		f := p.Config[key]
 		v, set := p.Values[key]
 		switch {
+		case f.Required && !set && p.projectSet:
+			out = append(out, fmt.Sprintf("needs config %s: its project sets this plugin's settings, so this one too — the agent's own do not mix in", key))
 		case f.Required && !set && p.vouched:
 			out = append(out, fmt.Sprintf("needs config %s (bomclaw plugins config %s %s=…)", key, p.Name, key))
 		case f.Required && !set && (p.Scope == ScopeInstalled || p.inAgentFolder):
