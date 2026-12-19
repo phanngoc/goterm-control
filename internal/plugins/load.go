@@ -3,6 +3,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,8 +199,17 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			}
 			continue
 		}
-		entries, err := os.ReadDir(r.dir)
-		if os.IsNotExist(err) {
+		// A project's plugins folder is listed through the project's pinned
+		// folder too: one that is itself a link out of the project would
+		// otherwise name every folder of wherever it leads.
+		entries, err := pins.list(r.ws, r.dir, r.scope == ScopeProject)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, within.ErrOutside) {
+			rel, _ := filepath.Rel(r.ws, r.dir)
+			k.Errors = append(k.Errors, fmt.Sprintf("plugins: %s leads outside the project (%s); not read",
+				filepath.ToSlash(rel), filepath.Base(r.ws)))
 			continue
 		}
 		if err != nil {
@@ -288,19 +298,42 @@ func (pn *pinner) pin(ws, dir string, project bool) (*os.Root, error) {
 	if !project {
 		return os.OpenRoot(dir)
 	}
-	proj, ok := pn.projects[ws]
-	if !ok {
-		var err error
-		if proj, err = os.OpenRoot(ws); err != nil {
-			return nil, err
-		}
-		pn.projects[ws] = proj
-	}
-	rel, err := filepath.Rel(ws, dir)
+	proj, rel, err := pn.project(ws, dir)
 	if err != nil {
 		return nil, err
 	}
 	return within.Sub(proj, rel)
+}
+
+// list lists the plugins folder dir: a project's through the project's
+// pinned folder, so a plugins folder that leads out of the project is
+// ErrOutside and none of the names where it leads are read.
+func (pn *pinner) list(ws, dir string, project bool) ([]os.DirEntry, error) {
+	if !project {
+		return os.ReadDir(dir)
+	}
+	proj, rel, err := pn.project(ws, dir)
+	if err != nil {
+		return nil, err
+	}
+	return within.List(proj, rel)
+}
+
+// project is the pinned project folder ws, opened once per Load, and dir
+// relative to it.
+func (pn *pinner) project(ws, dir string) (*os.Root, string, error) {
+	rel, err := filepath.Rel(ws, dir)
+	if err != nil {
+		return nil, "", err
+	}
+	proj, ok := pn.projects[ws]
+	if !ok {
+		if proj, err = os.OpenRoot(ws); err != nil {
+			return nil, "", err
+		}
+		pn.projects[ws] = proj
+	}
+	return proj, rel, nil
 }
 
 func (pn *pinner) close() {

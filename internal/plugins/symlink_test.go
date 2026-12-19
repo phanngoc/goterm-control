@@ -306,3 +306,31 @@ func TestDanglingLinkOutIsOutside(t *testing.T) {
 		}
 	}
 }
+
+// A project's plugins folder that is itself a link out of the project: none
+// of the names where it leads is read — not as plugins, not in the prompt.
+func TestProjectPluginsFolderLinkedOutListsNothing(t *testing.T) {
+	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	plugin(t, outside, "elsewhere", "name: elsewhere\nprompt: ELSEWHERE\n")
+	if err := os.MkdirAll(filepath.Join(outside, "not-a-plugin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(proj, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := filepath.Rel(filepath.Join(proj, ".agents"), outside)
+	symlink(t, rel, filepath.Join(proj, ProjectDir))
+
+	k := Load(ws, proj, Quiet())
+	for _, name := range []string{"elsewhere", "not-a-plugin"} {
+		if k.Find(name) != nil {
+			t.Errorf("%s, a folder where the link leads, is listed", name)
+		}
+		if strings.Contains(k.Prompt(), name) {
+			t.Errorf("%s reached the prompt", name)
+		}
+	}
+	if !strings.Contains(strings.Join(k.Errors, "\n"), "leads outside the project") {
+		t.Errorf("the refusal is not reported: %q", k.Errors)
+	}
+}
