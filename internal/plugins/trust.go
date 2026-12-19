@@ -34,10 +34,13 @@ type ProjectTrust struct {
 	// untrusted, only its reason is vaguer.
 	About map[string]TrustRecord
 	// Config holds the project's plugin settings, by plugin name then key,
-	// secrets opened (coord: project_plugin_config). They sit above the
-	// agent's own plugins.yaml values in every turn inside the project, so
-	// every agent runs a plugin with the same settings (plan §3.5); and
-	// unlike those they reach a plugin the agent does not vouch for.
+	// secrets opened (coord: project_plugin_config). In every turn inside
+	// the project they replace the agent's own plugins.yaml values and the
+	// gateway's environment for that plugin — none of those fill a key the
+	// project left out — so every agent runs a plugin with the same settings
+	// (plan §3.5), and an agent's secret never goes along with a value the
+	// project chose. Unlike the agent's, they reach a plugin the agent does
+	// not vouch for.
 	Config map[string]map[string]ConfigValue
 }
 
