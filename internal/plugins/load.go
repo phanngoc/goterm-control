@@ -384,9 +384,17 @@ func open(root *os.Root, dir string, scope Scope, st State) *Plugin {
 		refuse(out)
 	}
 
-	if bin := filepath.Join(dir, m.Bin); isDir(bin) {
-		p.BinDir = bin
-		p.Commands = executables(bin)
+	// bin/ is listed through the pinned folder too; its path is what goes on
+	// PATH. One that leads out of the plugin is not listed — the names in it
+	// are somebody else's — and makes the plugin broken like any other link
+	// out.
+	switch br, err := within.Sub(root, m.Bin); {
+	case err == nil:
+		p.BinDir = filepath.Join(dir, m.Bin)
+		p.Commands = executablesIn(br)
+		br.Close()
+	case errors.Is(err, within.ErrOutside):
+		refused = append(refused, outsideErr(m.Bin, err).Error())
 	}
 	p.EnvVars = map[string]string{}
 	for k, v := range m.Env {
@@ -624,9 +632,10 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// executables lists the runnable files directly in a bin folder.
-func executables(dir string) []string {
-	entries, err := os.ReadDir(dir)
+// executablesIn lists the runnable files directly in a pinned bin folder. A
+// link is listed by its own mode, not followed.
+func executablesIn(bin *os.Root) []string {
+	entries, err := within.List(bin, ".")
 	if err != nil {
 		return nil
 	}
@@ -635,7 +644,8 @@ func executables(dir string) []string {
 		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		info, err := e.Info()
+		// Through the pinned folder: DirEntry.Info stats by path.
+		info, err := bin.Lstat(e.Name())
 		if err != nil {
 			continue
 		}
