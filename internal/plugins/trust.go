@@ -185,10 +185,10 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 				p.UntrustedReason = "không tính được vân tay code: " + err.Error()
 			}
 		}
-		if p.TrustedBy == "" && (p.Scope == ScopeInstalled || p.inAgentFolder) && st.trusted(p.Name) {
+		if p.TrustedBy == "" && agentTrusts(p, st, pt) {
 			p.TrustedBy = TrustedByAgent
 		}
-	} else if st.trusted(p.Name) {
+	} else if agentTrusts(p, st, pt) {
 		p.TrustedBy = TrustedByAgent
 	}
 	p.Untrusted = p.TrustedBy == ""

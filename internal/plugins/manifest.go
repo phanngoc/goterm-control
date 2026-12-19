@@ -167,7 +167,9 @@ type ConfigField struct {
 	// the plugin's commands and servers — that is what it is for.
 	Secret bool `yaml:"secret" json:"secret,omitempty"`
 	// Env names a gateway environment variable to take the value from when
-	// none is configured, so a token can live where tokens already live.
+	// none is configured, so a token can live where tokens already live. It
+	// reaches the plugin's code only when the agent vouches for the plugin
+	// (agentVouches), and never a prompt or a listing.
 	Env string `yaml:"env" json:"-"`
 	// Enum, when set, is the complete list of allowed values.
 	Enum []string `yaml:"enum" json:"enum,omitempty"`
