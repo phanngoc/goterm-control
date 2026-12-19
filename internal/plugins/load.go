@@ -251,7 +251,7 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 			if _, err := pr.Lstat(SourceFile); err == nil && scope == ScopeAgent {
 				scope = ScopeInstalled
 			}
-			p := open(pr, dir, scope, st, r.agent)
+			p := open(pr, dir, scope, st, r.agent, pt)
 			pr.Close()
 			p.inTurnFolder = r.turn
 			add(p)
@@ -350,8 +350,9 @@ func (pn *pinner) close() {
 // open reads one plugin folder, pinned as root, and everything it would
 // contribute. dir is the folder's path as found, for what is shown and run
 // (${plugin_dir}, bin/ on PATH, the fingerprint). inAgent: the folder is
-// under the agent's own workspace.
-func open(root *os.Root, dir string, scope Scope, st State, inAgent bool) *Plugin {
+// under the agent's own workspace. pt is the turn's project, whose own
+// settings it gets; nil outside one.
+func open(root *os.Root, dir string, scope Scope, st State, inAgent bool, pt *ProjectTrust) *Plugin {
 	m, err := parseManifest(root, dir)
 	p := &Plugin{Manifest: m, Kind: KindPlugin, Scope: scope, Dir: dir, inAgentFolder: inAgent}
 	if err != nil {
@@ -362,6 +363,16 @@ func open(root *os.Root, dir string, scope Scope, st State, inAgent bool) *Plugi
 		return p
 	}
 
+	// A key the project stored as a secret is one here too, so everything
+	// that redacts by the schema — the prompt, reasons, listings — hides it.
+	if pt != nil {
+		for key, v := range pt.Config[m.Name] {
+			if f, ok := m.Config[key]; ok && v.Secret && !f.Secret {
+				f.Secret = true
+				m.Config[key] = f
+			}
+		}
+	}
 	if afterManifest != nil {
 		afterManifest(dir)
 	}
@@ -369,13 +380,15 @@ func open(root *os.Root, dir string, scope Scope, st State, inAgent bool) *Plugi
 	// runs this machine. They are given to a plugin's code only when the
 	// agent vouches for the plugin; any other gets what its manifest
 	// declares. (Not isolation: every plugin's code in a turn shares its
-	// environment, see docs/design/plugins.md.)
+	// environment, see docs/design/plugins.md.) What the turn's project set
+	// for a plugin of this name is the project's own, and reaches it, above
+	// the agent's.
 	p.vouched = agentVouches(p, st)
 	var set map[string]string
 	if p.vouched {
 		set = st.Config[m.Name]
 	}
-	p.Values, p.shown = configValues(m, scope, set, p.vouched)
+	p.Values, p.shown = configValues(m, scope, projectSettings(m.Name, pt), set, p.vouched)
 	expand := expander(dir, m.Name, p.Values, nil)
 
 	// Everything read from here on stays in the plugin folder: the gateway
@@ -444,6 +457,22 @@ func open(root *os.Root, dir string, scope Scope, st State, inAgent bool) *Plugi
 	return p
 }
 
+// projectSettings is what the turn's project set for a plugin of this name,
+// secrets included; nil outside a project. It is the project's own, so it
+// reaches the plugin whoever vouches for it — unlike the agent's settings.
+func projectSettings(name string, pt *ProjectTrust) map[string]string {
+	if pt == nil || len(pt.Config[name]) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(pt.Config[name]))
+	for k, v := range pt.Config[name] {
+		if v.Value != "" {
+			out[k] = v.Value
+		}
+	}
+	return out
+}
+
 // afterManifest, when a test sets it, runs between reading a plugin's
 // manifest and reading the rest of it — where a folder swapped mid-load
 // would show.
@@ -453,20 +482,24 @@ var afterManifest func(dir string)
 // it are kept.
 const maxPromptFileBytes = 64 << 10
 
-// configValues applies the schema to the sources given: set (what was
-// configured), else — when env — the gateway environment variable the field
-// names, else the default.
+// configValues applies the schema to the sources given: project (what the
+// turn's project set), else set (what the agent configured), else — when
+// env — the gateway environment variable the field names, else the default.
 //
 // shown is what text may show of each: a prompt goes to the model and into
 // transcripts, and its words are the plugin author's. A value from the
 // environment, or the agent's settings in a plugin that is not the agent's
 // own, is shown as where to find it — $BOMCLAW_<PLUGIN>_<KEY>, which the
-// plugin's code has — and never as itself. Secrets are cut later, by the
-// expander and by Setting, whatever the source.
-func configValues(m Manifest, scope Scope, set map[string]string, env bool) (values, shown map[string]string) {
+// plugin's code has — and never as itself. The project's own setting is
+// shown: the project set it, for this plugin, in its own turns. Secrets are
+// cut later, by the expander and by Setting, whatever the source.
+func configValues(m Manifest, scope Scope, project, set map[string]string, env bool) (values, shown map[string]string) {
 	values, shown = map[string]string{}, map[string]string{}
 	for key, f := range m.Config {
-		v, hide := set[key], scope != ScopeAgent
+		v, hide := project[key], false
+		if v == "" {
+			v, hide = set[key], scope != ScopeAgent
+		}
 		if v == "" && env && f.Env != "" {
 			v, hide = os.Getenv(f.Env), true
 		}
@@ -611,7 +644,7 @@ func unmet(p *Plugin) []string {
 			out = append(out, fmt.Sprintf("needs config %s: the agent's settings reach it once the agent trusts it (bomclaw plugins trust %s)", key, p.Name))
 		case f.Required && !set:
 			// The same words whatever the agent or the gateway has for it.
-			out = append(out, fmt.Sprintf("needs config %s: a plugin that is not the agent's gets only its own defaults", key))
+			out = append(out, fmt.Sprintf("needs config %s: a plugin that is not the agent's gets only its own defaults and what its project sets", key))
 		case set && len(f.Enum) > 0 && !contains(f.Enum, v):
 			// Reasons are shown where the prompt is: the value only when the
 			// prompt could show it.
@@ -623,6 +656,25 @@ func unmet(p *Plugin) []string {
 		}
 	}
 	return out
+}
+
+// Redact hides the plugin's secret settings in s, for showing what its code
+// runs with — MCP arguments, hook lines — to a person or in a transcript:
+// each secret value becomes the variable that carries it.
+func (p *Plugin) Redact(s string) string {
+	type secret struct{ value, name string }
+	var list []secret
+	for key, f := range p.Config {
+		if v := p.Values[key]; f.Secret && v != "" {
+			list = append(list, secret{v, "<secret: $" + ConfigEnvName(p.Name, key) + ">"})
+		}
+	}
+	// Longest first: a secret that contains another is hidden whole.
+	sort.Slice(list, func(i, j int) bool { return len(list[i].value) > len(list[j].value) })
+	for _, x := range list {
+		s = strings.ReplaceAll(s, x.value, x.name)
+	}
+	return s
 }
 
 // agentVouches says the agent stands behind p, so what belongs to the

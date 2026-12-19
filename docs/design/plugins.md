@@ -79,7 +79,9 @@ only when the agent vouches for it: its own plugin, or one from the agent's
 own folder (installed, or in a repo checked out there) on its trust list.
 That holds in a project or not: a plugin in the turn's folder never gets them
 by its name. Any other plugin, trusted by its project or needing no trust at
-all, gets its own defaults, and its status is checked against those.
+all, gets its own defaults and the settings its project stored for it
+(`projects.plugins.config`, which are the project's and shown as such), and
+its status is checked against those.
 
 This is not isolation between plugins. A turn has one environment, so the
 code of every plugin that runs in it, a project-trusted one included, sees

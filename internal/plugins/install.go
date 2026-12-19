@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -276,6 +277,46 @@ func gitURL(u string) bool {
 	// scp-like: git@github.com:owner/repo.git
 	at, colon := strings.Index(u, "@"), strings.Index(u, ":")
 	return at > 0 && colon > at && !strings.Contains(u[:colon], "/")
+}
+
+// ShownURL is a source URL as it may be shown — on a panel, in a reason, in
+// a prompt: no user or password (https://x-access-token:ghp_…@github.com/…),
+// no query (?access_token=…). .source.yaml and bomclaw.json keep the URL as
+// given, since a fetch needs it; nothing shows it as is.
+func ShownURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	scheme, rest := "", s
+	if i := strings.Index(s, "://"); i > 0 {
+		scheme, rest = s[:i+3], s[i+3:]
+	} else if strings.ContainsRune(s, '\\') {
+		return s // a Windows folder
+	}
+	// User and password are everything up to the last @ before the path,
+	// cut by hand before url.Parse sees them: a person types bomclaw.json,
+	// and a # or ? in a password ends the host for url.Parse — with a port
+	// it accepts (none, or digits) it parses, and keeps the token as the
+	// fragment or the query. Without a scheme this is scp-like git
+	// (user@host:path) or user:pass@host/path.
+	host := rest
+	if j := strings.IndexByte(rest, '/'); j >= 0 {
+		host = rest[:j]
+	}
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		rest = rest[at+1:]
+	}
+	if scheme == "" {
+		return rest
+	}
+	s = scheme + rest
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+		u.User, u.RawQuery, u.ForceQuery = nil, "", false
+		return u.String()
+	}
+	// What url.Parse refuses (a bad port) loses its query by hand.
+	if q := strings.IndexByte(s, '?'); q >= 0 {
+		s = s[:q]
+	}
+	return s
 }
 
 func describe(s Source) string {

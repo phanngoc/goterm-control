@@ -230,6 +230,15 @@ func Authorize(deps Deps, id *auth.Identity, method string, params json.RawMessa
 			return fmt.Errorf("%w: artifacts.list needs a task_id or channel_id", ErrForbidden)
 		}
 		return requireTask(deps, id, p.TaskID)
+	case "projects.plugins.list", "projects.plugins.trust", "projects.plugins.config":
+		// Anyone in the room sees its plugins; trusting code and changing
+		// what it runs with is checked again by the handler, which lets only
+		// the workspace's owners and admins (canTrustIn).
+		return requireRoom(deps, id, p.ChannelID)
+	case "projects.plugins.set":
+		// Which plugins a room's agents load is the room's setting: its
+		// managers' call, like its AI mode.
+		return requireManage(deps, id, p.ChannelID)
 	case "artifacts.get":
 		a, err := deps.Coord.GetArtifact(p.ID)
 		if err != nil {

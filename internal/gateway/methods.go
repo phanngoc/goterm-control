@@ -499,6 +499,8 @@ func NewMethodHandler(deps Deps) MethodHandler {
 			return handleTokensMutate(deps, method, params)
 		case "plugins.files":
 			return handlePluginFiles(deps, params)
+		case "projects.plugins.list", "projects.plugins.set", "projects.plugins.trust", "projects.plugins.config":
+			return handleProjectPlugins(ctx, deps, method, params)
 		case "plugins.set", "plugins.config", "plugins.install", "plugins.update",
 			"plugins.uninstall", "plugins.copy":
 			return handlePluginsMutate(deps, method, params)

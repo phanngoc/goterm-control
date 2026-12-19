@@ -33,6 +33,21 @@ type ProjectTrust struct {
 	// has been told since. Optional: without it a stale trust is still
 	// untrusted, only its reason is vaguer.
 	About map[string]TrustRecord
+	// Config holds the project's plugin settings, by plugin name then key,
+	// secrets opened (coord: project_plugin_config). They sit above the
+	// agent's own plugins.yaml values in every turn inside the project, so
+	// every agent runs a plugin with the same settings (plan §3.5); and
+	// unlike those they reach a plugin the agent does not vouch for.
+	Config map[string]map[string]ConfigValue
+}
+
+// ConfigValue is one setting a project stored. Secret is how it was stored:
+// a value saved as a secret stays one whatever the plugin's manifest says
+// now — a manifest edited to drop `secret: true` must not turn the
+// project's key into prompt text.
+type ConfigValue struct {
+	Value  string
+	Secret bool
 }
 
 // TrustRecord is the story of one project trust, for people.
