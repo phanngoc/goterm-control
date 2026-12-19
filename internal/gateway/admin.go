@@ -553,7 +553,16 @@ func handleTaskStart(ctx context.Context, deps Deps, params json.RawMessage) (js
 	return json.Marshal(task)
 }
 
-func handleTaskCancel(deps Deps, params json.RawMessage) (json.RawMessage, error) {
+// personOf names the person behind a dashboard call: their username, or
+// "owner" for the operator's own session, which carries no account.
+func personOf(ctx context.Context) string {
+	if me := auth.IdentityFrom(ctx); me != nil && me.Username != "" {
+		return me.Username
+	}
+	return "owner"
+}
+
+func handleTaskCancel(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
 	}
@@ -563,7 +572,7 @@ func handleTaskCancel(deps Deps, params json.RawMessage) (json.RawMessage, error
 	}
 	// Cancelling a parent takes its unfinished children with it; the count
 	// comes back so the dashboard can say what actually stopped.
-	children, err := deps.Coord.CancelTaskTree(p.ID, deps.AgentID)
+	children, err := deps.Coord.CancelTaskByPerson(p.ID, personOf(ctx))
 	if err != nil {
 		return nil, err
 	}

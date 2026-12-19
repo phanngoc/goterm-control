@@ -6,7 +6,7 @@ import type { Me } from './Root'
 import { isOperator } from './lib/session'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
-import { parseRoute, pathFor, isRefinement, isLegacyAdmin, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
+import { parseRoute, pathFor, isRefinement, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
 
 // Monaco is several MB; only the editor's own page and dialog load it.
 const ProjectEditor = lazy(() => import('./admin/ProjectEditor'))
@@ -19,23 +19,32 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
   const setSessions = useStore(s => s.setSessions)
   const setStatus = useStore(s => s.setStatus)
 
+  // The view the address names, read once, so the first render already shows
+  // it. Starting from defaults and correcting them in an effect was a detour
+  // through /app/messages: the state → URL effect below runs in that same
+  // first commit, pushed the default pane's address over the one being
+  // opened — dropping its query, so /app/traces?trace=<id> opened the list —
+  // and left two history entries for Back to bounce through.
+  const [boot] = useState(() => parseRoute(location.pathname))
+  const bootAdmin = boot.tab === 'admin' ? boot : undefined
+
   // Which admin pane is on screen. Lifted out of AdminView so that one place
   // owns the address bar; AdminView is now told which pane to show.
-  const [adminPane, setAdminPane] = useState<AdminPane>('messages')
+  const [adminPane, setAdminPane] = useState<AdminPane>(bootAdmin?.adminPane ?? 'messages')
   // Which task's detail is open, mirrored in the address bar. A drawer that
   // lives only in component state cannot be sent to anybody — "look at this
   // task" meant "open the board and find it".
-  const [adminTask, setAdminTask] = useState<string>('')
-  const [adminRecord, setAdminRecord] = useState<string>('')
+  const [adminTask, setAdminTask] = useState<string>(bootAdmin?.taskId ?? '')
+  const [adminRecord, setAdminRecord] = useState<string>(bootAdmin?.recordId ?? '')
   // Which room the Messages pane is showing, for the same reason as the task
   // above: one address per room, so a room can be linked and reloaded.
-  const [adminChannel, setAdminChannel] = useState<string>('')
+  const [adminChannel, setAdminChannel] = useState<string>(bootAdmin?.channelId ?? '')
   // The wiki on the Wiki pane: a room's, and one of its pages — the address
   // a page is shared by (/app/wiki/<room>/<page>).
-  const [wikiChannel, setWikiChannel] = useState<string>('')
-  const [wikiPath, setWikiPath] = useState<string>('')
+  const [wikiChannel, setWikiChannel] = useState<string>(bootAdmin?.wikiChannel ?? '')
+  const [wikiPath, setWikiPath] = useState<string>(bootAdmin?.wikiPath ?? '')
   // The Infra page's tab: /app/infra/<tab>.
-  const [infraTab, setInfraTab] = useState<InfraTab>('overview')
+  const [infraTab, setInfraTab] = useState<InfraTab>(bootAdmin?.infraTab ?? 'overview')
   // The editor on a page of its own: /files/<channel>/<path>#L<line>.
   const [filesRoute, setFilesRoute] = useState<{ channelId: string; filePath?: string; line?: number; preview?: boolean; agent?: boolean; code?: boolean } | null>(null)
   const [filesRoot, setFilesRoot] = useState('')
@@ -96,9 +105,12 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     })
     const here = location.pathname
     if (path === here) return
-    // The bare address is only ever a way in to Messages, so it is replaced
-    // rather than left behind for Back to bounce off.
-    history[here === '/' || isLegacyAdmin(here) || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path)
+    // An address that is only another spelling of this view (/app/, /app/status,
+    // /app/skills, a trailing slash, the old /admin/…) is replaced, keeping its
+    // query and fragment, rather than left behind for Back to bounce off.
+    const alias = pathFor(parseRoute(here)) === path
+    const keep = alias ? location.search + location.hash : ''
+    history[alias || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path + keep)
   }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath, infraTab])
 
   const operator = isOperator(me)

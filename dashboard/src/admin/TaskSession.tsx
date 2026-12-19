@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FollowUp, Task, TaskLogEntry, TaskSession as Session } from './types'
 import MessageMarkdown from '../components/MessageMarkdown'
 import { PILL_BASE, PILL_TONE } from './pills'
+import { howItEnded } from './board'
 
 type Call = (method: string, params?: any) => Promise<any>
 
@@ -382,7 +383,13 @@ function composerMode(task: Task, running: boolean): { label: string; hint: stri
     return { label: 'Trả lời & chạy tiếp', hint: 'Agent đang chờ bạn — câu trả lời mở khoá task và nó chạy tiếp.' }
   }
   if (TERMINAL.includes(task.state)) {
-    if (!task.claimed_by) return { label: 'Gửi', hint: 'Task kết thúc trước khi có agent nào chạy — không có phiên để nói tiếp.', disabled: true }
+    if (!task.claimed_by) {
+      const ended = howItEnded(task)
+      const hint = ended?.kind === 'closed'
+        ? `${ended.by} đóng task này mà không chạy nó — xem lý do bên trái. Không có phiên để nói tiếp.`
+        : 'Task kết thúc trước khi có agent nào chạy — không có phiên để nói tiếp.'
+      return { label: 'Gửi', hint, disabled: true }
+    }
     return { label: 'Hỏi tiếp', hint: `Task đã ${task.state}. ${task.claimed_by} mở lại đúng phiên này, trả lời một lượt; task giữ nguyên trạng thái.` }
   }
   if (running) {

@@ -169,3 +169,39 @@ export interface Finding {
 export interface TraceInsights { breakdown: Breakdown; findings: Finding[] }
 
 /** traces.bookmark {trace_id, bookmarked, note} → {ok: true} */
+
+/** One plugin of a call's loadout (Go: plugins.LoadedPlugin). */
+export interface LoadedPlugin {
+  name: string
+  kind: 'plugin' | 'skill' | string
+  /** core: ships with bomclaw, every turn · library: bundled for projects that want it, or from git · repo: came with the project · agent: the agent's own */
+  source: 'core' | 'library' | 'repo' | 'agent' | string
+  status: 'active' | 'pending' | 'disabled' | 'broken' | 'elsewhere' | 'available' | string
+  reasons?: string[]
+  version?: string
+  /** code fingerprint, "sha256:<hex>": the one a project's trust is tied to */
+  fingerprint?: string
+  fingerprint_error?: string
+  needs_trust?: boolean
+  trusted?: boolean
+  trusted_by?: 'project' | 'agent' | string
+  trust_project?: string
+  untrusted_reason?: string
+  /** the agent's copy of a bundled plugin differs from the bundled SKILL.md */
+  edited?: boolean
+  skills?: number
+  commands?: number
+  hooks?: number
+  mcp_servers?: string[]
+  /** per server, what the CLI said when it came up: connected, failed, … */
+  mcp_status?: Record<string, string>
+  /** tools its MCP servers offered; absent when the backend did not say */
+  mcp_tools?: number
+  dir?: string
+}
+
+/** Output of the `plugins` event under an llm run (Go: plugins.Loadout). */
+export interface PluginLoadout {
+  plugins: LoadedPlugin[]
+  errors?: string[]
+}

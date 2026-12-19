@@ -81,7 +81,7 @@ func (f *wsFixture) as(id *auth.Identity, method string, params any) (json.RawMe
 func TestMembersCannotReachTheMachine(t *testing.T) {
 	f := newWSFixture(t)
 	for _, m := range []string{"secrets.list", "send", "admin.settings", "infra.snapshot", "tokens.list",
-		"plugins.install", "sessions.list", "tasks.resume", "tasks.project", "workspace.add_agent", "workspaces.list", "channels.gateways"} {
+		"plugins.install", "sessions.list", "tasks.resume", "tasks.restart", "tasks.pause", "tasks.paused", "tasks.project", "workspace.add_agent", "workspaces.list", "channels.gateways"} {
 		if _, err := f.as(f.an, m, map[string]any{}); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s by a workspace owner: %v, want forbidden", m, err)
 		}

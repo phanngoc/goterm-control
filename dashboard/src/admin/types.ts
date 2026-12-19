@@ -122,11 +122,32 @@ export interface Task {
   continuations: number
   max_continuations: number
   blocked_on?: 'children' | 'human' | ''
+  // What a task blocked on a person asks them, as written (`task block --ask`).
+  question?: string
   fail_reason?: 'exhausted' | 'continuations-exhausted' | 'empty-exhausted' | ''
   channel_id?: string
   // The ticket's size in the workflow (coord/ticket.go); absent for work that
   // is not a ticket.
   level?: 'epic' | 'story' | 'task'
+  // Where the ticket stands beside its state (coord/review.go): 'review' while
+  // its PR waits for a review — set by tasks.review, cleared when the task
+  // ends (done, fail, close). pr_url stays after that, as the PR that
+  // delivered it; it is always https://github.com/<owner>/<repo>/pull/<n>.
+  stage?: 'review'
+  pr_url?: string
+  // Set when a person cancelled it (coord v43): who, and — on a task taken
+  // down with its parent — the task whose cancel did it. tasks.restart takes
+  // a task with canceled_by and no canceled_with, and brings the rest back.
+  canceled_by?: string
+  canceled_with?: string
+  canceled_from?: string
+}
+
+// The queue's pause switch (tasks.paused / tasks.pause).
+export interface TasksPause {
+  paused: boolean
+  by?: string
+  at?: string
 }
 
 export interface TaskEvent {

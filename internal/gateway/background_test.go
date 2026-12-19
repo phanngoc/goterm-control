@@ -50,6 +50,16 @@ func TestRingsAfterTheAnswerAreCountedInBackground(t *testing.T) {
 			}
 			return map[string]any{"id": task.ID}
 		}},
+		{"tasks.restart", func(t *testing.T, cdb *coord.DB) map[string]any {
+			task, err := cdb.CreateTask(coord.NewTask{Title: "x", CreatedBy: "owner", AssignedTo: "bomclaw2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := cdb.CancelTaskByPerson(task.ID, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			return map[string]any{"id": task.ID}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method, func(t *testing.T) {

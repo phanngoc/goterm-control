@@ -134,6 +134,7 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	}
 
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
+	cb.TracePlugins(kit)
 	args := withConfig(buildArgs(modelID, threadID, isNewThread), append(kit.CodexArgs(), kit.CodexHookArgs()...))
 
 	cmd := fsguard.CommandContext(ctx, codexBin, args...)
