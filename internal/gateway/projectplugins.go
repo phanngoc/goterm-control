@@ -106,6 +106,10 @@ type ProjectPluginRow struct {
 	Commands []string `json:"commands,omitempty"`
 	MCP      []string `json:"mcp,omitempty"`
 	Hooks    []string `json:"hooks,omitempty"`
+	// Env names what the manifest's env: sets in every turn (NODE_OPTIONS,
+	// PATH…): code of its own, so the trust box must say it. Names only —
+	// a value may carry ${config.<secret>}.
+	Env []string `json:"env,omitempty"`
 
 	// NeedsTrust: its commands, env, MCP servers or hooks run only once the
 	// project trusts it. Trusted: it does, at the code it has now.
@@ -681,6 +685,10 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 		}
 		r.Hooks = append(r.Hooks, hk.Event+" "+m)
 	}
+	for k := range p.EnvVars {
+		r.Env = append(r.Env, k)
+	}
+	sort.Strings(r.Env)
 
 	r.NeedsTrust = p.NeedsTrust()
 	if r.NeedsTrust && p.Dir != "" {
