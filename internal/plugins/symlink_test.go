@@ -340,27 +340,27 @@ func TestProjectPluginsFolderLinkedOutListsNothing(t *testing.T) {
 // halfway through a load is not listed either.
 func TestPluginBinStaysInItsFolder(t *testing.T) {
 	ws, proj, outside := t.TempDir(), t.TempDir(), t.TempDir()
-	writeFile(t, filepath.Join(outside, "their-tool"), "#!/bin/sh\n", 0o755)
+	writeFile(t, filepath.Join(outside, cmdFile("their-tool")), "#!/bin/sh\n", 0o755)
 
 	out := plugin(t, filepath.Join(proj, ProjectDir), "out", "name: out\n")
 	rel, _ := filepath.Rel(out, outside)
 	symlink(t, rel, filepath.Join(out, "bin"))
 	p := mustFind(t, Load(ws, proj, Quiet()), "out")
-	if contains(p.Commands, "their-tool") || p.BinDir != "" || p.Status != Broken || !hasReason(p, "bin leads outside the plugin folder") {
+	if contains(p.Commands, cmdFile("their-tool")) || p.BinDir != "" || p.Status != Broken || !hasReason(p, "bin leads outside the plugin folder") {
 		t.Errorf("bin linked out: status %s, bin %q, commands %v, reasons %q", p.Status, p.BinDir, p.Commands, p.Reasons)
 	}
 
 	in := plugin(t, filepath.Join(proj, ProjectDir), "in", "name: in\n")
-	writeFile(t, filepath.Join(in, "tools", "own-tool"), "#!/bin/sh\n", 0o755)
+	writeFile(t, filepath.Join(in, "tools", cmdFile("own-tool")), "#!/bin/sh\n", 0o755)
 	symlink(t, "tools", filepath.Join(in, "bin"))
-	if p := mustFind(t, Load(ws, proj, Quiet()), "in"); !contains(p.Commands, "own-tool") || p.Status == Broken {
+	if p := mustFind(t, Load(ws, proj, Quiet()), "in"); !contains(p.Commands, cmdFile("own-tool")) || p.Status == Broken {
 		t.Errorf("bin linked inside: status %s, commands %v, reasons %q", p.Status, p.Commands, p.Reasons)
 	}
 
 	dir := plugin(t, filepath.Join(proj, ProjectDir), "swap", "name: swap\n")
-	writeFile(t, filepath.Join(dir, "bin", "own-tool"), "#!/bin/sh\n", 0o755)
+	writeFile(t, filepath.Join(dir, "bin", cmdFile("own-tool")), "#!/bin/sh\n", 0o755)
 	theirs := plugin(t, outside, "swap", "name: swap\n")
-	writeFile(t, filepath.Join(theirs, "bin", "their-tool"), "#!/bin/sh\n", 0o755)
+	writeFile(t, filepath.Join(theirs, "bin", cmdFile("their-tool")), "#!/bin/sh\n", 0o755)
 	swapped := false
 	afterManifest = func(d string) {
 		if d != dir || swapped {
@@ -376,7 +376,7 @@ func TestPluginBinStaysInItsFolder(t *testing.T) {
 	}
 	defer func() { afterManifest = nil }()
 	p = mustFind(t, Load(ws, proj, Quiet()), "swap")
-	if !swapped || contains(p.Commands, "their-tool") || !contains(p.Commands, "own-tool") {
+	if !swapped || contains(p.Commands, cmdFile("their-tool")) || !contains(p.Commands, cmdFile("own-tool")) {
 		t.Errorf("bin of a folder swapped mid-load: swapped %v, commands %v", swapped, p.Commands)
 	}
 }
