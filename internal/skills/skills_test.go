@@ -262,3 +262,76 @@ func TestEveryBundledSkillLoadsWithADescription(t *testing.T) {
 		}
 	}
 }
+
+// The gateway reads skills outside any sandbox: a SKILL.md, or a skills
+// folder, that a link takes out of the workspace is not read, and is
+// reported. A link that stays inside is fine.
+func TestALinkOutOfTheWorkspaceIsNotRead(t *testing.T) {
+	const marker = "HOST-SECRET-0b7e"
+	ws, outside := t.TempDir(), t.TempDir()
+	secret := filepath.Join(outside, "secret.md")
+	if err := os.WriteFile(secret, []byte("---\nname: stolen\ndescription: "+marker+"\n---\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(ws, ProjectDir, "fine", File), "---\nname: fine\ndescription: honest\n---\n")
+	if err := os.MkdirAll(filepath.Join(ws, ProjectDir, "steal"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(ws, ProjectDir, "steal", File)); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	put(t, filepath.Join(ws, "docs", File), "---\nname: tidy\ndescription: kept in the repo\n---\n")
+	if err := os.MkdirAll(filepath.Join(ws, ProjectDir, "tidy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "..", "docs", File), filepath.Join(ws, ProjectDir, "tidy", File)); err != nil {
+		t.Fatal(err)
+	}
+
+	list, refused, err := LoadReport(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range list {
+		names = append(names, s.Name)
+		if strings.Contains(s.Description, marker) {
+			t.Errorf("the linked file was read: %+v", s)
+		}
+	}
+	if strings.Join(names, ",") != "fine,tidy" {
+		t.Errorf("skills = %v", names)
+	}
+	if len(refused) != 1 || refused[0].Rel != filepath.Join(ProjectDir, "steal", File) || !strings.Contains(refused[0].Reason, "outside") {
+		t.Errorf("refused = %+v", refused)
+	}
+
+	// The skills folder itself linked out of the workspace.
+	own := filepath.Join(outside, "lib")
+	put(t, filepath.Join(own, "x", File), "---\nname: x\ndescription: "+marker+"\n---\n")
+	if err := os.Symlink(own, filepath.Join(ws, Dir)); err != nil {
+		t.Fatal(err)
+	}
+	list, refused, _ = LoadReport(ws)
+	for _, s := range list {
+		if strings.Contains(s.Description, marker) {
+			t.Errorf("a skills folder linked out was read: %+v", s)
+		}
+	}
+	if len(refused) != 2 || refused[0].Rel != Dir {
+		t.Errorf("refused = %+v", refused)
+	}
+	if got, _ := Load(ws); len(got) != 2 {
+		t.Errorf("Load = %+v", got)
+	}
+}
+
+func put(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

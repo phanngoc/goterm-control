@@ -29,6 +29,7 @@
 package plugins
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,6 +37,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // File is the manifest that makes a directory a plugin.
@@ -181,18 +184,29 @@ type MCPServer struct {
 
 // ParseManifest reads and checks one plugin.yaml. The folder name is the
 // fallback name, as it is for a skill.
+//
+// The manifest is read only when it is a regular file inside the plugin
+// folder: a plugin.yaml that is a link out of it reads somebody else's file,
+// and a parse error would quote it (see within).
 func ParseManifest(dir string) (Manifest, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer root.Close()
+	return parseManifest(root, dir)
+}
+
+// parseManifest is ParseManifest through a folder already pinned: root,
+// whose path as named is dir.
+func parseManifest(root *os.Root, dir string) (Manifest, error) {
 	path := filepath.Join(dir, File)
-	info, err := os.Stat(path)
+	data, size, err := within.ReadFileIn(root, File, MaxManifestBytes+1)
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, outsideErr(File, err)
 	}
-	if info.Size() > MaxManifestBytes {
-		return Manifest{}, fmt.Errorf("%s is %d bytes (max %d)", path, info.Size(), MaxManifestBytes)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return Manifest{}, err
+	if size > MaxManifestBytes {
+		return Manifest{}, fmt.Errorf("%s is %d bytes (max %d)", path, size, MaxManifestBytes)
 	}
 	var m Manifest
 	if err := yaml.Unmarshal(data, &m); err != nil {
@@ -257,6 +271,19 @@ func (m Manifest) validate() error {
 		}
 	}
 	return nil
+}
+
+// outsideErr words a refusal from package within for a plugin's listing and
+// prompt — which file, and that it was not read — and passes any other error
+// through.
+func outsideErr(rel string, err error) error {
+	switch {
+	case errors.Is(err, within.ErrOutside):
+		return fmt.Errorf("%s leads outside the plugin folder; not read", filepath.ToSlash(rel))
+	case errors.Is(err, within.ErrNotFile):
+		return fmt.Errorf("%s is not a regular file; not read", filepath.ToSlash(rel))
+	}
+	return err
 }
 
 // local reports whether rel stays inside the folder it is relative to.

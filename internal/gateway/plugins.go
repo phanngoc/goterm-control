@@ -444,6 +444,10 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if pl == nil {
 		return nil, fmt.Errorf("%s has no plugin %q", p.AgentID, p.Name)
 	}
+	if pl.Outside {
+		// The loader read nothing in it; neither does the hub.
+		return nil, fmt.Errorf("%s: the plugin folder leads outside the project; not shown", p.Name)
+	}
 	if p.Path == "" {
 		entries, truncated, err := plugins.Tree(pl.Dir)
 		if err != nil {
