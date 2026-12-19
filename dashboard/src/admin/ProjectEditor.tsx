@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import PublishButton from './PublishButton'
 import ConnectorsButton from './Connectors'
+import PluginsButton from './ProjectPlugins'
 import { usePersisted } from '../lib/persisted'
 import { startPathDrag } from '../components/attachments'
 import EnvPanel from './EnvPanel'
@@ -690,10 +691,12 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
           the middle as one segmented control, Publish on the right as the one
           primary action. The views stay independent toggles (VS Code's
           layout), so code, the running app and the agent can sit side by side. */}
-      <header className="relative flex items-center gap-3 h-12 pr-3 border-b border-black/40 bg-[#181818] text-sm shrink-0">
+      <header className="relative flex items-center gap-2 md:gap-3 h-12 pr-3 border-b border-black/40 bg-[#181818] text-sm shrink-0">
         {/* Above the agent column, as wide as it: the project, and the
             switch that folds the conversation away. */}
-        <div className="flex items-center gap-2 min-w-0 pl-3 shrink-0"
+        {/* It gives way when the bar is short (the name truncates): the
+            actions on the right must never run over the views. */}
+        <div className="flex items-center gap-2 min-w-0 pl-3"
           style={agentOpen && !phone && !agentFlex ? { width: agentW + 4 } : undefined}>
           <span className="font-semibold text-gray-100 truncate">{project}</span>
           <button
@@ -721,8 +724,10 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
             </button>
           ))}
         </nav>
-        <span className="hidden xl:block text-[12px] text-gray-500 font-mono truncate min-w-0" title={root}>{root}</span>
-        <div className="flex items-center justify-end gap-2 min-w-0 flex-1">
+        {/* The folder gives way first: the actions keep their width and the
+            path truncates, rather than the actions running over it. */}
+        <span className="hidden xl:block flex-1 text-[12px] text-gray-500 font-mono truncate min-w-0" title={root}>{root}</span>
+        <div className="ml-auto flex items-center justify-end gap-2 shrink-0">
           {standalone ? (
             <button
               onClick={() => navigator.clipboard?.writeText(location.origin + here)}
@@ -732,8 +737,12 @@ export default function ProjectEditor({ call, channelID, root, onClose, standalo
           ) : (
             <a href={here} target="_blank" rel="noopener noreferrer" title="Mở editor ở tab riêng, tại file và dòng đang mở" className="text-xs text-gray-400 hover:text-indigo-300 hidden md:inline">Tab riêng ↗</a>
           )}
-          <button onClick={close} title={standalone ? 'Về phòng chat của dự án' : 'Đóng editor'}
-            className="shrink-0 whitespace-nowrap text-xs text-gray-400 hover:text-white cursor-pointer">{standalone ? 'về phòng chat' : 'đóng'}</button>
+          <button onClick={close} title={standalone ? 'Về phòng chat của dự án' : 'Đóng editor'} aria-label={standalone ? 'Về phòng chat' : 'Đóng editor'}
+            className="shrink-0 whitespace-nowrap text-xs text-gray-400 hover:text-white cursor-pointer">
+            <span className="md:hidden text-sm px-1" aria-hidden>{standalone ? '←' : '✕'}</span>
+            <span className="hidden md:inline">{standalone ? 'về phòng chat' : 'đóng'}</span>
+          </button>
+          <PluginsButton call={call} channelID={channelID} projectName={project} />
           <ConnectorsButton call={call} channelID={channelID} projectName={project} />
           <PublishButton call={call} channelID={channelID} onDetails={() => setEnvOpen(true)} />
         </div>

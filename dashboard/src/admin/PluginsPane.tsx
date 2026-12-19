@@ -18,7 +18,7 @@ const SkillModal = lazy(() => import('./SkillModal'))
 // Laid out by agent, like the skills hub: the question people bring is "what
 // can this one do", and copying a plugin across is a control on the row.
 
-const STATUS_STYLE: Record<PluginStatus, string> = {
+export const STATUS_STYLE: Record<PluginStatus, string> = {
   active: 'ring-emerald-500/30 bg-emerald-500/10 text-emerald-300',
   pending: 'ring-amber-500/30 bg-amber-500/10 text-amber-300',
   disabled: 'ring-gray-700 text-gray-500',
@@ -27,7 +27,7 @@ const STATUS_STYLE: Record<PluginStatus, string> = {
   available: 'ring-gray-700 text-gray-500',
 }
 
-const STATUS_LABEL: Record<PluginStatus, string> = {
+export const STATUS_LABEL: Record<PluginStatus, string> = {
   active: 'đang chạy',
   pending: 'đang chờ',
   disabled: 'đã tắt',
@@ -42,7 +42,7 @@ const SCOPE_TITLE: Record<HubPlugin['scope'], string> = {
   project: 'Đi kèm một repo — code của người khác',
 }
 
-function Chip({ children, title, tone = 'gray' }: { children: React.ReactNode; title?: string; tone?: 'gray' | 'sky' | 'amber' }) {
+export function Chip({ children, title, tone = 'gray' }: { children: React.ReactNode; title?: string; tone?: 'gray' | 'sky' | 'amber' }) {
   const tones = {
     gray: 'ring-gray-700 text-gray-400',
     sky: 'ring-indigo-500/30 bg-indigo-500/10 text-indigo-300',
@@ -55,7 +55,7 @@ function Chip({ children, title, tone = 'gray' }: { children: React.ReactNode; t
 
 // What a plugin brings, as chips. A bare skill brings itself and nothing else,
 // so it gets no chips: the kind badge already says so.
-function Contributions({ p }: { p: HubPlugin }) {
+export function Contributions({ p }: { p: Pick<HubPlugin, 'kind' | 'commands' | 'mcp' | 'hooks' | 'prompt' | 'provides' | 'injects'> }) {
   if (p.kind === 'skill') return null
   const items: [string, string | undefined][] = []
   // Skills are listed under the row, so a chip for them would say it twice.
@@ -75,8 +75,10 @@ function Contributions({ p }: { p: HubPlugin }) {
 
 // SettingsForm edits a plugin's config against its schema. Only fields the
 // person touched are sent; a secret is never shown, only whether it is set.
-function SettingsForm({ settings, onSave, busy }: {
-  settings: HubSetting[]; busy: boolean; onSave: (values: Record<string, string>) => void
+export function SettingsForm({ settings, onSave, busy }: {
+  settings: HubSetting[]; busy: boolean
+  /** false (or a promise of it): not saved — the draft stays, so nothing typed is lost. */
+  onSave: (values: Record<string, string>) => void | boolean | Promise<boolean | void>
 }) {
   const [draft, setDraft] = useState<Record<string, string>>({})
   const changed = Object.keys(draft).length > 0
@@ -135,7 +137,7 @@ function SettingsForm({ settings, onSave, busy }: {
       <div className="flex items-center gap-2 pt-1">
         <button
           disabled={!changed || busy}
-          onClick={() => { onSave(draft); setDraft({}) }}
+          onClick={async () => { const sent = draft; if (await onSave(sent) !== false) setDraft(d => (d === sent ? {} : d)) }}
           className="px-2.5 py-1 text-xs rounded bg-gray-100 text-gray-900 font-medium hover:bg-white disabled:opacity-40"
         >
           Lưu

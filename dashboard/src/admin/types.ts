@@ -508,6 +508,7 @@ export interface PluginSource {
   installed_at: string
 }
 
+// available: on this machine but not turned on for the project (plugins.project_scoped).
 export type PluginStatus = 'active' | 'pending' | 'disabled' | 'broken' | 'elsewhere' | 'available'
 
 export interface HubPlugin {
@@ -522,6 +523,11 @@ export interface HubPlugin {
   trusted: boolean
   untrusted: boolean
   needs_trust: boolean
+  // "project": trusted by the project, for every agent; "agent": this
+  // agent's own list. trust_stale: the project trusted code it no longer has.
+  trusted_by?: 'project' | 'agent'
+  trust_stale?: boolean
+  untrusted_reason?: string
   skills?: PluginSkill[]
   commands?: string[]
   mcp?: string[]
@@ -535,6 +541,112 @@ export interface HubPlugin {
   only?: ProjectRef[]
   // Lives in this project's repo; loads only for turns in it.
   project?: ProjectRef
+}
+
+// A project's plugins (projects.plugins.*, internal/gateway/projectplugins.go):
+// what a turn inside the project loads, computed by the same plugins.Load a
+// turn calls, once per agent. For anyone who is not the operator, every path
+// is retold without the machine's folders (relative to the project, ~,
+// <agent id>): nothing here is an absolute path to open.
+export interface ProjectPluginsView {
+  channel_id: string
+  project: string
+  dir?: string // the project's folder, for the operator only
+  // plugins.project_scoped of the dashboard: false = bomclaw.json "plugins"
+  // is written, but turns still load every plugin of the agent.
+  project_scoped: boolean
+  declared: string[] // bomclaw.json "plugins", in its order
+  can_manage: boolean // set: turn a plugin on or off here
+  can_trust: boolean  // trust and config: owner/admin of the workspace
+  plugins: ProjectPlugin[]
+  agents: ProjectAgentLoad[]
+  hints?: string[]
+  errors?: string[]
+  change?: ProjectPluginChange // what a set did
+}
+
+// source: why it is on the list — core (every turn), repo (the project's
+// repo brings it), project (bomclaw.json declares it), library (an agent has
+// it; the project could turn it on).
+export type ProjectPluginSource = 'core' | 'repo' | 'project' | 'library'
+// origin: where its code comes from.
+export type ProjectPluginOrigin = 'bundled' | 'agent' | 'installed' | 'repo' | 'missing'
+// absent: the agent has no plugin of that name at all.
+export type ProjectAgentStatus = PluginStatus | 'absent'
+
+export interface ProjectPlugin {
+  name: string
+  kind: 'plugin' | 'skill'
+  description?: string
+  version?: string
+  source: ProjectPluginSource
+  enabled: boolean
+  declared: boolean
+  origin: ProjectPluginOrigin
+  install?: PluginSource   // installed: the git source, without credentials
+  declared_source?: string // what bomclaw.json names, "url@ref"
+  path?: string            // repo: its folder, relative to the project
+  skills?: string[]
+  commands?: string[]
+  mcp?: string[]
+  hooks?: string[]
+  env?: string[] // names the manifest's env: sets in every turn (values not sent)
+  // needs_trust: its commands, env, MCP servers or hooks run only once the
+  // project trusts it. trusted: the project does, at the code it has now.
+  needs_trust: boolean
+  trusted: boolean
+  trusted_by?: string // the account that trusted it (also when the code moved on)
+  trusted_at?: string
+  fingerprint?: string // the code as it is now: what a trust is tied to
+  trust_stale?: boolean
+  untrusted_reason?: string
+  settings?: ProjectSetting[]
+  agents: ProjectPluginAgent[]
+}
+
+export interface ProjectPluginAgent {
+  agent_id: string
+  status: ProjectAgentStatus
+  reasons?: string[]
+  untrusted?: boolean
+}
+
+// A secret's value never leaves the server: only whether it is set.
+export interface ProjectSetting {
+  key: string
+  description?: string
+  required?: boolean
+  secret?: boolean
+  enum?: string[]
+  default?: string
+  var: string
+  value?: string
+  set: boolean
+  set_by?: string
+  set_at?: string
+}
+
+export interface ProjectAgentLoad {
+  agent_id: string
+  online: boolean
+  here: TurnLoad // a turn in this project
+  dm: TurnLoad   // the same agent outside any project, to compare
+}
+
+export interface TurnLoad {
+  plugins: number
+  prompt_chars: number
+  mcp_servers: number
+  // Tools of the MCP servers whose tools are known (bomclaw's own);
+  // tools_unknown: servers left out of that count.
+  tools: number
+  tools_unknown: number
+}
+
+export interface ProjectPluginChange {
+  changed: boolean
+  message: string
+  notes?: string[]
 }
 
 export interface ProjectRef {

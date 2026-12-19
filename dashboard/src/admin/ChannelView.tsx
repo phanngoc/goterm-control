@@ -14,6 +14,7 @@ import EnvPanel from './EnvPanel'
 import { BookIcon, CodeIcon, InfraBadge, SignalIcon, useEnvStatus } from './InfraBadge'
 import PublishButton from './PublishButton'
 import ConnectorsButton from './Connectors'
+import { ProjectPluginsDialog, PuzzleIcon } from './ProjectPlugins'
 import RepoEditor, { GitHubMark, type ChannelRepo } from './RepoEditor'
 import ProgressCard, { ProgressSummary, isProgressLine, parseProgress } from './ProgressCard'
 
@@ -138,6 +139,8 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // per room.
   const [gateways, setGateways] = useState<ChannelGateway[]>([])
   const [gatewaysFor, setGatewaysFor] = useState('')
+  // The project's Plugins dialog: from the header row, or the ⋯ menu.
+  const [pluginsFor, setPluginsFor] = useState('')
   const [envFor, setEnvFor] = useState('')
   // The room's GitHub repos, primary first — shown in the header like a
   // Lovable project's GitHub connection.
@@ -622,6 +625,17 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 <span className="hidden @6xl:inline">Wiki</span>
               </button>
             )}
+            {current?.workspace && (
+              <button
+                onClick={() => setPluginsFor(current.id)}
+                title="Plugins của dự án — bật, tin cậy, cấu hình cho mọi agent"
+                aria-label="Plugins"
+                className={pill}
+              >
+                <PuzzleIcon className="h-3.5 w-3.5" />
+                <span className="hidden @6xl:inline">Plugins</span>
+              </button>
+            )}
             {operator && current && (() => {
               const primary = repos.find(r => r.role === 'primary')
               return (
@@ -666,8 +680,14 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             {current && (
               <MoreMenu items={!operator ? [
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => onOpenWiki?.(current.id) },
+                ...(current.workspace
+                  ? [{ label: 'Plugins', icon: <PuzzleIcon className="h-3.5 w-3.5" />, onPick: () => setPluginsFor(current.id) }]
+                  : []),
               ] : [
                 { label: 'Wiki', icon: <BookIcon className="h-3.5 w-3.5" />, onPick: () => onOpenWiki?.(current.id) },
+                ...(current.workspace
+                  ? [{ label: 'Plugins', icon: <PuzzleIcon className="h-3.5 w-3.5" />, onPick: () => setPluginsFor(current.id) }]
+                  : []),
                 ...(current.workspace
                   ? [{ label: 'Code', icon: <CodeIcon className="h-3.5 w-3.5" />, href: `/app/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1` }]
                   : []),
@@ -764,6 +784,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           agents={agents} bots={bots}
           onChanged={loadChannels}
           onClose={() => setGatewaysFor('')}
+        />
+      )}
+      {pluginsFor && (
+        <ProjectPluginsDialog
+          call={call} channelID={pluginsFor}
+          projectName={channels.find(c => c.id === pluginsFor)?.name ?? pluginsFor}
+          onClose={() => setPluginsFor('')}
         />
       )}
 
