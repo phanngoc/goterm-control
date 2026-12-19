@@ -369,9 +369,11 @@ func TestStateRoundTrip(t *testing.T) {
 func TestSymlinkedProjectPluginIsLoaded(t *testing.T) {
 	ws, proj := t.TempDir(), t.TempDir()
 	repo := filepath.Join(proj, "platform", ProjectDir)
-	dir := plugin(t, repo, "game-studio", "name: game-studio\nversion: 1.0.0\n")
+	dir := plugin(t, repo, "game-studio", "name: game-studio\nversion: 1.0.0\nprompt_file: prompt.md\n")
 	writeFile(t, filepath.Join(dir, "SKILL.md"),
-		"---\nname: game-studio\ndescription: Use when making a game. NOT for: apps.\n---\n\nbody\n", 0o644)
+		"---\nname: game-studio\ndescription: 'Use when making a game. NOT for: apps.'\n---\n\nbody\n", 0o644)
+	writeFile(t, filepath.Join(dir, "prompt.md"), "Spec first, then build.", 0o644)
+	writeFile(t, filepath.Join(dir, "stages", "spec.md"), "# spec", 0o644)
 	if err := os.MkdirAll(filepath.Join(proj, ProjectDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -382,8 +384,20 @@ func TestSymlinkedProjectPluginIsLoaded(t *testing.T) {
 	// A dangling link is skipped, not an error.
 	os.Symlink(filepath.Join(proj, "gone"), filepath.Join(proj, ProjectDir, "gone"))
 
-	p := mustFind(t, Load(ws, proj), "game-studio")
+	k := Load(ws, proj)
+	p := mustFind(t, k, "game-studio")
 	if p.Scope != ScopeProject || len(p.SkillList) != 1 {
 		t.Errorf("scope %v, skills %+v", p.Scope, p.SkillList)
+	}
+	// The folder is a link, and what is inside it is read through it: the
+	// link target is the plugin folder, not the folder the link sits in.
+	if p.Status != Active || p.PromptText != "Spec first, then build." {
+		t.Errorf("status %s, prompt %q, reasons %q", p.Status, p.PromptText, p.Reasons)
+	}
+	out := k.Prompt()
+	for _, want := range []string{"Use when making a game.", "Spec first, then build."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, out)
+		}
 	}
 }
