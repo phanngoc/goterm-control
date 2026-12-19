@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -429,8 +428,11 @@ func (v *ProjectPluginsView) scrub(f func(string) string) {
 		if r.Install != nil {
 			src := *r.Install
 			src.URL, src.Path = f(src.URL), f(src.Path)
-			if filepath.IsAbs(src.URL) || strings.HasPrefix(src.URL, "/") || strings.HasPrefix(src.URL, `\`) {
-				src.URL = filepath.Base(src.URL) // a local folder no known root holds
+			// A local folder no known root holds, bare or as file:///…:
+			// its name only.
+			if local := strings.TrimPrefix(src.URL, "file://"); filepath.IsAbs(local) ||
+				strings.HasPrefix(local, "/") || strings.HasPrefix(local, `\`) {
+				src.URL = filepath.Base(local)
 			}
 			r.Install = &src
 		}
@@ -653,7 +655,7 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 	case p.Scope == plugins.ScopeInstalled:
 		r.Origin = "installed"
 		if src, err := plugins.ReadSource(p.Dir); err == nil {
-			src.URL = withoutCredentials(src.URL)
+			src.URL = plugins.ShownURL(src.URL)
 			r.Install = &src
 		}
 	case isBundled(p.Name):
@@ -715,27 +717,11 @@ func declaredSource(d plugins.ProjectPlugin) string {
 	if d.Source == "" {
 		return ""
 	}
-	out := withoutCredentials(d.Source)
+	out := plugins.ShownURL(d.Source)
 	if d.Ref != "" {
 		out += "@" + d.Ref
 	}
 	return out
-}
-
-// withoutCredentials is a source URL as it may be shown: no user or password
-// (https://x-access-token:ghp_…@github.com/…), no query (?access_token=…).
-// The plugin's .source.yaml keeps the URL as given — an update fetches with
-// it — but nobody reads it off a panel.
-func withoutCredentials(raw string) string {
-	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
-		u.User, u.RawQuery, u.ForceQuery = nil, "", false
-		return u.String()
-	}
-	// scp-like git: user@host:path
-	if at := strings.Index(raw, "@"); at > 0 && !strings.ContainsAny(raw[:at], "/:") && strings.Contains(raw[at:], ":") {
-		return raw[at+1:]
-	}
-	return raw
 }
 
 // isBundled says a plugin of this name ships with bomclaw.

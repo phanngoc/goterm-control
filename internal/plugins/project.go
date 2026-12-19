@@ -410,7 +410,7 @@ func (sc *projectScope) missing(have map[string]*Plugin) []*Plugin {
 		d := sc.declared[name]
 		why := "khai báo trong " + ProjectFile + " nhưng máy này không có plugin tên này"
 		if d.Source != "" {
-			src := d.Source
+			src := ShownURL(d.Source) // a panel shows this reason to every member
 			if d.Ref != "" {
 				src += "@" + d.Ref
 			}

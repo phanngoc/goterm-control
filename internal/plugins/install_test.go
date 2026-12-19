@@ -184,3 +184,26 @@ func TestBinFolderNeedsTrustEvenWithNoCommands(t *testing.T) {
 		t.Fatalf("untrusted bin reached PATH: untrusted=%v path=%v", p.Untrusted, k.Path)
 	}
 }
+
+// A source URL is shown without what it was fetched with — also the ones
+// url.Parse refuses, which bomclaw.json may hold since a person types it.
+func TestShownURLDropsCredentials(t *testing.T) {
+	const tok = "ghp_SHOWNtok"
+	for in, want := range map[string]string{
+		"https://x-access-token:" + tok + "@github.com/acme/r.git": "https://github.com/acme/r.git",
+		"https://" + tok + "@github.com/acme/r.git":                "https://github.com/acme/r.git",
+		"https://github.com/r.git?private_token=" + tok:            "https://github.com/r.git",
+		"ssh://git:" + tok + "@github.com/acme/r.git":              "ssh://github.com/acme/r.git",
+		"https://bot:" + tok + "@git.example.com:84x/r.git":        "https://git.example.com:84x/r.git", // bad port
+		"https://bot:a#" + tok + "@github.com/r.git":               "https://github.com/r.git",          // # in the password
+		" https://bot:" + tok + "@github.com/r.git\n":              "https://github.com/r.git",
+		"git@github.com:acme/r.git":                                "github.com:acme/r.git",
+		"https://github.com/acme/r.git":                            "https://github.com/acme/r.git",
+		"/opt/plugin-src/x":                                        "/opt/plugin-src/x",
+		"file:///opt/plugin-src/x":                                 "file:///opt/plugin-src/x",
+	} {
+		if got := ShownURL(in); got != want {
+			t.Errorf("ShownURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

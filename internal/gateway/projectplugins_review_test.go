@@ -251,6 +251,9 @@ func TestProjectPluginsInstallURLHasNoCredentials(t *testing.T) {
 	agentPlugin(t, ws["bomclaw"], "localtool", "description: Local.\n")
 	writeTestFile(t, filepath.Join(ws["bomclaw"], plugins.Dir, "localtool", plugins.SourceFile),
 		"url: /opt/plugin-src/localtool\n", 0o644)
+	agentPlugin(t, ws["bomclaw"], "filetool", "description: Local, as a URL.\n")
+	writeTestFile(t, filepath.Join(ws["bomclaw"], plugins.Dir, "filetool", plugins.SourceFile),
+		"url: file:///opt/plugin-src/filetool\n", 0o644)
 	writeTestFile(t, filepath.Join(arcade.Workspace, plugins.ProjectFile),
 		`{"plugins": [{"name": "remote", "source": "https://bot:`+token+`@git.example.com/r.git", "ref": "main"}]}`+"\n", 0o644)
 
@@ -276,6 +279,31 @@ func TestProjectPluginsInstallURLHasNoCredentials(t *testing.T) {
 		if r := v.row(t, "localtool"); r.Install == nil || r.Install.URL != want {
 			t.Errorf("%s: localtool install = %+v, want url %q", who, r.Install, want)
 		}
+		want = "file:///opt/plugin-src/filetool"
+		if who == "member" {
+			want = "filetool"
+		}
+		if r := v.row(t, "filetool"); r.Install == nil || r.Install.URL != want {
+			t.Errorf("%s: filetool install = %+v, want url %q", who, r.Install, want)
+		}
+	}
+
+	// Round 3: with plugins.project_scoped on, the declared plugin no agent
+	// holds is loaded as pending, and the loader's reason names its source:
+	// that reason reaches every member too (agents[].reasons).
+	plugins.SetProjectScoped(true)
+	t.Cleanup(func() { plugins.SetProjectScoped(false) })
+	raw, err := callAs(t, deps, asAccount("u_member", coord.RoleMember), "projects.plugins.list", map[string]string{"channel_id": arcade.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), token) {
+		t.Errorf("project_scoped: a source's credentials are shown: %s", grab(string(raw), token))
+	}
+	r := decodeView(t, raw).row(t, "remote")
+	if len(r.Agents) == 0 || r.Agents[0].Status != plugins.Pending ||
+		!strings.Contains(strings.Join(r.Agents[0].Reasons, " "), "https://git.example.com/r.git@main") {
+		t.Errorf("project_scoped: remote agents = %+v, want pending naming the source", r.Agents)
 	}
 }
 
