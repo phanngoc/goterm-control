@@ -649,8 +649,10 @@ func (db *DB) askStuckParents(now time.Time) ([]Task, error) {
 	rows, err := db.conn.Query(`SELECT `+taskCols+` FROM tasks p
 		WHERE p.state = ? AND p.blocked_on = ?
 		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state IN (?, ?, ?, ?)
-		              AND c.updated_at > p.updated_at)
-		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?))`,
+		              AND c.updated_at > p.updated_at
+		              AND NOT (c.state = '`+TaskCanceled+`' AND c.canceled_from = '`+TaskBacklog+`'))
+		  AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = p.id AND c.state NOT IN (?, ?, ?, ?))
+		ORDER BY p.depth DESC`,
 		TaskBlocked, BlockedOnChildren, TaskCompleted, TaskFailed, TaskCanceled, TaskRejected,
 		TaskCompleted, TaskFailed, TaskCanceled, TaskRejected)
 	if err != nil {

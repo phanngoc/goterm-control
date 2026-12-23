@@ -541,3 +541,94 @@ func TestTheSweepLeavesAFreshlyParkedStoryAlone(t *testing.T) {
 		t.Fatalf("story: %s q=%q", got.BlockedOn, got.Question)
 	}
 }
+
+// A parent waiting on a story that waits on the backlog is one question, not
+// two: the story is the one asked (deepest first), and its parent then sees a
+// child asked about the same ticket, not a stuck tree of its own. Built in the
+// order task-flow builds it (review of #394 82477e3, M1).
+func TestTheSweepAsksOnceAboutABacklogTicketDeepInTheTree(t *testing.T) {
+	db := testDB(t)
+	parent := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"})
+	p := claimAs(t, db, "a1", parent.ID)
+	x, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "X", AssignedTo: "a2", Body: brief})
+	s, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "S", AssignedTo: "a3", Body: brief, Level: "story", Acceptance: "1. x"})
+	run, _ := db.StartRun(p.ID, "a1", p.Attempts, "")
+	if got, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCompleted, Result: "my part"}); err != nil || got.BlockedOn != BlockedOnChildren {
+		t.Fatalf("reply: %+v %v", got, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	sc := claimAs(t, db, "a3", s.ID)
+	t1, _ := db.CreateSubTask(sc.ID, "a3", NewTask{Title: "T1", AssignedTo: "a4", Body: brief})
+	t2, _ := db.CreateSubTask(sc.ID, "a3", NewTask{Title: "T2", AssignedTo: "a4", Body: brief, Backlog: true})
+	srun, _ := db.StartRun(sc.ID, "a3", sc.Attempts, "")
+	if got, err := db.FinishRun(srun.ID, RunOutcome{Liveness: RunAdvanced, ReplyOnly: true, Result: "wave 1"}); err != nil || got.BlockedOn != BlockedOnChildren {
+		t.Fatalf("story reply: %+v %v", got, err)
+	}
+	finishChildAs(t, db, "a2", x.ID)
+	if _, stalled, err := db.WakeParents(time.Now()); err != nil || len(stalled) != 0 {
+		t.Fatalf("after X: stalled %v, %v", stalled, err)
+	}
+	finishChildAs(t, db, "a4", t1.ID)
+	_, stalled, err := db.WakeParents(time.Now())
+	if err != nil || len(stalled) != 1 || stalled[0].ID != s.ID {
+		t.Fatalf("after T1: want only the story asked, got %v, %v", stalled, err)
+	}
+	if !strings.Contains(stalled[0].Question, t2.ID) {
+		t.Errorf("question: %q", stalled[0].Question)
+	}
+	if got, _ := db.GetTask(p.ID); got.BlockedOn != BlockedOnChildren || got.Question != "" {
+		t.Fatalf("parent asked too: %s q=%q", got.BlockedOn, got.Question)
+	}
+	if _, stalled, _ := db.WakeParents(time.Now().Add(time.Hour)); len(stalled) != 0 {
+		t.Fatalf("asked again: %v", stalled)
+	}
+}
+
+// Closing a backlog ticket of a story being built is the builder tidying up,
+// not a child that moved: nobody is asked (review of #394 82477e3, M2). And a
+// child that finished before the parent began this wait does not count
+// either (n1).
+func TestTheSweepIgnoresWhatDidNotMoveDuringTheWait(t *testing.T) {
+	t.Run("a backlog child closed", func(t *testing.T) {
+		db := testDB(t)
+		story := mustTask(t, db, NewTask{CreatedBy: "bomclaw", Title: "S", Level: "story", Acceptance: "1. x"})
+		dup, _ := db.CreateSubTask(story.ID, "bomclaw", NewTask{Title: "T1 (dup)", Body: brief, Backlog: true})
+		if _, err := db.CreateSubTask(story.ID, "bomclaw", NewTask{Title: "T2", Body: brief, Backlog: true}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		if err := db.CancelTask(dup.ID, "bomclaw"); err != nil {
+			t.Fatal(err)
+		}
+		if woken, stalled, _ := db.WakeParents(time.Now()); len(woken)+len(stalled) != 0 {
+			t.Fatalf("asked while the tree is built: %v %v", woken, stalled)
+		}
+		if got, _ := db.GetTask(story.ID); got.BlockedOn != BlockedOnChildren || got.Question != "" {
+			t.Fatalf("story: %s q=%q", got.BlockedOn, got.Question)
+		}
+	})
+	t.Run("a child finished before this wait", func(t *testing.T) {
+		db := testDB(t)
+		parent := mustTask(t, db, NewTask{CreatedBy: "human", AssignedTo: "a1", Title: "P"})
+		p := claimAs(t, db, "a1", parent.ID)
+		t0, _ := db.CreateSubTask(p.ID, "a1", NewTask{Title: "T0", AssignedTo: "a2", Body: brief})
+		if err := db.BlockTask(p.ID, "a1", p.Attempts, BlockedOnChildren, "wave 1"); err != nil {
+			t.Fatal(err)
+		}
+		finishChildAs(t, db, "a2", t0.ID)
+		if woken, _, _ := db.WakeParents(time.Now()); len(woken) != 1 {
+			t.Fatalf("wave 1 wake: %v", woken)
+		}
+		p = claimAs(t, db, "a1", parent.ID)
+		if _, err := db.CreateSubTask(p.ID, "a1", NewTask{Title: "T2", AssignedTo: "a2", Body: brief, Backlog: true}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		if err := db.BlockTask(p.ID, "a1", p.Attempts, BlockedOnChildren, "wave 2"); err != nil {
+			t.Fatal(err)
+		}
+		if _, stalled, _ := db.WakeParents(time.Now()); len(stalled) != 0 {
+			t.Fatalf("T0 finished in wave 1, yet wave 2 was asked: %v", stalled)
+		}
+	})
+}

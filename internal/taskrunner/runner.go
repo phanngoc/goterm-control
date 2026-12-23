@@ -394,10 +394,12 @@ func (r *Runner) sweepReminders() {
 // after each run this agent finishes, so a child completing here wakes its
 // parent now rather than at the next tick.
 func (r *Runner) wakeParents() {
+	// An error part-way still returns what was already woken or asked: each
+	// was moved by a guarded UPDATE that will not fire again, so dropping them
+	// here would lose the one ring or question they get.
 	woken, stalled, err := r.db.WakeParents(time.Now())
 	if err != nil {
 		log.Printf("taskrunner: wake parents: %v", err)
-		return
 	}
 	for _, w := range woken {
 		log.Printf("taskrunner: %s: children finished — back in the queue for %s", w.TaskID, orAny(w.AssignedTo, "any agent"))
