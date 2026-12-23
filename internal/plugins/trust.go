@@ -19,9 +19,14 @@ import (
 //   - a plugin from the agent's own folder — installed from a URL, or in a
 //     repo checked out there — runs code when the project trusts it, or when
 //     the agent trusts it as before: it is the agent's, not the project's.
+//   - a plugin from the machine library (library.go) runs code only when the
+//     project trusts it: the project's bomclaw.json put it there. The library
+//     is read in the owner's rooms only (ProjectTrust.Owner): outside a
+//     project, in a guest workspace's, or when the lookup fails, it is not
+//     there at all.
 //
 // Outside every project, with no lookup installed, or when the lookup fails,
-// trust is the agent's list by name, as it always was.
+// trust is the agent's list by name, as it always was — the library aside.
 
 // ProjectTrust is what one project trusts.
 type ProjectTrust struct {
@@ -39,6 +44,11 @@ type ProjectTrust struct {
 	// every agent runs a plugin with the same settings (plan §3.5); and
 	// unlike those they reach a plugin the agent does not vouch for.
 	Config map[string]map[string]ConfigValue
+	// Owner says the project is one of the machine owner's — a room of the
+	// default workspace. Only its turns read the machine library: the owner
+	// fills it, private sources included, and a guest workspace's turn must
+	// not see what they installed (review #396 I5).
+	Owner bool
 }
 
 // ConfigValue is one setting a project stored. Secret is how it was stored:
@@ -93,13 +103,15 @@ func SetStaleTrustListener(f func(StaleTrust)) {
 type LoadOption func(*loadOptions)
 
 type loadOptions struct {
-	quiet  bool
-	scoped *bool // nil: the process default (SetProjectScoped)
+	quiet   bool
+	scoped  *bool   // nil: the process default (SetProjectScoped)
+	library *string // nil: the process default (SetLibraryDir)
 }
 
-// Quiet is a load that tells no listener what it found stale: for a caller
-// about to act on the answer itself — trusting the plugin again — so the
-// room is not told "trust it again" a moment before it is.
+// Quiet is a load that tells no listener what it found: neither a stale
+// trust — for a caller about to act on the answer itself, trusting the plugin
+// again, so the room is not told "trust it again" a moment before it is —
+// nor a declared plugin the library lacks (SetLibraryListener).
 func Quiet() LoadOption { return func(o *loadOptions) { o.quiet = true } }
 
 // announceStale passes each newly stale project plugin to the listener.
@@ -189,8 +201,9 @@ func decideTrust(p *Plugin, st State, pt *ProjectTrust) {
 			switch {
 			case err == nil && fp == want:
 				p.TrustedBy = TrustedByProject
-			case err == nil && p.Scope == ScopeProject && !p.inAgentFolder:
-				// The project trusted this, its own plugin, and the code
+			case err == nil && (p.Library || p.Scope == ScopeProject && !p.inAgentFolder):
+				// The project trusted this, its own plugin — from its repo, or
+				// the library folder of the ref it declares — and the code
 				// moved. A plugin of the agent's that only shares the name is
 				// a different plugin, not a stale one.
 				p.TrustStale = true

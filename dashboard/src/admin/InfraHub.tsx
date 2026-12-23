@@ -82,10 +82,6 @@ export default function InfraHub({ call, tab, onTab, overview, agents, alerts }:
   /** the sidebar's poll, shared so the badge and the page agree */
   alerts: ReturnType<typeof useAlerts>
 }) {
-  // The old Infra page kept "This machine" in #machine.
-  useEffect(() => {
-    if (window.location.hash === '#machine') onTab('machine')
-  }, [onTab])
   const needs = (alerts.data?.open ?? []).filter(a => !a.acked_at)
   const bad = needs.filter(a => a.severity === 'bad').length
 

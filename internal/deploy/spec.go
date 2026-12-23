@@ -34,6 +34,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // Manifest is the project file both environments are declared in.
@@ -176,7 +178,7 @@ func DefaultName(channelID string) string {
 
 // Read returns the project's deploy spec, or nil when it declares none.
 func Read(projectDir string) (*Spec, error) {
-	raw, err := os.ReadFile(filepath.Join(projectDir, Manifest))
+	raw, err := plugins.ReadProjectFile(projectDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -236,7 +238,7 @@ func Parse(raw []byte) (*Spec, error) {
 func Write(projectDir string, s *Spec) error {
 	path := filepath.Join(projectDir, Manifest)
 	doc := map[string]json.RawMessage{}
-	if raw, err := os.ReadFile(path); err == nil {
+	if raw, err := plugins.ReadProjectFile(projectDir); err == nil {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return fmt.Errorf("%s is not a JSON object, not touching it: %w", Manifest, err)
 		}

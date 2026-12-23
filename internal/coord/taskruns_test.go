@@ -535,13 +535,26 @@ func TestFinishRunSurvivesConcurrentSpanWrites(t *testing.T) {
 		finishWG.Add(1)
 		go func(taskID string) {
 			defer finishWG.Done()
-			tk, err := db.ClaimTask("a1")
-			if err != nil {
-				atomic.AddInt64(&busy, 1)
-				return
+			// The writers above never pause, so on a slow machine a write can
+			// wait out the whole busy_timeout (Windows CI, 2026-12-18). For
+			// these two that is an ordinary "try again", as the runner does
+			// on its next poll; what this test is about is the close.
+			var tk *Task
+			var run *TaskRun
+			var err error
+			for try := 0; try < 5; try++ {
+				if tk == nil {
+					if tk, err = db.ClaimTask("a1"); err != nil {
+						t.Logf("ClaimTask: %v", err)
+						continue
+					}
+				}
+				if run, err = db.StartRun(tk.ID, "a1", tk.Attempts, ""); err == nil {
+					break
+				}
+				t.Logf("StartRun: %v", err)
 			}
-			run, err := db.StartRun(tk.ID, "a1", tk.Attempts, "")
-			if err != nil {
+			if run == nil {
 				atomic.AddInt64(&busy, 1)
 				return
 			}

@@ -21,6 +21,7 @@ commands below. Do not tell them to use the dashboard instead.
 bomclaw ch new <name> --purpose "<one line>"    # project room + folder ~/goterm-projects/<name>
 bomclaw ch new <name> --no-workspace            # a room with no folder (like #general)
 bomclaw ch new <name> --members bomclaw2        # add peers now (you and the owner are always in)
+bomclaw ch new <name> --template webapp         # game | webapp | docs: start with its plugins
 bomclaw ch list [--all]                         # existing rooms: check before creating a duplicate
 bomclaw ch post <channel> "<text>"              # say something in the room
 bomclaw ch bind <channel> --mode all|mentions   # make the room also speak to Telegram
@@ -30,6 +31,11 @@ bomclaw ch archive <channel>                    # hide it; nothing in it is lost
 `ch new` prints the channel id (`ch_<name>`), the folder, and the brief file
 (`AGENTS.md`). The brief is what every later run in that project reads first.
 Write the goal, the decisions made so far, and where the existing files are.
+
+When you know what kind of project it is, pass `--template`: it writes the
+plugins that kind uses into the folder's `bomclaw.json` "plugins" (`webapp`:
+preview, publish, connectors; `game`: preview, publish, and game-studio when
+this machine has it; `docs`: nothing). Without one the project starts with none.
 
 If the project will have anything a person can look at (a site, a board, an
 app, a report page), give it a Preview as part of setting it up: follow the
@@ -80,6 +86,10 @@ bomclaw task close --id <id> --reason "…"   # a task that should not run: dupl
 - `--to <you>` (your own id, `$BOMCLAW_AGENT_ID`) keeps the work with the
   agent that has the context. Leave `--to` out only when the person wants any
   agent to take it, and use `--to <peer>` when they name a peer.
+- One request is one task, however many steps it has. Do not split it into a
+  task per step, and do not open one for the review or the deploy: the agent
+  that takes the task does those. Work you notice along the way is a line in
+  the result, and the person decides.
 - The body must stand alone. The run that picks it up does not see this chat,
   so put the context in the body and in the room's brief.
 

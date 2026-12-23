@@ -361,3 +361,20 @@ func read(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// A bomclaw.json past the bound is refused, not read whole into memory.
+func TestOversizedProjectFileIsRefused(t *testing.T) {
+	project := t.TempDir()
+	big := `{"plugins": ["good"], "pad": "` + strings.Repeat("x", MaxProjectFileBytes) + `"}`
+	writeFile(t, filepath.Join(project, ProjectFile), big, 0o644)
+	if _, err := ProjectPlugins(project); err == nil || !strings.Contains(err.Error(), "max") {
+		t.Fatalf("ProjectPlugins on a %d-byte %s: err %v, want a size error", len(big), ProjectFile, err)
+	}
+	if _, err := SetProjectPlugin(project, "good", false); err == nil {
+		t.Fatal("SetProjectPlugin edited an oversized bomclaw.json")
+	}
+	before := []byte(big)
+	if after, _ := os.ReadFile(filepath.Join(project, ProjectFile)); string(after) != string(before) {
+		t.Fatal("SetProjectPlugin changed an oversized bomclaw.json")
+	}
+}

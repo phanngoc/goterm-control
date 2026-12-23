@@ -37,37 +37,49 @@ type Entry struct {
 	Link string `json:"link,omitempty"`
 }
 
-// Tree lists every file and folder in a plugin, directories first at each
-// level. .git is skipped — history is not what someone deciding to trust a
-// plugin is looking at.
+// Tree lists every file and folder in the plugin folder dir. See TreeIn —
+// and prefer it: dir is opened here once more, by its path, which may lead
+// somewhere else by now than when the plugin was loaded.
 func Tree(dir string) (entries []Entry, truncated bool, err error) {
-	root, err := filepath.Abs(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil // nothing there to list, as a walk of it finds
 	}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	defer root.Close()
+	return TreeIn(root)
+}
+
+// TreeIn lists every file and folder in a plugin, pinned as root (see Pin),
+// directories first at each level. Everything is looked at through root —
+// the walk, the sizes, a link's target — so a folder inside swapped for a
+// link out of it is not walked into: the listing is of the folder that was
+// pinned. .git is skipped — history is not what someone deciding to trust a
+// plugin is looking at.
+func TreeIn(root *os.Root) (entries []Entry, truncated bool, err error) {
+	fsys := root.FS()
+	err = fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil // an unreadable corner is skipped, not fatal
 		}
-		if path == root {
+		if path == "." {
 			return nil
 		}
 		if d.Name() == ".git" && d.IsDir() {
-			return filepath.SkipDir
+			return fs.SkipDir
 		}
 		if len(entries) >= maxTreeEntries {
 			truncated = true
-			return filepath.SkipAll
+			return fs.SkipAll
 		}
-		rel, _ := filepath.Rel(root, path)
-		e := Entry{Path: filepath.ToSlash(rel), Name: d.Name(), Dir: d.IsDir()}
+		e := Entry{Path: path, Name: d.Name(), Dir: d.IsDir()}
 		if d.Type()&fs.ModeSymlink != 0 {
 			e.Dir = false
-			if target, err := os.Readlink(path); err == nil {
+			if target, err := fs.ReadLink(fsys, path); err == nil {
 				e.Link = target
 			}
 		} else if !d.IsDir() {
-			if info, err := d.Info(); err == nil {
+			// Not d.Info(): Go stats a DirEntry by its path, outside root.
+			if info, err := fs.Lstat(fsys, path); err == nil {
 				e.Bytes = info.Size()
 				if runnable(d.Name(), info.Mode()) {
 					e.Mode = "x"
@@ -103,13 +115,25 @@ func sortTree(entries []Entry) {
 	sort.SliceStable(entries, func(i, j int) bool { return key(entries[i]) < key(entries[j]) })
 }
 
-// ReadFile returns one file of a plugin, confined to the plugin's folder:
-// no "..", no absolute paths, and no symlink that resolves outside it — held
-// through the open itself, not checked beforehand (see within). Only regular
-// files: a folder or a FIFO is refused rather than shown, or waited on.
+// ReadFile returns one file of the plugin folder dir. See ReadFileIn — and
+// prefer it, for the reason Tree gives.
 func ReadFile(dir, rel string) (body string, truncated, binary bool, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", false, false, fmt.Errorf("plugins: %w", err)
+	}
+	defer root.Close()
+	return ReadFileIn(root, rel)
+}
+
+// ReadFileIn returns one file of a plugin, pinned as root (see Pin),
+// confined to it: no "..", no absolute paths, and no symlink that resolves
+// outside it — held through the open itself, not checked beforehand (see
+// within). Only regular files: a folder or a FIFO is refused rather than
+// shown, or waited on.
+func ReadFileIn(root *os.Root, rel string) (body string, truncated, binary bool, err error) {
 	rel = filepath.FromSlash(strings.TrimPrefix(rel, "/"))
-	f, info, err := within.Open(dir, rel)
+	f, info, err := within.OpenIn(root, rel)
 	if err != nil {
 		return "", false, false, fmt.Errorf("plugins: %w", err)
 	}

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/skills"
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // The plugins hub: every agent's toolkit, as the agent's next turn will see
@@ -64,7 +66,10 @@ type HubPlugin struct {
 	Provides   []string        `json:"provides,omitempty"`
 	Injects    []string        `json:"injects,omitempty"`
 	Source     *plugins.Source `json:"source,omitempty"`
-	Settings   []HubSetting    `json:"settings,omitempty"`
+	// Library: from the machine library (~/.bomclaw/plugins/<name>@<ref>),
+	// where a project's bomclaw.json had it fetched.
+	Library  bool         `json:"library,omitempty"`
+	Settings []HubSetting `json:"settings,omitempty"`
 	// UntrustedReason: why a plugin the project trusted is off now ("code
 	// đổi từ lần trust … — cần trust lại").
 	UntrustedReason string `json:"untrusted_reason,omitempty"`
@@ -147,19 +152,7 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 	st, _ := plugins.LoadState(workspace)
 	list := make([]HubPlugin, 0, len(k.Plugins))
 	for _, p := range k.Plugins {
-		// A pinned plugin is "elsewhere" from nowhere, which is where the hub
-		// looks from. Show it as it is where it applies — a pin is a place,
-		// not a fault — and say where that is.
-		if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
-			if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
-				p = q
-			}
-		}
-		h := hubRow(p, st)
-		for _, d := range p.Only {
-			h.Only = append(h.Only, projectRef(d, projects))
-		}
-		list = append(list, h)
+		list = append(list, standingRow(workspace, p, st, projects))
 	}
 	// What each project's repo brings. These are not in the agent's standing
 	// kit — they load only inside their project — so without this the hub
@@ -176,6 +169,24 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 		}
 	}
 	return list, k.Errors
+}
+
+// standingRow is one plugin of an agent's standing kit — Load(workspace, "")
+// — as the hub shows it.
+func standingRow(workspace string, p *plugins.Plugin, st plugins.State, projects []coord.Channel) HubPlugin {
+	// A pinned plugin is "elsewhere" from nowhere, which is where the hub
+	// looks from. Show it as it is where it applies — a pin is a place,
+	// not a fault — and say where that is.
+	if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
+		if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
+			p = q
+		}
+	}
+	h := hubRow(p, st)
+	for _, d := range p.Only {
+		h.Only = append(h.Only, projectRef(d, projects))
+	}
+	return h
 }
 
 // projectRooms lists the rooms that are projects. Best effort: a hub that
@@ -257,6 +268,7 @@ func hubRow(p *plugins.Plugin, st plugins.State) HubPlugin {
 		if src, err := plugins.ReadSource(p.Dir); err == nil {
 			h.Source = &src
 		}
+		h.Library = p.Library
 		keys := make([]string, 0, len(p.Config))
 		for key := range p.Config {
 			keys = append(keys, key)
@@ -425,8 +437,17 @@ type pluginFilesParams struct {
 	Path string `json:"path,omitempty"`
 }
 
+// beforePluginRead, set only by tests, runs once the hub has pinned the
+// plugin's folder and before it reads anything in it: the moment a folder
+// swapped behind the hub's back would be read if it were opened by its path.
+var beforePluginRead func()
+
 // handlePluginFiles lets the hub look inside a plugin: the whole tree in one
 // call (plugins are small), then one file at a time. Read-only.
+//
+// The folder is pinned once, as the loader pins it, and everything is read
+// through that handle: Load having looked at a path says nothing about what
+// the path leads to a moment later.
 func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, error) {
 	if deps.Coord == nil {
 		return nil, errNoCoord()
@@ -443,12 +464,20 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 	if pl == nil {
 		return nil, fmt.Errorf("%s has no plugin %q", p.AgentID, p.Name)
 	}
-	if pl.Outside {
-		// The loader read nothing in it; neither does the hub.
+	root, err := plugins.Pin(ws, pl)
+	if errors.Is(err, within.ErrOutside) {
+		// The loader reads nothing in it; neither does the hub.
 		return nil, fmt.Errorf("%s: the plugin folder leads outside the project; not shown", p.Name)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.Name, err)
+	}
+	defer root.Close()
+	if beforePluginRead != nil {
+		beforePluginRead()
+	}
 	if p.Path == "" {
-		entries, truncated, err := plugins.Tree(pl.Dir)
+		entries, truncated, err := plugins.TreeIn(root)
 		if err != nil {
 			return nil, err
 		}
@@ -457,7 +486,7 @@ func handlePluginFiles(deps Deps, params json.RawMessage) (json.RawMessage, erro
 		}
 		return json.Marshal(map[string]any{"dir": pl.Dir, "entries": entries, "truncated": truncated})
 	}
-	body, truncated, binary, err := plugins.ReadFile(pl.Dir, p.Path)
+	body, truncated, binary, err := plugins.ReadFileIn(root, p.Path)
 	if err != nil {
 		return nil, err
 	}

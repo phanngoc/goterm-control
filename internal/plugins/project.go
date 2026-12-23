@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // Project-scoped plugins (plans/plugin-theo-du-an.md §3): a project says in
@@ -26,6 +28,10 @@ import (
 // ProjectFile is the project file plugins are declared in, beside "preview",
 // "deploy" and "connectors" (connectors.Manifest is the same file).
 const ProjectFile = "bomclaw.json"
+
+// MaxProjectFileBytes bounds what is read of a bomclaw.json. One that
+// declares a project's plugins, preview, deploy and connectors is a few KB.
+const MaxProjectFileBytes = 256 << 10
 
 // ScopedEnv carries the flag into a turn, so the agent's own `bomclaw
 // plugins` — run from the project's folder, where the gateway's config is
@@ -88,13 +94,18 @@ func (p *ProjectPlugin) UnmarshalJSON(b []byte) error {
 // ProjectPlugins is what a project's bomclaw.json declares, in its order.
 // No file, or no "plugins" key: none.
 func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
-	raw, err := os.ReadFile(filepath.Join(projectDir, ProjectFile))
+	raw, err := ReadProjectFile(projectDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return ProjectPluginsFromBytes(raw)
+}
+
+// ProjectPluginsFromBytes is ProjectPlugins of a bomclaw.json already read.
+func ProjectPluginsFromBytes(raw []byte) ([]ProjectPlugin, error) {
 	var mf struct {
 		Plugins []ProjectPlugin `json:"plugins"`
 	}
@@ -102,6 +113,25 @@ func ProjectPlugins(projectDir string) ([]ProjectPlugin, error) {
 		return nil, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
 	return mf.Plugins, nil
+}
+
+// ReadProjectFile reads the bomclaw.json in dir: only a regular file inside
+// dir, opened without blocking, at most MaxProjectFileBytes of it. Whatever
+// reads a project's bomclaw.json in the gateway reads it through here. The
+// loader reads it on every turn with plugins.project_scoped on, outside any
+// sandbox, and the repo decides what it is: a link to /dev/zero was read
+// forever, growing memory, and a FIFO's open never returned, hanging every
+// turn in the room before its CLI started (see package within). No file is
+// an fs.ErrNotExist error, as from os.ReadFile.
+func ReadProjectFile(dir string) ([]byte, error) {
+	data, size, err := within.ReadFile(dir, ProjectFile, MaxProjectFileBytes+1)
+	if err != nil {
+		return nil, err
+	}
+	if size > MaxProjectFileBytes || int64(len(data)) > MaxProjectFileBytes {
+		return nil, fmt.Errorf("%s is %d bytes (max %d)", ProjectFile, max(size, int64(len(data))), MaxProjectFileBytes)
+	}
+	return data, nil
 }
 
 // SetProjectPlugin turns a plugin on or off for a project by editing its
@@ -118,17 +148,88 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 		return false, fmt.Errorf("%s is not a project folder", projectDir)
 	}
 	path := ProjectFileFor(projectDir)
-	var doc []member
-	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if doc, err = readObject(raw); err != nil {
-			return false, fmt.Errorf("%s is not a JSON object, not touching it: %w", ProjectFile, err)
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	raw, err := ReadProjectFile(filepath.Dir(path))
+	if errors.Is(err, os.ErrNotExist) {
+		raw, err = nil, nil
+	}
+	if err != nil {
 		return false, err
 	}
+	b, changed, err := editPlugins(raw, func(list []json.RawMessage) ([]json.RawMessage, bool, error) {
+		has := false
+		out := list[:0:0]
+		for _, raw := range list {
+			var p ProjectPlugin
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, false, fmt.Errorf("%s: %w", ProjectFile, err)
+			}
+			if p.Name == name {
+				has = true
+				if !on {
+					continue
+				}
+			}
+			out = append(out, raw)
+		}
+		if has == on {
+			return nil, false, nil
+		}
+		if on {
+			b, _ := json.Marshal(name)
+			out = append(out, b)
+		}
+		return out, true, nil
+	})
+	if err != nil || !changed {
+		return false, err
+	}
+	return true, writeAtomic(path, b)
+}
 
+// AddProjectPlugins is a bomclaw.json's bytes with names added to its
+// "plugins" — those not listed yet, after the ones that are. raw nil is no
+// file. Like SetProjectPlugin it keeps the rest as written; it does no I/O,
+// so a caller that must write the file its own way (inside a workspace's
+// tree, say) can. changed is false when every name was there already.
+func AddProjectPlugins(raw []byte, names []string) (out []byte, changed bool, err error) {
+	for _, n := range names {
+		if !ValidName(n) {
+			return nil, false, fmt.Errorf("%q is not a plugin name", n)
+		}
+	}
+	return editPlugins(raw, func(list []json.RawMessage) ([]json.RawMessage, bool, error) {
+		have := map[string]bool{}
+		for _, raw := range list {
+			var p ProjectPlugin
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return nil, false, fmt.Errorf("%s: %w", ProjectFile, err)
+			}
+			have[p.Name] = true
+		}
+		out := append(list[:0:0], list...)
+		for _, n := range names {
+			if !have[n] {
+				b, _ := json.Marshal(n)
+				out = append(out, b)
+				have[n] = true
+			}
+		}
+		return out, len(out) > len(list), nil
+	})
+}
+
+// editPlugins rewrites the "plugins" of a bomclaw.json's bytes (nil: no
+// file) with edit. Every other key stays as it was, in its place: the file is
+// the project's, committed with its code, and a tool that reordered it would
+// put noise in every diff. A list left empty drops the key.
+func editPlugins(raw []byte, edit func([]json.RawMessage) ([]json.RawMessage, bool, error)) ([]byte, bool, error) {
+	var doc []member
+	if raw != nil {
+		var err error
+		if doc, err = readObject(raw); err != nil {
+			return nil, false, fmt.Errorf("%s is not a JSON object, not touching it: %w", ProjectFile, err)
+		}
+	}
 	at := -1
 	var list []json.RawMessage
 	for i, m := range doc {
@@ -137,33 +238,14 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 				at = i
 			}
 			if err := json.Unmarshal(m.val, &list); err != nil {
-				return false, fmt.Errorf("%s: \"plugins\" is not a list: %w", ProjectFile, err)
+				return nil, false, fmt.Errorf("%s: \"plugins\" is not a list: %w", ProjectFile, err)
 			}
 		}
 	}
-	has := false
-	out := list[:0:0]
-	for _, raw := range list {
-		var p ProjectPlugin
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return false, fmt.Errorf("%s: %w", ProjectFile, err)
-		}
-		if p.Name == name {
-			has = true
-			if !on {
-				continue
-			}
-		}
-		out = append(out, raw)
+	out, changed, err := edit(list)
+	if err != nil || !changed {
+		return nil, false, err
 	}
-	if has == on {
-		return false, nil
-	}
-	if on {
-		b, _ := json.Marshal(name)
-		out = append(out, b)
-	}
-
 	var next []member
 	for i, m := range doc {
 		if m.key != "plugins" {
@@ -177,9 +259,9 @@ func SetProjectPlugin(projectDir, name string, on bool) (bool, error) {
 	}
 	b, err := writeObject(next)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return true, writeAtomic(path, b)
+	return b, true, nil
 }
 
 // rawList is a JSON array of entries as they were written. json.Marshal
@@ -296,13 +378,21 @@ type projectScope struct {
 	// inProject: the turn is in a project — a room's folder, or a folder
 	// with a bomclaw.json.
 	inProject bool
+	// library is the machine library this load reads; "" for none.
+	library string
+	// notOwners: the machine has a library, but this turn is not in a room
+	// of the owner's and does not read it.
+	notOwners bool
+	// conflict says, by name, why the library's folder of a declared
+	// name@ref is not used (fromLibrary).
+	conflict map[string]string
 }
 
 // scopeFor reads the turn's project declaration. Problems go to errs and
 // leave the project declaring nothing: a broken file must not turn every
 // plugin on, nor take the turn down.
 func scopeFor(turn string, pt *ProjectTrust, errs *[]string) *projectScope {
-	sc := &projectScope{turn: turn, declared: map[string]ProjectPlugin{}}
+	sc := &projectScope{turn: turn, declared: map[string]ProjectPlugin{}, conflict: map[string]string{}}
 	if pt != nil {
 		sc.inProject, sc.ref = true, pt.Project
 	}
@@ -400,8 +490,9 @@ func (sc *projectScope) leftOut(p *Plugin, st State) string {
 }
 
 // missing is a plugin the project declares and no root holds: pending, so
-// the person hears of it.
-func (sc *projectScope) missing(have map[string]*Plugin) []*Plugin {
+// the person hears of it. One declared with a source that the library lacks
+// is also added to wanted, for the library listener to fetch.
+func (sc *projectScope) missing(have map[string]*Plugin, wanted *[]LibraryRequest) []*Plugin {
 	var out []*Plugin
 	for _, name := range sc.order {
 		if have[name] != nil {
@@ -410,16 +501,85 @@ func (sc *projectScope) missing(have map[string]*Plugin) []*Plugin {
 		d := sc.declared[name]
 		why := "khai báo trong " + ProjectFile + " nhưng máy này không có plugin tên này"
 		if d.Source != "" {
-			src := ShownURL(d.Source) // a panel shows this reason to every member
-			if d.Ref != "" {
-				src += "@" + d.Ref
-			}
-			why = "khai báo trong " + ProjectFile + " (nguồn " + src + ") nhưng chưa cài vào máy này"
+			why = sc.notInstalled(d, wanted)
 		}
 		out = append(out, &Plugin{Manifest: Manifest{Name: name}, Kind: KindPlugin, Scope: ScopeProject,
 			Status: Pending, Reasons: []string{why}, notHere: true})
 	}
 	return out
+}
+
+// declaredSource is an entry's source as people write it: source@ref.
+// Without the user and password a URL may carry: a panel shows it to every
+// member.
+func declaredSource(d ProjectPlugin) string {
+	src := ShownURL(d.Source)
+	if d.Ref != "" {
+		return src + "@" + d.Ref
+	}
+	return src
+}
+
+// shadowed says, of a plugin the project declares with a source, that the
+// copy this turn uses is not the one declared: the agent's own — fetched
+// from another source or ref, or written by hand — beats the library on a
+// name (plan §3.3). It still loads, since an agent that revised a plugin
+// keeps its revision, but whoever reads the list hears that this agent runs
+// something other than what the project asked for. "" when the copy is the
+// declared one, or when the project's repo brought it (being there is the
+// project's own choice).
+func (sc *projectScope) shadowed(p *Plugin) string {
+	d := sc.declared[p.Name]
+	if d.Source == "" || p.Library || p.notHere || p.inTurnFolder || p.Status == Broken {
+		return ""
+	}
+	want, err := ParseSource(d.Source, d.Ref)
+	if err != nil {
+		return "" // the pending line of a bad source is the declaration's problem, not this copy's
+	}
+	have, err := ReadSource(p.Dir)
+	if err == nil && sameSource(have, want) {
+		return ""
+	}
+	// A fetched copy can go: uninstall leaves the library's. One written by
+	// hand is the agent's work, and uninstall would delete it.
+	what := "bản của agent (không có " + SourceFile + ": tự viết hoặc chép tay)"
+	fix := "đổi tên bản của agent để dùng bản khai báo"
+	if err == nil && have.URL != "" {
+		what = "bản của agent từ " + describe(have)
+		fix = "`bomclaw plugins uninstall " + p.Name + "` để dùng bản khai báo"
+	}
+	return "không phải bản " + ProjectFile + " khai báo (" + declaredSource(d) + "): lượt này dùng " + what +
+		" ở " + p.Dir + " — bản của agent thắng thư viện máy khi trùng tên; " + fix
+}
+
+// notInstalled says why a plugin declared with a source is not here, and
+// asks for it when the library could have it.
+func (sc *projectScope) notInstalled(d ProjectPlugin, wanted *[]LibraryRequest) string {
+	where := ProjectFile + " (nguồn " + declaredSource(d) + ")"
+	if _, err := ParseSource(d.Source, d.Ref); err != nil {
+		return "khai báo trong " + where + " nhưng nguồn không dùng được: " + err.Error()
+	}
+	if c := sc.conflict[d.Name]; c != "" {
+		return "khai báo trong " + where + ": " + c
+	}
+	if sc.notOwners {
+		// Nothing about what the library holds: it is not this turn's to see.
+		return "khai báo trong " + where + " nhưng thư viện plugin của máy chỉ phục vụ phòng của chủ máy (workspace mặc định), lượt ở đây không đọc nó — đưa plugin vào repo của dự án (" + ProjectDir + "/" + d.Name + ")"
+	}
+	ref := sc.ref
+	if ref == "" {
+		ref = "<phòng>"
+	} else if !plainArg(ref) {
+		ref = shellQuote(ref) // a folder with a space would break the command
+	}
+	why := "khai báo trong " + where + " nhưng chưa cài vào máy này — `bomclaw plugins install --project " + ref + "`"
+	if sc.library != "" {
+		// The turn's folder, as the sweep gives the room's: the room is what
+		// the installer checks, and a bomclaw.json above it is in none.
+		*wanted = append(*wanted, LibraryRequest{Library: sc.library, Project: sc.turn, Plugin: d})
+	}
+	return why
 }
 
 // libraryLine is the one line a scoped prompt spends on what it left out:

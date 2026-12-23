@@ -137,7 +137,7 @@ export function parseRoute(pathname: string): Route {
       if (pane === 'business' && detail) return { tab: 'admin', adminPane: 'business', recordId: detail }
       if (pane === 'messages' && detail) return { tab: 'admin', adminPane: 'messages', channelId: detail }
       if (pane === 'infra') {
-        // The old #machine fragment is read by the page itself.
+        // The old #machine fragment is read by App, beside this.
         const t = INFRA_TABS.find(x => x === parts[1])
         return { tab: 'admin', adminPane: 'infra', infraTab: t ?? 'overview' }
       }

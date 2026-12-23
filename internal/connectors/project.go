@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ngocp/goterm-control/internal/plugins"
 	"github.com/ngocp/goterm-control/internal/secrets"
 )
 
@@ -19,7 +20,7 @@ const Manifest = "bomclaw.json"
 // Enabled is the connectors a project declares, in its bomclaw.json order.
 // No file or no key: none.
 func Enabled(projectDir string) ([]string, error) {
-	raw, err := os.ReadFile(filepath.Join(projectDir, Manifest))
+	raw, err := plugins.ReadProjectFile(projectDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -72,7 +73,7 @@ func SetEnabled(projectDir, id string, on bool) (bool, error) {
 func writeList(projectDir string, list []string) error {
 	path := filepath.Join(projectDir, Manifest)
 	doc := map[string]json.RawMessage{}
-	if raw, err := os.ReadFile(path); err == nil {
+	if raw, err := plugins.ReadProjectFile(projectDir); err == nil {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return fmt.Errorf("%s is not a JSON object, not touching it: %w", Manifest, err)
 		}

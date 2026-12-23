@@ -4,14 +4,14 @@
 // the board needs no extra call and scripts/board.ts can check them.
 import type { Task, TaskEvent } from './types'
 
-// The workflow, left to right (task-flow plugin, steps 1–5). A task's state
+// The columns, left to right. A task's state
 // alone does not place it: "working" splits into doing and review, and
 // "blocked" on a person is a different thing to look at than blocked on
 // children.
 export type LaneKey = 'backlog' | 'ready' | 'doing' | 'review' | 'waiting' | 'done' | 'dropped'
 
 export const LANES: { key: LaneKey; label: string; hint: string }[] = [
-  { key: 'backlog', label: 'Backlog', hint: 'chưa bắt đầu — `bomclaw task start` đưa sang Sẵn sàng' },
+  { key: 'backlog', label: 'Backlog', hint: 'ticket cũ chưa bắt đầu' },
   { key: 'ready', label: 'Sẵn sàng', hint: 'chờ một agent nhận' },
   { key: 'doing', label: 'Đang làm', hint: 'một agent đang làm' },
   { key: 'review', label: 'Review', hint: 'PR đang chờ review' },

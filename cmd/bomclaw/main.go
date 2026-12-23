@@ -380,8 +380,12 @@ func runGateway(args []string) {
 	// Which plugins a turn loads: all of the agent's (off), or what the
 	// turn's project asks for (on). Set before anything loads a kit.
 	plugins.SetProjectScoped(cfg.Plugins.ProjectScoped)
+	// The machine library: plugins a project declares by source, fetched
+	// once for every agent (~/.bomclaw/plugins/<name>@<ref>). Read only by a
+	// scoped load.
+	plugins.SetLibraryDir(plugins.DefaultLibraryDir())
 	if cfg.Plugins.ProjectScoped {
-		log.Printf("plugins: project_scoped — a turn loads core, its project's plugins and the agent's global ones")
+		log.Printf("plugins: project_scoped — a turn loads core, its project's plugins and the agent's global ones (library %s)", plugins.LibraryDir())
 	}
 
 	// The toolkit this agent starts with. Seeded once into its workspace and
@@ -448,6 +452,11 @@ func runGateway(args []string) {
 			// (coord v39); the old per-agent lists move over once.
 			gateway.InstallPluginTrust(coordDB)
 			installMCPToolCounts()
+			if cfg.Plugins.ProjectScoped {
+				// What projects declare by source and the library lacks is
+				// fetched in the background, now and when a turn meets it.
+				gateway.StartPluginLibrary(coordDB, plugins.LibraryDir())
+			}
 			// A run that died with the last gateway left a line in the room
 			// saying it was still working. Nothing else ever corrects it, and
 			// startup is the one moment clearing it is unambiguously safe.

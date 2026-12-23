@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -123,14 +122,12 @@ func runTask(args []string) {
 		// were the ones nobody was opening a goal with.
 		acceptance := fs.String("acceptance", "", "How anyone knows this is done — the bar it is judged against")
 		wakeMe := fs.Bool("wake-me", false, "Name me in the thread when it finishes, so I pick the result up and carry on (needs --thread)")
-		level, backlog, after := ticketFlags(fs)
 		fs.Parse(rest)
 
 		db := openCoord(*dbPath)
 		defer db.Close()
 
 		me := requireAgent(*agent)
-		afterIDs := splitIDs(*after)
 		// The return leg needs somewhere to come back to: the result is
 		// posted into the thread, and that post is what names the caller.
 		if *wakeMe && *thread == "" {
@@ -162,15 +159,11 @@ func runTask(args []string) {
 			if *to != "" && !agentInScope(db, sc, *to) {
 				outOfScope("task new", "agent "+*to)
 			}
-			for _, id := range afterIDs {
-				scopedTask(db, "task new", id)
-			}
 		}
 		task, err := db.CreateTask(coord.NewTask{
 			CreatedBy: me, AssignedTo: *to, Title: *title, Body: *body,
 			Priority: *priority, Depth: *depth, ContextID: *context,
 			ChannelID: channelID, Acceptance: *acceptance,
-			Level: *level, Backlog: *backlog, After: afterIDs,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task new: %v\n", err)
@@ -202,8 +195,6 @@ func runTask(args []string) {
 		// the task anyway; this only removes the wait.
 		gateway.NotifyTaskCreated(db, task)
 		fmt.Println(task.ID)
-		backlogHint(task)
-		afterHint(db, task)
 
 	case "sub":
 		// A child of a task this agent holds: inherits context, one level deeper.
@@ -216,7 +207,6 @@ func runTask(args []string) {
 		inputs := fs.String("input", "", "Comma-separated artifact ids to hand down")
 		to := fs.String("to", "", "Assign to a specific agent (default: any agent may claim)")
 		priority := fs.Int("priority", 0, "Higher is claimed first")
-		level, backlog, after := ticketFlags(fs)
 		fs.Parse(rest)
 		if *parent == "" {
 			fmt.Fprintln(os.Stderr, "task sub: --parent is required")
@@ -248,14 +238,9 @@ func runTask(args []string) {
 		for _, id := range inputIDs {
 			scopedArtifact(db, "task sub", id)
 		}
-		afterIDs := splitIDs(*after)
-		for _, id := range afterIDs {
-			scopedTask(db, "task sub", id)
-		}
 		child, err := db.CreateSubTask(*parent, requireAgent(*agent), coord.NewTask{
 			AssignedTo: *to, Title: *title, Body: *body, Priority: *priority,
 			Acceptance: *acceptance, Inputs: inputIDs,
-			Level: *level, Backlog: *backlog, After: afterIDs,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "task sub: %v\n", err)
@@ -263,121 +248,7 @@ func runTask(args []string) {
 		}
 		gateway.NotifyTaskCreated(db, child)
 		fmt.Println(child.ID)
-		afterHint(db, child)
-		// A backlog child never finishes until it is started, so the usual
-		// promise would be false; backlogHint says what to do instead.
-		if child.State == coord.TaskBacklog {
-			backlogHint(child)
-		} else {
-			fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
-		}
-
-	case "after":
-		// Dependencies on a ticket that already exists: order backlog tickets
-		// after the fact, or drop one that failed or was closed so the work
-		// goes ahead. See coord/deps.go.
-		fs := flag.NewFlagSet("task after", flag.ExitOnError)
-		agent, dbPath := agentFlag(fs), dbFlag(fs)
-		id := fs.String("id", "", "The ticket that waits (required)")
-		on := fs.String("on", "", "Comma-separated task ids it should wait for")
-		drop := fs.String("drop", "", "Comma-separated task ids it should no longer wait for")
-		fs.Parse(rest)
-		if *id == "" || (*on == "") == (*drop == "") {
-			fmt.Fprintln(os.Stderr, "Usage: bomclaw task after --id <task> (--on id1,id2 | --drop id1,id2)")
-			os.Exit(1)
-		}
-		db := openCoord(*dbPath)
-		defer db.Close()
-		scopedTask(db, "task after", *id)
-		// Both lists are scoped: a turn may not make its ticket wait on one it
-		// cannot see, nor lift a wait the host put on it for one outside its
-		// workspace — that is a person's call, like cancel and answer.
-		onIDs, dropIDs := splitIDs(*on), splitIDs(*drop)
-		for _, n := range append(append([]string{}, onIDs...), dropIDs...) {
-			scopedTask(db, "task after", n)
-		}
-		me := requireAgent(*agent)
-		var err error
-		if len(onIDs) > 0 {
-			err = db.AddTaskDeps(*id, me, onIDs)
-		} else {
-			err = db.DropTaskDeps(*id, me, dropIDs)
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "task after: %v\n", err)
-			os.Exit(1)
-		}
-		deps, _ := db.TaskDeps(*id)
-		if len(deps) == 0 {
-			fmt.Printf("%s waits for nothing now\n", *id)
-			return
-		}
-		fmt.Printf("%s waits for:\n", *id)
-		printDeps(os.Stdout, db, *id, deps, "  ")
-
-	case "start":
-		// Backlog → queue, through the workflow's gate: a task needs its plan
-		// and acceptance, an epic or story a child. See coord/ticket.go.
-		fs := flag.NewFlagSet("task start", flag.ExitOnError)
-		agent, dbPath := agentFlag(fs), dbFlag(fs)
-		id := fs.String("id", "", "Task id (required)")
-		fs.Parse(rest)
-		if *id == "" {
-			fmt.Fprintln(os.Stderr, "Usage: bomclaw task start --id <task>")
-			os.Exit(1)
-		}
-		db := openCoord(*dbPath)
-		defer db.Close()
-		scopedTask(db, "task start", *id)
-		by := *agent
-		if strings.TrimSpace(by) == "" {
-			by = "human"
-		}
-		if turnScope() != nil {
-			by = requireAgent(by)
-		}
-		task, err := db.StartTask(*id, by)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "task start: %v\n", err)
-			os.Exit(1)
-		}
-		gateway.NotifyTaskCreated(db, task)
-		fmt.Printf("%s → %s\n", task.ID, task.State)
-
-	case "plan":
-		// The plan is an artifact titled "plan" — artifact put underneath; a
-		// second plan is a new version, and the newest is the plan.
-		fs := flag.NewFlagSet("task plan", flag.ExitOnError)
-		agent, dbPath := agentFlag(fs), dbFlag(fs)
-		id := fs.String("id", "", "Task id (required)")
-		file := fs.String("file", "", "The plan, as markdown (default: stdin)")
-		fs.Parse(rest)
-		if *id == "" {
-			fmt.Fprintln(os.Stderr, "Usage: bomclaw task plan --id <task> --file plan.md")
-			os.Exit(1)
-		}
-		if *file != "" && turnScope() != nil {
-			fmt.Fprintln(os.Stderr, "task plan: --file is read on the sandbox's side; pipe the content in instead")
-			os.Exit(1)
-		}
-		content, err := readContent(*file)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "task plan: %v\n", err)
-			os.Exit(1)
-		}
-		name := ""
-		if *file != "" {
-			name = filepath.Base(*file)
-		}
-		db := openCoord(*dbPath)
-		defer db.Close()
-		scopedTask(db, "task plan", *id)
-		a, version, err := db.PutPlan(*id, requireAgent(*agent), content, name)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "task plan: %v\n", err)
-			os.Exit(1)
-		}
-		fmt.Printf("%s plan v%d: %s\n", *id, version, a.ID)
+		fmt.Fprintf(os.Stderr, "(when every child is done, `bomclaw task block --id %s --on children` wakes you with their results)\n", *parent)
 
 	case "claim":
 		fs := flag.NewFlagSet("task claim", flag.ExitOnError)
@@ -575,19 +446,6 @@ func runTask(args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("%s → blocked on %s\n", *id, *on)
-		// The wake comes when every child has finished, and a child in the
-		// backlog is never claimed, so it never finishes on its own. Said
-		// now, while the agent can still act on it, rather than discovered
-		// as a parent that waits forever.
-		if *on == coord.BlockedOnChildren {
-			if backlog, _, err := db.BacklogChildren(*id); err == nil && len(backlog) > 0 {
-				fmt.Fprintf(os.Stderr, "warning: %d child task(s) are still in the backlog — nothing claims them, so %s is not woken "+
-					"until they are started and finish:\n", len(backlog), *id)
-				for _, c := range backlog {
-					fmt.Fprintf(os.Stderr, "  bomclaw task start --id %s\n", c)
-				}
-			}
-		}
 
 	case "unblock", "answer":
 		// A person (or the last child) freeing a blocked task. --note is the
@@ -802,14 +660,6 @@ func runTask(args []string) {
 			fmt.Printf("   level %s", task.Level)
 		}
 		fmt.Println()
-		if task.State == coord.TaskBacklog {
-			// What `task start` would say, before anyone has to run it.
-			if missing, err := db.StartMissing(task); err == nil && len(missing) > 0 {
-				fmt.Printf("backlog: before `bomclaw task start` it needs:\n  - %s\n", strings.Join(missing, "\n  - "))
-			} else if err == nil {
-				fmt.Printf("backlog: ready — bomclaw task start --id %s\n", task.ID)
-			}
-		}
 		if deps, err := db.TaskDeps(task.ID); err == nil && len(deps) > 0 {
 			printDeps(os.Stdout, db, task.ID, deps, "")
 		}
@@ -916,31 +766,6 @@ func accountSuffix(a string) string {
 	return " (account " + a + ")"
 }
 
-// ticketFlags registers --level, --backlog and --after, shared by `task new`
-// and `task sub`.
-func ticketFlags(fs *flag.FlagSet) (level *string, backlog *bool, after *string) {
-	level = fs.String("level", "", "Ticket level: epic | story | task (adds the [Epic]/[Story]/[Task] title prefix)")
-	backlog = fs.Bool("backlog", false, "Create it in the backlog: nobody claims it until `bomclaw task start`")
-	after = fs.String("after", "", "Comma-separated task ids this one waits for: nobody claims it until all of them are completed")
-	return level, backlog, after
-}
-
-// splitIDs reads a comma-separated list of task ids.
-func splitIDs(s string) []string {
-	return coord.CleanIDs(strings.Split(s, ","))
-}
-
-// afterHint tells whoever just made a ticket with dependencies what it waits
-// for, on stderr so scripts reading the id from stdout are unaffected.
-func afterHint(db *coord.DB, t *coord.Task) {
-	deps, err := db.TaskDeps(t.ID)
-	if err != nil || len(deps) == 0 {
-		return
-	}
-	fmt.Fprintf(os.Stderr, "(waits for %d: nobody claims it until each is completed)\n", len(deps))
-	printDeps(os.Stderr, db, t.ID, deps, "  ")
-}
-
 // hiddenTicket stands in for a dependency's id and title when the turn is
 // scoped to a workspace the ticket is not in. Its state still shows: it is
 // why this ticket waits, and it says nothing about what the other one is.
@@ -1014,8 +839,8 @@ func printDeps(w io.Writer, db *coord.DB, taskID string, deps []coord.TaskDep, i
 		}
 		switch d.State {
 		case coord.TaskFailed:
-			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã failed — chạy lại nó (bomclaw task resume --id %s) hoặc bỏ phụ thuộc (bomclaw task after --id %s --drop %s)\n",
-				indent, d.NeedsID, d.NeedsID, taskID, d.NeedsID)
+			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã failed — chạy lại nó (bomclaw task resume --id %s) hoặc đóng ticket này (bomclaw task close --id %s)\n",
+				indent, d.NeedsID, d.NeedsID, taskID)
 		default:
 			state := d.State
 			if state == coord.TaskCanceled {
@@ -1023,34 +848,19 @@ func printDeps(w io.Writer, db *coord.DB, taskID string, deps []coord.TaskDep, i
 			} else if state == "" {
 				state = "missing"
 			}
-			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã %s — bỏ phụ thuộc (bomclaw task after --id %s --drop %s) hoặc đóng ticket này\n",
-				indent, d.NeedsID, state, taskID, d.NeedsID)
+			fmt.Fprintf(w, "%s⚠ không tự chạy: %s đã %s — đóng ticket này (bomclaw task close --id %s)\n",
+				indent, d.NeedsID, state, taskID)
 		}
 	}
-}
-
-// backlogHint tells whoever just made a backlog ticket how it leaves the
-// backlog, on stderr so scripts reading the id from stdout are unaffected.
-func backlogHint(t *coord.Task) {
-	if t.State != coord.TaskBacklog {
-		return
-	}
-	fmt.Fprintf(os.Stderr, "(in the backlog: nobody claims it until `bomclaw task start --id %s`)\n", t.ID)
 }
 
 func taskUsage() {
 	fmt.Fprintln(os.Stderr, `Usage: bomclaw task <command>
 
   new    --title T [--body B] [--to agent] [--acceptance A]  create work (a goal is one with criteria)
-         [--level epic|story|task] [--backlog]              a ticket; --backlog parks it until "start"
-         [--after id1,id2]                                  nobody claims it until those are completed
-  sub    --parent ID --title T --body B [--acceptance A]    split a piece off a task you hold (max 8 open)
+  sub    --parent ID --title T --body B [--acceptance A]    rare: a large part that can run in parallel (max 3 open,
+                                                            one level: a sub-task cannot be split)
          [--to agent] [--input a_id,a_id]                   the body must stand alone: another agent may claim it
-         [--level epic|story|task] [--backlog] [--after id1,id2]
-  after  --id ID (--on id1,id2 | --drop id1,id2)            make a ticket wait for others, or stop waiting
-  plan   --id ID --file plan.md                             attach the ticket's plan (a new version each time)
-  start  --id ID                                            backlog → queue; a task needs plan + acceptance,
-                                                            an epic/story at least one child
   claim  [--json]                                           take the next claimable task
   done   --id ID [--result R] [--attempts N]                finish it
   fail   --id ID [--result R] [--attempts N]                give up on it
