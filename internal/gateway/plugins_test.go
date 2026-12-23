@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -221,6 +222,11 @@ func TestPluginsHubReadsOnlyTheFolderItFound(t *testing.T) {
 			aside := swapped + ".aside"
 			swap := func() {
 				if err := os.Rename(swapped, aside); err != nil {
+					if runtime.GOOS == "windows" {
+						// A folder held open cannot be renamed there: the
+						// swap this test makes is one Windows refuses.
+						t.Skipf("the open folder cannot be swapped: %v", err)
+					}
 					t.Fatal(err)
 				}
 				if err := os.Symlink(target, swapped); err != nil {

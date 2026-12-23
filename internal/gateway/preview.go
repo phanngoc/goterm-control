@@ -21,6 +21,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/connectors"
 	"github.com/ngocp/goterm-control/internal/coord"
 	"github.com/ngocp/goterm-control/internal/deploy"
+	"github.com/ngocp/goterm-control/internal/plugins"
 )
 
 // Previewing a project: press a button, get the running thing.
@@ -154,7 +155,7 @@ func (m *PreviewManager) spec(channelID string) (*PreviewSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := plugins.ReadProjectFile(filepath.Dir(path))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

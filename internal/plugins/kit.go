@@ -48,6 +48,24 @@ const WorkspaceEnv = "BOMCLAW_AGENT_WORKSPACE"
 // every turn.
 func (k *Kit) build() {
 	k.Env, k.Servers, k.Owner = map[string]string{}, map[string]MCPServer{}, map[string]string{}
+	setBy := map[string]*Plugin{}
+	setEnv := func(p *Plugin, key, v string) {
+		if reservedEnv(key) {
+			k.Errors = append(k.Errors, fmt.Sprintf("%s sets %s, which is bomclaw's own; ignored", p.Name, key))
+			return
+		}
+		if prev := setBy[key]; prev != nil && prev != p && k.Env[key] != v {
+			winner := p
+			if prev.vouched && !p.vouched {
+				winner = prev // what the agent stands behind keeps its value
+			}
+			k.Errors = append(k.Errors, fmt.Sprintf("%s is set by both %s and %s; %s wins", key, prev.Name, p.Name, winner.Name))
+			if winner == prev {
+				return
+			}
+		}
+		k.Env[key], setBy[key] = v, p
+	}
 	for _, p := range k.Plugins {
 		if p.Status != Active {
 			continue
@@ -59,11 +77,11 @@ func (k *Kit) build() {
 		if p.BinDir != "" {
 			k.Path = append(k.Path, p.BinDir)
 		}
-		for key, v := range p.EnvVars {
-			k.Env[key] = v
+		for _, key := range sortedKeys(p.EnvVars) {
+			setEnv(p, key, p.EnvVars[key])
 		}
-		for key, v := range p.Values {
-			k.Env[ConfigEnvName(p.Name, key)] = v
+		for _, key := range sortedKeys(p.Values) {
+			setEnv(p, ConfigEnvName(p.Name, key), p.Values[key])
 		}
 		k.Hooks = append(k.Hooks, p.HookList...)
 		for name, s := range p.Servers {
@@ -78,6 +96,72 @@ func (k *Kit) build() {
 	for _, e := range k.Errors {
 		log.Printf("plugins: %s", e)
 	}
+}
+
+// reserved are the BOMCLAW_* variables bomclaw reads or sets itself. A
+// plugin's settings travel under the same prefix, so a plugin's name and key
+// could spell one of these; the value of whoever owns the name stands. The
+// list is names, not "already set in this turn": one bomclaw reads and the
+// turn does not set would otherwise be a plugin's to fill in.
+// TestReservedEnvIsComplete finds what the code uses and this lacks.
+var reserved = map[string]bool{}
+
+func init() {
+	for _, n := range strings.Fields(`AGENT_ID AGENT_WORKSPACE ALLOW_BACKGROUND_TASKS APPROVAL_POLICY APP_KEY
+		ARTIFACTS_DIR BOP_DB BROWSER_TOKEN CHECK_GATEWAY_SECRET CONNECT_URL COORD_DB DASHBOARD_URL GATEWAY_ADDR GATEWAY_URL HOOKS HOOK_BIN
+		MENTION_ID OPS_URL OWNER_CHAT_ID PLUGINS_PROJECT_SCOPED PLUGIN_LIBRARY PREVIEW PROJECT PROJECTS_DIR RUNS_DIR
+		RUNTIME_DIR SANDBOX SCHEDULE SCHEDULE_ID SCOPE TASK_CHANNEL TASK_ID THINKING_DISPLAY TRACE_ID TURN_TOKEN
+		VAULT_KEY WORKSPACES_ROOT WORKSPACE_DIR WORKSPACE_ID`) {
+		reserved["BOMCLAW_"+n] = true
+	}
+}
+
+func reservedEnv(key string) bool { return reserved[strings.ToUpper(key)] }
+
+// ForGuest is the kit for a customer workspace's turn: the turn's own project
+// plugins as they are, and of the agent's only the skills and bomclaw's own
+// MCP server. The rest of the agent's plugins — settings, environment,
+// commands, hooks, other servers, prompts with settings in them, and what they
+// are still waiting for — are about the operator's machine and accounts. What
+// the gateway put in the kit itself (the approval gate) stays.
+func (k *Kit) ForGuest() *Kit {
+	if k == nil {
+		return nil
+	}
+	g := &Kit{AgentWorkspace: k.AgentWorkspace, Scoped: k.Scoped, Project: k.Project}
+	for _, p := range k.Plugins {
+		if p.inTurnFolder && !p.inAgentFolder {
+			g.Plugins = append(g.Plugins, p)
+			continue
+		}
+		if p.Status != Active {
+			continue
+		}
+		q := &Plugin{Manifest: Manifest{Name: p.Name, Version: p.Version, Description: p.Description},
+			Kind: p.Kind, Scope: p.Scope, Status: Active, Dir: p.Dir, SkillList: p.SkillList,
+			Untrusted: p.Untrusted, vouched: p.vouched}
+		for name, s := range p.Servers {
+			if s.Command == "bomclaw" && len(s.Env) == 0 && len(p.Values) == 0 {
+				if q.Servers == nil {
+					q.Servers = map[string]MCPServer{}
+				}
+				q.Servers[name] = s
+			}
+		}
+		g.Plugins = append(g.Plugins, q)
+	}
+	g.build()
+	for key, v := range k.Env {
+		if reservedEnv(key) { // build never lets a plugin set one
+			g.Env[key] = v
+		}
+	}
+	for _, h := range k.Hooks {
+		if k.Find(h.Plugin) == nil {
+			g.Hooks = append(g.Hooks, h)
+		}
+	}
+	return g
 }
 
 // ConfigEnvName is the variable a plugin's setting reaches its commands and
@@ -103,6 +187,9 @@ func (k *Kit) Find(name string) *Plugin {
 // is the point of pending: an agent asked to use something that is waiting on
 // a token says so, instead of acting as if the plugin did not exist.
 func (k *Kit) Prompt() string {
+	if k == nil {
+		return ""
+	}
 	var b strings.Builder
 	b.WriteString(skills.Index(k.Skills))
 

@@ -441,11 +441,17 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	if err != nil {
 		return err
 	}
-	systemPrompt := c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
+	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	if sandboxed {
+		kit = kit.ForGuest()
+	}
+	var systemPrompt string
+	if !sandboxed {
+		systemPrompt = c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
+	} else {
 		// The operator's system_prompt is about his machine; a customer's
 		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
-		systemPrompt = chat.CustomerSystemPrompt + c.extra(chat.WorkspaceFor(sess, c.workspace)) +
+		systemPrompt = chat.CustomerSystemPrompt + kit.Prompt() + fsguard.PromptNote() +
 			activeSandbox.Load().PromptNote(sess.SandboxWorkspace())
 		// A workspace's own agent: who it is, and what its admins asked of it.
 		systemPrompt += chat.PersonaPrompt(sess.Persona())
@@ -454,7 +460,6 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		systemPrompt += memoryContext
 	}
 
-	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	cb.TracePlugins(kit)
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
 	effort := c.effort
@@ -1045,14 +1050,6 @@ func (c *Client) SetSystemExtra(f func(workspace string) string) { c.systemExtra
 
 // prompt is the operating instructions for THIS turn: the fixed system prompt
 // plus whatever systemExtra says right now.
-// extra is the per-turn part of the system prompt alone (skills, guards).
-func (c *Client) extra(workspace string) string {
-	if c.systemExtra == nil {
-		return ""
-	}
-	return c.systemExtra(workspace)
-}
-
 // mustSandbox reports whether sess's turn runs in its workspace's sandbox,
 // and refuses one that must and cannot: a customer workspace's turn with the
 // sandbox off. Running it on the host instead would hand a customer the

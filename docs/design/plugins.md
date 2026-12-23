@@ -103,6 +103,24 @@ servers and hooks as expanded for its code. `requires.env` is still checked
 against the gateway's environment, so a plugin's status says whether a
 variable it names is set there, never its value.
 
+### What a plugin cannot take over (2026-12-23)
+
+- bomclaw's own `BOMCLAW_*` variables (`reserved` in `internal/plugins/kit.go`;
+  a test finds names the code uses and the list lacks). A plugin that sets one
+  is told so in the listing and the value is ignored.
+- A variable an agent-vouched plugin sets, when another plugin sets the same
+  one: the agent's keeps its value.
+- A name on the agent's trust list does not cover the machine library, which
+  projects fill by declaring a source.
+
+A customer workspace's turn gets `Kit.ForGuest()`: its project's plugins whole,
+and of the agent's only the skills and bomclaw's own MCP server.
+
+Files a repo brings are read by the gateway through `internal/within` with a
+size bound: `AGENTS.md` (`coord.ProjectBrief`), `bomclaw.json`
+(`plugins.ReadProjectFile`), manifests, prompts and skills. Do not read them
+with `os.ReadFile`.
+
 ## Deliberately not ported
 
 - **Waterfall hooks around tool execution** (`tools/pre-execute`). The tools

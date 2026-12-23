@@ -80,7 +80,12 @@ export default function Root() {
     // The landing page's buttons land on /app/signup and /app/login.
     const wantsSignup = /^\/app\/signup\/?$/.test(location.pathname)
     return <AuthView config={config} initialMode={wantsSignup ? 'signup' : 'signin'}
-      onDone={m => { setMe(m); history.replaceState(null, '', m.account?.workspace_id ? '/app/' : '/app/new-workspace' + location.search) }} />
+      onDone={m => {
+        setMe(m)
+        if (!m.account?.workspace_id) history.replaceState(null, '', '/app/new-workspace' + location.search)
+        // A link to a task or a room asked for a login on the way: stay on it.
+        else if (/^\/app\/(login|signup)\/?$/.test(location.pathname)) history.replaceState(null, '', '/app/')
+      }} />
   }
   if (me.enabled && !me.account?.workspace_id && !me.account?.platform_admin && config.self_serve) {
     // Signed up, no workspace yet: the next step is making one.

@@ -1,10 +1,14 @@
 package coord
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ngocp/goterm-control/internal/within"
 )
 
 // A channel is a project.
@@ -210,16 +214,29 @@ func (db *DB) WriteProjectBrief(channelID, body string) error {
 	return nil
 }
 
+// maxBriefBytes bounds the AGENTS.md handed to a turn. A brief is a page or
+// two; one past this is not one.
+const maxBriefBytes = 256 << 10
+
 // ProjectBrief reads a project's AGENTS.md, or "" when there is none. Missing
 // is normal — a project whose brief nobody has written yet — and not an error
-// worth failing a turn over.
+// worth failing a turn over. The repo decides what the file is and the gateway
+// reads it on every turn, so only a regular file inside the project counts,
+// up to a bound (package within).
 func (db *DB) ProjectBrief(channelID string) string {
 	c, err := db.GetChannel(channelID)
 	if err != nil || c.Workspace == "" {
 		return ""
 	}
-	body, err := os.ReadFile(filepath.Join(c.Workspace, AgentsFile))
+	body, size, err := within.ReadFile(c.Workspace, AgentsFile, maxBriefBytes+1)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err == nil && (size > maxBriefBytes || len(body) > maxBriefBytes) {
+		err = fmt.Errorf("larger than %d bytes", maxBriefBytes)
+	}
 	if err != nil {
+		log.Printf("coord: %s of %s not read: %v", AgentsFile, channelID, err)
 		return ""
 	}
 	return string(body)

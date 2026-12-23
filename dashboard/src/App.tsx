@@ -61,7 +61,9 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       setAdminRecord(r.recordId ?? '')
       setWikiChannel(r.wikiChannel ?? '')
       setWikiPath(r.wikiPath ?? '')
-      if (r.infraTab) setInfraTab(r.infraTab)
+      // The old Infra page kept "This machine" in #machine. Read here, with
+      // the rest of the address: read by the page, this effect undid it.
+      if (r.infraTab) setInfraTab(r.infraTab === 'overview' && location.hash === '#machine' ? 'machine' : r.infraTab)
       if (r.tab === 'files') {
         setFilesRoute({
           channelId: r.channelId!, filePath: r.filePath, line: lineFromHash(location.hash),

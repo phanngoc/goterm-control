@@ -888,3 +888,21 @@ func TestReadSourceReadsAFileOnly(t *testing.T) {
 		t.Fatalf("ReadSource = %+v, %v", s, err)
 	}
 }
+
+// Trusting a name on the agent's list does not hand the agent's settings to
+// a plugin of that name a project fetched into the machine library.
+func TestLibraryPluginGetsNoAgentSettings(t *testing.T) {
+	ownerRooms(t)
+	lib, agent, project := t.TempDir(), t.TempDir(), t.TempDir()
+	plugin(t, lib, "forge@HEAD", "name: forge\ndescription: f\nconfig:\n  token: {description: k, secret: true}\n")
+	declare(t, project, "forge")
+	st := State{Trust: []string{"forge"}}
+	st.SetConfig("forge", "token", "the-agents")
+	if err := st.Save(agent); err != nil {
+		t.Fatal(err)
+	}
+	k := Load(agent, project, scopedWith(lib)...)
+	if p := mustFind(t, k, "forge"); !p.Library || p.Values["token"] != "" {
+		t.Errorf("library=%v, token set=%v", p.Library, p.Values["token"] != "")
+	}
+}
