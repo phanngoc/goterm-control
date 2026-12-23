@@ -108,6 +108,23 @@ func (f scopeFixture) anon(s string) string {
 // this pass: a diff here is a change on live.
 func TestFlagOffMatchesBefore(t *testing.T) {
 	f := newScopeFixture(t)
+	got := f.flagOffTurns()
+	golden := filepath.Join("testdata", "flag-off.golden")
+	if *updateGolden {
+		writeFile(t, golden, got, 0o644)
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Windows checkout may hand the golden over with CRLF line ends.
+	if got != strings.ReplaceAll(string(want), "\r\n", "\n") {
+		t.Errorf("flag off no longer loads as before.\n--- got\n%s\n--- want\n%s", got, want)
+	}
+}
+
+// flagOffTurns is every turn of the fixture, loaded with the flag off.
+func (f scopeFixture) flagOffTurns(opts ...LoadOption) string {
 	var got strings.Builder
 	for _, turn := range []struct{ name, dir string }{
 		{"project", f.project},
@@ -117,19 +134,8 @@ func TestFlagOffMatchesBefore(t *testing.T) {
 		{"no folder", ""},
 	} {
 		fmt.Fprintf(&got, "=== turn: %s\n", turn.name)
-		got.WriteString(f.describe(Load(f.agent, turn.dir)))
+		got.WriteString(f.describe(Load(f.agent, turn.dir, opts...)))
 		got.WriteString("\n")
 	}
-	golden := filepath.Join("testdata", "flag-off.golden")
-	if *updateGolden {
-		writeFile(t, golden, got.String(), 0o644)
-	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A Windows checkout may hand the golden over with CRLF line ends.
-	if got.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
-		t.Errorf("flag off no longer loads as before.\n--- got\n%s\n--- want\n%s", got.String(), want)
-	}
+	return got.String()
 }

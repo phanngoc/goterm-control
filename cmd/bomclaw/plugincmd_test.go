@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -168,5 +169,116 @@ func TestEnableForProjectHeldToTheTurnsWorkspace(t *testing.T) {
 	scopeVal = &coord.Scope{Workspace: coord.DefaultWorkspaceID, Agent: "bomclaw"}
 	if out, _, err := enableForProject(db, p.ID, "preview", true, ws); err != nil || !strings.Contains(out, "enabled for") {
 		t.Fatalf("own workspace's turn: %q %v", out, err)
+	}
+}
+
+// `bomclaw plugins install --project <room>` fetches what the project's
+// bomclaw.json declares by source into the machine library, once; a scoped
+// listing in the project then has it active, untrusted until the project
+// trusts it (the task's acceptance, through the real command).
+func TestPluginsInstallForProjectCLI(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "coord.db")
+	db, err := coord.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	p, proj := testProject(t, db, "kits")
+
+	repo := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q", "-b", "main")
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(repo, "kits", "forge", plugins.File), "name: forge\ndescription: Forge.\nmcp:\n  forge: {command: \"${plugin_dir}/bin/forge\"}\n", 0o644)
+	write(filepath.Join(repo, "kits", "forge", "bin", "forge"), "#!/bin/sh\n", 0o755)
+	gitIn("add", ".")
+	gitIn("commit", "-q", "-m", "v1")
+	gitIn("tag", "v1.0.0")
+	write(filepath.Join(proj, plugins.ProjectFile), `{"plugins": [{"name": "forge", "source": "file://`+filepath.ToSlash(repo)+`#kits/forge", "ref": "v1.0.0"}]}`, 0o644)
+
+	lib := filepath.Join(dir, "library")
+	ws := t.TempDir()
+	// A person in their own terminal: runCLI is an agent's turn otherwise.
+	env := []string{plugins.LibraryEnv + "=" + lib, "BOMCLAW_AGENT_ID="}
+
+	// A guest workspace's turn does not fetch for another workspace's room:
+	// the library is the whole machine's (as enable, review #388 M5)…
+	guest := append([]string{`BOMCLAW_SCOPE={"workspace":"w_guest","agent":"bomclaw","via":"turn"}`}, env...)
+	if out, errOut, code := runCLIEnv(t, dbPath, guest, "plugins", "install", "--project", p.ID); code == 0 || !strings.Contains(errOut, "not reachable") {
+		t.Fatalf("a guest turn installed for %s: exit %d\n%s\n%s", p.ID, code, out, errOut)
+	}
+	// …nor for a folder: the owner's turns read what it would put there
+	// (review #396 I2).
+	if out, errOut, code := runCLIEnv(t, dbPath, guest, "plugins", "install", "--project", proj); code == 0 || !strings.Contains(errOut, "owner's projects only") {
+		t.Fatalf("a guest turn installed for a folder: exit %d\n%s\n%s", code, out, errOut)
+	}
+	// An agent's turn fetches anonymously: https only, so the file:// source
+	// here is refused, with a word on who installs it (review #396 I4).
+	turn := []string{plugins.LibraryEnv + "=" + lib}
+	if out, errOut, code := runCLIEnv(t, dbPath, turn, "plugins", "install", "--project", p.ID); code != 1 ||
+		!strings.Contains(out, "failed") || !strings.Contains(errOut, "installed by a person") {
+		t.Fatalf("a turn fetched with the user's git: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(lib, "forge@v1.0.0")); !os.IsNotExist(err) {
+		t.Fatalf("the refused installs touched the library: %v", err)
+	}
+
+	out, errOut, code := runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)
+	if code != 0 || !strings.Contains(out, "forge@v1.0.0") || !strings.Contains(out, "installed") {
+		t.Fatalf("install: exit %d\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "plugins trust forge --project "+p.ID) {
+		t.Errorf("no word on trusting its code: %q", errOut)
+	}
+	if _, err := os.Stat(filepath.Join(lib, "forge@v1.0.0", plugins.File)); err != nil {
+		t.Fatalf("not in the library: %v", err)
+	}
+
+	out, errOut, code = runCLIEnv(t, dbPath, env, "plugins", "list", "--scoped", "--project", p.ID, "--workspace", ws)
+	if code != 0 {
+		t.Fatalf("list: exit %d: %s", code, errOut)
+	}
+	var row string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "forge ") {
+			row = line
+		}
+	}
+	if !strings.Contains(row, "installed") || !strings.Contains(row, "active (untrusted)") {
+		t.Fatalf("scoped list row = %q\n%s", row, out)
+	}
+
+	out, errOut, code = runCLIEnv(t, dbPath, env, "plugins", "install", "--project", p.ID)
+	if code != 0 || !strings.Contains(out, "present") || strings.Contains(errOut, "no room of the owner's") {
+		t.Fatalf("second install: exit %d\n%s\n%s", code, out, errOut)
+	}
+	// A folder that is no room: installed, but its turns will not read it.
+	loose := t.TempDir()
+	write(filepath.Join(loose, plugins.ProjectFile), `{"plugins": [{"name": "forge", "source": "file://`+filepath.ToSlash(repo)+`#kits/forge", "ref": "v1.0.0"}]}`, 0o644)
+	if out, errOut, code := runCLIEnv(t, dbPath, env, "plugins", "install", "--project", loose); code != 0 || !strings.Contains(errOut, "no room of the owner's workspace") {
+		t.Fatalf("a folder that is no room: exit %d\n%s\n%s", code, out, errOut)
+	}
+
+	// A source that cannot be used: exit 1, and the reason.
+	write(filepath.Join(proj, plugins.ProjectFile), `{"plugins": [{"name": "bad", "source": "/a/folder"}]}`, 0o644)
+	out, _, code = runCLIEnv(t, dbPath, env, "plugins", "install", "--project", proj)
+	if code != 1 || !strings.Contains(out, "failed") {
+		t.Fatalf("bad source: exit %d\n%s", code, out)
 	}
 }

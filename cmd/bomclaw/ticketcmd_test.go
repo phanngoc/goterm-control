@@ -14,6 +14,12 @@ import (
 // BOMCLAW_TEST_CLI=1) against dbPath.
 func runCLI(t *testing.T, dbPath string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
+	return runCLIEnv(t, dbPath, nil, args...)
+}
+
+// runCLIEnv is runCLI with extra variables, set after the rest.
+func runCLIEnv(t *testing.T, dbPath string, extra []string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +36,7 @@ func runCLI(t *testing.T, dbPath string, args ...string) (stdout, stderr string,
 	}
 	cmd.Env = append(env, "BOMCLAW_TEST_CLI=1", "BOMCLAW_COORD_DB="+dbPath,
 		"BOMCLAW_ARTIFACTS_DIR="+filepath.Join(filepath.Dir(dbPath), "artifacts"), "BOMCLAW_AGENT_ID=bomclaw")
+	cmd.Env = append(cmd.Env, extra...)
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err = cmd.Run()
