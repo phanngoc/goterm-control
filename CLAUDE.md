@@ -150,3 +150,11 @@ still a workspace's app connections. The dashboard process evaluates
 `system_alerts` every 2 minutes (`gateway/alerts.go`); a gateway with a
 Telegram bot sends each bad alert once. A new health signal belongs there as
 a source, not as a page of its own. Design: `docs/infra-hub.md`.
+
+## Tasks are plain (2026-12-23)
+
+One request is one task, carried by one agent through review, merge and
+deploy. No epics, stories, backlog, or tasks for a review or a deploy. A task
+splits into at most 3 open sub-tasks, one level deep (`coord.MaxOpenChildren`,
+`CreateSubTask`). `scripts/deploy.sh all` waits for running turns and shares
+one restart, so never file a task to retry it. Why: `docs/design/plain-tasks.md`.

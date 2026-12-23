@@ -543,8 +543,9 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		"page — attach it with `bomclaw artifact put --task <task> --file <path> --title <what it is>`. "+
 		"A path in prose is findable for about a day; an artifact is findable by id, survives the file "+
 		"moving, and is what the next agent asked to review it will open.\n")
-	fmt.Fprintf(&b, "If this asks for real work — something with steps, or longer than a few "+
-		"minutes — say so briefly and open a task for it with "+
+	fmt.Fprintf(&b, "If you are asked for a task, or this asks for work longer than one reply can carry, "+
+		"open ONE task for the whole request — not one per step, and none for its review or its deploy; "+
+		"whoever takes it does those too. Work nobody asked for is a line in your reply, not a task. Open it with "+
 		"`bomclaw task new --thread %s --acceptance \"<what makes this done>\"`. "+
 		"The --thread is what keeps the work attached to this conversation: the thread shows "+
 		"the task it produced, and the result is posted back here when it finishes, so nobody "+
@@ -556,13 +557,12 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString("The --acceptance is what turns a task into a goal, and it is worth the thirty " +
 		"seconds. Write the criteria as the person would judge them — numbered, checkable, in " +
 		"their words rather than yours. They are what the agent doing the work is measured " +
-		"against, what it re-reads each time it gathers a round of results and decides whether " +
-		"to split the remainder or finish, and what a peer reads it against at the end. A task " +
+		"against and what it is read against at the end. A task " +
 		"without them finishes when somebody says it is finished. Where a command can settle a " +
 		"criterion, put it on a line of its own as `check: <command>` — it is run in the project " +
 		"folder when the work is declared done, and a failing one sends the work back by itself.\n\n" +
 		"You are not agreeing to do it yourself by opening it: any agent may claim it, and the " +
-		"one that does will split what it cannot do alone.\n")
+		"one that does carries it to the end.\n")
 	return b.String()
 }
 

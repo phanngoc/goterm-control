@@ -1345,17 +1345,7 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"    bomclaw task progress --id %s --note \"<what is done, what is left, anything the next run must know>\"\n\n"+
 		"and stop. The system will call you back with that note and your conversation. Do NOT loop on your "+
 		"own, and do NOT create a task to continue your own work — write progress and return.\n\n"+
-		"Work a peer could do in parallel can be split off: `bomclaw task sub --parent %s --title \"<piece>\" "+
-		"--body \"<everything whoever takes it needs>\" --acceptance \"<how they know it is done; "+
-		"`check: <command>` lines where a command can settle it>\" [--to <agent>]` "+
-		"(at most %d unfinished at once, depth %d of %d here), then "+
-		"`bomclaw task block --id %s --on children` and stop. You are called back with every child's result "+
-		"once they have all finished.\n\n"+
-		"Two things that sound alike and are not. Do NOT create a task to carry on your own turn — "+
-		"that is what `task progress` is for, and the system calls you back. But when you HAVE been "+
-		"called back with a wave of results and the goal is not met yet, splitting the remainder into "+
-		"another wave is the right move, not a loop: gather, see what is left, split again, and stop "+
-		"when the criteria are met.\n\n"+
+		"%s"+
 		"Anything the work PRODUCED — a report, a patch, a page, a file somebody will open — is filed "+
 		"with the task, not described in prose:\n\n"+
 		"    bomclaw artifact put --task %s --title \"<what it is>\" --file <path>\n"+
@@ -1387,9 +1377,29 @@ func taskPrompt(t *coord.Task, budget time.Duration, resumed bool, children []co
 		"%s"+
 		"The final reply is the deliverable, not a plan — do not ask follow-up questions, there is nobody "+
 		"waiting to answer them; use `task block` instead.",
-		timing, t.ID, t.ID, coord.MaxOpenChildren, t.Depth, coord.MaxDepth, t.ID,
+		timing, t.ID, splitClause(t),
 		t.ID, t.ID, t.ID, t.ID, acceptanceClause(t))
 	return b.String()
+}
+
+// splitClause says who does the work: this run, all of it. Splitting is named
+// as the exception it is, and not at all to a sub-task, which cannot be split
+// (coord.CreateSubTask).
+func splitClause(t *coord.Task) string {
+	s := "This task is yours from start to finish: the change, its tests, reading your own diff critically " +
+		"before you merge, the merge and the deploy the project asks for. Do NOT open a task for a step of it — " +
+		"no task to review it, to deploy it, or to check it after the deploy — unless the person who asked for " +
+		"this named somebody else for that step. Work you discover on the way that nobody asked for goes in " +
+		"the result as one line each; the person decides whether it becomes a task.\n\n"
+	if t.ParentID != "" {
+		return s
+	}
+	return s + fmt.Sprintf("Only when the work holds separate LARGE parts that can really run at the same time, "+
+		"hand those off with `bomclaw task sub --parent %s --title \"<part>\" --body \"<everything whoever takes it "+
+		"needs>\" --acceptance \"<how they know it is done; `check: <command>` lines where a command can settle it>\" "+
+		"[--to <agent>]` (at most %d open, and a sub-task cannot be split again), then "+
+		"`bomclaw task block --id %s --on children` and stop. You are called back with every result once they have "+
+		"all finished. If you are unsure, do not split.\n\n", t.ID, coord.MaxOpenChildren, t.ID)
 }
 
 // acceptanceClause is what a task with a bar written on it has to answer for.

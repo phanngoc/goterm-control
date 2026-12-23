@@ -9,7 +9,7 @@ import { goHome, isDenied } from '../lib/route'
 import {
   DONE_WINDOWS, LANES, LANE_LABEL, LANE_STYLE, LEVEL_LABEL, LEVEL_STYLE,
   END_HINT, END_LABEL, howItEnded,
-  buildTree, childrenIndex, finishedWithin, laneOf, prOf, progressOf, stripLevel, waitingFor,
+  buildTree, childrenIndex, finishedWithin, isFinished, laneOf, prOf, progressOf, stripLevel, waitingFor,
   type DoneWindow, type LaneKey, type Progress, type TreeNode,
 } from './board'
 
@@ -23,7 +23,7 @@ const FAIL_REASON: Record<string, string> = {
 }
 
 function LevelBadge({ level }: { level?: Task['level'] }) {
-  if (!level) return null
+  if (!level || level === 'task') return null // a plain task needs no badge
   return (
     <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded ring-1 shrink-0 ${LEVEL_STYLE[level]}`}>
       {LEVEL_LABEL[level]}
@@ -189,6 +189,9 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
     <div className="h-full flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 lg:snap-none px-4 py-4">
       {LANES.map(lane => {
         const all = lanes.get(lane.key) ?? []
+        // Nothing files into the backlog any more: the column is there only
+        // for tickets that still sit in it.
+        if (lane.key === 'backlog' && all.length === 0) return null
         const rows = lane.key === 'done' ? all.filter(t => finishedWithin(t, doneWindow))
           : lane.key === 'dropped' && byPerson ? all.filter(canceledByPerson) : all
         if (lane.key === 'dropped' && !droppedOpen) {
@@ -365,7 +368,7 @@ function EpicTree({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: strin
   if (roots.length === 0 && loose.length === 0) {
     return (
       <div className="p-6 text-sm text-gray-500">
-        Chưa có epic hay story nào ở đây. Ticket có cấp được tạo bằng <code className="font-mono">bomclaw task new --level epic|story|task</code>.
+        Chưa có epic hay story nào ở đây.
       </div>
     )
   }
@@ -1019,6 +1022,11 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
   // epic has got. Remembered, since a person usually wants one of the two.
   const [view, setView] = useState<'columns' | 'epics'>(() =>
     localStorage.getItem('bomclaw.board.view') === 'epics' ? 'epics' : 'columns')
+  // Epics and stories are no longer made. The tree is offered while an open
+  // one is left; without it the board is columns, whatever was remembered.
+  const hasEpics = useMemo(() => tasks.some(t =>
+    (t.level === 'epic' || t.level === 'story') && !isFinished(t.state)), [tasks])
+  const shown = hasEpics ? view : 'columns'
   const pickView = (v: 'columns' | 'epics') => {
     setView(v)
     try { localStorage.setItem('bomclaw.board.view', v) } catch { /* not remembered */ }
@@ -1138,17 +1146,19 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
               ⏸ Tạm dừng tất cả
             </button>
           )}
-          <div className={`${operator && !pause.paused ? '' : 'ml-auto '}flex rounded ring-1 ring-gray-800 overflow-hidden`} role="tablist" aria-label="Cách xem">
-            {([['columns', 'Theo cột'], ['epics', 'Theo epic']] as const).map(([k, label]) => (
-              <button
-                key={k} role="tab" aria-selected={view === k}
-                onClick={() => pickView(k)}
-                className={`px-2.5 py-1 ${view === k ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {hasEpics && (
+            <div className={`${operator && !pause.paused ? '' : 'ml-auto '}flex rounded ring-1 ring-gray-800 overflow-hidden`} role="tablist" aria-label="Cách xem">
+              {([['columns', 'Theo cột'], ['epics', 'Theo epic']] as const).map(([k, label]) => (
+                <button
+                  key={k} role="tab" aria-selected={shown === k}
+                  onClick={() => pickView(k)}
+                  className={`px-2.5 py-1 ${shown === k ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex gap-2">
           <input
@@ -1202,8 +1212,8 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
         </div>
       )}
 
-      <div className={`flex-1 min-h-0 ${view === 'epics' ? 'overflow-y-auto' : ''}`}>
-        {view === 'columns'
+      <div className={`flex-1 min-h-0 ${shown === 'epics' ? 'overflow-y-auto' : ''}`}>
+        {shown === 'columns'
           ? <Columns tasks={tasks} onOpenTask={onOpenTask} />
           : <EpicTree tasks={tasks} onOpenTask={onOpenTask} />}
       </div>

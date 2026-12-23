@@ -69,7 +69,7 @@ const (
 // list` checks its subcommand itself).
 var remoteCommands = map[string]map[string]bool{
 	"ch":       {"list": true, "read": true, "post": true, "mentions": true, "new": true, "join": true, "repo": true},
-	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true, "plan": true, "start": true, "accept": true, "after": true},
+	"task":     {"new": true, "sub": true, "claim": true, "list": true, "show": true, "progress": true, "block": true, "done": true, "fail": true, "close": true, "accept": true},
 	"artifact": {"put": true, "get": true, "list": true},
 	"note":     {"add": true, "search": true, "list": true},
 	"msg":      {"": true},

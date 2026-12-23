@@ -39,7 +39,8 @@ func TestCancelTaskTreeCascadesToOpenDescendants(t *testing.T) {
 	if t2.ID != c2.ID {
 		t.Fatal("precondition: c2 second")
 	}
-	grand, err := db.CreateSubTask(c2.ID, "a2", NewTask{Title: "Part 2a",
+	// A tree has one level now; trees made before that still cancel whole.
+	grand, err := db.CreateTask(NewTask{CreatedBy: "a2", Kind: KindSub, ParentID: c2.ID, ContextID: c2.ContextID, Depth: 2, Title: "Part 2a",
 		Body: "Collect the figures for part 2 from the finance sheet and list them as a table."})
 	if err != nil {
 		t.Fatal(err)
