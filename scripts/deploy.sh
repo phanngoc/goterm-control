@@ -5,8 +5,8 @@
 #   ~/.bomclaw/deploy.sh is this file as of the last deploy; run either.
 #
 #   scripts/deploy.sh dashboard            UI + dashboard process only; gateways keep running
-#   scripts/deploy.sh all                  also restart the three gateways
-#   scripts/deploy.sh all --force          even if other agent turns are running
+#   scripts/deploy.sh all                  also restart the three gateways, once their turns are done
+#   scripts/deploy.sh all --force          restart at once, whatever is running
 #   scripts/deploy.sh ... --report <room>  post the outcome in that room (default $BOMCLAW_PROJECT)
 #   scripts/deploy.sh ... --ref <ref>      build that commit or branch instead of origin/main
 #
@@ -21,6 +21,14 @@
 # foreground, where the caller sees it: build, sign, verify. Only the restart
 # runs in a session of its own, and it reports to the room when it is done,
 # because the turn that started it will not be there to.
+#
+# Why it waits instead of refusing: until 2026-12-23 "all" refused while any
+# other turn was running. With three agents at work one always was, so agents
+# filed tasks whose only job was to try again — seven of them in six days, and
+# the gateways were still on the binary of the 18th. Now the restart waits for
+# the running turns, up to DEPLOY_WAIT seconds, and then goes ahead: a task run
+# it cuts goes back to the queue and resumes. A second deploy that arrives
+# while the first is waiting swaps its newer build in and shares the restart.
 #
 # It builds from a worktree of origin/main at ~/.bomclaw/build, never from the
 # checkout an agent is working in: switching that to main under someone's
@@ -44,7 +52,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$MODE" in dashboard|all) ;; *)
-  sed -n '2,12p' "$0" >&2; exit 2 ;;
+  sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac
 
 LIVE=$HOME/.bomclaw
@@ -54,6 +62,7 @@ SIGN_ID=5364738D592D096F5F186640C4A41A0AD43D35B6
 GATEWAYS="com.bomclaw.gateway com.bomclaw2.gateway com.bomclaw3.gateway"
 PORTS="18789 18790 18791 18780"
 LOGDIR=$LIVE/logs
+DEPLOY_WAIT=${DEPLOY_WAIT:-600}
 mkdir -p "$LOGDIR"
 
 # timeout is GNU coreutils; Homebrew may name it gtimeout, and a bare macOS
@@ -69,6 +78,26 @@ report() {
   "$BIN" ch post "$REPORT" --agent "${BOMCLAW_AGENT_ID:-bomclaw}" "$1" >/dev/null 2>&1 || true
 }
 
+# running is how many agent turns the gateways are on right now.
+running() {
+  runs=0
+  for p in 18789 18790 18791; do
+    n=$(curl -s -m 5 "http://127.0.0.1:$p/api/status" | python3 -c 'import json,sys
+try: print(len(json.load(sys.stdin).get("runs") or []))
+except Exception: print(0)')
+    runs=$((runs + n))
+  done
+  echo "$runs"
+}
+
+# $LIVE/.deploying: line 1 the commit, line 2 "waiting" or "restarting",
+# line 3 the pid of the restart that will ship it.
+pending() { sed -n "$1p" "$LIVE/.deploying" 2>/dev/null || true; }
+mark() { printf '%s\n%s\n%s\n' "$1" "$2" "$3" >"$LIVE/.deploying.new" && mv "$LIVE/.deploying.new" "$LIVE/.deploying"; }
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+
+gwpid() { launchctl print "gui/$(id -u)/$1" 2>/dev/null | awk '/^[[:space:]]*pid = /{print $3; exit}'; }
+
 health() {
   ok=0
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -82,13 +111,42 @@ health() {
 
 # --- phase 2: the restart, in its own session -------------------------------
 if [ "$DETACHED" -eq 1 ]; then
-  COMMIT=$(cat "$LIVE/.deploying" 2>/dev/null || echo "?")
+  mark "$(pending 1)" waiting $$
+  waited=0
+  if [ "$FORCE" -eq 0 ]; then
+    n=$(running)
+    [ "$n" -eq 0 ] || say "waiting for $n agent turns, at most ${DEPLOY_WAIT}s"
+    while [ "$n" -gt 0 ] && [ "$waited" -lt "$DEPLOY_WAIT" ]; do
+      sleep 5
+      waited=$((waited + 5))
+      n=$(running)
+    done
+    [ "$n" -eq 0 ] || say "$n turns still running after ${waited}s; restarting anyway"
+  fi
+  # Read after the wait: a deploy that joined it may have shipped a newer one.
+  COMMIT=$(pending 1)
+  mark "$COMMIT" restarting $$
   say "restarting gateways for $COMMIT"
-  for g in $GATEWAYS; do launchctl stop "$g" || true; done
+  before=""
+  for g in $GATEWAYS; do p=$(gwpid "$g"); before="$before ${p:--}"; launchctl stop "$g" || true; done
   # -p right after the binary: the gateway's own CLIs. Never "claude.*--resume",
   # which also matches the operator's interactive Claude Code sessions.
   pkill -f "claude -p .*--resume" || true
+  sleep 3
   for g in $GATEWAYS; do launchctl start "$g" || true; done
+  sleep 2
+  # On 2026-12-18 launchctl answered "Not privileged" to both, the old
+  # processes stayed up, and health said 4/4. The pid is what tells.
+  # shellcheck disable=SC2086
+  set -- $before
+  for g in $GATEWAYS; do
+    now=$(gwpid "$g")
+    if [ -z "$now" ] || [ "$now" = "$1" ]; then
+      say "$g did not restart (pid ${now:-none}); kickstart"
+      launchctl kickstart -k "gui/$(id -u)/$g" || true
+    fi
+    shift
+  done
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard" || true
   # The runtime supervisor, if installed: its apps keep running through
   # this and are adopted by the new one (internal/supervisor).
@@ -108,26 +166,24 @@ fi
 
 # --- phase 1: everything that can fail, in the foreground --------------------
 if [ -e "$LIVE/.deploying" ]; then
-  echo "deploy: another deploy is restarting the gateways ($(cat "$LIVE/.deploying")); wait for it" >&2
-  exit 3
-fi
-
-if [ "$MODE" = all ] && [ "$FORCE" -eq 0 ]; then
-  # Restarting kills every turn in flight. The caller's own turn is one of
-  # them; anything beyond that is somebody else's work.
-  runs=0
-  for p in 18789 18790 18791; do
-    n=$(curl -s "http://127.0.0.1:$p/api/status" | python3 -c 'import json,sys
-try: print(len(json.load(sys.stdin).get("runs") or []))
-except Exception: print(0)')
-    runs=$((runs + n))
-  done
-  if [ "$runs" -gt 1 ]; then
-    echo "deploy: $runs agent turns are running; a gateway restart would kill all of them." >&2
-    echo "deploy: wait for them, deploy 'dashboard' only, or pass --force." >&2
+  if ! alive "$(pending 3)"; then
+    rm -f "$LIVE/.deploying" # its restart died with a reboot or a kill
+  elif [ "$(pending 2)" = restarting ]; then
+    echo "deploy: the gateways are restarting now ($(pending 1)); run this again in a minute" >&2
     exit 3
   fi
 fi
+
+# One build at a time: they share the worktree and the live files.
+LOCK=$LIVE/.building
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if alive "$(cat "$LOCK/pid" 2>/dev/null)"; then
+    echo "deploy: another deploy is building; run this again when it is done" >&2
+    exit 3
+  fi
+fi
+echo $$ >"$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 
 if [ -d "$WT" ]; then
   git -C "$WT" fetch -q origin main
@@ -211,11 +267,23 @@ if [ "$MODE" = dashboard ]; then
   exit 0
 fi
 
-echo "$COMMIT" > "$LIVE/.deploying"
+if [ "$(pending 2)" = waiting ] && alive "$(pending 3)" && [ "$FORCE" -eq 0 ]; then
+  mark "$COMMIT" waiting "$(pending 3)"
+  say "built and signed $COMMIT; it ships with the restart already waiting."
+  exit 0
+fi
+
 LOG=$LOGDIR/deploy-$(date +%Y%m%d-%H%M%S).log
+FLAG=""
+if [ "$FORCE" -eq 1 ]; then
+  FLAG=--force
+  if alive "$(pending 3)"; then kill "$(pending 3)"; fi # one restart, not two
+fi
+# Marked before it starts: the restart puts its own pid here first thing.
+mark "$COMMIT" waiting $$
 # A session of its own: the gateways' shutdown signals the process group of
 # every CLI they spawned, and this script's caller is one of those.
 nohup python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["/bin/sh"] + sys.argv[1:])' \
-  "$0" all --detached ${REPORT:+--report "$REPORT"} >"$LOG" 2>&1 &
-say "built and signed $COMMIT; the gateways restart in a moment (log: $LOG)."
-say "this turn ends with that restart; the outcome is posted to ${REPORT:-the log only}."
+  "$0" all --detached $FLAG ${REPORT:+--report "$REPORT"} >"$LOG" 2>&1 &
+say "built and signed $COMMIT; the gateways restart when the running turns end, within ${DEPLOY_WAIT}s (log: $LOG)."
+say "do not wait for it and do not open a task for it: finish this turn. The outcome is posted to ${REPORT:-the log only}."

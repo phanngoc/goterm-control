@@ -44,7 +44,7 @@ func TestCreateSubTaskInheritsAndLimits(t *testing.T) {
 		}
 	}
 	if _, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "one too many", Body: "Placeholder child that should be refused because the parent is already at its cap."}); err == nil || !strings.Contains(err.Error(), "unfinished children") {
-		t.Errorf("9th open child: got %v", err)
+		t.Errorf("child past the cap: got %v", err)
 	}
 	// Finishing one frees a slot.
 	if err := db.CancelTask(child.ID, "a1"); err != nil {
@@ -54,19 +54,10 @@ func TestCreateSubTaskInheritsAndLimits(t *testing.T) {
 		t.Errorf("after a child finished: %v", err)
 	}
 
-	// Depth has teeth: a chain of children stops at MaxDepth. Start the chain
-	// from a fresh root — the parent above is at its open-children cap.
-	db.CreateTask(NewTask{CreatedBy: "human", Title: "Chain", AssignedTo: "a4"})
-	deep, _ := claimStart(t, db, "a4")
-	for {
-		next, err := db.CreateSubTask(deep.ID, "a1", NewTask{Title: "deeper", Body: "Placeholder child used to walk the depth limit one level at a time until it refuses."})
-		if err != nil {
-			if deep.Depth != MaxDepth || !strings.Contains(err.Error(), "depth") {
-				t.Fatalf("stopped at depth %d with %v, want a depth error at %d", deep.Depth, err, MaxDepth)
-			}
-			break
-		}
-		deep = next
+	// One level: a sub-task is not split again.
+	sibling, _ := db.Children(parent.ID)
+	if _, err := db.CreateSubTask(sibling[len(sibling)-1].ID, "a1", NewTask{Title: "deeper", Body: "Placeholder grandchild that should be refused because a tree has one level."}); err == nil || !strings.Contains(err.Error(), "not split again") {
+		t.Errorf("a sub-task was split again: %v", err)
 	}
 
 	// A finished parent cannot spawn. High priority so a3 claims it ahead of
@@ -238,18 +229,18 @@ func TestParentWakesWithAnArtifactIndexNotTheContent(t *testing.T) {
 	}
 }
 
-// TestContextCapStopsTheTreeFromSpreading: MaxOpenChildren and MaxDepth are
-// both local — eight wide and five deep is 32768 tasks between them, and
-// neither cap can see that number. This one can.
+// TestContextCapStopsTheTreeFromSpreading: MaxOpenChildren caps
+// what is open at once, so a parent that keeps finishing children and filing
+// more never meets it. This cap counts the finished ones too.
 func TestContextCapStopsTheTreeFromSpreading(t *testing.T) {
 	db := testDB(t)
-	db.SetMaxTasksPerContext(5) // the root plus four children
+	db.SetMaxTasksPerContext(3) // the root plus two children
 
 	db.CreateTask(NewTask{CreatedBy: "human", Title: "Big piece of work", AssignedTo: "a1"})
 	parent, _ := claimStart(t, db, "a1")
 
 	body := "Placeholder child with a brief long enough to pass the minimum body rule."
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 2; i++ {
 		if _, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "child", Body: body}); err != nil {
 			t.Fatalf("child %d: %v", i+1, err)
 		}
@@ -257,10 +248,10 @@ func TestContextCapStopsTheTreeFromSpreading(t *testing.T) {
 
 	_, err := db.CreateSubTask(parent.ID, "a1", NewTask{Title: "one too many", Body: body})
 	if err == nil {
-		t.Fatal("the 6th task in the context was allowed")
+		t.Fatal("the 4th task in the context was allowed")
 	}
 	// The agent reading this has to decide what to drop, so the numbers matter.
-	for _, want := range []string{"5 tasks", "max 5"} {
+	for _, want := range []string{"3 tasks", "max 3"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should say %q, got: %v", want, err)
 		}

@@ -86,6 +86,10 @@ bomclaw task close --id <id> --reason "…"   # a task that should not run: dupl
 - `--to <you>` (your own id, `$BOMCLAW_AGENT_ID`) keeps the work with the
   agent that has the context. Leave `--to` out only when the person wants any
   agent to take it, and use `--to <peer>` when they name a peer.
+- One request is one task, however many steps it has. Do not split it into a
+  task per step, and do not open one for the review or the deploy: the agent
+  that takes the task does those. Work you notice along the way is a line in
+  the result, and the person decides.
 - The body must stand alone. The run that picks it up does not see this chat,
   so put the context in the body and in the room's brief.
 

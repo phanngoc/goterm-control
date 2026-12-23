@@ -16,14 +16,17 @@ import (
 // MaxOpenChildren caps how many unfinished children one parent may have at a
 // time. OpenClaw's maxChildrenPerAgent, for the same reason: a parent that
 // fans out without bound is a loop with extra steps.
-const MaxOpenChildren = 8
+//
+// It was 8 until 2026-12-23. A workflow that filed epics, stories, tasks,
+// reviews and deploys as children of each other then turned one room's work
+// into 107 tasks and 181 runs in six days, most of them re-reading what the
+// run before already knew. One request is one task; splitting is for a few
+// large parts that really run in parallel, and a tree has one level.
+const MaxOpenChildren = 3
 
-// DefaultMaxTasksPerContext caps a whole task tree, which MaxOpenChildren and
-// MaxDepth together do not: eight open children five levels deep is 32768 tasks
-// on paper, and handing a child to another agent made that easier to reach, not
-// harder. The two existing caps are local — how wide one parent may fan out,
-// how deep the tree may go — and neither can see the size of what they are
-// building between them.
+// DefaultMaxTasksPerContext caps a whole task tree. MaxOpenChildren does not:
+// it bounds what is open at once, and a parent that keeps finishing children
+// and filing more never meets it.
 //
 // It counts finished tasks too. The cap is about how big one piece of work was
 // allowed to become, and a tree that produced fifty tasks has answered that
@@ -68,8 +71,8 @@ const ChildrenDoneEvent = "children-done"
 const MinSubTaskBody = 40
 
 // CreateSubTask creates a child of parentID. The child inherits the parent's
-// context and sits one level deeper (MaxDepth applies, and now bites: the
-// prompt tells the agent its depth). Only an open parent may have children —
+// context and sits one level deeper. A child is not split again (see
+// MaxOpenChildren). Only an open parent may have children —
 // a finished task spawning work would be a task nobody is waiting on.
 //
 // n.Inputs are artifact ids the parent is handing down; they are linked to the
@@ -86,6 +89,10 @@ func (db *DB) CreateSubTask(parentID, byAgent string, n NewTask) (*Task, error) 
 	case TaskWorking, TaskBlocked, TaskSubmitted, TaskBacklog:
 	default:
 		return nil, fmt.Errorf("coord: task %s is %s — a finished task cannot have children", parentID, parent.State)
+	}
+	if parent.ParentID != "" {
+		return nil, fmt.Errorf("coord: task %s is itself a sub-task — a sub-task is not split again: "+
+			"do the work in this task, review and deploy included", parentID)
 	}
 	open, err := db.openChildren(parentID)
 	if err != nil {

@@ -254,35 +254,12 @@ func TestRemoteTasksStayInTheWorkspace(t *testing.T) {
 		t.Fatalf("own task: %+v", done)
 	}
 
-	// A ticket in the backlog: planned and started from inside the turn, and
-	// only the turn's own.
-	f.mustFail("not reachable from this turn", "task", "start", "--id", f.rivTask.ID)
-	f.mustFail("not reachable from this turn", "task", "plan", "--id", f.rivTask.ID)
-	bid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "trang giỏ hàng", "--level", "task",
-		"--backlog", "--acceptance", "1. giỏ hàng chạy"))
-	f.mustFail("cannot start yet", "task", "start", "--id", bid)
-	// The OS words it differently ("no such file", "cannot find the file"):
-	// what matters is that the client refuses before sending anything.
-	f.mustFail("task plan: open missing.md", "task", "plan", "--id", bid, "--file", "missing.md")
-	f.mustRun("# Plan\n- làm giỏ hàng", "task", "plan", "--id", bid)
-	// --file is read on the sandbox's side and travels as stdin.
-	if err := os.WriteFile(filepath.Join(f.dir, "plan.md"), []byte("# Plan v2"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out := f.mustRun("", "task", "plan", "--id", bid, "--file", "plan.md"); !strings.Contains(out, "plan v2") {
-		t.Fatalf("second plan from a sandbox file: %s", out)
-	}
-	f.mustRun("", "task", "start", "--id", bid)
-	// The gate's advice for a missing bar works from inside the turn too —
-	// for its own tickets only.
+	// A bar is written on the turn's own tasks only.
 	f.mustFail("not reachable from this turn", "task", "accept", "--id", f.rivTask.ID, "--acceptance", "1. x")
-	nid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "trang thanh toán", "--level", "task", "--backlog"))
+	nid := strings.TrimSpace(f.mustRun("", "task", "new", "--title", "trang thanh toán"))
 	f.mustRun("", "task", "accept", "--id", nid, "--acceptance", "1. thanh toán chạy")
 	if nt, _ := f.db.GetTask(nid); nt.Acceptance != "1. thanh toán chạy" {
 		t.Fatalf("accept from the sandbox: %q", nt.Acceptance)
-	}
-	if bt, _ := f.db.GetTask(bid); bt.State != coord.TaskSubmitted || bt.Level != coord.LevelTask || bt.ChannelID != f.shop.ID {
-		t.Fatalf("backlog ticket after start: %+v", bt)
 	}
 }
 
@@ -662,11 +639,6 @@ func TestRemoteDepsStayInTheWorkspace(t *testing.T) {
 		if !strings.Contains(out, "ngoài workspace này") {
 			t.Errorf("show %s should still say there is a dependency:\n%s", id, out)
 		}
-	}
-	f.mustFail("not reachable from this turn", "task", "after", "--id", g2.ID, "--drop", f.rivTask.ID)
-	f.mustFail("not reachable from this turn", "task", "after", "--id", g.ID, "--on", f.rivTask.ID)
-	if deps, _ := f.db.TaskDeps(g2.ID); len(deps) != 1 || deps[0].NeedsID != f.rivTask.ID {
-		t.Fatalf("the host's dependency changed: %+v", deps)
 	}
 	// Outside a turn, the host sees both ends in full.
 	if out, _, _ := runCLI(t, f.dbPath, "task", "show", "--id", g2.ID); !strings.Contains(out, "sau: "+f.rivTask.ID+" (submitted) rival work") {

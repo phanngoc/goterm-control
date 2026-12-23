@@ -33,6 +33,8 @@ layout: default
 - `claude.setting_sources`, `claude.effort`, `session.reset.max_context_tokens`, `tasks.remind_after_hours`. See [Configuration](configuration.html).
 
 ### Changed
+- **One request is one task.** Epics, stories, the backlog, `--after` and the plan gate are gone from `bomclaw task` (`--level`, `--backlog`, `--after`, `task plan|start|after`) and from the board. The agent that takes a task also reviews its own diff, merges and deploys; it splits only large parts that run in parallel, at most 3 open and one level deep. See [Plain tasks](design/plain-tasks.html).
+- **`scripts/deploy.sh all` waits instead of refusing.** It builds at once, restarts the gateways when the running turns end (10 minutes at most), and a second deploy meanwhile shares that restart.
 - **Agent turns no longer load the operator's own Claude Code setup.** `claude.setting_sources` defaults to `project,local`, so `~/.claude/CLAUDE.md`, user hooks and user plugins stay out of agent turns (59k → 23k prompt tokens for an empty prompt where this was measured). If your agents relied on something in your user settings — an `effortLevel`, say — set it in `config.yaml` (`claude.effort`) or restore `user,project,local`.
 - **Session rotation and memory flushes run while a chat is quiet**, from a background sweeper, instead of in front of the next message.
 - **A rework is verified again.** The follow-up a rejected verification opens is read by a peer when it finishes; after two rounds that still fall short the next follow-up waits on a person, with the checker's words as the question.
