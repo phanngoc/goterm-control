@@ -149,19 +149,7 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 	st, _ := plugins.LoadState(workspace)
 	list := make([]HubPlugin, 0, len(k.Plugins))
 	for _, p := range k.Plugins {
-		// A pinned plugin is "elsewhere" from nowhere, which is where the hub
-		// looks from. Show it as it is where it applies — a pin is a place,
-		// not a fault — and say where that is.
-		if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
-			if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
-				p = q
-			}
-		}
-		h := hubRow(p, st)
-		for _, d := range p.Only {
-			h.Only = append(h.Only, projectRef(d, projects))
-		}
-		list = append(list, h)
+		list = append(list, standingRow(workspace, p, st, projects))
 	}
 	// What each project's repo brings. These are not in the agent's standing
 	// kit — they load only inside their project — so without this the hub
@@ -178,6 +166,24 @@ func hubPlugins(workspace string, projects []coord.Channel) ([]HubPlugin, []stri
 		}
 	}
 	return list, k.Errors
+}
+
+// standingRow is one plugin of an agent's standing kit — Load(workspace, "")
+// — as the hub shows it.
+func standingRow(workspace string, p *plugins.Plugin, st plugins.State, projects []coord.Channel) HubPlugin {
+	// A pinned plugin is "elsewhere" from nowhere, which is where the hub
+	// looks from. Show it as it is where it applies — a pin is a place,
+	// not a fault — and say where that is.
+	if (p.Status == plugins.Elsewhere || p.Status == plugins.Available) && len(p.Only) > 0 {
+		if q := plugins.Load(workspace, p.Only[0]).Find(p.Name); q != nil && q.Dir == p.Dir {
+			p = q
+		}
+	}
+	h := hubRow(p, st)
+	for _, d := range p.Only {
+		h.Only = append(h.Only, projectRef(d, projects))
+	}
+	return h
 }
 
 // projectRooms lists the rooms that are projects. Best effort: a hub that
