@@ -1559,23 +1559,36 @@ function FileRow({ a, call, channelID, onReview, reviewer }: {
   )
 }
 
+// PROJECT_TEMPLATES is what the "dự án mới" form offers, the same ids as
+// coord.ProjectTemplates (internal/coord/projecttemplates.go). The server
+// owns the lists and writes them into bomclaw.json "plugins"; the hints only
+// say what that will be.
+const PROJECT_TEMPLATES: { id: string; title: string; hint: string }[] = [
+  { id: 'game', title: 'Game', hint: 'bật sẵn: game-studio (nếu máy có), preview, publish' },
+  { id: 'webapp', title: 'Web app', hint: 'bật sẵn: preview, publish, connectors' },
+  { id: 'docs', title: 'Tài liệu / nghiên cứu', hint: 'không bật thêm plugin nào' },
+]
+
 // NewProject makes a room with a folder behind it. A project rather than a bare
 // room by default, because that is what someone is making when they create a
 // place for a piece of work: somewhere for the files to land and a brief
-// saying what the work is.
+// saying what the work is. A template is optional: none chosen makes the
+// project as it always was.
 function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [purpose, setPurpose] = useState('')
+  const [template, setTemplate] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const chosen = PROJECT_TEMPLATES.find(t => t.id === template)
 
   const create = async () => {
     if (!name.trim() || busy) return
     setBusy(true)
     try {
-      await call('channels.create', { name: name.trim(), purpose: purpose.trim() })
-      setName(''); setPurpose(''); setOpen(false); setErr(null)
+      await call('channels.create', { name: name.trim(), purpose: purpose.trim(), ...(template ? { template } : {}) })
+      setName(''); setPurpose(''); setTemplate(''); setOpen(false); setErr(null)
       onCreated()
     } catch (e: any) {
       setErr(String(e?.message ?? e))
@@ -1587,7 +1600,7 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
   if (!open) {
     return (
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => { setTemplate(''); setOpen(true) }}
         className="w-full text-left px-3 py-1.5 mt-2 text-xs text-gray-500 hover:text-indigo-300"
       >
         + dự án mới
@@ -1608,16 +1621,31 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
         placeholder="dự án này để làm gì"
         className="w-full px-2 py-1 text-xs bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
       />
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Loại dự án">
+        {PROJECT_TEMPLATES.map(t => (
+          <button
+            key={t.id} type="button"
+            onClick={() => setTemplate(cur => cur === t.id ? '' : t.id)}
+            aria-pressed={template === t.id}
+            title={t.hint}
+            className={`rounded-full px-2 py-0.5 text-[12px] ring-1 ${template === t.id
+              ? 'bg-indigo-500/20 text-indigo-200 ring-indigo-400/60'
+              : 'text-gray-400 ring-gray-700 hover:text-indigo-300 hover:ring-indigo-500/40'}`}
+          >{t.title}</button>
+        ))}
+      </div>
+      {chosen && <div className="text-[12px] text-gray-500">{chosen.hint}</div>}
       {err && <div className="text-[12px] text-red-300">{err}</div>}
       <div className="flex gap-2">
         <button
           onClick={create} disabled={!name.trim() || busy}
           className="px-2 py-1 text-xs rounded bg-gray-100 text-gray-900 disabled:opacity-40"
         >{busy ? 'đang tạo…' : 'tạo'}</button>
-        <button onClick={() => setOpen(false)} className="px-2 py-1 text-xs text-gray-500 hover:text-gray-300">huỷ</button>
+        <button onClick={() => { setOpen(false); setTemplate('') }} className="px-2 py-1 text-xs text-gray-500 hover:text-gray-300">huỷ</button>
       </div>
       <p className="text-[12px] text-gray-600">
         Tạo kèm một thư mục và file {'AGENTS.md'} — agent đọc nó trước khi làm.
+        {' '}Chọn loại thì plugin của loại đó được ghi sẵn vào {'bomclaw.json'}.
       </p>
     </div>
   )
