@@ -182,6 +182,86 @@ func TestPluginsHubDoesNotBrowseAFolderLinkedOut(t *testing.T) {
 	}
 }
 
+// A plugin folder, or the folder holding it, swapped for a link out after the
+// hub found the plugin: the hub reads the folder it found, never where the
+// link leads now — not its listing, not a file.
+func TestPluginsHubReadsOnlyTheFolderItFound(t *testing.T) {
+	for _, tc := range []struct{ name, plugins, swap string }{
+		{"a project plugin's folder", ".agents/plugins", "forge"},
+		{"the project's plugins folder", ".agents/plugins", "."},
+		{"an agent plugin's folder", "plugins", "forge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, wsA, _ := hubFixture(t)
+			parent := filepath.Join(wsA, filepath.FromSlash(tc.plugins))
+			dir := filepath.Join(parent, "forge")
+			writePlugin(t, dir, "name: forge\n")
+			if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("found\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			outside := t.TempDir()
+			there := filepath.Join(outside, "forge")
+			writePlugin(t, there, "name: forge\n")
+			for name, body := range map[string]string{"notes.md": "OUTSIDE\n", "stolen.txt": "OUTSIDE\n"} {
+				if err := os.WriteFile(filepath.Join(there, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink(there, filepath.Join(t.TempDir(), "probe")); err != nil {
+				t.Skipf("no symlinks here: %v", err)
+			}
+
+			// What is swapped: the plugin's folder, or the plugins folder it
+			// is in. The original is moved aside, not deleted, so whatever the
+			// hub holds open of it is still there to read.
+			swapped, target := dir, there
+			if tc.swap == "." {
+				swapped, target = parent, outside
+			}
+			aside := swapped + ".aside"
+			swap := func() {
+				if err := os.Rename(swapped, aside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, swapped); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore := func() {
+				beforePluginRead = nil
+				if _, err := os.Lstat(aside); err == nil {
+					os.Remove(swapped)
+					if err := os.Rename(aside, swapped); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			t.Cleanup(restore)
+
+			beforePluginRead = swap
+			raw, _ := json.Marshal(map[string]any{"agent_id": "bomclaw", "name": "forge"})
+			out, err := handlePluginFiles(deps, raw)
+			restore()
+			if strings.Contains(string(out), "stolen.txt") {
+				t.Errorf("the hub listed the folder the link leads to: %s", out)
+			} else if err != nil || !strings.Contains(string(out), `"path":"notes.md"`) {
+				t.Errorf("tree of the folder found: %s %v", out, err)
+			}
+
+			beforePluginRead = swap
+			raw, _ = json.Marshal(map[string]any{"agent_id": "bomclaw", "name": "forge", "path": "notes.md"})
+			out, err = handlePluginFiles(deps, raw)
+			restore()
+			if strings.Contains(string(out), "OUTSIDE") {
+				t.Fatalf("the hub read a file where the link leads: %s", out)
+			}
+			if err != nil || !strings.Contains(string(out), `"body":"found\n"`) {
+				t.Fatalf("read in the folder found: %s %v", out, err)
+			}
+		})
+	}
+}
+
 // Skills are managed from the plugins hub now: each plugin lists its skills
 // with the edited mark, and a removed default is offered back.
 func TestPluginsHubManagesSkills(t *testing.T) {

@@ -285,6 +285,26 @@ func Load(agentWorkspace, turnWorkspace string, opts ...LoadOption) *Kit {
 	return k
 }
 
+// Pin opens p's folder again, the way Load opened it, for a reader that
+// comes after Load — the hub browsing a plugin. ws is the workspace p was
+// loaded from. A project's plugin, or a bare skill, is pinned from ws: a link
+// on the way that leaves it is ErrOutside, whatever the folder was when Load
+// looked. An agent's own plugin is pinned wherever its links lead, as Load
+// pins it. Read everything through the returned handle (TreeIn, ReadFileIn),
+// never p.Dir again: the path can be made to lead somewhere else between two
+// opens, the handle cannot. The caller closes it.
+func Pin(ws string, p *Plugin) (*os.Root, error) {
+	switch {
+	case p == nil || p.Dir == "":
+		return nil, fmt.Errorf("plugins: no folder to open")
+	case p.Outside:
+		return nil, fmt.Errorf("plugins: %s %w", p.Name, within.ErrOutside)
+	}
+	pn := &pinner{projects: map[string]*os.Root{}}
+	defer pn.close()
+	return pn.pin(ws, p.Dir, p.Scope == ScopeProject || p.Kind == KindSkill)
+}
+
 // pinner pins plugin folders for one Load, and the project folders they are
 // pinned from.
 type pinner struct {
