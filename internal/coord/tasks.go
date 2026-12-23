@@ -157,6 +157,10 @@ type SessionRef struct {
 	Provider  string `json:"provider"`
 	SessionID string `json:"session_id"`
 	Account   string `json:"account,omitempty"`
+	// ContextTokens is how big the conversation was at the end of the run
+	// that recorded it: what resuming it costs once the provider's prompt
+	// cache has expired (taskrunner.coldResume).
+	ContextTokens int `json:"context_tokens,omitempty"`
 }
 
 // ParseSessionRef decodes tasks.session_ref; empty or malformed yields a zero ref.

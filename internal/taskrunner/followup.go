@@ -251,7 +251,7 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	span.End(reply.String(), sendErr)
 	slog.Close()
 
-	if ref := (coord.SessionRef{Provider: r.llm.Name(), SessionID: sess.GetSessionID(), Account: sess.GetAccount()}); ref.SessionID != "" {
+	if ref := (coord.SessionRef{Provider: r.llm.Name(), SessionID: sess.GetSessionID(), Account: sess.GetAccount(), ContextTokens: sess.LastContextTokens()}); ref.SessionID != "" {
 		if err := r.db.SetTaskSessionRef(task.ID, ref); err != nil {
 			log.Printf("taskrunner: follow-up %s: keep session: %v", f.ID, err)
 		}
