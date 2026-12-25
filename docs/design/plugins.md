@@ -129,10 +129,14 @@ with `os.ReadFile`.
 - **In-process plugin code.** A broken plugin can fail a turn, never the
   gateway. Plugin code runs as commands or MCP servers in the turn's own
   process group.
-- **Prompt-cache-aware catalog diffing.** claude re-sends the appended prompt
-  every turn and it is cached as a prefix. codex and opencode fold the prompt
-  into the first message of a thread, so a plugin change reaches their prompt
-  on the next new thread. Env and MCP changes reach them on the next turn.
+- **Prompt-cache-aware catalog diffing.** No backend re-reads the prompt of a
+  conversation that exists. claude records it on the first request and replays
+  it on every resume until the conversation is compacted
+  (`--system-prompt-snapshot`); codex and opencode fold it into the first
+  message of a thread. Env and MCP changes reach every backend on the next
+  turn. What a resumed conversation is told instead is in
+  [Plugins by project](#plugins-by-project-2026-12-23), under *A conversation
+  that began with other plugins*.
 
 ## Install and the hub (2026-11-04, `feat/plugins-hub`)
 
@@ -233,6 +237,10 @@ Rules:
 
 ## Global and per-project plugins (2026-11-05)
 
+*Superseded where `plugins.project_scoped` is on (all three agents since
+2026-12-23): see [Plugins by project](#plugins-by-project-2026-12-23). This is
+how a turn loads with the flag off.*
+
 A plugin in an agent's workspace is global: every turn loads it, whatever the
 room. On 2026-11-05 agent 1 carried the film kit (6 skills and a prompt) and
 five game skills into ch_trading and every other room. Two ways to make a
@@ -251,3 +259,65 @@ plugin per project:
 
 The pin is per agent, like every other switch. Trust is still by name, so
 trusting an installed plugin also trusts a project plugin of the same name.
+
+## Plugins by project (2026-12-23)
+
+Plan and the numbers behind it: wiki `ch_kien-truc-dashboard`,
+`plans/plugin-theo-du-an.md`. PRs #385, #386, #388, #390, #392, #405, #408, #410. Behind
+`plugins.project_scoped` (default off; on for all three agents here). With the
+flag off a turn loads exactly what it did before (`TestFlagOffMatchesBefore`).
+
+**Three tiers** (`internal/plugins/project.go`):
+
+| Tier | What | Loads |
+|---|---|---|
+| Core | `artifacts`, `browser`, `channels`, `plugins`, `projects`, `wiki` | every turn, DM included |
+| Library | the other bundled plugins (preview, publish, connectors, business), what an agent installed or wrote, and the machine library `~/.bomclaw/plugins/<name>@<ref>` (`$BOMCLAW_PLUGIN_LIBRARY`) | only where the project lists it in `bomclaw.json` `"plugins"`, or where the agent marked it `global:` in its `plugins.yaml` |
+| Repo | `plugins/` or `.agents/plugins/` in the project's repo | turns in that project, every agent |
+
+Anything else is `available`: not loaded, and named once in the prompt
+("Có trong thư viện, không nạp ở đây: … Bật: `bomclaw plugins enable <tên>
+--project <phòng>`"), so the agent knows it exists. `only:` pins and the
+`elsewhere` status are what the flag-off path still uses.
+
+**Declaring.** `bomclaw.json` `"plugins"` holds names, or objects with a git
+`source` and `ref` that the gateway fetches once into the machine library.
+`bomclaw plugins enable|disable <name> --project <room|folder>` and the
+dashboard's project Plugins panel edit that key and leave the others alone.
+The file is read bounded and inside the project (`plugins.ReadProjectFile`).
+
+**Trust is the project's.** coord `project_plugin_trust(channel_id, plugin,
+fingerprint, trusted_by, trusted_at, notified_fingerprint)`: one decision for
+every agent in the project, tied to a sha256 of the plugin's manifest and the
+code it runs (`plugins.Fingerprint`). When the code changes (a `git pull` of a
+vendored plugin included) the plugin is loaded without its code, and the room
+is told once (`AnnounceStaleTrust`). `bomclaw plugins trust <name> --project
+<room>`, or the panel. The agent's own trust list (by name) covers only its
+own folder's plugins, never the repo's or the machine library's. Old trust by
+name was moved into the table once (`MigratePluginTrust`, `trusted_by =
+migrated:<agents>`).
+
+**Settings** of a project's plugin are the project's
+(`projects.plugins.config`), shown as such; see *Trust* above for which
+settings reach which code.
+
+**A conversation that began with other plugins** (2026-12-25,
+`internal/plugins/drift.go`). A conversation's prompt is written once (see
+*Deliberately not ported*), but the kit's MCP servers, commands and
+environment are this turn's. Without help, turning a plugin on or off for a
+project gave an existing conversation tools no skill explained, or a skill for
+a tool it no longer had, until compaction or rotation. So each agent keeps
+`<workspace>/.bomclaw/conversation-plugins.json`: per conversation (CLI
+session or thread id), the active plugins its prompt was last told about and
+whether each one's code ran. A resumed turn whose kit differs carries one
+`[system]` paragraph after the message: what is now loaded (with the skill
+file to read and the MCP servers it brings), what is no longer loaded, and
+whose code was turned on or off by trust. It is recorded only once the turn
+went through, so a failed turn's note is said again; a slash command carries
+none (text after `/goal clear` would make it a goal), and the next turn does. A conversation
+with no record (begun before 2026-12-25) is told the current set once. All
+three backends do this through `chat.PluginNote`. Entries are dropped after
+60 days unseen, and at most 2000 are kept. A change to a skill's text, as
+opposed to the set of plugins, is not covered: that still waits for
+compaction or rotation.
+

@@ -44,6 +44,8 @@ layout: default
 - Dashboard logins move to the shared coord database; the old single account is imported as the operator (`owner`). Sign in once again after upgrading.
 
 ### Fixed
+- **A conversation is told when its plugins change.** A conversation's prompt is written once, so turning a plugin on or off for a project (or a trust that lapsed) gave an existing conversation tools no skill explained, or a skill for a tool it no longer had. A resumed turn whose plugins differ from what its prompt was written with now carries one `[system]` paragraph saying what is loaded now and what is not; once per change, on claude, codex and opencode. See [Plugins](design/plugins.html).
+- The project Plugins panel's suggestions read `bomclaw.json` bounded and inside the project, like every other read of it.
 - **An agent's `@peer` in a room reply now wakes the peer.** The reply is written over the agent's progress line, and only a freshly posted message recorded mentions — the peer was rung with nothing to find.
 - The "context is large, save notes" flush fired on the first turn of every session: it compared against a figure summed over every request of the turn. It uses the last request's size.
 - The dashboard's stop now stops a turn the dashboard started.

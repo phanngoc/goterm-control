@@ -741,7 +741,9 @@ func isBundled(name string) bool { return slices.Contains(skills.DefaultNames(),
 // projectPluginHints are the plan's suggestions (§3.2): the project file
 // configures something whose plugin the project has not turned on.
 func projectPluginHints(dir string, rows map[string]*ProjectPluginRow) []string {
-	raw, err := os.ReadFile(plugins.ProjectFileFor(dir))
+	// The repo's file, so bounded and inside the project like every other
+	// read of it (plugins.ReadProjectFile), never followed out by a symlink.
+	raw, err := plugins.ReadProjectFile(filepath.Dir(plugins.ProjectFileFor(dir)))
 	if err != nil {
 		return nil
 	}
