@@ -21,9 +21,11 @@ import (
 // So the turn records itself. A mention that turns out to be work — it reaches
 // for a tool, or runs long — opens a task for it: on the room's board, carried
 // by the agent doing it, closed with the reply. A quick answer never becomes
-// one. The task is a record, not a queue entry — until its turn runs out of
-// time (HandOffMentionTask, below): the reply in the thread is its report, and the run under it is what the economics report
-// counts as task work.
+// one. The task is a record, not a queue entry: the reply in the thread is its
+// report, and the run under it is what the economics report counts as task
+// work. Its lease is renewed by the turn while it runs (RoomTurn.heartbeat),
+// and a turn cut off by a restart is resumed in its thread, under the same
+// record (resume.go in gateway).
 
 // KindMention marks a task that records a mention turn rather than queues one.
 const KindMention = "mention"
@@ -67,14 +69,15 @@ func (db *DB) OpenMentionTask(m ChannelMessage, agent, traceID string) (*Task, e
 	}
 	// Working from the first moment, carried by this agent, and already
 	// "reported": its reply lands in the thread, which is where the person
-	// who asked is reading. The long lease is only a guard — ClaimTask skips
-	// this kind until HandOffMentionTask queues it, so no runner picks up a
-	// turn that is still running.
+	// who asked is reading. ClaimTask skips this kind while it is a record, so
+	// no runner picks up a turn that is still running. The lease is a task
+	// run's, kept fresh by the turn (RoomTurn.heartbeat): until 2026-12-25 it
+	// was a fixed day, which a turn with no time limit can outlive.
 	now := time.Now()
 	if _, err := db.conn.Exec(`UPDATE tasks SET state = ?, claimed_by = ?, attempts = 1,
 			lease_until = ?, reported_at = ?, trace_id = ?, updated_at = ?
 		WHERE id = ?`,
-		TaskWorking, agent, ts(now.Add(24*time.Hour)), ts(now), traceID, ts(now), t.ID); err != nil {
+		TaskWorking, agent, ts(now.Add(DefaultLease)), ts(now), traceID, ts(now), t.ID); err != nil {
 		return nil, fmt.Errorf("start mention task %s: %w", t.ID, err)
 	}
 	_ = db.appendEvent(t.ID, agent, TaskSubmitted, TaskWorking, "opened from a mention in "+m.ChannelID)
@@ -101,19 +104,13 @@ func (db *DB) CloseMentionTask(taskID, agent string, ok bool, result string) err
 	return err
 }
 
-// A mention turn has eight minutes; a task has as many fifteen-minute runs as
-// it needs. Until 2026-11-15 a turn that ran out of its eight minutes closed
-// its record as failed, in the middle of the work, with a note telling the
-// owner to send it again as a task. The record WAS a task by then — on the
-// board, with "attempt 1/3 · run 1/20" printed on it — and the only run it
-// ever got was the one that was cut off.
-//
-// So running out of time hands the record over instead: it goes into the
-// queue, pinned to the agent that was doing it, carrying the CLI session the
-// turn used, and the task runner resumes that conversation where it stopped.
-// It is still a mention task — it answers into the thread it was asked in,
-// which ConversationThread already finds — but from here on it is a queued
-// one, and HandedOff says so.
+// Until 2026-12-25 a turn that ran out of its eight minutes handed its record
+// to the task queue (HandOffMentionTask, now gone): pinned to the agent,
+// counted as a continuation, resumed by the task runner. Turns have no time
+// limit now and a restart resumes them in their thread, so nothing hands a
+// record off any more — but rows handed off before then, and those a task
+// pause or `task resume` hands off (taskpause.go, tasks.go), are still
+// ordinary queued work, and HandedOff says so.
 
 // HandedOff reports whether a mention task has left its turn for the queue.
 // Before that it is a record of a turn: no runner may claim it, and its
@@ -122,59 +119,39 @@ func (t *Task) HandedOff() bool {
 	return t != nil && t.Kind == KindMention && t.Continuations > 0
 }
 
-// HandOffMentionTask moves a mention task whose turn ran out of time into the
-// queue: submitted, pinned to agent, carrying ref so the next run resumes the
-// same CLI conversation, with checkpoint as the note on where it stopped. The
-// turn's run is closed as timed out. The attempt is given back, as FinishRun
-// does for a run that timed out with progress: running out of time is not a
-// failure, and three of them must not fail the task.
-func (db *DB) HandOffMentionTask(taskID, agent string, ref SessionRef, checkpoint string) (*Task, error) {
-	tx, err := db.conn.Begin()
+// OpenMentionRecord is the record of a turn answering messageID that is still
+// open under agent — one a restart cut off, which the next turn on that line
+// resumes. nil when there is none.
+func (db *DB) OpenMentionRecord(messageID, agent string) *Task {
+	var id string
+	if err := db.conn.QueryRow(`SELECT id FROM tasks
+		WHERE context_id = ? AND kind = ? AND state = ? AND claimed_by = ? AND continuations = 0`,
+		mentionContext(messageID), KindMention, TaskWorking, agent).Scan(&id); err != nil {
+		return nil
+	}
+	t, err := db.GetTask(id)
 	if err != nil {
-		return nil, fmt.Errorf("hand off %s: %w", taskID, err)
+		return nil
 	}
-	defer tx.Rollback()
-
-	now := time.Now()
-	res, err := tx.Exec(`UPDATE tasks SET state = ?, assigned_to = ?, lease_until = ?,
-			attempts = max(attempts - 1, 0), continuations = continuations + 1,
-			session_ref = ?, checkpoint = ?, updated_at = ?
-		WHERE id = ? AND kind = ? AND state = ? AND claimed_by = ?`,
-		TaskSubmitted, agent, ts(now), ref.String(), checkpoint, ts(now),
-		taskID, KindMention, TaskWorking, agent)
-	if err != nil {
-		return nil, fmt.Errorf("hand off %s: %w", taskID, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// Canceled from the board meanwhile, or not this agent's: either way
-		// not ours to requeue.
-		return nil, fmt.Errorf("hand off %s: %w", taskID, ErrTaskFinished)
-	}
-	if _, err := tx.Exec(`UPDATE task_runs SET liveness = ?, ended_at = ?, note = ?
-		WHERE task_id = ? AND liveness = ?`,
-		RunTimedOut, ts(now), "reply window ran out; continued in the queue", taskID, RunRunning); err != nil {
-		return nil, fmt.Errorf("hand off %s: close run: %w", taskID, err)
-	}
-	if _, err := tx.Exec(`INSERT INTO task_events (task_id, agent_id, from_state, to_state, note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, taskID, agent, TaskWorking, TaskSubmitted,
-		"reply window ran out; handed to the task queue", ts(now)); err != nil {
-		return nil, fmt.Errorf("hand off %s: event: %w", taskID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("hand off %s: %w", taskID, err)
-	}
-	return db.GetTask(taskID)
+	return t
 }
 
-// CloseStaleMentionTask fails the open record for a mention that will not be
-// answered (skipped as too old), so it does not sit on the board as working.
-func (db *DB) CloseStaleMentionTask(messageID, agent string) {
+// CloseOpenMentionTask fails the open record for a mention that will not be
+// answered after all — skipped as too old, or at its thread's turn cap after
+// a restart — so it does not sit on the board as working.
+func (db *DB) CloseOpenMentionTask(messageID, agent, why string) {
 	var id string
 	if err := db.conn.QueryRow(`SELECT id FROM tasks WHERE context_id = ? AND kind = ? AND state = ?`,
 		mentionContext(messageID), KindMention, TaskWorking).Scan(&id); err != nil {
 		return
 	}
-	_ = db.CloseMentionTask(id, agent, false, "the turn was interrupted and the mention went stale")
+	_ = db.CloseMentionTask(id, agent, false, why)
+}
+
+// CloseStaleMentionTask fails the open record for a mention skipped as too
+// old.
+func (db *DB) CloseStaleMentionTask(messageID, agent string) {
+	db.CloseOpenMentionTask(messageID, agent, "the turn was interrupted and the mention went stale")
 }
 
 // mentionTitle is the first line of the ask, without the @names that only

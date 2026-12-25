@@ -74,18 +74,16 @@ const (
 	// that grows into a manual costs on each one; past this the agent reads
 	// the file itself.
 	MaxProjectBriefRunes = 6000
-
-	// mentionTurnTimeout bounds one reply. A channel turn is a conversation,
-	// not a task — but conversations here routinely involve reading a few
-	// files, and three minutes turned out to be shorter than an ordinary
-	// answer: an agent asked to set something up spent its whole budget on
-	// the setting up. Eight is long enough for real tool work and still well
-	// under the task lane's fifteen, which is where genuinely long work goes.
-	//
-	// The cost is real and worth stating: the watcher answers one mention at a
-	// time, so a turn using its whole budget holds up the next question.
-	mentionTurnTimeout = 8 * time.Minute
 )
+
+// A room turn has no time limit. Until 2026-12-25 one was cut at eight
+// minutes, killed, and handed to the task queue, where the rest of it could
+// wait hours behind another task for the few minutes it still needed (16 cuts
+// in the month before, 10 of them waiting 1.6 to 11 hours). The limit was
+// there because the watcher answered one mention at a time; now threads run
+// side by side (dispatch.go), a turn runs until it is done, and only a person
+// (■ Dừng, steering), the credit cap or the gateway stopping end one early —
+// and a stop by the gateway is picked up again in the thread (resume.go).
 
 // MentionWatcher answers the mentions addressed to one agent.
 //
@@ -213,6 +211,10 @@ func (w *MentionWatcher) Start(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(mentionPoll)
 		defer t.Stop()
+		// At once, not at the first poll: a turn the last restart cut off
+		// resumes now (resume.go), and lines that came in while the gateway
+		// was down are answered.
+		w.dispatch(ctx)
 		for {
 			select {
 			case <-ctx.Done():
@@ -243,14 +245,19 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 		}
 	}
 
-	if age := time.Since(m.CreatedAt); age > StaleMention {
+	// A turn on this line that a restart cut off, to be resumed (resume.go).
+	resumed := w.deps.Coord.OpenMentionRecord(m.ID, w.deps.AgentID)
+
+	// Old is old unless a turn on it was still working when the gateway
+	// stopped: a long job asked yesterday is resumed, not dropped.
+	if age := time.Since(m.CreatedAt); age > StaleMention && resumed == nil {
 		w.deps.Coord.CloseStaleMentionTask(m.ID, w.deps.AgentID)
 		clear(fmt.Sprintf("skipped a mention %s old", age.Round(time.Hour)))
 		return
 	}
 
 	if w.isOwnerDirect(m) {
-		w.answerDirect(ctx, m, key)
+		w.answerDirect(ctx, m, key, resumed)
 		return true
 	}
 
@@ -262,6 +269,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	}
 	if mem.Turns >= MaxThreadTurns {
 		w.sayCapReached(m, thread)
+		w.deps.Coord.CloseOpenMentionTask(m.ID, w.deps.AgentID, "the thread reached its turn cap before the turn could resume")
 		clear(fmt.Sprintf("thread %s is at its %d-turn cap", thread, MaxThreadTurns))
 		return
 	}
@@ -306,16 +314,17 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	if mem.SessionID != "" && mem.Provider == w.deps.ProviderName {
 		sess.SetSessionID(mem.SessionID)
 		sess.SetProvider(mem.Provider)
+	} else if ref := resumedSession(resumed, w.deps.ProviderName); ref != "" {
+		sess.SetSessionID(ref) // written on the record before the thread's memory was
+		sess.SetProvider(w.deps.ProviderName)
 	}
 
-	// A /goal is a job of many turns, not a reply: it gets the goal's own
-	// time limit, and goes to the CLI as typed rather than wrapped in the
-	// room's context — the CLI only sees a command at the start of a message.
+	// A /goal is a job of many turns, not a reply: it goes to the CLI as
+	// typed rather than wrapped in the room's context — the CLI only sees a
+	// command at the start of a message.
 	goalText, isGoal := goalLine(m.Body)
-	timed, cancelTimeout := context.WithTimeout(ctx, w.turnTimeout(isGoal))
-	defer cancelTimeout()
-	turnCtx, cancel := context.WithCancelCause(timed)
-	defer cancel(nil)
+	turnCtx, cancel, endTurn := w.turnContext(ctx, isGoal)
+	defer endTurn()
 
 	// Build the prompt BEFORE announcing anything. The progress line is a
 	// message from this agent, so posting it first would make the thread look
@@ -354,12 +363,27 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 		// The keyword was for the router, not the model.
 		prompt = strings.Replace(prompt, strings.TrimSpace(m.Body), bt.Text, 1)
 	}
+	if resumed != nil && !isGoal {
+		prompt = resumeNote + prompt
+	}
 
 	// Everything the room sees — the progress line, the task a long turn
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
 	rt := OpenRoomTurn(w.deps, m, thread, sess.CurrentTrace)
 	rt.WatchInterrupts(cancel)
-	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
+	rt.TrackSession(sessionRefOf(w.deps, sess))
+	if resumed != nil {
+		rt.Resume()
+	}
+	// The thread's session is written down the moment the CLI names it, not
+	// only when the turn ends: a restart then resumes even a first turn.
+	sess.OnSessionID(func(id string) {
+		if err := w.deps.Coord.NoteThreadSession(thread, w.deps.AgentID, w.deps.ProviderName, id); err != nil {
+			log.Printf("mentions: note thread session %s: %v", thread, err)
+		}
+		rt.NoteSession()
+	})
+	defer sess.OnSessionID(nil)
 	bt.Arm(sess, cancel)
 	rt.Bill(bt, sess)
 	// `bomclaw artifact put` with no --task files under this mention's task.
@@ -535,8 +559,11 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 		"page — attach it with `bomclaw artifact put --task <task> --file <path> --title <what it is>`. "+
 		"A path in prose is findable for about a day; an artifact is findable by id, survives the file "+
 		"moving, and is what the next agent asked to review it will open.\n")
-	fmt.Fprintf(&b, "If you are asked for a task, or this asks for work longer than one reply can carry, "+
-		"open ONE task for the whole request — not one per step, and none for its review or its deploy; "+
+	b.WriteString("This turn has no time limit: do the whole request here, in this turn — the change, " +
+		"the tests, the PR, the merge, the deploy, and the report back in this thread. A long job does not " +
+		"need a task to be allowed to finish.\n")
+	fmt.Fprintf(&b, "Open a task only when you are asked for one, or to hand a part to a peer: ONE task for "+
+		"the whole request — not one per step, and none for its review or its deploy; "+
 		"whoever takes it does those too. Work nobody asked for is a line in your reply, not a task. Open it with "+
 		"`bomclaw task new --thread %s --acceptance \"<what makes this done>\"`. "+
 		"The --thread is what keeps the work attached to this conversation: the thread shows "+

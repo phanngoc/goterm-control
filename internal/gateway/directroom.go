@@ -36,8 +36,9 @@ func (w *MentionWatcher) isOwnerDirect(m coord.ChannelMessage) bool {
 }
 
 // answerDirect runs one Direct-room line as a turn of the owner's conversation
-// and answers it in the line's thread. key is the conversation (dispatch.go).
-func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessage, key string) {
+// and answers it in the line's thread. key is the conversation (dispatch.go);
+// resumed is the record of a turn on this line a restart cut off, or nil.
+func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessage, key string, resumed *coord.Task) {
 	clear := func() {
 		if _, err := w.deps.Coord.MarkMentionsRead(coord.MemberAgent, w.deps.AgentID, []string{m.ID}); err != nil {
 			log.Printf("direct: clear %s: %v", m.ID, err)
@@ -70,12 +71,20 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	if isGoal {
 		body = goalText
 	}
-	timed, cancelTimeout := context.WithTimeout(chat.FromDirectRoom(ctx), w.turnTimeout(isGoal))
-	defer cancelTimeout()
-	turnCtx, cancel := context.WithCancelCause(timed)
-	defer cancel(nil)
+	turnCtx, cancel, endTurn := w.turnContext(chat.FromDirectRoom(ctx), isGoal)
+	defer endTurn()
 	rt.WatchInterrupts(cancel)
-	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
+	rt.TrackSession(sessionRefOf(w.deps, sess))
+	if resumed != nil {
+		rt.Resume()
+	}
+	// The conversation's session is saved the moment the CLI names it, so a
+	// restart resumes it rather than starting over.
+	sess.OnSessionID(func(string) {
+		w.deps.Sessions.SaveNow()
+		rt.NoteSession()
+	})
+	defer sess.OnSessionID(nil)
 
 	// The owner's own conversation: the default workspace, never refused for
 	// credit, routed only as far as router.internal_mode says (or a keyword).
@@ -86,6 +95,9 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	bt.Apply(sess)
 	if !isGoal && bt.Decision.Keyword != router.KeyNone {
 		body = bt.Text
+	}
+	if resumed != nil && !isGoal {
+		body = resumeNote + body // a /goal must stay first to be a command
 	}
 	bt.Arm(sess, cancel)
 	rt.Bill(bt, sess)

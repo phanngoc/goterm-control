@@ -469,11 +469,12 @@ func runGateway(args []string) {
 			// agent was running when it stopped is held by a ten-minute lease
 			// that nothing will touch until it lapses — and the reclaim then
 			// charges it an attempt it never got to use. Put it straight back
-			// in the queue with the attempt returned.
+			// in the queue with the attempt returned; a room turn is kept for
+			// the mention watcher, which resumes it in its thread.
 			if freed, err := coordDB.ReleaseInterruptedRuns(cfg.Agent.ID); err != nil {
 				log.Printf("coord: release interrupted runs: %v", err)
 			} else if len(freed) > 0 {
-				log.Printf("coord: requeued %d task(s) interrupted by the last restart: %s",
+				log.Printf("coord: released %d task(s) interrupted by the last restart: %s",
 					len(freed), strings.Join(freed, ", "))
 			}
 			// Same for the trace: a run this agent had open when it stopped

@@ -825,16 +825,17 @@ func TestAnAbandonedTurnStopsWriting(t *testing.T) {
 	}
 }
 
-// And a timeout says what to do about it: "deadline exceeded" is not something
-// a person can act on.
-func TestATimeoutSuggestsATask(t *testing.T) {
+// The one deadline left is claude.goal_timeout, set on purpose; running into
+// it says how to go on, not "deadline exceeded".
+func TestAGoalTimeoutSaysHowToGoOn(t *testing.T) {
 	turn := &recordingTurn{err: context.DeadlineExceeded}
 	deps, cdb := mentionTestDeps(t, turn)
 	deps.Sessions = session.NewManager(nil)
+	deps.GoalTimeout = time.Hour
 
 	root, _, err := cdb.PostMessage(coord.NewChannelMessage{
 		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
-		Body: "việc dài", Notify: []coord.Member{{Kind: coord.MemberAgent, ID: "bomclaw2"}},
+		Body: "/goal tất cả test pass", Notify: []coord.Member{{Kind: coord.MemberAgent, ID: "bomclaw2"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -848,79 +849,63 @@ func TestATimeoutSuggestsATask(t *testing.T) {
 			said = m.Body
 		}
 	}
-	if !strings.Contains(said, "task") {
-		t.Errorf("a timeout should point at the lane that can finish it: %q", said)
+	if !strings.Contains(said, "goal_timeout") || !strings.Contains(said, "tiếp") {
+		t.Errorf("the note should name the limit and how to go on: %q", said)
 	}
-	if strings.Contains(said, "deadline exceeded") {
-		t.Errorf("the raw error is not an instruction: %q", said)
+	if strings.Contains(said, "deadline exceeded") || strings.Contains(said, "8m0s") {
+		t.Errorf("the raw error, or the old limit, reached the room: %q", said)
 	}
 }
 
-// A turn that became work and then ran out of time is not a failed task: on
-// 2026-11-15 a job cut off at eight minutes — tests passing, one route left to
-// add — was closed as "failed", with the board still offering it attempts and
-// runs it would never get. It goes to the queue instead, still pinned to the
-// agent doing it, carrying the session it was working in.
-func TestATimedOutTaskContinuesInTheQueue(t *testing.T) {
-	turn := &recordingTurn{err: context.DeadlineExceeded, newID: "cli-long"}
-	turn.duringTurn = func(sink TurnSink) {
-		sink.NoteTool("Bash") // the turn reached for a tool: it is work now
-		sink.Write("Logic thuần + test pass. Giờ thêm route vào Worker.")
-	}
-	deps, cdb := mentionTestDeps(t, turn)
-	deps.Sessions = session.NewManager(nil)
-	poked := 0
-	deps.PokeTasks = func() { poked++ }
+// deadlineTurn records whether each turn it ran had a deadline.
+type deadlineTurn struct {
+	recordingTurn
+	dmu       sync.Mutex
+	deadlines []bool
+}
 
-	root, _, err := cdb.PostMessage(coord.NewChannelMessage{
-		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
-		Body: "làm hẳn trang picks", Notify: []coord.Member{{Kind: coord.MemberAgent, ID: "bomclaw2"}},
-	})
+func (d *deadlineTurn) RunTurn(ctx context.Context, sess *session.Session, chatID int64,
+	modelID, userText string, sink TurnSink) (*execution.RunResult, error) {
+	_, has := ctx.Deadline()
+	d.dmu.Lock()
+	d.deadlines = append(d.deadlines, has)
+	d.dmu.Unlock()
+	return d.recordingTurn.RunTurn(ctx, sess, chatID, modelID, userText, sink)
+}
+
+// A turn has no time limit: not a room line, not the owner's Direct room, not
+// a /goal. Until 2026-12-25 a room turn was cut at eight minutes and handed to
+// the task queue, where the rest of it could wait hours.
+func TestARoomTurnHasNoDeadline(t *testing.T) {
+	turn := &deadlineTurn{}
+	turn.reply, turn.newID = "ok", "s1"
+	deps, cdb := mentionTestDeps(t, &turn.recordingTurn)
+	deps.Turn = turn
+	deps.Sessions = session.NewManager(nil)
+
+	ownerSays(t, cdb, coord.GeneralChannelID, "", "@bomclaw2 refactor cả module")
+	ownerSays(t, cdb, coord.GeneralChannelID, "", "@bomclaw2 /goal tất cả test pass")
+	dm, err := cdb.EnsureOwnerDM("bomclaw2")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: dm.ID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "deploy giúp", Notify: []coord.Member{{Kind: coord.MemberAgent, ID: "bomclaw2"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	NewMentionWatcher(deps).sweep(context.Background())
 
-	tasks, err := cdb.ListTasks(coord.TaskFilter{})
-	if err != nil || len(tasks) != 1 {
-		t.Fatalf("want the one mention task, got %d (%v)", len(tasks), err)
+	turn.dmu.Lock()
+	defer turn.dmu.Unlock()
+	if len(turn.deadlines) != 3 {
+		t.Fatalf("%d turns ran, want 3", len(turn.deadlines))
 	}
-	task := tasks[0]
-	if task.State != coord.TaskSubmitted || !task.HandedOff() {
-		t.Fatalf("a timed-out task should be queued, not %s (continuations %d)", task.State, task.Continuations)
-	}
-	if task.AssignedTo != "bomclaw2" {
-		t.Errorf("the session lives with bomclaw2, so the task must stay pinned there: %q", task.AssignedTo)
-	}
-	if ref := coord.ParseSessionRef(task.SessionRef); ref.SessionID != "cli-long" || ref.Provider != "claude" {
-		t.Errorf("the next run must resume the turn's session, got %+v", ref)
-	}
-	if !strings.Contains(task.Checkpoint, "route vào Worker") {
-		t.Errorf("the checkpoint should carry where the turn stopped: %q", task.Checkpoint)
-	}
-	if poked == 0 {
-		t.Error("the task runner was not told there is work")
-	}
-
-	// The runner can now take it; the attempt the turn used was given back.
-	claimed, err := cdb.ClaimTask("bomclaw2")
-	if err != nil {
-		t.Fatalf("a handed-off mention task must be claimable: %v", err)
-	}
-	if claimed.ID != task.ID || claimed.Attempts != 1 {
-		t.Errorf("claimed %s at attempt %d, want %s at 1", claimed.ID, claimed.Attempts, task.ID)
-	}
-
-	// The thread says it continues, not that it failed.
-	thread, _ := cdb.ThreadMessages(root.ID)
-	var said string
-	for _, m := range thread {
-		if m.AuthorID == "bomclaw2" {
-			said = m.Body
+	for i, has := range turn.deadlines {
+		if has {
+			t.Errorf("turn %d ran with a deadline", i)
 		}
-	}
-	if !strings.Contains(said, task.ID) || strings.Contains(said, "Giao việc") {
-		t.Errorf("the thread should say the work carries on as %s: %q", task.ID, said)
 	}
 }
 

@@ -294,15 +294,20 @@ func openTurn(t *testing.T, db *DB, agent string) *Task {
 	return task
 }
 
-// 2026-12-01: four cards sat in the Queued column, the oldest for two weeks.
-// Each was a room turn a restart had cut off. The restart put it back as
-// "submitted" — and no runner may claim a turn's record, so nothing ever ran.
-func TestARestartHandsACutOffTurnToTheQueue(t *testing.T) {
+// A room turn a restart cuts off is resumed in its thread, not queued: the
+// queue is one task at a time, and a turn sent there could wait hours behind
+// another for the few minutes it still needed. Its record stays working, its
+// lease fresh, its session kept, and its line unread for the next watcher.
+func TestARestartKeepsACutOffTurnForItsThread(t *testing.T) {
 	db := testDB(t)
 	registerTestAgents(t, db, "bomclaw2")
 	task := openTurn(t, db, "bomclaw2")
-	if before, _ := db.UnreadMentions(MemberAgent, "bomclaw2", 10); len(before) != 1 {
-		t.Fatalf("%d unread mention(s) before the restart, want the one being answered", len(before))
+	if err := db.SetSessionRef(task.ID, "bomclaw2", task.Attempts, SessionRef{Provider: "claude", SessionID: "cli-1"}); err != nil {
+		t.Fatal(err)
+	}
+	// The gateway was down for longer than a lease.
+	if _, err := db.conn.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, ts(time.Now().Add(-time.Hour)), task.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	freed, err := db.ReleaseInterruptedRuns("bomclaw2")
@@ -312,27 +317,51 @@ func TestARestartHandsACutOffTurnToTheQueue(t *testing.T) {
 	if len(freed) != 1 || freed[0] != task.ID {
 		t.Fatalf("freed %v, want the turn that was in flight", freed)
 	}
+	got, _ := db.GetTask(task.ID)
+	if got.State != TaskWorking || got.HandedOff() || got.ClaimedBy != "bomclaw2" {
+		t.Fatalf("the record is %s (continuations %d, held by %q), want working, still the turn's", got.State, got.Continuations, got.ClaimedBy)
+	}
+	if !got.LeaseUntil.After(time.Now()) {
+		t.Errorf("lease %v is not fresh: something could reap the record before the watcher resumes it", got.LeaseUntil)
+	}
+	if ref := ParseSessionRef(got.SessionRef); ref.SessionID != "cli-1" {
+		t.Errorf("session ref %+v lost: the resumed turn would start over", ref)
+	}
+	if c, err := db.ClaimTask("bomclaw2"); err == nil {
+		t.Fatalf("the task queue claimed %s; the thread resumes it", c.ID)
+	}
+	if unread, _ := db.UnreadMentions(MemberAgent, "bomclaw2", 10); len(unread) != 1 {
+		t.Fatalf("%d unread mention(s), want the line the watcher resumes", len(unread))
+	}
+	if open := db.OpenMentionRecord(strings.TrimPrefix(task.ContextID, "mention_"), "bomclaw2"); open == nil || open.ID != task.ID {
+		t.Fatalf("OpenMentionRecord = %+v, want %s", open, task.ID)
+	}
+	// Its run is closed as interrupted; the resumed turn opens the next.
+	runs, _ := db.TaskRuns(task.ID)
+	if len(runs) != 1 || runs[0].Liveness != RunInterrupted {
+		t.Fatalf("runs = %+v, want the one interrupted", runs)
+	}
+}
 
-	got, err := db.ClaimTask("bomclaw2")
-	if err != nil {
-		t.Fatalf("the turn went back to the queue where nothing can claim it: %v", err)
-	}
-	if got.ID != task.ID {
-		t.Fatalf("claimed %s", got.ID)
-	}
-	if !got.HandedOff() {
-		t.Error("claimed, but still a turn's record: its follow-ups would go to a thread nobody is answering")
-	}
-	if !strings.Contains(got.Checkpoint, "restarted") {
-		t.Errorf("checkpoint %q does not say why this run is picking up someone else's work", got.Checkpoint)
-	}
-	// The queue answers it now; the mention must not be answered again too.
-	unread, err := db.UnreadMentions(MemberAgent, "bomclaw2", 10)
-	if err != nil {
+// A record whose line nobody will look at again — a turn the Telegram bot
+// started, whose line is not a mention — still goes to the queue, or nothing
+// would ever finish it.
+func TestARestartHandsAnUnwatchedTurnToTheQueue(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw2")
+	task := openTurn(t, db, "bomclaw2")
+	if _, err := db.MarkMentionsRead(MemberAgent, "bomclaw2", []string{strings.TrimPrefix(task.ContextID, "mention_")}); err != nil {
 		t.Fatal(err)
 	}
-	if len(unread) != 0 {
-		t.Errorf("%d mention(s) still unread — the turn would run a second time beside the task", len(unread))
+	if _, err := db.ReleaseInterruptedRuns("bomclaw2"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ClaimTask("bomclaw2")
+	if err != nil || got.ID != task.ID {
+		t.Fatalf("claim = %v, %v; want the turn, handed to the queue", got, err)
+	}
+	if !got.HandedOff() || !strings.Contains(got.Checkpoint, "restarted") {
+		t.Errorf("handed off = %v, checkpoint %q", got.HandedOff(), got.Checkpoint)
 	}
 }
 
@@ -356,9 +385,16 @@ func TestStrandedTurnsAreQueuedWhileFreshAndClosedWhenOld(t *testing.T) {
 		ts(time.Now().Add(-14*24*time.Hour)), old.ID); err != nil {
 		t.Fatal(err)
 	}
-	// And one still "working" a day after its turn died.
+	// And one still "working" a day after its turn last renewed its lease.
 	if _, err := db.conn.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`,
-		ts(time.Now().Add(-time.Hour)), dead.ID); err != nil {
+		ts(time.Now().Add(-25*time.Hour)), dead.ID); err != nil {
+		t.Fatal(err)
+	}
+	// One whose lease lapsed an hour ago is a restart or a Mac asleep with
+	// the turn in it, not a dead turn: it is left alone.
+	asleep := openTurn(t, db, "bomclaw2")
+	if _, err := db.conn.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`,
+		ts(time.Now().Add(-time.Hour)), asleep.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -382,6 +418,9 @@ func TestStrandedTurnsAreQueuedWhileFreshAndClosedWhenOld(t *testing.T) {
 			t.Errorf("%s is %s/%s, want failed/interrupted", id, c.State, c.FailReason)
 		}
 	}
+	if c, _ := db.GetTask(asleep.ID); c.State != TaskWorking {
+		t.Errorf("a record an hour behind on its lease was reaped (%s)", c.State)
+	}
 
 	// A turn that is simply running is nobody's to reap.
 	live := openTurn(t, db, "bomclaw2")
@@ -399,5 +438,50 @@ func TestStrandedTurnsAreQueuedWhileFreshAndClosedWhenOld(t *testing.T) {
 	again, err := db.ClaimTask("bomclaw2")
 	if err != nil || again.ID != old.ID {
 		t.Fatalf("after resume, claim = %v, %v; want the resumed turn", again, err)
+	}
+}
+
+// The session a turn runs under is written down as soon as the CLI names it,
+// without counting a turn: the cap counts turns that ended.
+func TestNoteThreadSessionDoesNotCountATurn(t *testing.T) {
+	db := testDB(t)
+	if err := db.NoteThreadSession("m_1", "bomclaw2", "claude", "cli-1"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := db.GetThreadSession("m_1", "bomclaw2")
+	if got.SessionID != "cli-1" || got.Turns != 0 {
+		t.Fatalf("after the CLI named it: %+v, want cli-1 and no turn counted", got)
+	}
+	if err := db.SaveThreadSession("m_1", "bomclaw2", "claude", "cli-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.NoteThreadSession("m_1", "bomclaw2", "claude", "cli-2"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = db.GetThreadSession("m_1", "bomclaw2")
+	if got.SessionID != "cli-2" || got.Turns != 1 {
+		t.Fatalf("after a turn and a new session: %+v, want cli-2 and one turn", got)
+	}
+}
+
+// A room turn's run is not "lost" because its record's lease lapsed for a
+// while — a Mac asleep with the turn in it. Only the mention reaper decides a
+// record is dead.
+func TestAnOrphanRunReapDoesNotTakeARoomTurn(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw2")
+	task := openTurn(t, db, "bomclaw2")
+	if _, err := db.conn.Exec(`UPDATE tasks SET lease_until = ? WHERE id = ?`, ts(time.Now().Add(-time.Hour)), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.conn.Exec(`UPDATE task_runs SET started_at = ? WHERE task_id = ?`, ts(time.Now().Add(-2*time.Hour)), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := db.ReapOrphanRuns(10 * time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("reaped %v: the turn's run was called lost while its record is working", ids)
 	}
 }

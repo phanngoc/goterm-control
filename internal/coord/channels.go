@@ -1033,6 +1033,29 @@ func (db *DB) SaveThreadSession(threadKey, agentID, provider, sessionID string) 
 	return nil
 }
 
+// NoteThreadSession writes down the session a turn is running under the
+// moment the CLI names it, without counting a turn (SaveThreadSession does
+// that when the turn ends). Before, the session was only written at the end:
+// a thread's first turn cut off by a restart had nothing to resume and began
+// again from nothing.
+func (db *DB) NoteThreadSession(threadKey, agentID, provider, sessionID string) error {
+	if sessionID == "" {
+		return nil
+	}
+	_, err := db.conn.Exec(`INSERT INTO channel_sessions
+		(thread_key, agent_id, provider, session_id, turns, updated_at)
+		VALUES (?, ?, ?, ?, 0, ?)
+		ON CONFLICT(thread_key, agent_id) DO UPDATE SET
+			provider   = excluded.provider,
+			session_id = excluded.session_id,
+			updated_at = excluded.updated_at`,
+		threadKey, agentID, provider, sessionID, ts(time.Now()))
+	if err != nil {
+		return fmt.Errorf("note thread session %s/%s: %w", threadKey, agentID, err)
+	}
+	return nil
+}
+
 // UpdateMessageBody rewrites a message in place.
 //
 // It exists for one thing: an agent working on an answer puts a line in the
