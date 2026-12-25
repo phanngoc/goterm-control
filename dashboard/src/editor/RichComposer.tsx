@@ -19,6 +19,9 @@ import { I, Sep, ToolButton } from './ui'
 //   Ctrl/⌘+Enter    send from inside a list or a code block, where Enter keeps
 //                   its ordinary job (next bullet, next line)
 //   @               pick an agent or a person
+//   Tab / Esc       handed to onTab / onEscape when given (queue a line, stop
+//                   the agent's turn); outside a list, a code block and the
+//                   @ menu, and only when they take it
 //
 // It takes the props ChatInput takes, so a chat surface swaps one for the
 // other. Enter during IME composition (Vietnamese Telex, Japanese, Korean)
@@ -43,14 +46,20 @@ interface Props {
   attachments?: ReactNode
   /** The draft has files, so it may be sent with no text. */
   hasFiles?: boolean
+  /** Tab outside a list or code block; return true when it was taken. */
+  onTab?: () => boolean
+  /** Esc with no menu open; return true when it was taken. */
+  onEscape?: () => boolean
+  /** Replaces the send arrow: the buttons for an agent that is mid-turn. */
+  actions?: ReactNode
 }
 
 const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer({
   value, onChange, onSend, placeholder = '', canSend = true, disabled, tools, autoFocus, className = '',
-  onFiles, attachments, hasFiles,
+  onFiles, attachments, hasFiles, onTab, onEscape, actions,
 }, ref) {
   // The editor is built once; what it calls lives in refs so it never goes stale.
-  const live = useRef({ onSend, onChange, onFiles, ready: false })
+  const live = useRef({ onSend, onChange, onFiles, onTab, onEscape, ready: false })
   // The placeholder says who a line goes to, which changes with the room
   // (a direct room's agent) after the editor exists: read it live, not once.
   const placeholderRef = useRef(placeholder)
@@ -75,6 +84,15 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
           return send()
         },
         'Mod-Enter': () => send(),
+        Tab: ({ editor }) => {
+          if (menuOpen.current || editor.view.composing) return false
+          if (editor.isActive('codeBlock') || editor.isActive('listItem') || editor.isActive('taskItem')) return false
+          return live.current.onTab?.() ?? false
+        },
+        Escape: () => {
+          if (menuOpen.current) return false
+          return live.current.onEscape?.() ?? false
+        },
         'Shift-Enter': ({ editor }) => editor.commands.setHardBreak(),
         'Mod-k': () => { setLinkText(''); setLinkOpen(true); return true },
       }
@@ -138,6 +156,8 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
   const empty = useEditorState({ editor, selector: s => s.editor?.isEmpty ?? true })
   live.current.onSend = () => { onSend(); requestAnimationFrame(() => editor?.commands.focus()) }
   live.current.onFiles = onFiles
+  live.current.onTab = onTab
+  live.current.onEscape = onEscape
   live.current.ready = canSend && !disabled && (!empty || !!hasFiles)
 
   const st = useEditorState({
@@ -243,20 +263,24 @@ const RichComposer = forwardRef<RichComposerHandle, Props>(function RichComposer
       {attachments}
       <EditorContent editor={editor} className="text-fg [--md-size:16px] sm:[--md-size:15px]" />
 
-      <div className="flex items-center gap-2 px-2 pb-2 pt-0.5">
+      <div className="flex flex-wrap items-center gap-2 px-2 pb-2 pt-0.5">
         <div className="flex min-w-0 shrink items-center gap-2 text-xs">{tools}</div>
+        {/* Only where Enter does not send: the one thing nobody would guess. */}
         <span className="hidden min-w-0 flex-1 truncate text-right text-[12px] text-fg-subtle select-none sm:block">
-          {st?.inBlock ? 'Ctrl/⌘+Enter để gửi' : 'Enter gửi · Shift+Enter xuống dòng'}
+          {st?.inBlock ? '⌘/Ctrl+Enter gửi' : ''}
         </span>
         <span className="flex-1 sm:hidden" />
-        <button
-          type="button" onClick={() => live.current.onSend()} disabled={!ready} title="Gửi (Enter)" aria-label="Gửi"
-          className="grid h-8 w-9 shrink-0 cursor-pointer place-items-center rounded-lg bg-accent text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-surface-hover disabled:text-fg-subtle"
-        >
-          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-            <path d="M10 3.5a.75.75 0 0 1 .53.22l5 5a.75.75 0 1 1-1.06 1.06l-3.72-3.72V16a.75.75 0 0 1-1.5 0V6.06L5.53 9.78a.75.75 0 0 1-1.06-1.06l5-5A.75.75 0 0 1 10 3.5Z" />
-          </svg>
-        </button>
+        {actions ?? (
+          <button
+            type="button" onClick={() => live.current.onSend()} disabled={!ready}
+            title="Gửi (Enter · Shift+Enter xuống dòng)" aria-label="Gửi"
+            className="grid h-8 w-9 shrink-0 cursor-pointer place-items-center rounded-lg bg-accent text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-surface-hover disabled:text-fg-subtle"
+          >
+            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
+              <path d="M10 3.5a.75.75 0 0 1 .53.22l5 5a.75.75 0 1 1-1.06 1.06l-3.72-3.72V16a.75.75 0 0 1-1.5 0V6.06L5.53 9.78a.75.75 0 0 1-1.06-1.06l5-5A.75.75 0 0 1 10 3.5Z" />
+            </svg>
+          </button>
+        )}
       </div>
     </div>
   )

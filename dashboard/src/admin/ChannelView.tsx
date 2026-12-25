@@ -22,6 +22,7 @@ import { ago, clock } from './format'
 import { AgentAvatar, AgentName, agentLook } from './AgentAvatar'
 import { personName, usePeople, type WorkspaceMember } from '../lib/session'
 import TaskSession, { ThreadSession } from './TaskSession'
+import { SendModeButtons, useSendModes, type SendMode } from '../components/SendModes'
 
 type Call = (method: string, params?: any) => Promise<any>
 
@@ -372,7 +373,12 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
   // Resolves true once the line is posted, so the box knows to let go of the
   // files it was holding.
-  const post = async (inThread: boolean, files: string[] = []): Promise<boolean> => {
+  //
+  // mode is how a reply reaches an agent that is mid-turn in the thread
+  // (components/SendModes): steer it into the turn, queue it for after, or
+  // cut the turn and answer it now. A thread that is a task's run takes it as
+  // a follow-up of that task; any other thread, as a line with `deliver`.
+  const post = async (inThread: boolean, files: string[] = [], mode: SendMode = 'send', followUpTask = ''): Promise<boolean> => {
     const typed = (inThread ? threadBody : body).trim()
     const text = [typed, attachmentBlock(files)].filter(Boolean).join('\n\n')
     if (!text || !active || sending.current) return false
@@ -382,6 +388,17 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     if (inThread && !threadRoot) return false
     sending.current = true
     try {
+      if (inThread && followUpTask && mode !== 'send') {
+        await call('tasks.followup', {
+          id: followUpTask, message: text,
+          ...(mode === 'queue' ? { queue: true } : mode === 'interrupt' ? { interrupt: true } : {}),
+        })
+        setThreadBody('')
+        // The line lives in the task's session now, not in this discussion.
+        setThreadTab('session')
+        await loadThread(threadRoot)
+        return true
+      }
       if (asTask && !inThread) {
         // A job, not a question: it goes on the board, the agent claims it,
         // and its card — title first, live session in its thread — appears
@@ -412,6 +429,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // else the @names in the body are the whole of the addressing.
         notify: dmAgent && named.length === 0 ? [dmAgent] : [],
         ...(inThread ? { thread_root: threadRoot } : {}),
+        ...(inThread && (mode === 'queue' || mode === 'interrupt') ? { deliver: mode } : {}),
       })
       if (inThread) setThreadBody(''); else setBody('')
       await loadMessages(active)
@@ -805,8 +823,12 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           || dmAgent
         const hasSession = runnerTask || !!threadAgent
         const tab = hasSession ? threadTab : 'talk'
+        // An agent is mid-turn here: its progress line is pinned under the
+        // thread (ThreadPane), or the thread's task is running.
+        const threadBusy = thread.slice(1).some(m => isProgressLine(m.body) && !!parseProgress(m.body))
+          || (runnerTask && rootTask?.state === 'working')
         return (
-        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full`}>
+        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:max-w-none`}>
           <header className="px-3 py-2 border-b border-line min-w-0">
             <div className="flex items-start gap-2">
               {rootTask ? (
@@ -890,11 +912,20 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           )}
           {/* Typing happens where you are reading. */}
           <Composer
-            value={threadBody} onChange={setThreadBody} onSend={files => post(true, files)}
+            value={threadBody} onChange={setThreadBody}
+            onSend={(files, mode) => post(true, files, mode, runnerTask ? rootTask!.id : '')}
             agents={agents} channel={active}
             // A reply that names nobody goes to the agents already answering here.
             fallback={threadAgent ? [threadAgent] : []}
             placeholder="Trả lời trong thread"
+            busy={threadBusy}
+            // ■ / Esc end a conversation turn. On a task's run a bare stop
+            // would cancel the task, so there it needs words (an interrupt).
+            onStop={runnerTask ? undefined : async () => {
+              const fail = await msgActions.stop(threadRoot)
+              if (fail) setErr(fail)
+              return !fail
+            }}
           />
           </>)}
         </aside>
@@ -1376,6 +1407,14 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
               </div>
             )}
             <PostedFiles files={posted.files} />
+            {/* Queued behind the turn in flight, the way Claude Code shows a
+                queued message: dim, until the agent starts answering it. */}
+            {m.deliver === 'queue' && (
+              <span title="Chờ lượt đang chạy xong rồi agent trả lời tin này"
+                className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-surface-sunken px-2 text-[11px] text-fg-subtle ring-1 ring-line">
+                ⏳ xếp hàng
+              </span>
+            )}
           </div>
         )}
 
@@ -1421,8 +1460,8 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
   )
 }
 
-function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask, channel }: {
-  value: string; onChange: (s: string) => void; onSend: (files: string[]) => Promise<boolean>
+function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask, channel, busy = false, onStop }: {
+  value: string; onChange: (s: string) => void; onSend: (files: string[], mode: SendMode) => Promise<boolean>
   /** Every agent there is, to tell an @agent from an @person in the text. */
   agents: string[]
   /** Who an unaddressed line goes to: a direct room's agent, a thread's. */
@@ -1432,14 +1471,28 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
   channel?: string
   /** When given, a "Giao việc" switch: send the line as a task, not a message. */
   asTask?: boolean; setAsTask?: (v: boolean) => void
+  /** An agent is mid-turn in this conversation: steer / queue / cut (SendModes). */
+  busy?: boolean
+  /** Ends that turn; resolves true when the stop was taken. */
+  onStop?: () => Promise<boolean>
 }) {
   // Pictures dropped or pasted here wait as chips until the line is sent. A
   // file still uploading holds the send back rather than going without it.
   const att = useAttachments(channel)
-  const send = async () => {
-    if (att.uploading) return
-    if (await onSend(att.paths)) att.clear()
+  const [sending, setSending] = useState(false)
+  const send = async (mode: SendMode) => {
+    if (att.uploading || sending) return false
+    setSending(true)
+    try {
+      const ok = await onSend(att.paths, mode)
+      if (ok) att.clear()
+      return ok
+    } finally {
+      setSending(false)
+    }
   }
+  const hasDraft = !!value.trim() || att.paths.length > 0
+  const modes = useSendModes({ busy, hasDraft: hasDraft && !att.uploading, send, stop: onStop })
   // Who this line will call, read from the text the way the server will read
   // it: the @agents named, or else whoever an unaddressed line goes to here.
   const named = useMemo(() => mentionedAgents(value, agents), [value, agents])
@@ -1448,7 +1501,9 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
   return (
     <div className="bg-surface px-4 pb-4 pt-1 max-md:px-2 max-md:pb-2">
       <RichComposer
-        value={value} onChange={onChange} onSend={send}
+        value={value} onChange={onChange} onSend={modes.enter}
+        onTab={modes.tab} onEscape={modes.escape}
+        actions={busy ? <SendModeButtons m={modes} sending={sending} disabled={!taskReady} /> : undefined}
         canSend={!att.uploading && taskReady}
         onFiles={att.add}
         hasFiles={att.paths.length > 0}
@@ -1465,8 +1520,9 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
               ))}
             </span>
           ) : agents.length > 0 && (
-            <span className={`text-xs ${asTask ? 'text-fuchsia-300' : 'text-fg-subtle'}`}>
-              {asTask ? 'gõ @ để chọn agent nhận việc' : 'gõ @ để gọi agent · không nhắc ai thì không bot nào bị gọi'}
+            <span className={`text-xs ${asTask ? 'text-fuchsia-300' : 'text-fg-subtle'}`}
+              title={asTask ? undefined : 'Tin không nhắc @agent nào thì không bot nào bị gọi'}>
+              {asTask ? '@ chọn agent nhận việc' : '@ gọi agent'}
             </span>
           )}
           {setAsTask && (

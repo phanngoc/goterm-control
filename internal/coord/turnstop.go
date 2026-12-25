@@ -27,23 +27,44 @@ func (db *DB) AddStop(key, author string) error {
 	return nil
 }
 
+// StopPending reports whether a stop is waiting under any of keys, without
+// taking it. The turn's own watcher takes it at its next poll (every couple
+// of seconds); until then a line typed after ■ Dừng must not be steered into
+// the turn — it would be marked read and die with it, answered by nobody.
+func (db *DB) StopPending(keys ...string) bool {
+	in, args := stopKeys(keys)
+	if in == "" {
+		return false
+	}
+	var n int
+	_ = db.conn.QueryRow(`SELECT count(*) FROM task_followups
+		WHERE state = ? AND mode = ? AND task_id IN (`+in+`)`,
+		append([]any{FollowUpQueued, FollowUpStop}, args...)...).Scan(&n)
+	return n > 0
+}
+
+// stopKeys is the IN list for keys, the empty ones left out.
+func stopKeys(keys []string) (string, []any) {
+	var args []any
+	for _, k := range keys {
+		if k != "" {
+			args = append(args, k)
+		}
+	}
+	if len(args) == 0 {
+		return "", nil
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", len(args)), ","), args
+}
+
 // TakeStop reports whether a stop is waiting under any of keys, and takes
 // it: one press stops one turn.
 func (db *DB) TakeStop(keys ...string) bool {
-	var ks []string
-	for _, k := range keys {
-		if k != "" {
-			ks = append(ks, k)
-		}
-	}
-	if len(ks) == 0 {
+	in, ks := stopKeys(keys)
+	if in == "" {
 		return false
 	}
-	in := strings.TrimSuffix(strings.Repeat("?,", len(ks)), ",")
-	args := []any{FollowUpAnswered, ts(time.Now()), FollowUpQueued, FollowUpStop}
-	for _, k := range ks {
-		args = append(args, k)
-	}
+	args := append([]any{FollowUpAnswered, ts(time.Now()), FollowUpQueued, FollowUpStop}, ks...)
 	res, err := db.conn.Exec(`UPDATE task_followups SET state = ?, updated_at = ?
 		WHERE state = ? AND mode = ? AND task_id IN (`+in+`)`, args...)
 	if err != nil {

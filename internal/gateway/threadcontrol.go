@@ -47,33 +47,73 @@ func handleThreadStop(ctx context.Context, deps Deps, params json.RawMessage) (j
 		if err != nil || t.State != coord.TaskWorking {
 			continue
 		}
-		// A room turn is stopped by its own watcher. A run in the queue is
-		// canceled first — a stopped run is otherwise refunded and queued
-		// again — and then cut by the runner's watcher.
-		if !(t.Kind == coord.KindMention && !t.HandedOff()) {
-			if _, err := deps.Coord.CancelTaskByPerson(t.ID, personOf(ctx)); err != nil {
-				return nil, err
-			}
+		if isRoomTurn(t) {
+			break // stopRoomTurn below
+		}
+		// A run in the queue is canceled first — a stopped run is otherwise
+		// refunded and queued again — and then cut by the runner's watcher.
+		if _, err := deps.Coord.CancelTaskByPerson(t.ID, personOf(ctx)); err != nil {
+			return nil, err
 		}
 		if err := deps.Coord.AddStop(t.ID, by); err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"stopped": t.ID})
 	}
-	// Not a task yet: the turn logs under the line it answers until its
-	// first tool call. The newest log line says which line that is.
-	keys, err := deps.Coord.ThreadLogKeys(p.RootID)
+	key, err := stopRoomTurn(deps, p.RootID, by)
 	if err != nil {
 		return nil, err
+	}
+	if key == "" {
+		return nil, fmt.Errorf("không có lượt nào đang chạy trong thread này")
+	}
+	return json.Marshal(map[string]any{"stopped": key})
+}
+
+// isRoomTurn says whether a task is the record of a room turn — a mention or
+// a direct line being answered in its thread — rather than a run the task
+// runner carries. A room turn is stopped by its own watcher and is never
+// canceled: there is no task to cancel, only a turn to end.
+func isRoomTurn(t *coord.Task) bool {
+	return t.Kind == coord.KindMention && !t.HandedOff()
+}
+
+// stopRoomTurn asks the room turn running in a thread to end, and returns
+// the key the stop was left under ("" when no room turn is running there).
+//
+// Only room turns: a task run in the thread is left alone, never canceled.
+// That is what lets an interrupting line (channels.post deliver=interrupt)
+// use this without the risk of throwing a job away — a run is interrupted
+// through tasks.followup, which re-runs it from the line.
+func stopRoomTurn(deps Deps, rootID, by string) (string, error) {
+	ids, err := deps.Coord.ThreadTaskIDs(rootID)
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		t, err := deps.Coord.GetTask(id)
+		if err != nil || t.State != coord.TaskWorking || !isRoomTurn(t) {
+			continue
+		}
+		if err := deps.Coord.AddStop(t.ID, by); err != nil {
+			return "", err
+		}
+		return t.ID, nil
+	}
+	// Not a task yet: the turn logs under the line it answers until its
+	// first tool call. The newest log line says which line that is.
+	keys, err := deps.Coord.ThreadLogKeys(rootID)
+	if err != nil {
+		return "", err
 	}
 	if e, err := deps.Coord.LastTaskLogOf(keys); err == nil && e != nil && strings.HasPrefix(e.TaskID, "turn_") &&
 		!(e.Kind == coord.LogStatus && strings.HasPrefix(e.Label, "end:")) {
 		if err := deps.Coord.AddStop(e.TaskID, by); err != nil {
-			return nil, err
+			return "", err
 		}
-		return json.Marshal(map[string]any{"stopped": e.TaskID})
+		return e.TaskID, nil
 	}
-	return nil, fmt.Errorf("không có lượt nào đang chạy trong thread này")
+	return "", nil
 }
 
 type messageControlParams struct {

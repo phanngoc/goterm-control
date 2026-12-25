@@ -3,6 +3,7 @@ import type { FollowUp, Task, TaskLogEntry, TaskSession as Session } from './typ
 import MessageMarkdown from '../components/MessageMarkdown'
 import { PILL_BASE, PILL_TONE } from './pills'
 import { howItEnded } from './board'
+import { SendModeButtons, textareaKeys, useSendModes, type SendMode } from '../components/SendModes'
 
 type Call = (method: string, params?: any) => Promise<any>
 
@@ -388,7 +389,9 @@ function Entry({ e, followUp }: { e: TaskLogEntry; followUp?: FollowUp }) {
             <div className="mt-0.5 text-right text-[11px] text-gray-600">
               bạn · {clock(e.created_at)}
               {followUp?.mode === 'interrupt' && <span className="ml-1 text-amber-300">· ■ chỉ hướng</span>}
-              {st && <span className={`ml-1 ${st.cls}`}>· {st.text}</span>}
+              {followUp?.mode === 'later' && followUp.state === 'queued'
+                ? <span className="ml-1 text-fg-subtle" title="Chờ lượt đang chạy xong rồi agent trả lời">· ⏳ xếp hàng</span>
+                : st && <span className={`ml-1 ${st.cls}`}>· {st.text}</span>}
             </div>
           </div>
         </div>
@@ -427,28 +430,24 @@ export function LogView({ entries, followUps = [], running, showThinking = true 
   )
 }
 
-/** What the box at the bottom does, given where the task is. */
-function composerMode(task: Task, running: boolean): { label: string; hint: string; disabled?: boolean } {
+/** What the box at the bottom does, given where the task is. A few words,
+ *  in the placeholder: the buttons say the rest while the agent runs. */
+function composerMode(task: Task, running: boolean): { label: string; placeholder: string; disabled?: boolean } {
   if (task.state === 'blocked' && task.blocked_on === 'human') {
-    return { label: 'Trả lời & chạy tiếp', hint: 'Agent đang chờ bạn — câu trả lời mở khoá task và nó chạy tiếp.' }
+    return { label: 'Trả lời & chạy tiếp', placeholder: 'Agent đang chờ bạn trả lời…' }
   }
   if (TERMINAL.includes(task.state)) {
     if (!task.claimed_by) {
       const ended = howItEnded(task)
-      const hint = ended?.kind === 'closed'
-        ? `${ended.by} đóng task này mà không chạy nó — xem lý do bên trái. Không có phiên để nói tiếp.`
-        : 'Task kết thúc trước khi có agent nào chạy — không có phiên để nói tiếp.'
-      return { label: 'Gửi', hint, disabled: true }
+      return {
+        label: 'Gửi', disabled: true,
+        placeholder: ended?.kind === 'closed' ? `${ended.by} đóng task mà không chạy — không có phiên` : 'Task kết thúc khi chưa agent nào chạy — không có phiên',
+      }
     }
-    return { label: 'Hỏi tiếp', hint: `Task đã ${task.state}. ${task.claimed_by} mở lại đúng phiên này, trả lời một lượt; task giữ nguyên trạng thái.` }
+    return { label: 'Hỏi tiếp', placeholder: `Hỏi tiếp ${task.claimed_by} trong phiên này (task vẫn ${task.state})…` }
   }
-  if (running) {
-    return { label: 'Gửi vào lượt', hint: 'Agent đang chạy. Enter: tin vào thẳng lượt này, agent đọc ở bước kế tiếp mà không mất bước đang làm (backend chưa hỗ trợ thì tin chờ lượt kế) · ■ Dừng & chỉ hướng: cắt lượt này, agent làm lại từ tin của bạn.' }
-  }
-  if (task.state === 'blocked') {
-    return { label: 'Gửi', hint: 'Task đang chờ việc con. Tin được đưa vào lượt chạy kế tiếp.' }
-  }
-  return { label: 'Gửi', hint: 'Agent đọc tin này ở lượt chạy kế tiếp.' }
+  if (running) return { label: 'Gửi vào lượt', placeholder: 'Nhắn agent…' }
+  return { label: 'Gửi', placeholder: 'Agent đọc ở lượt chạy kế tiếp…' }
 }
 
 export default function TaskSession({ call, task, onChanged, threadRoot, onOpenThread }: {
@@ -531,23 +530,32 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
   // a reply reaches the agent. There is no separate session to type into.
   const inThread = false && !!threadRoot
 
-  const send = async (interrupt = false) => {
+  // Steer goes into the run in flight, queue waits for it to end, interrupt
+  // cuts it and the next run starts from the line. There is no bare stop
+  // here: stopping a task's run cancels the task, which wants the board.
+  const send = async (how: SendMode) => {
     const text = draft.trim()
-    if (!text || sending || mode.disabled) return
+    if (!text || sending || mode.disabled) return false
     setSending(true)
     setErr(null)
     try {
-      await call('tasks.followup', { id: task.id, message: text, interrupt })
+      await call('tasks.followup', {
+        id: task.id, message: text,
+        ...(how === 'queue' ? { queue: true } : how === 'interrupt' && task.state === 'working' ? { interrupt: true } : {}),
+      })
       setDraft('')
       stick.current = true
       await load()
       onChanged()
+      return true
     } catch (e: any) {
       setErr(String(e?.message ?? e))
+      return false
     } finally {
       setSending(false)
     }
   }
+  const modes = useSendModes({ busy: running && !mode.disabled, hasDraft: !!draft.trim(), send })
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0">
@@ -597,38 +605,24 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
               <textarea
                 value={draft}
                 onChange={e => setDraft(e.target.value)}
-                onKeyDown={e => {
-                  // Enter sends, Shift+Enter is a new line; IME composition
-                  // (Vietnamese Telex) must not send half a word.
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    void send(false)
-                  }
-                }}
+                // Enter (steer while it runs) · Tab queue · Shift+Enter new line.
+                onKeyDown={textareaKeys(modes)}
                 disabled={mode.disabled || sending}
                 rows={2}
-                placeholder={mode.disabled ? '' : 'Nhắn cho agent trong phiên này…  (Enter gửi · Shift+Enter xuống dòng)'}
+                placeholder={mode.placeholder}
+                title="Enter gửi · Shift+Enter xuống dòng"
                 className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
               />
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
-                <span className="text-[12px] text-gray-500 leading-snug flex-1 min-w-[8rem]">{mode.hint}</span>
-                {running && task.state === 'working' && (
+              <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
+                {modes.busy ? <SendModeButtons m={modes} sending={sending} /> : (
                   <button
-                    onClick={() => send(true)}
-                    disabled={sending || !draft.trim()}
-                    title="Cắt lượt đang chạy; agent làm tiếp ngay trong cùng phiên, bắt đầu từ tin của bạn (như Esc rồi gõ trong Claude Code)"
-                    className="shrink-0 px-3 py-1.5 text-xs rounded-md ring-1 ring-amber-500/50 bg-amber-500/10 text-amber-200 font-medium hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                    onClick={modes.enter}
+                    disabled={mode.disabled || sending || !draft.trim()}
+                    className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    ■ Dừng & chỉ hướng
+                    {sending ? 'Đang gửi…' : mode.label}
                   </button>
                 )}
-                <button
-                  onClick={() => send(false)}
-                  disabled={mode.disabled || sending || !draft.trim()}
-                  className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  {sending ? 'Đang gửi…' : mode.label}
-                </button>
               </div>
             </div>
           </>
@@ -645,12 +639,12 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
 //
 // The box posts into the thread, addressed to the agent: that is how a thread
 // is continued, and the next turn — same session — answers it. While a turn
-// is running, "■ Dừng & chỉ hướng" stops it so the line is answered now.
+// is running the line is steered into it, queued after it, or cuts it
+// (components/SendModes).
 export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
   call: Call; rootID: string; channelID: string; agent: string; onPosted?: () => void
 }) {
   const [entries, setEntries] = useState<TaskLogEntry[]>([])
-  const [running, setRunning] = useState('')
   const [live, setLive] = useState(false) // a turn is streaming, task or not yet
   const [turns, setTurns] = useState(0)
   // Right after a send, poll fast until the turn shows: the agent picks the
@@ -678,7 +672,6 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
       if (after === 0) setEntries(fresh)
       else if (fresh.length) setEntries(prev => [...prev, ...fresh])
       for (const e of fresh) if (e.id > lastID.current) lastID.current = e.id
-      setRunning(s.running ?? '')
       setLive(!!s.live || !!s.running)
       if (s.live || s.running) setBurst(false)
       setTurns((s.tasks ?? []).length)
@@ -703,43 +696,46 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
     if (el && stick.current) el.scrollTop = el.scrollHeight
   }, [entries])
 
-  const [stopping, setStopping] = useState(false)
   const stop = async () => {
-    setStopping(true)
     setErr(null)
     try {
       await call('threads.stop', { root_id: rootID })
       onPosted?.()
       await load()
+      return true
     } catch (e: any) {
       setErr(String(e?.message ?? e))
-    } finally {
-      setStopping(false)
+      return false
     }
   }
 
-  const send = async (interrupt = false) => {
+  // A steered line is an ordinary reply: the turn in flight reads it at its
+  // next step. Queue and interrupt ride on the line itself (`deliver`), so
+  // the server decides with the line in hand whether the turn still runs.
+  const send = async (how: SendMode) => {
     const text = draft.trim()
-    if (!text || sending) return
+    if (!text || sending) return false
     setSending(true)
     setErr(null)
     try {
-      if (interrupt && running) {
-        await call('tasks.followup', { id: running, message: text, interrupt: true })
-      } else {
-        await call('channels.post', { channel_id: channelID, thread_root: rootID, body: text, notify: [agent] })
-      }
+      await call('channels.post', {
+        channel_id: channelID, thread_root: rootID, body: text, notify: [agent],
+        ...(how === 'queue' || how === 'interrupt' ? { deliver: how } : {}),
+      })
       setDraft('')
       stick.current = true
       setBurst(true)
       onPosted?.()
       await load()
+      return true
     } catch (e: any) {
       setErr(String(e?.message ?? e))
+      return false
     } finally {
       setSending(false)
     }
   }
+  const modes = useSendModes({ busy: live, hasDraft: !!draft.trim(), send, stop })
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0">
@@ -749,9 +745,9 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           ? <span className="flex items-center gap-1 text-amber-300"><span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />đang chạy</span>
           : <span className="text-gray-600">{turns ? `${turns} lượt làm việc` : 'chưa có lượt làm việc'}</span>}
         {live && (
-          <button onClick={stop} disabled={stopping} title="Dừng lượt này — agent ngừng ngay, không trả lời thêm"
+          <button onClick={modes.stop} disabled={modes.stopping} title="Dừng lượt này, không trả lời thêm (Esc)"
             className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-red-300 ring-1 ring-red-500/30 hover:bg-red-500/10 disabled:opacity-60">
-            <span className="inline-block h-2 w-2 rounded-[2px] bg-current" />{stopping ? 'Đang dừng…' : 'Dừng'}
+            <span className="inline-block h-2 w-2 rounded-[2px] bg-current" />{modes.stopping ? 'Đang dừng…' : 'Dừng'}
           </button>
         )}
         <label className="ml-auto shrink-0 flex items-center gap-1 text-gray-500 cursor-pointer select-none">
@@ -769,10 +765,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
       >
         {!loaded && !err && <div className="text-sm text-gray-500">Đang tải phiên…</div>}
         {loaded && entries.length === 0 && (
-          <div className="text-sm text-gray-500 py-8 text-center leading-relaxed">
-            Chưa có lượt trả lời nào được ghi trong thread này.<br />
-            Nhắn agent ở ô dưới — nó trả lời ở đây, từng bước khi đang làm.
-          </div>
+          <div className="text-sm text-gray-500 py-8 text-center">Chưa có lượt nào trong thread này.</div>
         )}
         <LogView entries={entries} running={live} showThinking={showThinking} />
       </div>
@@ -782,39 +775,23 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
           <textarea
             value={draft}
             onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void send(false)
-              }
-            }}
+            onKeyDown={textareaKeys(modes)}
             disabled={sending}
             rows={2}
-            placeholder={`Nhắn ${agent} trong thread này…  (Enter gửi · Shift+Enter xuống dòng)`}
+            placeholder={`Nhắn ${agent}…`}
+            title="Enter gửi · Shift+Enter xuống dòng"
             className="w-full bg-transparent px-3 pt-2 text-sm text-gray-100 placeholder-gray-600 outline-none resize-none max-h-48"
           />
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
-            <span className="text-[12px] text-gray-500 leading-snug flex-1 min-w-[8rem]">
-              {live
-                ? 'Enter: tin vào thẳng lượt đang chạy, agent đọc ở bước kế tiếp (backend chưa hỗ trợ thì chờ lượt này xong) · ■ Dừng & chỉ hướng: cắt lượt này, trả lời tin của bạn ngay.'
-                : 'Tin vào thread, gửi cho agent — lượt sau tiếp tục cùng phiên.'}
-            </span>
-            {running && (
+          <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1.5 px-2 pb-2 min-w-0">
+            {live ? <SendModeButtons m={modes} sending={sending} /> : (
               <button
-                onClick={() => send(true)}
+                onClick={modes.enter}
                 disabled={sending || !draft.trim()}
-                className="shrink-0 px-3 py-1.5 text-xs rounded-md ring-1 ring-amber-500/50 bg-amber-500/10 text-amber-200 font-medium hover:bg-amber-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                ■ Dừng & chỉ hướng
+                {sending ? 'Đang gửi…' : 'Gửi'}
               </button>
             )}
-            <button
-              onClick={() => send(false)}
-              disabled={sending || !draft.trim()}
-              className="shrink-0 px-3 py-1.5 text-xs rounded-md bg-brand text-white font-medium hover:bg-brand-hover disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {sending ? 'Đang gửi…' : live ? 'Gửi vào lượt' : 'Gửi'}
-            </button>
           </div>
         </div>
       </div>

@@ -157,6 +157,11 @@ type taskFollowUpParams struct {
 	// Interrupt stops the run in flight so the agent picks this up now,
 	// in the same session, instead of after the run ends.
 	Interrupt bool `json:"interrupt,omitempty"`
+	// Queue holds the line for after the run in flight instead of steering
+	// it in at the run's next step: the next run, or a finished task's
+	// follow-up turn, reads it. With Interrupt as well, Interrupt wins — an
+	// interrupting line is answered after the cut anyway.
+	Queue bool `json:"queue,omitempty"`
 }
 
 // handleTaskFollowUp is the owner typing into a task's session.
@@ -195,7 +200,14 @@ func handleTaskFollowUp(ctx context.Context, deps Deps, params json.RawMessage) 
 	}
 	// Interrupting only means something to a task that is running.
 	interrupt := p.Interrupt && task.State == coord.TaskWorking
-	f, err := deps.Coord.AddFollowUp(p.ID, by, p.Message, interrupt)
+	mode := coord.FollowUpQueue
+	switch {
+	case interrupt:
+		mode = coord.FollowUpInterrupt
+	case p.Queue && !p.Interrupt:
+		mode = coord.FollowUpLater
+	}
+	f, err := deps.Coord.AddFollowUpMode(p.ID, by, p.Message, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +256,18 @@ func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams, by, accou
 			return nil, err
 		}
 	}
+	// An interrupting line is queued as well: the turn notices the interrupt
+	// only at its next poll, and a line steered into it before then was
+	// marked read and died with the turn — answered by nobody.
+	deliver := ""
+	if interrupt || p.Queue {
+		deliver = coord.DeliverQueue
+	}
 	msg, wake, err := deps.Coord.PostMessage(coord.NewChannelMessage{
 		ChannelID: channelID, ThreadRoot: root,
 		AuthorKind: coord.MemberUser, AuthorID: accountID, Body: p.Message,
-		Notify: []coord.Member{{Kind: coord.MemberAgent, ID: agent}},
+		Notify:  []coord.Member{{Kind: coord.MemberAgent, ID: agent}},
+		Deliver: deliver,
 	})
 	if err != nil {
 		return nil, err
@@ -256,8 +276,11 @@ func threadFollowUp(deps Deps, task *coord.Task, p taskFollowUpParams, by, accou
 		deps.later(func() { NotifyAgents(deps.Coord, who, "", "about a reply in "+channelID) })
 	}
 	how := "thread"
-	if interrupt {
+	switch {
+	case interrupt:
 		how = "interrupt"
+	case p.Queue:
+		how = "queued"
 	}
 	return json.Marshal(map[string]any{"message": msg, "delivery": how})
 }

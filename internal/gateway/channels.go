@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -118,6 +119,17 @@ type channelPostParams struct {
 	// having to also type "@bomclaw2" is asking the same question twice, and
 	// forgetting the second half is silence.
 	Notify []string `json:"notify,omitempty"`
+
+	// Deliver is what a person's line does to an agent already answering in
+	// the same conversation, the way Codex and Claude Code let you choose
+	// while one works:
+	//
+	//   - "" or "steer": read into the running turn at its next step;
+	//   - "queue": wait for that turn to end, then answered as its own turn;
+	//   - "interrupt": the room turn running in the thread stops, and this
+	//     line is answered next (Esc and type). Thread replies only. A task
+	//     run is never stopped from here — tasks.followup interrupts one.
+	Deliver string `json:"deliver,omitempty"`
 }
 
 func handleChannelPost(ctx context.Context, deps Deps, params json.RawMessage) (json.RawMessage, error) {
@@ -127,6 +139,22 @@ func handleChannelPost(ctx context.Context, deps Deps, params json.RawMessage) (
 	var p channelPostParams
 	if err := decodeParams(params, &p); err != nil {
 		return nil, err
+	}
+	deliver := ""
+	switch p.Deliver {
+	case "", "steer":
+	case coord.DeliverQueue:
+		deliver = coord.DeliverQueue
+	case "interrupt":
+		if p.ThreadRoot == "" {
+			return nil, fmt.Errorf("cắt ngang chỉ dùng cho tin trả lời trong thread có agent đang làm")
+		}
+		// The line waits rather than being steered: the turn sees the stop
+		// only at its next poll, and a line steered into it before then
+		// would die with it, read and unanswered.
+		deliver = coord.DeliverQueue
+	default:
+		return nil, fmt.Errorf("deliver must be steer, queue or interrupt, not %q", p.Deliver)
 	}
 	kind, id := author(ctx, deps, p.As)
 	if auth.IdentityFrom(ctx) != nil {
@@ -142,13 +170,37 @@ func handleChannelPost(ctx context.Context, deps Deps, params json.RawMessage) (
 		}
 		notify = append(notify, coord.Member{Kind: coord.MemberAgent, ID: who})
 	}
+	if p.Deliver == "interrupt" {
+		// The stop is addressed by thread, and the room check above was on
+		// the channel: the two must be the same room, or posting in one room
+		// would stop a turn in another.
+		ch, err := deps.Coord.MessageChannel(p.ThreadRoot)
+		if err != nil {
+			return nil, err
+		}
+		if ch != p.ChannelID {
+			return nil, fmt.Errorf("thread %s is not in %s", p.ThreadRoot, p.ChannelID)
+		}
+	}
 	msg, wake, err := deps.Coord.PostMessage(coord.NewChannelMessage{
 		ChannelID: p.ChannelID, ThreadRoot: p.ThreadRoot,
 		AuthorKind: kind, AuthorID: id, Body: p.Body, TaskID: p.TaskID,
-		Notify: notify,
+		Notify: notify, Deliver: deliver,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if p.Deliver == "interrupt" {
+		// Posted first, stopped second: when the turn ends, the sweep that
+		// follows finds the line already waiting. Nothing running is not an
+		// error — the line is simply answered as any other.
+		by := "owner"
+		if me := auth.IdentityFrom(ctx); me != nil && !me.PlatformAdmin {
+			by = me.AccountID
+		}
+		if _, err := stopRoomTurn(deps, msg.ThreadRoot, by); err != nil {
+			log.Printf("channels.post: interrupt in %s: %v", msg.ThreadRoot, err)
+		}
 	}
 	// Being named is the only thing that wakes an agent; see coord/channels.go.
 	for _, who := range wake {

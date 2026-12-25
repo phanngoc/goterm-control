@@ -371,6 +371,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 
 	// Everything the room sees — the progress line, the task a long turn
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
+	w.takeQueued(m)
 	rt := OpenRoomTurn(w.deps, m, thread, sess.CurrentTrace)
 	rt.WatchInterrupts(cancel)
 	rt.WatchStall(sess.PID, w.deps.StallNotice)
@@ -425,6 +426,19 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	w.saveThread(thread, sess)
 	clear("")
 	return
+}
+
+// takeQueued drops the "queued" mark of a line a turn is taking up now: it is
+// being answered, so it is no longer waiting for anything (and the room stops
+// showing it as queued). Only here, when the turn really starts — a line that
+// goes back to waiting (no slot yet) must stay unsteerable.
+func (w *MentionWatcher) takeQueued(m coord.ChannelMessage) {
+	if m.Deliver == "" {
+		return
+	}
+	if err := w.deps.Coord.ClearDeliver(m.ID); err != nil {
+		log.Printf("mentions: %v", err)
+	}
 }
 
 // sessionRefOf names the CLI session sess runs in, read when called — after

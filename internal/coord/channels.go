@@ -119,6 +119,12 @@ type ChannelMessage struct {
 	Body       string    `json:"body"`
 	TaskID     string    `json:"task_id,omitempty"` // on a root message: the task this thread is about
 	CreatedAt  time.Time `json:"created_at"`
+	// Deliver is how a person's line reaches an agent already answering in
+	// the same conversation: "" is read into the running turn at its next
+	// step (steered), DeliverQueue waits for that turn to end and is then
+	// answered as a turn of its own. Cleared once a turn takes the line, so
+	// "queued" is only ever shown while it is true.
+	Deliver string `json:"deliver,omitempty"`
 
 	Mentions []string  `json:"mentions,omitempty"`
 	Replies  int       `json:"replies,omitempty"`
@@ -145,6 +151,7 @@ type NewChannelMessage struct {
 	AuthorID   string
 	Body       string
 	TaskID     string // bind a thread to a task (root messages only)
+	Deliver    string // "" or DeliverQueue; see ChannelMessage.Deliver
 
 	// Notify names members explicitly, on top of any @mentions in the body.
 	// A DM is addressed by construction rather than by prose, and an agent
@@ -433,6 +440,9 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 	if n.AuthorKind == "" {
 		n.AuthorKind = MemberAgent
 	}
+	if n.Deliver != "" && n.Deliver != DeliverQueue {
+		return nil, nil, fmt.Errorf("coord: unknown delivery %q", n.Deliver)
+	}
 	if _, err := db.GetChannel(n.ChannelID); err != nil {
 		return nil, nil, err
 	}
@@ -467,11 +477,12 @@ func (db *DB) PostMessage(n NewChannelMessage) (*ChannelMessage, []string, error
 		Body:       n.Body,
 		TaskID:     n.TaskID,
 		CreatedAt:  db.nextMessageTime(n.ChannelID),
+		Deliver:    n.Deliver,
 	}
 	if _, err := db.conn.Exec(`INSERT INTO channel_messages
-		(id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.ChannelID, m.ThreadRoot, m.AuthorKind, m.AuthorID, m.Body, m.TaskID, ts(m.CreatedAt)); err != nil {
+		(id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at, deliver)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.ChannelID, m.ThreadRoot, m.AuthorKind, m.AuthorID, m.Body, m.TaskID, ts(m.CreatedAt), m.Deliver); err != nil {
 		return nil, nil, fmt.Errorf("post to %s: %w", n.ChannelID, err)
 	}
 
@@ -785,7 +796,7 @@ func (db *DB) ChannelMessages(channelID string, limit int, before time.Time) ([]
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at
+	query := `SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at, deliver
 		FROM channel_messages WHERE channel_id = ? AND thread_root = ''`
 	args := []any{channelID}
 	if !before.IsZero() {
@@ -808,7 +819,7 @@ func (db *DB) ChannelMessages(channelID string, limit int, before time.Time) ([]
 
 // ThreadMessages returns a thread: the root first, then its replies in order.
 func (db *DB) ThreadMessages(rootID string) ([]ChannelMessage, error) {
-	rows, err := db.conn.Query(`SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at
+	rows, err := db.conn.Query(`SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at, deliver
 		FROM channel_messages WHERE id = ? OR thread_root = ?
 		ORDER BY created_at`, rootID, rootID)
 	if err != nil {
@@ -926,7 +937,7 @@ func (db *DB) UnreadMentionsExcept(memberKind, memberID string, limit int, excep
 		limit = 50
 	}
 	q := `SELECT m.id, m.channel_id, m.thread_root, m.author_kind, m.author_id,
-			m.body, m.task_id, m.created_at
+			m.body, m.task_id, m.created_at, m.deliver
 		FROM channel_messages m JOIN channel_mentions n ON n.message_id = m.id
 		WHERE n.member_kind = ? AND n.member_id = ? AND n.read_at = ''`
 	args := []any{memberKind, memberID}
@@ -1052,6 +1063,20 @@ func (db *DB) NoteThreadSession(threadKey, agentID, provider, sessionID string) 
 		threadKey, agentID, provider, sessionID, ts(time.Now()))
 	if err != nil {
 		return fmt.Errorf("note thread session %s/%s: %w", threadKey, agentID, err)
+	}
+	return nil
+}
+
+// DeliverQueue is a person's line that waits for the turn running in its
+// conversation to end, rather than being read into it: Codex's Tab, where
+// Enter steers. The line is still a mention; it is just not steered.
+const DeliverQueue = "queue"
+
+// ClearDeliver drops a line's delivery mark once a turn has taken it up: it is
+// being answered, so it is no longer waiting for anything.
+func (db *DB) ClearDeliver(id string) error {
+	if _, err := db.conn.Exec(`UPDATE channel_messages SET deliver = '' WHERE id = ? AND deliver != ''`, id); err != nil {
+		return fmt.Errorf("clear delivery of %s: %w", id, err)
 	}
 	return nil
 }
@@ -1182,12 +1207,12 @@ func (db *DB) SweepProgressLines(agentID, prefix string) (int, error) {
 func (db *DB) GetMessage(id string) (*ChannelMessage, error) { return db.getMessage(id) }
 
 func (db *DB) getMessage(id string) (*ChannelMessage, error) {
-	row := db.conn.QueryRow(`SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at
+	row := db.conn.QueryRow(`SELECT id, channel_id, thread_root, author_kind, author_id, body, task_id, created_at, deliver
 		FROM channel_messages WHERE id = ?`, id)
 	var m ChannelMessage
 	var created string
 	if err := row.Scan(&m.ID, &m.ChannelID, &m.ThreadRoot, &m.AuthorKind, &m.AuthorID,
-		&m.Body, &m.TaskID, &created); err != nil {
+		&m.Body, &m.TaskID, &created, &m.Deliver); err != nil {
 		return nil, fmt.Errorf("message %s: %w", id, err)
 	}
 	m.CreatedAt = parseTS(created)
@@ -1217,7 +1242,7 @@ func scanChannelMessages(rows interface {
 		var m ChannelMessage
 		var created string
 		if err := rows.Scan(&m.ID, &m.ChannelID, &m.ThreadRoot, &m.AuthorKind, &m.AuthorID,
-			&m.Body, &m.TaskID, &created); err != nil {
+			&m.Body, &m.TaskID, &created, &m.Deliver); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = parseTS(created)

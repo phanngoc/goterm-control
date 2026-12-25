@@ -74,7 +74,22 @@ func (w *MentionWatcher) steerInto(cur *runningTurn, m coord.ChannelMessage) boo
 	if _, isGoal := goalLine(m.Body); isGoal {
 		return false
 	}
+	// The person queued it (channels.post deliver=queue or interrupt): it
+	// waits for this turn to end and is answered as a turn of its own.
+	if m.Deliver == coord.DeliverQueue {
+		return false
+	}
 	if task := cur.turn.Task(); task != nil && w.deps.Coord.WantsInterrupt(task.ID) {
+		return false
+	}
+	// ■ Dừng was pressed and the turn has not seen it yet (it looks every
+	// couple of seconds): a line typed right after is the start of the next
+	// turn, not a note for this one.
+	stopKey := ""
+	if task := cur.turn.Task(); task != nil {
+		stopKey = task.ID
+	}
+	if w.deps.Coord.StopPending(stopKey, coord.TurnLogKey(cur.turn.root.ID)) {
 		return false
 	}
 	text := strings.TrimSpace(m.Body)

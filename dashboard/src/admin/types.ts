@@ -226,7 +226,9 @@ export interface FollowUp {
   body: string
   state: FollowUpState
   agent_id?: string
-  mode?: 'queue' | 'interrupt'
+  /** queue: steered into the run in flight · later: waits for the run to end ·
+   *  interrupt: cut the run · stop: end it, nothing said */
+  mode?: 'queue' | 'interrupt' | 'stop' | 'later'
   created_at: string
   updated_at: string
 }
@@ -388,6 +390,8 @@ export interface ChannelMessage {
   last_reply_text?: string
   /** the thread's live progress, while an agent is mid-turn in it */
   working?: import('./ProgressCard').Progress
+  /** 'queue': waits for the turn in flight to end (cleared once answered) */
+  deliver?: 'queue'
 }
 
 // --- channel gateways -------------------------------------------------------
