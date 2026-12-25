@@ -461,6 +461,17 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 
 	cb.TracePlugins(kit)
+	// A resumed conversation keeps the prompt it began with, while the kit's
+	// MCP servers below are this turn's: say what changed (plugins/drift.go).
+	pluginNote, rememberKit := chat.PluginNote(kit, sessionID, isNewSession, userText)
+	if pluginNote != "" {
+		userText += "\n\n" + pluginNote
+	}
+	defer func() {
+		if err == nil && rememberKit {
+			kit.Remember(sess.GetSessionID())
+		}
+	}()
 	args := withMCPConfig(buildArgs(modelID, sessionID, isNewSession, systemPrompt), kit.ClaudeMCPConfig())
 	effort := c.effort
 	if e := sess.Effort(); e != "" {

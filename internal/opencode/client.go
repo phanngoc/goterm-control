@@ -133,6 +133,17 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	}
 	kit := c.kit(chat.WorkspaceFor(sess, c.workspace))
 	cb.TracePlugins(kit)
+	// The session's opening message holds the prompt; say what changed in
+	// the plugins since (plugins/drift.go).
+	pluginNote, rememberKit := chat.PluginNote(kit, sessionID, isNew, userText)
+	if pluginNote != "" {
+		prompt += "\n\n" + pluginNote
+	}
+	defer func() {
+		if err == nil && rememberKit {
+			kit.Remember(sess.GetSessionID())
+		}
+	}()
 	cmd.Env = kit.ApplyEnv(cmd.Env)
 	// opencode takes extra config only as a whole document in this variable.
 	// An operator who already set it keeps theirs: merging two JSON configs
