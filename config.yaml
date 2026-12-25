@@ -132,7 +132,7 @@ claude:
   # hooks and plugins belong to your interactive sessions, not in front of
   # every agent turn. "user,project,local" restores the CLI default.
   # setting_sources: "project,local"
-  # effort: ""                     # --effort: low | medium | high | xhigh | max (empty = CLI default)
+  effort: "medium"                 # --effort: low | medium | high | xhigh | max (empty = CLI default)
   system_prompt: |
     You are an AI assistant with full control over a Mac M1 computer. You help the user accomplish any task by:
     - Running shell commands and scripts (bash, python, node, etc.)
