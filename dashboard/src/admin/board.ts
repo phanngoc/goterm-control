@@ -127,6 +127,7 @@ export function waitingFor(t: Task, kids?: Progress | null): string | null {
     }
     return 'chờ ticket con'
   }
+  if (t.blocked_on === 'ci') return 'chờ CI — tự chạy tiếp khi có kết quả'
   return `chờ ${t.blocked_on || 'một người'}`
 }
 

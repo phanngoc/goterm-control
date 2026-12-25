@@ -56,6 +56,13 @@ const (
 // so nobody is reading the drawer for the answer.
 const FollowUpFromDeploy = "deploy"
 
+// FollowUpFromCI is the same for a CI wait (gateway/ciwait.go).
+const FollowUpFromCI = "ci"
+
+// FromSystem says the follow-up was left by the system for the session that
+// was waiting, not typed by a person.
+func (f *FollowUp) FromSystem() bool { return f.Author == FollowUpFromDeploy || f.Author == FollowUpFromCI }
+
 // maxLogContent caps one entry. A tool that prints a megabyte is a megabyte
 // nobody will scroll through, written to a file three processes share.
 const maxLogContent = 16 << 10

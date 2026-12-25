@@ -168,3 +168,18 @@ SIGTERM (`launchctl kickstart -k`) and resume in their session
 gateways with `launchctl stop` + pkill: from an agent's sandbox the stop is
 refused and the pkill kills the turns of live gateways, which then cannot
 resume.
+
+## Never wait for CI in a turn (coord v47)
+
+A turn that pushed a pull request runs `bomclaw ci wait <pr> --merge --deploy
+all` and ends. The agent's own gateway watches the checks
+(`internal/gateway/ciwait.go`, rows in `ci_waits`): red opens that same session
+again with the failing log; green merges the commit that was checked, runs
+`deploy.sh`, and the deploy's hand-back opens the session once the new build is
+up. Both hand-backs go through `handBack` (`deployresume.go`) and do not count
+against the thread's turn cap. A task run that ends with a wait open is parked
+(`blocked_on = 'ci'`), not completed. The watcher runs outside the agents'
+sandbox with the operator's GitHub login: it does those two things and never a
+command an agent supplies, only for the operator's own workspace, and an
+approval rule on `gh pr merge` or `deploy.sh` still stops it. In a `/goal` turn
+the CLI does not let the turn end, so there wait in the turn.

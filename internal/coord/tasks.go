@@ -40,6 +40,9 @@ const (
 const (
 	BlockedOnChildren = "children"
 	BlockedOnHuman    = "human"
+	// BlockedOnCI is set by the runner, never by `task block`: the run ended
+	// with a CI wait of its own still open (ciwaits.go).
+	BlockedOnCI = "ci"
 )
 
 // Fail reasons: why the system, rather than the agent, gave up.

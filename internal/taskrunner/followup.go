@@ -266,16 +266,16 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	if err := withRetry("finish follow-up "+f.ID, func() error { return r.db.FinishFollowUp(f.ID, state) }); err != nil {
 		log.Printf("taskrunner: %v", err)
 	}
-	if sendErr == nil && f.Author == coord.FollowUpFromDeploy {
+	if sendErr == nil && f.FromSystem() {
 		r.postToThread(task, reply.String())
 	}
 }
 
 // postToThread puts a follow-up turn's reply in the thread the task belongs
-// to. Only for a follow-up nobody typed: the one a deploy leaves for the
-// session that started it (gateway/deployresume.go). A person who typed into
-// the drawer reads the answer there; the deploy's check-back is read where
-// the work was asked for.
+// to. Only for a follow-up nobody typed: the one a deploy or a CI wait leaves
+// for the session that started it (gateway/deployresume.go, ciwait.go). A
+// person who typed into the drawer reads the answer there; this one is read
+// where the work was asked for.
 func (r *Runner) postToThread(task *coord.Task, reply string) {
 	reply = strings.TrimSpace(reply)
 	if reply == "" {
@@ -300,10 +300,14 @@ func (r *Runner) postToThread(task *coord.Task, reply string) {
 // what the task was and how it ended, or it would answer blind.
 func followUpPrompt(t *coord.Task, f *coord.FollowUp, resumed bool) string {
 	var b strings.Builder
-	if f.Author == coord.FollowUpFromDeploy {
+	switch f.Author {
+	case coord.FollowUpFromCI:
+		fmt.Fprintf(&b, "[The CI you were waiting for while working on task %s is over. "+
+			"The task is %s. Your reply is posted in the task's thread.]\n\n", t.ID, t.State)
+	case coord.FollowUpFromDeploy:
 		fmt.Fprintf(&b, "[The deploy you started while working on task %s has finished; the gateways restarted, "+
 			"which is why your turn ended. The task is %s. Your reply is posted in the task's thread.]\n\n", t.ID, t.State)
-	} else {
+	default:
 		fmt.Fprintf(&b, "[Owner, from the dashboard, about task %s — it is %s]\n\n", t.ID, t.State)
 	}
 	b.WriteString(strings.TrimSpace(f.Body))

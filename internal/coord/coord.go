@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 46
+const schemaVersion = 47
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -191,7 +191,7 @@ var ddl = []string{
 		session_ref       TEXT NOT NULL DEFAULT '',   -- JSON SessionRef: the CLI session to --resume
 		continuations     INTEGER NOT NULL DEFAULT 0, -- runs that ended "not done yet" (≠ attempts, which are failures)
 		max_continuations INTEGER NOT NULL DEFAULT 20,
-		blocked_on        TEXT NOT NULL DEFAULT '',   -- '' | children | human
+		blocked_on        TEXT NOT NULL DEFAULT '',   -- '' | children | human | ci
 		fail_reason       TEXT NOT NULL DEFAULT '',   -- exhausted | continuations-exhausted | empty-exhausted
 		-- v5: set once the task's outcome has been reported to whoever asked for
 		-- it. Empty on a terminal task means a report is still owed.
@@ -931,6 +931,11 @@ func (db *DB) migrate() error {
 	// ChannelMessage.Deliver.
 	if err := db.ensureColumn("channel_messages", "deliver", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	// v47: pull requests a session waits on without holding its turn open;
+	// see ciwaits.go.
+	if _, err := db.conn.Exec(ciWaitsSchema); err != nil {
+		return fmt.Errorf("ci waits: %w", err)
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

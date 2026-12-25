@@ -49,7 +49,7 @@ type RunOutcome struct {
 	Checkpoint   string     // progress note written this run, if any
 	ResetSession bool       // discard an explicitly rejected resume ID, preserving account
 	SessionRef   SessionRef // the CLI session this run used; recorded for --resume
-	BlockedOn    string     // for RunBlocked: children | human
+	BlockedOn    string     // for RunBlocked: children | human | ci
 	Note         string     // short human-readable reason (error text, cap hit…)
 }
 

@@ -199,6 +199,8 @@ func main() {
 		runBrowser(os.Args[2:])
 	case "accounts":
 		runAccounts(os.Args[2:])
+	case "ci":
+		runCI(os.Args[2:])
 	case "deploy":
 		runDeploy(os.Args[2:])
 	case "help", "--help", "-h":
@@ -228,6 +230,7 @@ Commands:
   runtime            Supervise project servers in place of pm2 (serve/install/restart/status)
   infra              What runs on this machine: apps, LaunchAgents, ports (run/adopt/migrate-pm2)
   deploy resume      End of scripts/deploy.sh all: hand the outcome back to the sessions that ran it
+  ci                 Wait for a pull request's checks without holding the turn: wait | list | cancel
   send               Send a message to the agent via gateway
   status             Show gateway status (via WebSocket)
   models             List available models
@@ -759,6 +762,16 @@ func runGateway(args []string) {
 			}
 		})
 		report.Start(ctx)
+	}
+	// CI waits: a turn that pushed a pull request ends instead of sitting on
+	// its checks; this gateway watches them and opens the session again.
+	if coordDB != nil {
+		ci := gateway.NewCIWatcher(coordDB, cfg.Agent.ID)
+		ci.Gated = func(command string) (string, bool) {
+			r, gated := approvals.Matching(cfg.Security.Approvals.Rules, command)
+			return r.Name, gated
+		}
+		ci.Start(ctx)
 	}
 	// The Infra page's bad alerts reach the owner's Telegram once each (the
 	// dashboard process evaluates them; whichever bot claims a notice sends it).

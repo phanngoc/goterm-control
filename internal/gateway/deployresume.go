@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -51,13 +52,16 @@ type DeployResumed struct {
 	ChannelID string // set when it went to a thread
 	ThreadID  string
 	MessageID string
-	TaskID    string // set when it went to a task session as a follow-up
-	FollowUp  string
+	TaskID    string // set when it went to a task session
+	FollowUp  string // the follow-up there; empty for a task that was parked on CI and runs again
 }
 
 func (r DeployResumed) String() string {
 	if r.FollowUp != "" {
 		return fmt.Sprintf("follow-up %s on %s", r.FollowUp, r.TaskID)
+	}
+	if r.TaskID != "" {
+		return "task " + r.TaskID + ", back in its queue"
 	}
 	return fmt.Sprintf("thread %s in %s (%s)", r.ThreadID, r.ChannelID, r.MessageID)
 }
@@ -78,26 +82,41 @@ func deployAsk(agent string, o DeployOutcome) string {
 
 // ResumeAfterDeploy hands a deploy's outcome back to the session in w.
 func ResumeAfterDeploy(db *coord.DB, w DeployWaiter, o DeployOutcome) (DeployResumed, error) {
+	r, err := handBack(db, w, "deploy", o.Text, func(agent string) string { return deployAsk(agent, o) })
+	if err != nil {
+		return r, err
+	}
+	// A deploy the CI watcher started (ciwait.go) ends here too.
+	if err := db.CloseDeployedCIWaits(w.Agent, w.TaskID, w.MentionID); err != nil {
+		log.Printf("deploy resume: %v", err)
+	}
+	return r, nil
+}
+
+// handBack opens a session that ended its turn to wait for something — a
+// deploy, CI — with what came of it. text is the outcome as the thread should
+// read it, ask what the session is to do now, what the name of the thing.
+func handBack(db *coord.DB, w DeployWaiter, what, text string, ask func(agent string) string) (DeployResumed, error) {
 	if db == nil {
 		return DeployResumed{}, errNoCoord()
 	}
+	fail := func(err error) (DeployResumed, error) { return DeployResumed{}, fmt.Errorf("%s resume: %w", what, err) }
 	if w.MentionID != "" {
 		m, err := db.GetMessage(w.MentionID)
 		if err != nil {
-			return DeployResumed{}, fmt.Errorf("deploy resume: line %s: %w", w.MentionID, err)
+			return fail(fmt.Errorf("line %s: %w", w.MentionID, err))
 		}
-		agent := w.Agent
-		if agent == "" {
-			return DeployResumed{}, fmt.Errorf("deploy resume: line %s: no agent", w.MentionID)
+		if w.Agent == "" {
+			return fail(fmt.Errorf("line %s: no agent", w.MentionID))
 		}
-		return deployToThread(db, m.ChannelID, coord.ThreadKey(*m), agent, o)
+		return handBackToThread(db, m.ChannelID, coord.ThreadKey(*m), w.Agent, what, text, ask(w.Agent))
 	}
 	if w.TaskID == "" {
-		return DeployResumed{}, fmt.Errorf("deploy resume: neither a task nor a line to go back to")
+		return fail(fmt.Errorf("neither a task nor a line to go back to"))
 	}
 	t, err := db.GetTask(w.TaskID)
 	if err != nil {
-		return DeployResumed{}, fmt.Errorf("deploy resume: task %s: %w", w.TaskID, err)
+		return fail(fmt.Errorf("task %s: %w", w.TaskID, err))
 	}
 	agent := t.ClaimedBy
 	if agent == "" {
@@ -111,38 +130,51 @@ func ResumeAfterDeploy(db *coord.DB, w DeployWaiter, o DeployOutcome) (DeployRes
 			return DeployResumed{}, err
 		}
 		if root != "" {
-			return deployToThread(db, ch, root, agent, o)
+			return handBackToThread(db, ch, root, agent, what, text, ask(agent))
 		}
 	}
-	body := "[deploy] " + strings.TrimSpace(o.Text) + "\n\n" + deployAsk(agent, o)
-	f, err := db.AddFollowUp(t.ID, coord.FollowUpFromDeploy, body, false)
+	body := "[" + what + "] " + strings.TrimSpace(text) + "\n\n" + ask(agent)
+	// Parked on CI: the run goes on where it stopped, with this in its notes.
+	woken, err := db.WakeTaskOnCI(t.ID, body)
 	if err != nil {
-		return DeployResumed{}, fmt.Errorf("deploy resume: follow-up on %s: %w", t.ID, err)
+		return fail(err)
+	}
+	if woken {
+		NotifyAgents(db, agent, "", "about the "+what+" its task waited for ("+t.ID+")")
+		return DeployResumed{TaskID: t.ID}, nil
+	}
+	f, err := db.AddFollowUp(t.ID, what, body, false)
+	if err != nil {
+		return fail(fmt.Errorf("follow-up on %s: %w", t.ID, err))
 	}
 	ring := agent
 	if t.State == coord.TaskSubmitted && t.AssignedTo != "" {
 		ring = t.AssignedTo
 	}
-	NotifyAgents(db, ring, "", "about the deploy it started ("+t.ID+")")
+	NotifyAgents(db, ring, "", "about the "+what+" it started ("+t.ID+")")
 	return DeployResumed{TaskID: t.ID, FollowUp: f.ID}, nil
 }
 
-// deployToThread posts the outcome in a thread, addressed to agent: its next
+// handBackToThread posts the outcome in a thread, addressed to agent: its next
 // turn there resumes the thread's session. Signed by the agent itself, as the
 // deploy's room line always was; an explicit Notify is how an agent addresses
 // itself (PostMessage).
-func deployToThread(db *coord.DB, channelID, root, agent string, o DeployOutcome) (DeployResumed, error) {
+func handBackToThread(db *coord.DB, channelID, root, agent, what, text, ask string) (DeployResumed, error) {
 	msg, wake, err := db.PostMessage(coord.NewChannelMessage{
 		ChannelID: channelID, ThreadRoot: root,
 		AuthorKind: coord.MemberAgent, AuthorID: agent,
-		Body:   strings.TrimSpace(o.Text) + "\n\n" + deployAsk(agent, o),
+		Body:   strings.TrimSpace(text) + "\n\n" + ask,
 		Notify: []coord.Member{{Kind: coord.MemberAgent, ID: agent}},
 	})
 	if err != nil {
-		return DeployResumed{}, fmt.Errorf("deploy resume: post in %s: %w", root, err)
+		return DeployResumed{}, fmt.Errorf("%s resume: post in %s: %w", what, root, err)
+	}
+	// The same job going on, not another round between agents.
+	if err := db.RefundThreadTurn(root, agent); err != nil {
+		log.Printf("%s resume: %v", what, err)
 	}
 	for _, who := range wake {
-		NotifyAgents(db, who, "", "about the deploy it started")
+		NotifyAgents(db, who, "", "about the "+what+" it started")
 	}
 	return DeployResumed{ChannelID: channelID, ThreadID: root, MessageID: msg.ID}, nil
 }

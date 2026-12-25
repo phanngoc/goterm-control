@@ -186,7 +186,11 @@ func (p *progressLine) Finish(t *coord.Task, reporterPosts bool) {
 		}
 		body = reporter.Format(t)
 	case coord.TaskBlocked, coord.TaskInputRequired:
-		body = fmt.Sprintf("⏸ `%s` dừng, chờ %s", t.ID, orDash(t.BlockedOn))
+		on := orDash(t.BlockedOn)
+		if t.BlockedOn == coord.BlockedOnCI {
+			on = "CI — tự chạy tiếp khi có kết quả"
+		}
+		body = fmt.Sprintf("⏸ `%s` dừng, chờ %s", t.ID, on)
 		if q := strings.TrimSpace(firstNonEmpty(t.Question, t.Checkpoint)); q != "" {
 			body += "\n\n" + truncate(q, 1500)
 		}

@@ -707,6 +707,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		}
 		prompt += projectBrief(r.db, task.ChannelID, resumed, shared)
 	}
+	prompt += r.ciRule(task)
 
 	// Same rule as the chat lane: a brand-new session, or a backend that
 	// renders its system prompt again later in a conversation and so can use
@@ -833,6 +834,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	// existing branches keep working.
 	outcome := classify(task, after, sendErr, context.Cause(runCtx), reply.String(), todoPending,
 		isGoal(task, workspace, shared))
+	if sendErr == nil && context.Cause(runCtx) == nil {
+		outcome = r.parkOnCI(after, outcome, reply.String())
+	}
 	outcome.SessionRef = coord.SessionRef{
 		Provider: r.llm.Name(), SessionID: sess.GetSessionID(), Account: sess.GetAccount(),
 		ContextTokens: sess.LastContextTokens(),
@@ -927,6 +931,53 @@ func (r *Runner) reporterPosts(t *coord.Task) bool {
 		}
 	}
 	return false
+}
+
+// parkOnCI makes a run that ended with a CI wait of its own still open a
+// parked one: not done, and not to be called back at once to find the checks
+// still running. The watcher puts the task back in the queue with the outcome
+// (coord.WakeTaskOnCI). A run that settled the task itself — done, failed,
+// blocked on a person — is left as it said.
+func (r *Runner) parkOnCI(after *coord.Task, o coord.RunOutcome, reply string) coord.RunOutcome {
+	if after == nil || after.State != coord.TaskWorking {
+		return o
+	}
+	waits, err := r.db.TaskCIWaits(after.ID)
+	if err != nil {
+		log.Printf("taskrunner: %s: %v", after.ID, err)
+		return o
+	}
+	if len(waits) == 0 {
+		return o
+	}
+	names := make([]string, len(waits))
+	for i, w := range waits {
+		names[i] = fmt.Sprintf("%s#%d", w.Repo, w.PR)
+	}
+	note := "waiting for CI of " + strings.Join(names, ", ")
+	checkpoint := o.Checkpoint
+	if checkpoint == "" {
+		checkpoint = strings.TrimSpace(reply)
+	}
+	if checkpoint == "" {
+		checkpoint = note
+	}
+	return coord.RunOutcome{Liveness: coord.RunBlocked, BlockedOn: coord.BlockedOnCI, Checkpoint: checkpoint, Note: note}
+}
+
+// ciRule tells a run not to sit on CI, where `bomclaw ci` runs, and what it
+// already waits on.
+func (r *Runner) ciRule(t *coord.Task) string {
+	if ws, err := r.db.TaskWorkspaceID(t); err != nil || !coord.Trusted(ws) {
+		return ""
+	}
+	s := "\n\n## CI\n\n" + coord.CIWaitRule + " Do not run `bomclaw task done` before that: the task is parked " +
+		"meanwhile, and runs again with the outcome.\n"
+	waits, _ := r.db.TaskCIWaits(t.ID)
+	for _, w := range waits {
+		s += fmt.Sprintf("Already waiting: `%s` %s#%d at %.7s (`bomclaw ci cancel %s` drops it).\n", w.ID, w.Repo, w.PR, w.SHA, w.ID)
+	}
+	return s
 }
 
 // classify turns how the run ended into a RunOutcome. Order matters: the
@@ -1120,6 +1171,10 @@ func (r *Runner) watchSteer(ctx context.Context, taskID string, sess *session.Se
 		case <-t.C:
 			if r.db.TakeStop(taskID) {
 				log.Printf("taskrunner: %s: stopped by the person who asked", taskID)
+				// Stopped is stopped: no merge ten minutes from now.
+				if err := r.db.CancelTurnCIWaits(taskID, ""); err != nil {
+					log.Printf("taskrunner: %v", err)
+				}
 				abort(ErrStopped)
 				return
 			}
