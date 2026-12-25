@@ -1091,8 +1091,11 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			h.updateGoal(sess.ID, func(g *goalRecord) { g.JudgeIn += in; g.JudgeOut += out })
 		},
 		OnToolResult: func(name string, toolResult tools.ToolResult) {
-			// Log to transcript only — tool results not shown to user
+			// Not shown in the chat; the transcript and the session log keep it.
 			addEvent(transcript.Event{Type: transcript.EventToolResult, ToolName: name, Content: toolResult.Output, IsError: toolResult.IsError})
+			if ts, ok := streamer.(chat.ToolResultSink); ok {
+				ts.NoteToolResult(name, toolResult.Output, toolResult.IsError)
+			}
 			textMu.Lock()
 			plan.result(name, toolResult.Output)
 			textMu.Unlock()

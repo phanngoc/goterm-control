@@ -957,6 +957,13 @@ type replySink struct {
 	// ignore.
 	onToolInput func(name, input string)
 
+	// toolPending is a label NoteTool has shown but not yet logged: the
+	// input that follows it (NoteToolInput) goes into the log with it, so
+	// the session shows the whole command rather than the status line's
+	// 25-character label. A label no input follows — the queue notice — is
+	// logged bare when the next thing streams.
+	toolPending string
+
 	// lastEvent is when the turn last streamed anything; stalled is the last
 	// sign of progress of a turn the stall watch found quiet (stall.go),
 	// zero while it moves.
@@ -993,14 +1000,44 @@ func (r *replySink) setStalled(since time.Time, notice string) bool {
 	return changed
 }
 
-// NoteToolInput passes a tool call in full to whoever asked for it.
+// NoteToolInput logs a tool call in full — the label NoteTool showed and the
+// input behind it — and passes it to whoever asked for it. A plan edit comes
+// here without a NoteTool before it (the handler keeps it off the status
+// line), and is logged under its own label.
 func (r *replySink) NoteToolInput(name, input string) {
+	label := chat.ToolLabel(name, input)
 	r.mu.Lock()
 	r.touch()
+	pending := r.toolPending
+	r.toolPending = ""
 	fn, done := r.onToolInput, r.done
 	r.mu.Unlock()
+	if pending != "" && pending != label {
+		r.tap.Tool(pending, "")
+	}
+	r.tap.Tool(label, input)
 	if fn != nil && !done {
 		fn(name, input)
+	}
+}
+
+// NoteToolResult logs what a tool call returned, under the call.
+func (r *replySink) NoteToolResult(name, output string, isErr bool) {
+	r.flushTool()
+	r.tap.ToolResult(name, output, isErr)
+	r.mu.Lock()
+	r.touch()
+	r.mu.Unlock()
+}
+
+// flushTool logs a label NoteTool showed that no input followed.
+func (r *replySink) flushTool() {
+	r.mu.Lock()
+	pending := r.toolPending
+	r.toolPending = ""
+	r.mu.Unlock()
+	if pending != "" {
+		r.tap.Tool(pending, "")
 	}
 }
 
@@ -1041,6 +1078,7 @@ const thinkingRedraw = 160
 // — a character threshold rather than a timer, because a timer fires mid-word
 // as often as not and a reader learns more from a paragraph landing whole.
 func (r *replySink) Write(chunk string) {
+	r.flushTool()
 	r.tap.Text(chunk)
 	r.mu.Lock()
 	r.touch()
@@ -1054,6 +1092,7 @@ func (r *replySink) Write(chunk string) {
 // while it ran (chat.SteerSink). The room itself already has the line, or is
 // given it by whoever steered.
 func (r *replySink) NoteSteer(text string) {
+	r.flushTool()
 	r.tap.User(coord.OwnerUserID, text)
 	r.mu.Lock()
 	r.touch()
@@ -1067,8 +1106,10 @@ func (r *replySink) NoteTool(label string) {
 	if label == "" {
 		return
 	}
-	r.tap.Tool(label, "")
+	// Logged by NoteToolInput, with the input, when it follows.
+	r.flushTool()
 	r.mu.Lock()
+	r.toolPending = label
 	r.touch()
 	if len(r.tools) == 0 || r.tools[len(r.tools)-1] != label {
 		r.tools = append(r.tools, label)
@@ -1085,6 +1126,7 @@ func (r *replySink) NoteTool(label string) {
 
 // NoteThinking keeps the thinking as it streams. An empty chunk ends a block.
 func (r *replySink) NoteThinking(chunk string) {
+	r.flushTool()
 	r.tap.Thinking(chunk)
 	r.mu.Lock()
 	r.touch()
