@@ -16,7 +16,9 @@ func (g *countGate) Acquire(ctx context.Context) (func(), error) {
 
 type closedGate struct{}
 
-func (closedGate) Acquire(ctx context.Context) (func(), error) { return nil, errors.New("machine full") }
+func (closedGate) Acquire(ctx context.Context) (func(), error) {
+	return nil, errors.New("machine full")
+}
 
 // Every turn passes the machine's gate and gives its slot back.
 func TestEveryTurnPassesTheMachineGate(t *testing.T) {
@@ -24,7 +26,7 @@ func TestEveryTurnPassesTheMachineGate(t *testing.T) {
 	g := &countGate{}
 	e.SetGate(g)
 	for i := 0; i < 4; i++ {
-		if _, err := e.Enqueue(context.Background(), int64(i%2), func(ctx context.Context) (*RunResult, error) {
+		if _, err := e.Enqueue(context.Background(), []string{"a", "b"}[i%2], func(ctx context.Context) (*RunResult, error) {
 			return &RunResult{Status: RunSuccess}, nil
 		}); err != nil {
 			t.Fatal(err)
@@ -39,7 +41,7 @@ func TestATurnTheGateRefusesDoesNotRun(t *testing.T) {
 	e := NewEngine(Hooks{}, 3)
 	e.SetGate(closedGate{})
 	ran := false
-	r, _ := e.Enqueue(context.Background(), 1, func(ctx context.Context) (*RunResult, error) {
+	r, _ := e.Enqueue(context.Background(), "1", func(ctx context.Context) (*RunResult, error) {
 		ran = true
 		return &RunResult{Status: RunSuccess}, nil
 	})

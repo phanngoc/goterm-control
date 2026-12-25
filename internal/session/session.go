@@ -120,6 +120,25 @@ type SessionSnapshot struct {
 	Workspace string
 }
 
+// ChannelChatID is the chat every room thread's session is filed under. It
+// namespaces those sessions away from real Telegram chats (any int64, group
+// chats negative) and from task sessions (-1).
+const ChannelChatID int64 = -2
+
+// LaneKey names the conversation this session belongs to: the turn engine
+// runs one turn at a time per lane, and lanes side by side.
+//
+// A room thread is a conversation of its own, so its lane is its session
+// ("th:ch_<thread>", with a hosted agent's id when one speaks there). Every
+// other session is its chat's: the owner's Direct room runs on the session of
+// their Telegram chat, and the two are one conversation, one lane.
+func (s *Session) LaneKey() string {
+	if s.ChatID == ChannelChatID {
+		return "th:" + s.ID
+	}
+	return fmt.Sprintf("tg:%d", s.ChatID)
+}
+
 func New(chatID int64) *Session {
 	now := time.Now()
 	return &Session{

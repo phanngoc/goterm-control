@@ -38,16 +38,19 @@ import (
 const (
 	// channelChatID namespaces channel sessions away from real Telegram chats
 	// and from task sessions (-1), so nothing in the session manager collides.
-	channelChatID = -2
+	// Each thread's session is still its own lane (session.LaneKey).
+	channelChatID = session.ChannelChatID
 
 	// MaxThreadTurns caps one conversation. A names B, B answers naming A,
 	// and neither is misbehaving — there is simply nothing inside a
 	// conversation that says stop, so the stop has to be a number.
 	MaxThreadTurns = 6
 
-	// MentionsPerSweep keeps an agent back from an outage from waking into a
-	// hundred turns at once.
-	MentionsPerSweep = 5
+	// MentionsPerSweep is how many unread mentions one look reads. It no
+	// longer bounds how many turns start: turns.room_parallel does that
+	// (dispatch.go). It is wide so that lines waiting behind a busy thread
+	// do not hide a new question in another one.
+	MentionsPerSweep = 50
 
 	// StaleMention is where answering becomes worse than not answering.
 	// Replying to yesterday's "are you there" is its own kind of broken.
@@ -85,24 +88,38 @@ const (
 )
 
 // MentionWatcher answers the mentions addressed to one agent.
+//
+// It answers each conversation in turn and conversations side by side
+// (dispatch.go): a room thread is one conversation, the owner's Direct room
+// another. Until 2026-12-25 it answered one mention at a time, which is why a
+// reply had to be cut at eight minutes — a long one held up every other
+// question the agent had.
 type MentionWatcher struct {
 	deps Deps
 	poke chan struct{}
-	mu   sync.Mutex // one turn at a time; the engine queues anyway, this keeps sweeps honest
+	mu   sync.Mutex // one dispatch at a time: reading the unread list and deciding what starts
 	live sync.Map   // message id -> *session.Session, for StatusResult.Runs
-
-	// channelOf is the project of the room being answered, while a prompt is
-	// being built. Only the sweep writes it and only one sweep runs at a time.
-	channelOf string
 
 	// persona is set when the watcher answers for a workspace's own agent
 	// (hosted.go) rather than for this gateway's: every turn speaks as it,
 	// on model when that is set.
 	hosted atomic.Pointer[hostedSpec]
 
-	// Steering (roomsteer.go): the turn in flight, the lines that went into
-	// one, and the lock that keeps a line from being both steered and swept.
-	current atomic.Pointer[runningTurn]
+	// Conversations with a turn dispatched (dispatch.go). convs maps a
+	// conversation to the line being answered in it; roomBusy counts the
+	// room threads among them, against turns.room_parallel.
+	cmu      sync.Mutex
+	convs    map[string]string
+	roomBusy int
+	waiting  map[string]bool // lines already logged as waiting for a slot
+	yielded  map[string]bool // lines passed over on the next dispatch (yield)
+	turns    sync.WaitGroup  // every dispatched turn
+	advanced atomic.Int64    // turns that ran or cleared their line
+
+	// Steering (roomsteer.go): the turns in flight by conversation, the lines
+	// that went into one, and the lock that keeps a line from being both
+	// steered and swept.
+	running sync.Map // conversation key -> *runningTurn
 	steered sync.Map
 	steerMu sync.Mutex
 }
@@ -113,7 +130,8 @@ func NewMentionWatcher(deps Deps) *MentionWatcher {
 	if deps.Coord == nil || deps.Turn == nil || deps.AgentID == "" {
 		return nil
 	}
-	return &MentionWatcher{deps: deps, poke: make(chan struct{}, 1)}
+	return &MentionWatcher{deps: deps, poke: make(chan struct{}, 1), convs: map[string]string{},
+		waiting: map[string]bool{}, yielded: map[string]bool{}}
 }
 
 // NewHostedMentionWatcher answers the mentions of a workspace's own agent p,
@@ -155,10 +173,19 @@ func (w *MentionWatcher) Poke() {
 	case w.poke <- struct{}{}:
 	default:
 	}
-	// The sweep that signal asks for waits for the turn in flight to end.
-	// A line meant for that turn should not.
-	if w.current.Load() != nil {
+	// A line meant for a turn in flight goes into it now, not after the
+	// dispatch the signal asks for.
+	if w.anyRunning() {
 		go w.steerRunning()
+	}
+}
+
+// ring asks for a dispatch without steering: a turn that just ended rings, so
+// the line waiting behind it in its thread, or for its slot, starts now.
+func (w *MentionWatcher) ring() {
+	select {
+	case w.poke <- struct{}{}:
+	default:
 	}
 }
 
@@ -177,7 +204,7 @@ func (w *MentionWatcher) Live() []*session.Session {
 	return out
 }
 
-// Start runs sweeps until ctx ends.
+// Start dispatches on every doorbell and every poll until ctx ends.
 func (w *MentionWatcher) Start(ctx context.Context) {
 	if w == nil {
 		return
@@ -193,44 +220,21 @@ func (w *MentionWatcher) Start(ctx context.Context) {
 			case <-t.C:
 			case <-w.poke:
 			}
-			w.sweep(ctx)
+			w.dispatch(ctx)
 		}
 	}()
 }
 
-// sweep answers every unread mention of this agent. Each agent reads only its
-// own mentions, so two gateways never race for one and no locking is needed
-// beyond this process.
-func (w *MentionWatcher) sweep(ctx context.Context) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	w.steerMu.Lock()
-	msgs, err := w.deps.Coord.UnreadMentions(coord.MemberAgent, w.deps.AgentID, MentionsPerSweep)
-	w.steerMu.Unlock()
-	if err != nil {
-		log.Printf("mentions: read unread: %v", err)
-		return
-	}
-	// Oldest first: a conversation answered backwards is not a conversation.
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if ctx.Err() != nil {
-			return
-		}
-		// Went into an earlier line's turn while that turn ran (roomsteer.go):
-		// it has been answered there.
-		if _, gone := w.steered.LoadAndDelete(msgs[i].ID); gone {
-			continue
-		}
-		w.answer(ctx, msgs[i])
-	}
-}
-
 // answer runs one turn for one mention and posts the reply where the mention
-// was. Every exit path clears the mention: a mention that stays unread after
-// being looked at would be answered again on the next sweep, forever.
-func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
+// was, in conversation key (dispatch.go). Every exit path but a few clears
+// the mention: one that stays unread after being looked at would be answered
+// again on the next sweep, forever. The few are the ones meant to be looked
+// at again — shutdown, a workspace at its concurrent turns, the thread's
+// memory unreadable. It reports whether the look changed anything: a turn ran
+// or the line was cleared.
+func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key string) (advanced bool) {
 	clear := func(why string) {
+		advanced = true
 		if _, err := w.deps.Coord.MarkMentionsRead(coord.MemberAgent, w.deps.AgentID, []string{m.ID}); err != nil {
 			log.Printf("mentions: clear %s: %v", m.ID, err)
 		}
@@ -246,38 +250,23 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	}
 
 	if w.isOwnerDirect(m) {
-		w.answerDirect(ctx, m)
-		return
+		w.answerDirect(ctx, m, key)
+		return true
 	}
 
-	// Mail about a task this agent is running right now belongs to that run:
-	// the runner hands it to the turn in flight (taskrunner.steerTaskMail).
-	// Answering it here as well would be a second, separate conversation
-	// about the same line. Left unread — if the run ends before taking it,
-	// the next sweep finds the task idle and answers it as before.
-	//
-	// Only mail — a line in a direct room between agents. A request in a
-	// project room that carries its task is a conversation of its own.
-	if m.TaskID != "" && strings.HasPrefix(m.ChannelID, "dm_") {
-		if t, err := w.deps.Coord.GetTask(m.TaskID); err == nil &&
-			t.State == coord.TaskWorking && t.ClaimedBy == w.deps.AgentID {
-			return
-		}
-	}
-
-	key := coord.ThreadKey(m)
-	mem, err := w.deps.Coord.GetThreadSession(key, w.deps.AgentID)
+	thread := coord.ThreadKey(m)
+	mem, err := w.deps.Coord.GetThreadSession(thread, w.deps.AgentID)
 	if err != nil {
-		log.Printf("mentions: thread session %s: %v", key, err)
-		return
+		log.Printf("mentions: thread session %s: %v", thread, err)
+		return false
 	}
 	if mem.Turns >= MaxThreadTurns {
-		w.sayCapReached(m, key)
-		clear(fmt.Sprintf("thread %s is at its %d-turn cap", key, MaxThreadTurns))
+		w.sayCapReached(m, thread)
+		clear(fmt.Sprintf("thread %s is at its %d-turn cap", thread, MaxThreadTurns))
 		return
 	}
 	sess := session.New(channelChatID)
-	sess.ID = "ch_" + key
+	sess.ID = "ch_" + thread
 	hosted := w.hosted.Load()
 	if hosted != nil {
 		// One gateway carries many agents: each keeps its own conversation
@@ -310,7 +299,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	// reply had a session id and nothing tying it to the room — so from a line
 	// in a channel there was no way to open the trace it produced, which is the
 	// first thing anyone wants when a reply comes out wrong.
-	sess.SetTraceTags("channel:"+m.ChannelID, "message:"+m.ID, "thread:"+key)
+	sess.SetTraceTags("channel:"+m.ChannelID, "message:"+m.ID, "thread:"+thread)
 	// Resuming is what makes turn 2 remember turn 1. A ref from the other CLI
 	// — after a provider switch — is simply not used; only the CLI that owns
 	// a session can resume it.
@@ -341,10 +330,10 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	})
 	if berr != nil {
 		if _, _, perr := w.deps.Coord.PostMessage(coord.NewChannelMessage{
-			ChannelID: m.ChannelID, ThreadRoot: key, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
+			ChannelID: m.ChannelID, ThreadRoot: thread, AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
 			Body: "_⛔ " + berr.Error() + "_", Mirror: true,
 		}); perr != nil {
-			log.Printf("mentions: credit notice in %s: %v", key, perr)
+			log.Printf("mentions: credit notice in %s: %v", thread, perr)
 		}
 		clear("credit: " + berr.Error())
 		return
@@ -353,12 +342,12 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 	release, ok := w.deps.Billing.Slot(bt)
 	if !ok {
 		log.Printf("mentions: %s waits — workspace %s is at its %d concurrent turns", m.ID, bt.Workspace, bt.Plan.Concurrency)
-		return
+		return false
 	}
 	defer release()
 	bt.Apply(sess)
 
-	prompt := w.prompt(m, mem, key)
+	prompt := w.prompt(m, mem, thread)
 	if isGoal {
 		prompt = goalText
 	} else if bt.Decision.Keyword != router.KeyNone {
@@ -368,7 +357,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 
 	// Everything the room sees — the progress line, the task a long turn
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
-	rt := OpenRoomTurn(w.deps, m, key, sess.CurrentTrace)
+	rt := OpenRoomTurn(w.deps, m, thread, sess.CurrentTrace)
 	rt.WatchInterrupts(cancel)
 	rt.ContinueAsTask(sessionRefOf(w.deps, sess))
 	bt.Arm(sess, cancel)
@@ -378,9 +367,10 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 
 	sess.MarkRunning("channel: " + truncateLine(m.Body, 40))
 	w.live.Store(m.ID, sess)
-	w.current.Store(&runningTurn{messageID: m.ID, thread: key, channelID: m.ChannelID, sess: sess, turn: rt})
+	w.running.Store(key, &runningTurn{messageID: m.ID, thread: thread, channelID: m.ChannelID, sess: sess, turn: rt})
 	_, err = w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, prompt, rt.Sink())
-	w.current.Store(nil)
+	w.running.Delete(key)
+	advanced = true
 	sess.MarkIdle()
 	w.live.Delete(m.ID)
 	if err != nil {
@@ -390,14 +380,14 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 			log.Printf("mentions: %s interrupted by shutdown — leaving it unread for the next run", m.ID)
 			rt.Abandon()
-			return
+			return false
 		}
 		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, ErrRoomStopped) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}
 		log.Printf("mentions: turn for %s: %v", m.ID, err)
 		rt.Finish(rt.Sink().Text(), err)
-		w.saveThread(key, sess)
+		w.saveThread(thread, sess)
 		clear("")
 		return
 	}
@@ -406,8 +396,9 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage) {
 		return
 	}
 
-	w.saveThread(key, sess)
+	w.saveThread(thread, sess)
 	clear("")
+	return
 }
 
 // sessionRefOf names the CLI session sess runs in, read when called — after
@@ -524,6 +515,7 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", w.speaker(m), strings.TrimSpace(m.Body))
 	b.WriteString(w.alsoNamed(m))
 	b.WriteString(w.project(m.ChannelID))
+	b.WriteString(w.alsoWorkingHere(m))
 	b.WriteString(BOPBrief(w.deps, m))
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
@@ -599,6 +591,32 @@ func (w *MentionWatcher) project(channelID string) string {
 			"mục tiêu, thành phần, ai lo mảng nào.\n\n", coord.AgentsFile)
 	}
 	return b.String()
+}
+
+// alsoWorkingHere tells a turn that another turn of this agent is working in
+// the same project right now. Threads run side by side (dispatch.go), and two
+// turns of one agent in one project folder share its checkout: one switching
+// the branch under the other is the way that goes wrong.
+func (w *MentionWatcher) alsoWorkingHere(m coord.ChannelMessage) string {
+	c, err := w.deps.Coord.GetChannel(m.ChannelID)
+	if err != nil || c.Workspace == "" {
+		return "" // not a project: no shared folder to step on
+	}
+	var others []string
+	w.running.Range(func(_, v any) bool {
+		if rt := v.(*runningTurn); !rt.direct && rt.channelID == m.ChannelID && rt.thread != coord.ThreadKey(m) {
+			others = append(others, "`"+rt.thread+"`")
+		}
+		return true
+	})
+	if len(others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("## Another turn of yours is working in this project\n\n"+
+		"You are answering %d other thread(s) of this room at the same time (%s), in the same project folder. "+
+		"Do not switch the branch of a shared checkout, reset it or stash in it under that work: make your "+
+		"changes in a worktree of your own (`git worktree add ../wt-<name> -b <branch> origin/main`).\n\n",
+		len(others), strings.Join(others, ", "))
 }
 
 // threadArtifacts lists what this conversation has already produced.
@@ -687,9 +705,12 @@ func (w *MentionWatcher) threadArtifacts(m coord.ChannelMessage) string {
 // has schedules.enabled. Letting an agent create one into a machine where
 // nothing fires it is worse than refusing, because it looks like it worked.
 func (w *MentionWatcher) schedulesFor(channelID string) string {
-	w.channelOf = ""
+	// The project the clock should belong to. A local: several turns build
+	// their prompts at once now, and a field shared between them was one
+	// room's id in another room's prompt.
+	channelOf := ""
 	if c, err := w.deps.Coord.GetChannel(channelID); err == nil && c.Workspace != "" {
-		w.channelOf = c.ID
+		channelOf = c.ID
 	}
 	var b strings.Builder
 	b.WriteString("## Work on a clock\n\n")
@@ -706,9 +727,9 @@ func (w *MentionWatcher) schedulesFor(channelID string) string {
 	b.WriteString("`bomclaw schedule add --name <short-name> --every 5m --agent-task \"<what to do>\" " +
 		"[--body \"<detail>\"] [--to <agent>]` puts work on a clock. `--cron \"0 8 * * 1-5\"` for a " +
 		"time of day, `--at <RFC3339>` for once.\n")
-	if w.channelOf != "" {
+	if channelOf != "" {
 		fmt.Fprintf(&b, "Add `--channel %s` so the clock belongs to this project — otherwise it "+
-			"lands on the machine-wide list and nobody looking at the project will find it.\n", w.channelOf)
+			"lands on the machine-wide list and nobody looking at the project will find it.\n", channelOf)
 	}
 	b.WriteString("A schedule does not run a model by itself: at each tick it creates an ordinary " +
 		"task, and whichever agent claims it does the work. So write the task title as an " +

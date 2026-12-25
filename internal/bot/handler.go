@@ -309,7 +309,7 @@ func (h *Handler) showStatus(chatID int64) {
 	if h.queue != nil {
 		collected = h.queue.PendingCount(chatID)
 	}
-	queueDepth := h.engine.QueueDepth(chatID)
+	queueDepth := h.engine.QueueDepth(sess.LaneKey())
 
 	switch {
 	case info.Running:
@@ -531,7 +531,9 @@ func (h *Handler) flushSession(chatID int64, sess *session.Session, reason, mode
 	log.Printf("memory: flush start (chat=%d reason=%s)", chatID, reason)
 	start := time.Now()
 	ran := false
-	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
+	// The flushed session's own lane: a retired session of a chat is still
+	// that chat's conversation, and a flush must not run beside its turns.
+	_, err := h.engine.Enqueue(ctx, sess.LaneKey(), func(ctx context.Context) (*execution.RunResult, error) {
 		ran = true
 		// A goal the conversation still holds would take the flush over:
 		// the CLI's Stop hook does not know a flush from a turn.
@@ -684,7 +686,7 @@ func (h *Handler) executeMessage(chatID int64, text string) {
 
 	streamer := NewStreamer(h.bot, chatID, placeholder)
 	ctx = withQueueNotice(ctx, streamer)
-	_, err := h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
+	_, err := h.engine.Enqueue(ctx, sess.LaneKey(), func(ctx context.Context) (*execution.RunResult, error) {
 		return h.runClaude(ctx, sess, chatID, modelID, text, newSessionContext, streamer, received)
 	})
 
@@ -725,8 +727,9 @@ type TurnSink = chat.TurnSink
 // injection, the same messages table. Before this, the dashboard ran through a
 // separate agent loop and the two channels drifted apart feature by feature.
 //
-// The turn is queued on the chat's execution engine, so a web message and a
-// Telegram message for the same chat can never run concurrently.
+// The turn is queued on its conversation's lane (session.LaneKey), so a web
+// message and a Telegram message for the same chat can never run concurrently,
+// while two threads of a room — two conversations — run side by side.
 func (h *Handler) RunTurn(ctx context.Context, sess *session.Session, chatID int64, modelID, userText string, sink TurnSink) (*execution.RunResult, error) {
 	received := time.Now()
 	// After beginTurn, not before: a sweep may be resetting this very session,
@@ -734,7 +737,7 @@ func (h *Handler) RunTurn(ctx context.Context, sess *session.Session, chatID int
 	defer h.beginTurn(chatID)()
 	memoryContext := h.NewSessionContext(sess)
 	ctx = withQueueNotice(ctx, sink)
-	return h.engine.Enqueue(ctx, chatID, func(ctx context.Context) (*execution.RunResult, error) {
+	return h.engine.Enqueue(ctx, sess.LaneKey(), func(ctx context.Context) (*execution.RunResult, error) {
 		return h.runClaude(ctx, sess, chatID, modelID, userText, memoryContext, sink, received)
 	})
 }
