@@ -66,9 +66,9 @@ type RoomTurn struct {
 	// this turn (roomsteer.go), whatever the queue says.
 	interrupted atomic.Bool
 
-	// resume names the CLI session the turn ran in, once it has run. Set by a
-	// caller that owns the session; without it a turn that runs out of time
-	// cannot be continued and is closed as before.
+	// resume names the CLI session the turn runs in, once the CLI has given
+	// it one. Set by a caller that owns the session (TrackSession); the task
+	// record carries it, so a turn cut off by a restart can be resumed.
 	resume func() coord.SessionRef
 
 	// bill is the turn's routing and credit (billing); nil = not billed.
@@ -171,7 +171,50 @@ func (t *RoomTurn) OpenTask() {
 		t.mu.Unlock()
 		t.log.Bind(task.ID, "")
 		t.fileUnderProject()
+		go t.heartbeat(task.ID)
 	})
+}
+
+// mentionLeaseEvery is how often a turn's record renews its lease. The lease
+// is coord.DefaultLease (ten minutes), as for a task run.
+var mentionLeaseEvery = 2 * time.Minute
+
+// heartbeat keeps the record's lease fresh for as long as the turn runs.
+//
+// The record used to be opened with a fixed day-long lease, because a turn
+// could not outlive eight minutes. With no limit it can outlive a day, and
+// ReapStrandedMentions would have closed it as dead while it worked. A lease
+// that is renewed says "alive" for exactly as long as it is.
+func (t *RoomTurn) heartbeat(taskID string) {
+	tick := time.NewTicker(mentionLeaseEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-t.unwatch:
+			return
+		case <-tick.C:
+			if err := t.deps.Coord.RenewLease(taskID, t.deps.AgentID); err != nil {
+				// Closed or taken from the board meanwhile: nothing to keep.
+				log.Printf("room turn: lease of %s: %v", taskID, err)
+				return
+			}
+		}
+	}
+}
+
+// NoteSession writes the CLI session onto the record the moment the CLI names
+// it, rather than once the turn is over: a turn cut off by a restart is
+// resumed from there.
+func (t *RoomTurn) NoteSession() {
+	task := t.Task()
+	if task == nil || t.resume == nil {
+		return
+	}
+	if ref := t.resume(); ref.SessionID != "" {
+		if err := t.deps.Coord.SetSessionRef(task.ID, t.deps.AgentID, task.Attempts, ref); err != nil {
+			log.Printf("room turn: session of %s: %v", task.ID, err)
+		}
+	}
 }
 
 // A turn asked in a room that is nobody's project — the owner's Direct room,
@@ -344,47 +387,21 @@ func (t *RoomTurn) stop() {
 	})
 }
 
-// ContinueAsTask lets a turn that runs out of time carry on as queued work
-// instead of failing: ref is read when the turn ends, and names the CLI
-// session the task runner should resume.
-func (t *RoomTurn) ContinueAsTask(ref func() coord.SessionRef) { t.resume = ref }
-
-// handOff moves the turn's task into the queue (coord.HandOffMentionTask) and
-// returns the line the thread shows in place of the progress line, or ""
-// when the task could not be handed off and the turn should close as before.
-func (t *RoomTurn) handOff(partial string) string {
-	task := t.Task()
-	if task == nil || t.resume == nil {
-		return ""
-	}
-	checkpoint := fmt.Sprintf("The %s reply window ran out mid-work; this run continues it. "+
-		"Finish the job, then reply as you would have in the thread — your reply is posted there.",
-		mentionTurnTimeout)
-	if partial = strings.TrimSpace(partial); partial != "" {
-		// The tail: where it stopped matters more than how it began.
-		if r := []rune(partial); len(r) > 1500 {
-			partial = "…" + string(r[len(r)-1500:])
-		}
-		checkpoint += "\n\nThe end of what you had written so far:\n\n" + partial
-	}
-	moved, err := t.deps.Coord.HandOffMentionTask(task.ID, t.deps.AgentID, t.resume(), checkpoint)
-	if err != nil {
-		log.Printf("room turn: hand off %s: %v", task.ID, err)
-		return ""
-	}
-	t.mu.Lock()
-	t.task = moved
-	t.mu.Unlock()
-	if t.deps.PokeTasks != nil {
-		t.deps.PokeTasks()
-	}
-	return fmt.Sprintf("↻ hết %s cho một lượt trả lời — việc chưa xong nên chuyển sang chạy nền "+
-		"như task `%s`, tiếp tục đúng phiên này. Kết quả sẽ báo vào thread này.",
-		mentionTurnTimeout, task.ID)
+// Resume marks the turn as the continuation of one a restart cut off: the
+// session log says so, and the record — already open — is taken up at once,
+// so the board shows it working again from the first moment.
+func (t *RoomTurn) Resume() {
+	t.log.Status("resume", "gateway khởi động lại giữa chừng — chạy tiếp trong thread này, cùng phiên")
+	t.OpenTask()
 }
 
+// TrackSession names the CLI session the turn runs in; ref is read when the
+// record opens and whenever the CLI names a new session (NoteSession).
+func (t *RoomTurn) TrackSession(ref func() coord.SessionRef) { t.resume = ref }
+
 // Abandon is for a turn killed by shutdown: nothing is said, the progress
-// line goes, and an open task stays open for the next gateway to answer.
+// line goes, and an open task stays open — working, its mention unread — for
+// the next gateway to resume in the same thread (resume.go).
 func (t *RoomTurn) Abandon() {
 	t.stop()
 	t.log.Status("end:abandoned", "") // the thread must not show it running
@@ -436,21 +453,16 @@ func (t *RoomTurn) Finish(reply string, turnErr error) string {
 			note = "■ _đã dừng theo yêu cầu — bấm “Gửi lại” dưới tin để agent làm lại_"
 			label = "end:stopped"
 		case errors.Is(turnErr, context.DeadlineExceeded):
-			// Work that outgrew a reply is not a failure: when the turn is
-			// already a task, the task carries on in the queue.
-			if moved := t.handOff(reply); moved != "" {
-				t.log.Status("end:handed_off", "")
-				t.finishProgress(moved)
-				t.reportInProject("↻ việc dài hơn một lượt trả lời — đã chuyển sang hàng đợi, chạy tiếp")
-				return moved
-			}
-			// Say what to do about it: the shape of the fix is a task, which
-			// has five times the budget and survives across runs.
-			note = fmt.Sprintf("⌛ hết %s cho một lượt trả lời — việc này dài hơn một câu trả lời. "+
-				"Bấm “Giao việc” khi gửi (hoặc nhờ agent mở task), task chạy được lâu hơn và "+
-				"giữ tiến độ qua nhiều lượt.", mentionTurnTimeout)
+			// A turn has no deadline; the one left is claude.goal_timeout,
+			// which an operator sets on purpose. Say how to go on rather
+			// than "deadline exceeded".
+			note = "⌛ /goal đã chạy hết thời gian `claude.goal_timeout` của agent — phần đã làm vẫn còn, " +
+				"nhắn “tiếp” trong thread để chạy tiếp."
 		}
-		byPerson := errors.Is(turnErr, ErrRoomSteered) || errors.Is(turnErr, ErrRoomStopped)
+		// Stopped on purpose — by a person, or by the goal's own limit: the
+		// work so far stands and is shown above the note.
+		byPerson := errors.Is(turnErr, ErrRoomSteered) || errors.Is(turnErr, ErrRoomStopped) ||
+			errors.Is(turnErr, context.DeadlineExceeded)
 		if partial := reply; partial != "" && byPerson {
 			note = partial + "\n\n" + note
 		}

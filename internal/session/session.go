@@ -60,6 +60,10 @@ type Session struct {
 	mu           sync.Mutex `json:"-"`
 	currentTrace string
 
+	// onSessionID is told the CLI session id the moment the CLI names one
+	// (OnSessionID). Not persisted: it belongs to the turn in flight.
+	onSessionID func(id string)
+
 	// effort overrides the CLI's --effort for this session's next turns: the
 	// router's choice (internal/router). meter is told every API call's
 	// usage as it happens, so a turn can be stopped at its credit cap. Both
@@ -172,9 +176,24 @@ func (s *Session) GetSessionID() string {
 // SetSessionID stores the CLI session/thread ID returned on the first message.
 func (s *Session) SetSessionID(id string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	changed := id != "" && id != s.ClaudeSessionID
 	s.ClaudeSessionID = id
 	s.UpdatedAt = time.Now()
+	fn := s.onSessionID
+	s.mu.Unlock()
+	if changed && fn != nil {
+		fn(id)
+	}
+}
+
+// OnSessionID asks to be told when the CLI names a new session id for this
+// session, while a turn runs; nil stops it. A room turn writes the id down at
+// once, so a turn cut off by a restart — the first of its thread included —
+// resumes the same conversation rather than starting over.
+func (s *Session) OnSessionID(fn func(id string)) {
+	s.mu.Lock()
+	s.onSessionID = fn
+	s.mu.Unlock()
 }
 
 // GetProvider returns the CLI that owns the stored session ID. Empty means the

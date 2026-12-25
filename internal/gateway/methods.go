@@ -83,8 +83,9 @@ type Deps struct {
 	// ConfigPath is this agent's own config file. The settings screen edits it;
 	// nothing else writes it.
 	ConfigPath string
-	// GoalTimeout bounds a /goal a room line starts (goal.go). Zero means
-	// two hours.
+	// GoalTimeout bounds a /goal a room line starts (goal.go). Zero (the
+	// default) means no limit: a goal stops at goal_max_turns and the credit
+	// cap.
 	GoalTimeout time.Duration
 
 	// RoomParallel is how many room threads this agent's mention watcher
@@ -808,9 +809,11 @@ func NewStreamSendHandler(deps Deps) StreamSendHandler {
 					modelID = m.ID
 				}
 			}
-			timed, cancelTimeout := context.WithTimeout(ctx, 5*time.Minute)
-			defer cancelTimeout()
-			agentCtx, cancel := context.WithCancelCause(timed)
+			// No time limit, as for every other turn (2026-12-25). The turn
+			// belongs to the session, not to the socket: ctx is not the
+			// connection's, so a client that goes away leaves it running, and
+			// /cancel or the dashboard's stop ends it (sess.Cancel).
+			agentCtx, cancel := context.WithCancelCause(ctx)
 			defer cancel(nil)
 
 			// The operator's own chat: routed as far as router.internal_mode
@@ -835,7 +838,7 @@ func NewStreamSendHandler(deps Deps) StreamSendHandler {
 			if err != nil {
 				errMsg := err.Error()
 				if agentCtx.Err() != nil {
-					errMsg = "Request timed out (5 min limit). Partial response saved."
+					errMsg = "Stopped. Partial response saved."
 				}
 				emit(StreamEvent{Type: "stream", Event: "error", Data: errMsg})
 			} else if result != nil && result.Status == execution.RunFailed && result.Error != nil {
@@ -873,9 +876,13 @@ func NewStreamSendHandler(deps Deps) StreamSendHandler {
 			maxTokens = m.MaxTokens
 		}
 
-		// 5-minute timeout for agent execution
-		agentCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		// No time limit (2026-12-25); the session's stop ends it.
+		agentCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		if sess != nil {
+			sess.SetCancel(cancel)
+			defer sess.SetCancel(nil)
+		}
 
 		// --- 1. Load session history from transcript ---
 		var sessionMessages []agent.Message

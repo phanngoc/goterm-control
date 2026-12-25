@@ -50,3 +50,19 @@ func TestLaneKeyIsTheConversation(t *testing.T) {
 		t.Errorf("a Telegram group chat (negative id) got lane %q", g.LaneKey())
 	}
 }
+
+// A turn hears about its CLI session the moment the CLI names it, once, and
+// stops hearing when it lets go.
+func TestOnSessionIDHearsANewSession(t *testing.T) {
+	s := New(ChannelChatID)
+	var heard []string
+	s.OnSessionID(func(id string) { heard = append(heard, id) })
+	s.SetSessionID("cli-1")
+	s.SetSessionID("cli-1") // the same id again is not news
+	s.SetSessionID("")
+	s.OnSessionID(nil)
+	s.SetSessionID("cli-2")
+	if len(heard) != 1 || heard[0] != "cli-1" {
+		t.Fatalf("heard %v, want [cli-1]", heard)
+	}
+}

@@ -462,8 +462,9 @@ type ClaudeConfig struct {
 	// The CLI has no cap of its own, and its judge cannot count turns, so a
 	// cap written into the condition does nothing. Default 20.
 	GoalMaxTurns int `yaml:"goal_max_turns"`
-	// GoalTimeout bounds one /goal in a room thread, in minutes. A mention's
-	// ordinary turn is cut at eight minutes; a goal is a job. Default 120.
+	// GoalTimeout bounds one /goal in a room thread, in minutes. 0 (default
+	// since 2026-12-25) = no limit, like every other turn: a goal stops at
+	// goal_max_turns, at the credit cap, or when a person stops it.
 	GoalTimeout int `yaml:"goal_timeout"`
 	// SettingSources is the CLI's --setting-sources: which Claude Code
 	// settings files (and the CLAUDE.md beside them) an agent turn loads.
@@ -712,8 +713,8 @@ func Load(path string) (*Config, error) {
 	if cfg.Claude.GoalMaxTurns <= 0 {
 		cfg.Claude.GoalMaxTurns = 20
 	}
-	if cfg.Claude.GoalTimeout <= 0 {
-		cfg.Claude.GoalTimeout = 120
+	if cfg.Claude.GoalTimeout < 0 {
+		cfg.Claude.GoalTimeout = 0
 	}
 	if strings.TrimSpace(cfg.Claude.SettingSources) == "" {
 		cfg.Claude.SettingSources = "project,local"

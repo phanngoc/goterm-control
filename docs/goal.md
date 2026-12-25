@@ -39,7 +39,7 @@ When the judge says the condition holds, the gateway runs each check in the conv
 ## Limits and handover
 
 - **Turn cap.** `claude.goal_max_turns` (default 20) "not met yet" verdicts, then the gateway stops the turn and clears the goal. The judge cannot count turns, so writing "or stop after N turns" into the condition has no effect.
-- **Time in a room.** A room's ordinary reply is cut at 8 minutes; a goal gets `claude.goal_timeout` minutes (default 120).
+- **Time in a room.** No turn has a time limit since 2026-12-25 — not a reply, not a goal. A goal stops at `goal_max_turns`, at the credit cap, or when a person stops it; `claude.goal_timeout` (minutes, default 0 = none) still caps one if an operator wants that.
 - **Waiting on you.** A goal that hits the cap, that the judge gives up on, whose checks keep failing, or whose agent stalls is put in **Chờ bạn** (`/waiting`, the dashboard inbox). Answering it there continues the work as a task with the goal as its criteria; `/goal resume` continues it in the conversation instead.
 
 ## Restarts
@@ -57,7 +57,7 @@ The judge reads the whole conversation after every turn, on the CLI's small fast
 ```yaml
 claude:
   goal_max_turns: 20   # "not met yet" verdicts before the gateway stops a goal
-  goal_timeout: 120    # minutes, for a goal started from a room
+  goal_timeout: 0      # minutes, for a goal started from a room; 0 = no limit (default)
 ```
 
 </div>

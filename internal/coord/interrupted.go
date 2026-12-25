@@ -74,13 +74,25 @@ func (db *DB) ReleaseInterruptedRuns(agentID string) ([]string, error) {
 		// A task that has already moved on — canceled by a person, reclaimed
 		// elsewhere — is not ours to touch either, and the run row above is the
 		// whole correction it needed.
-		// A mention record — a room turn that became a card (mentiontasks.go)
-		// — is not claimable while it is a record: ClaimTask skips it until
-		// it has been handed to the queue. Requeueing one as it was left it
-		// "submitted" where nothing could ever pick it up: the board showed
-		// work waiting and no runner would touch it. So the restart hands it
-		// off the way running out of time does: pinned to this agent, counted
-		// as a continuation, with a note saying where it stopped.
+		//
+		// A room turn's record (mentiontasks.go) whose line is still unread
+		// is resumed where it was asked: the watcher of the new gateway finds
+		// the line, the record and the thread's session, and the turn goes on
+		// in the thread within a minute (gateway/resume.go). It stays working,
+		// its lease fresh so nothing reaps it before then. Until 2026-12-25 it
+		// went to the task queue, where it could wait hours behind another
+		// task.
+		if db.keepForResume(o.taskID, agentID, now) {
+			_ = db.appendEvent(o.taskID, agentID, TaskWorking, TaskWorking,
+				"gateway restarted mid-turn — the turn resumes in its thread")
+			freed = append(freed, o.taskID)
+			continue
+		}
+		// A record whose line nobody will look at again — a turn the Telegram
+		// bot started — is not claimable while it is a record: ClaimTask skips
+		// it until it has been handed to the queue. So the restart hands it
+		// off: pinned to this agent, counted as a continuation, with a note
+		// saying where it stopped.
 		res, err := db.conn.Exec(`UPDATE tasks SET
 				state         = ?,
 				lease_until   = ?,
@@ -110,8 +122,28 @@ func (db *DB) ReleaseInterruptedRuns(agentID string) ([]string, error) {
 	return freed, nil
 }
 
+// keepForResume leaves a room turn's record working for the watcher to resume,
+// when taskID is one and its line is still unread for agentID: lease renewed,
+// session kept, mention left as it is. Reports whether it did.
+func (db *DB) keepForResume(taskID, agentID string, now time.Time) bool {
+	res, err := db.conn.Exec(`UPDATE tasks SET lease_until = ?, updated_at = ?
+		WHERE id = ? AND kind = ? AND continuations = 0 AND state = ? AND claimed_by = ?
+		  AND context_id LIKE 'mention_%'
+		  AND EXISTS (SELECT 1 FROM channel_mentions n
+		      WHERE n.message_id = substr(tasks.context_id, 9)
+		        AND n.member_kind = ? AND n.member_id = ? AND n.read_at = '')`,
+		ts(now.Add(DefaultLease)), ts(now), taskID, KindMention, TaskWorking, agentID, MemberAgent, agentID)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
+}
+
 // MentionStaleAfter is how long a cut-off room turn is still worth running by
-// itself; the same day a mention stays answerable.
+// itself; the same day a mention stays answerable. A working record whose
+// lease has not been renewed for this long is dead: its turn renews it every
+// two minutes, and a restart resumes it within one.
 const MentionStaleAfter = 24 * time.Hour
 
 // interruptedTurnNote is the checkpoint a room turn carries into the queue
@@ -147,10 +179,16 @@ func (db *DB) settleMention(taskID, agentID string) {
 // ran. Closed as failed, so `task resume` can still bring it back.
 func (db *DB) ReapStrandedMentions(staleAfter time.Duration) (queued, closed []string, err error) {
 	now := time.Now()
+	// A working record is only dead once nothing has renewed its lease for
+	// staleAfter. Its turn renews it every two minutes; a lapse shorter than
+	// that is a gateway restarting (resumed within a minute) or a Mac asleep
+	// with the turn in it (which carries on when it wakes). Before 2026-12-25
+	// the lease was a fixed day and any lapse meant dead — which a turn with
+	// no time limit would have been, while still working.
 	rows, err := db.conn.Query(`SELECT id, state, claimed_by, updated_at FROM tasks
 		WHERE kind = ? AND continuations = 0
 		  AND (state = ? OR (state = ? AND lease_until <= ?))`,
-		KindMention, TaskSubmitted, TaskWorking, ts(now))
+		KindMention, TaskSubmitted, TaskWorking, ts(now.Add(-staleAfter)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("stranded mentions: %w", err)
 	}
@@ -169,8 +207,8 @@ func (db *DB) ReapStrandedMentions(staleAfter time.Duration) (queued, closed []s
 		return nil, nil, err
 	}
 	for _, r := range found {
-		// A working record's lease is a day long, so one that lapsed is stale
-		// by construction.
+		// A working record found here has gone a day without its lease being
+		// renewed, so it is stale by construction.
 		stale := r.state == TaskWorking || parseTS(r.updated).Before(now.Add(-staleAfter))
 		if stale {
 			res, err := db.conn.Exec(`UPDATE tasks SET state = ?, fail_reason = ?, result = ?, updated_at = ?

@@ -350,9 +350,14 @@ func (db *DB) ReapOrphanRuns(olderThan time.Duration) ([]string, error) {
 		    SELECT t.id FROM tasks t WHERE t.id = task_runs.task_id
 		      AND NOT (t.state = ? AND t.claimed_by = task_runs.agent_id
 		               AND t.attempts = task_runs.attempt AND t.lease_until > ?)
+		      AND NOT (t.kind = ? AND t.continuations = 0 AND t.state = ?
+		               AND t.claimed_by = task_runs.agent_id)
 		  )
 		RETURNING id`,
-		RunLost, ts(now), RunRunning, ts(now.Add(-olderThan)), TaskWorking, ts(now))
+		RunLost, ts(now), RunRunning, ts(now.Add(-olderThan)), TaskWorking, ts(now),
+		// A room turn's record is alive while ReapStrandedMentions says so:
+		// a lapse of its lease is a restart or a Mac asleep, not a lost run.
+		KindMention, TaskWorking)
 	if err != nil {
 		return nil, fmt.Errorf("reap orphan runs: %w", err)
 	}
