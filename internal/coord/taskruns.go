@@ -293,6 +293,11 @@ func (db *DB) FinishRun(runID string, o RunOutcome) (*Task, error) {
 		if t.Attempts > 0 {
 			t.Attempts--
 		}
+		// Back to the agent whose CLI holds its conversation: a peer that
+		// claimed it could not resume that session and would start over.
+		if t.AssignedTo == "" {
+			t.AssignedTo = run.AgentID
+		}
 		event(TaskWorking, TaskSubmitted, "run canceled; attempt refunded")
 
 	default:

@@ -287,3 +287,100 @@ func TestPeerMailAboutARunningTaskReachesTheRun(t *testing.T) {
 		t.Fatalf("unread after the run = %+v, want only the unrelated line", left)
 	}
 }
+
+// The follow-up a deploy leaves on the task whose run started it (gateway/
+// deployresume.go): answered in the task's session like any other, told it
+// is the deploy coming back, and the answer also goes to the task's thread,
+// where the person who asked is reading.
+func TestADeploysFollowUpIsAnsweredInTheTaskThread(t *testing.T) {
+	db := testDB(t)
+	root, _, err := db.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID,
+		Body: "refactor rồi deploy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "owner", AssignedTo: "a2", Title: "refactor"})
+	if err := db.BindThreadToTask(root.ID, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	llm := &stubLLM{reply: "3 PR merged; deploy chạy."}
+	r := newRunner(db, llm)
+	if !r.claimAndRun(context.Background()) {
+		t.Fatal("no work")
+	}
+	if _, err := db.AddFollowUp(created.ID, coord.FollowUpFromDeploy, "[deploy] 🚀 Deploy xong: `abc` · health 4/4.", false); err != nil {
+		t.Fatal(err)
+	}
+	llm.mu.Lock()
+	llm.reply = "Đã kiểm trên bot.bomclaw.org: lượt bị cắt chạy tiếp đúng thread."
+	llm.mu.Unlock()
+	if !r.claimFollowUpAndStart(context.Background()) {
+		t.Fatal("the deploy's follow-up was not picked up")
+	}
+	waitRuns(t, r)
+
+	if s := llm.seenSessions(); len(s) != 2 || s[1] != "stub-session" {
+		t.Fatalf("not resumed in the task's session: %v", s)
+	}
+	if p := llm.seen()[1]; !strings.Contains(p, "deploy you started") || strings.Contains(p, "[Owner") {
+		t.Errorf("the turn was not told it is the deploy coming back:\n%s", p)
+	}
+	thread, _ := db.ThreadMessages(root.ID)
+	found := false
+	for _, m := range thread {
+		if m.AuthorID == "a2" && strings.Contains(m.Body, "chạy tiếp đúng thread") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the check-back is not in the task's thread: %+v", thread)
+	}
+}
+
+// A person's follow-up is answered in the drawer, as before.
+func TestAPersonsFollowUpStaysInTheDrawer(t *testing.T) {
+	db := testDB(t)
+	root, _, _ := db.PostMessage(coord.NewChannelMessage{
+		ChannelID: coord.GeneralChannelID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: "scout",
+	})
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "owner", AssignedTo: "a2", Title: "scout"})
+	_ = db.BindThreadToTask(root.ID, created.ID)
+	llm := &stubLLM{reply: "xong"}
+	r := newRunner(db, llm)
+	r.claimAndRun(context.Background())
+	_, _ = db.AddFollowUp(created.ID, "owner", "ý 2?", false)
+	llm.mu.Lock()
+	llm.reply = "ý 2 là thế này"
+	llm.mu.Unlock()
+	if !r.claimFollowUpAndStart(context.Background()) {
+		t.Fatal("no follow-up")
+	}
+	waitRuns(t, r)
+	thread, _ := db.ThreadMessages(root.ID)
+	for _, m := range thread {
+		if strings.Contains(m.Body, "ý 2 là thế này") {
+			t.Errorf("a drawer answer was posted in the thread: %+v", m)
+		}
+	}
+}
+
+// A run names its CLI session the moment the CLI does, so a restart that
+// cuts it off resumes the conversation — even on the task's first run.
+func TestARunNotesItsSessionBeforeItEnds(t *testing.T) {
+	db := testDB(t)
+	created, _ := db.CreateTask(coord.NewTask{CreatedBy: "a1", AssignedTo: "a2", Title: "việc dài"})
+	midRun := make(chan string, 1)
+	llm := &stubLLM{reply: "xong", hook: func(ctx context.Context, sess *session.Session, cb chat.StreamCallbacks) {
+		t, _ := db.GetTask(created.ID)
+		midRun <- coord.ParseSessionRef(t.SessionRef).SessionID
+	}}
+	r := newRunner(db, llm)
+	if !r.claimAndRun(context.Background()) {
+		t.Fatal("no work")
+	}
+	if got := <-midRun; got != "stub-session" {
+		t.Errorf("session ref mid-run = %q, want the one the CLI just named", got)
+	}
+}

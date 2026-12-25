@@ -158,3 +158,13 @@ deploy. No epics, stories, backlog, or tasks for a review or a deploy. A task
 splits into at most 3 open sub-tasks, one level deep (`coord.MaxOpenChildren`,
 `CreateSubTask`). `scripts/deploy.sh all` waits for running turns and shares
 one restart, so never file a task to retry it. Why: `docs/design/plain-tasks.md`.
+
+The turn that runs `deploy.sh all` ends; when the gateways are back the
+outcome is handed back to that same session (`bomclaw deploy resume`: a room
+turn in its thread, a task run as a follow-up in its task session), which
+checks the live site and reports. Turns still running at the restart get
+SIGTERM (`launchctl kickstart -k`) and resume in their session
+(`internal/gateway/resume.go`, `internal/gateway/deployresume.go`). Never stop
+gateways with `launchctl stop` + pkill: from an agent's sandbox the stop is
+refused and the pkill kills the turns of live gateways, which then cannot
+resume.

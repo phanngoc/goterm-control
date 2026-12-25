@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"context"
+
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/execution"
 )
 
 // Resuming a turn a restart cut off.
@@ -23,6 +26,22 @@ import (
 //
 // A thread's turn cap, and a line older than a day with no open record, still
 // end it; the record is then closed rather than left working.
+//
+// What 2026-12-25 found when nothing had ever been resumed this way:
+//
+//   - scripts/deploy.sh stopped the gateways with `launchctl stop`, which an
+//     agent's sandbox refuses ("Not privileged"), and then ran pkill on the
+//     CLIs — of gateways still up. Every turn still running failed instead
+//     of being cut off: half an answer posted, the line read, nothing left.
+//     The script now restarts with `kickstart -k` (SIGTERM, the graceful
+//     stop) and only kills CLIs left orphaned.
+//   - the turn engine may report a stopped turn as a canceled result with no
+//     error; cutByShutdown reads both.
+//   - a task run noted its CLI session only when it ended, and went back to
+//     the queue for anyone; it notes it when the CLI names it now
+//     (coord.NoteTaskSession) and goes back to the agent holding it.
+//   - the turn that runs the deploy ends on purpose and was never resumed:
+//     deployresume.go hands the outcome back to it.
 
 // resumeNote is put in front of the prompt of a turn that resumes one a
 // restart cut off. Not for a /goal: that must stay first to be a command.
@@ -42,4 +61,19 @@ func resumedSession(t *coord.Task, provider string) string {
 		return ""
 	}
 	return ref.SessionID
+}
+
+// cutByShutdown says whether a turn ended because the gateway is stopping
+// (gw is the gateway's own context) rather than because it finished or failed.
+//
+// Not "the error is context.Canceled": the turn engine may report a turn it
+// stopped as a canceled result with no error at all (bot.runClaude), and
+// that turn then landed as an answer — half a reply in the thread, the line
+// marked read, nothing left to resume. A turn that did finish while the
+// gateway was going down still counts as finished.
+func cutByShutdown(gw context.Context, res *execution.RunResult, err error) bool {
+	if gw.Err() == nil {
+		return false
+	}
+	return err != nil || res == nil || res.Status == execution.RunCanceled
 }

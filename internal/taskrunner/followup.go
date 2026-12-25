@@ -266,6 +266,31 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 	if err := withRetry("finish follow-up "+f.ID, func() error { return r.db.FinishFollowUp(f.ID, state) }); err != nil {
 		log.Printf("taskrunner: %v", err)
 	}
+	if sendErr == nil && f.Author == coord.FollowUpFromDeploy {
+		r.postToThread(task, reply.String())
+	}
+}
+
+// postToThread puts a follow-up turn's reply in the thread the task belongs
+// to. Only for a follow-up nobody typed: the one a deploy leaves for the
+// session that started it (gateway/deployresume.go). A person who typed into
+// the drawer reads the answer there; the deploy's check-back is read where
+// the work was asked for.
+func (r *Runner) postToThread(task *coord.Task, reply string) {
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		return
+	}
+	root, channelID, err := r.db.ConversationThread(task)
+	if err != nil || root == "" {
+		return
+	}
+	if _, _, err := r.db.PostMessage(coord.NewChannelMessage{
+		ChannelID: channelID, ThreadRoot: root, AuthorKind: coord.MemberAgent, AuthorID: r.cfg.AgentID,
+		Body: coord.Quiet(reply), // a report, not a summons
+	}); err != nil {
+		log.Printf("taskrunner: follow-up reply to %s: %v", root, err)
+	}
 }
 
 // followUpPrompt frames the owner's line for a turn on a finished task.
@@ -275,7 +300,12 @@ func (r *Runner) answerFollowUp(ctx context.Context, f *coord.FollowUp, task *co
 // what the task was and how it ended, or it would answer blind.
 func followUpPrompt(t *coord.Task, f *coord.FollowUp, resumed bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Owner, from the dashboard, about task %s — it is %s]\n\n", t.ID, t.State)
+	if f.Author == coord.FollowUpFromDeploy {
+		fmt.Fprintf(&b, "[The deploy you started while working on task %s has finished; the gateways restarted, "+
+			"which is why your turn ended. The task is %s. Your reply is posted in the task's thread.]\n\n", t.ID, t.State)
+	} else {
+		fmt.Fprintf(&b, "[Owner, from the dashboard, about task %s — it is %s]\n\n", t.ID, t.State)
+	}
 	b.WriteString(strings.TrimSpace(f.Body))
 	b.WriteString("\n\n---\n")
 	if !resumed {
