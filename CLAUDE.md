@@ -86,7 +86,9 @@ with CLI 2.1.327, an empty prompt carried 59,191 prompt tokens that way and
 - Anything an agent should always know goes in its `system_prompt`, its
   workspace's project-level `CLAUDE.md`, or memory — not in `~/.claude`.
 - Effort no longer arrives through the user settings. `claude.effort` in each
-  agent's config says it; empty means the CLI default.
+  agent's config says it; empty means the CLI default. The owner's choice since
+  2026-12-25 is Opus with `medium` for every turn, on all three agents; do not
+  raise it per kind of turn. A person's `#deep` or `#max` still raises one turn.
 
 The CLI records a conversation's system prompt on its first request and
 replays it on every resume until the conversation is compacted
