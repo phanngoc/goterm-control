@@ -17,15 +17,22 @@ func TestCostUSDMatchesMeasuredTurn(t *testing.T) {
 	if math.Abs(got-1.31) > 0.01 {
 		t.Fatalf("opus 5.5 turn = %.3f; want ≈1.31", got)
 	}
+	// A CLI run on Opus 5.6 (2026-12-25) whose costUSD, at list price, was
+	// $0.0965764. Without its own entry 5.6 would fall to "claude-opus-5".
+	got, _ = CostUSD("claude-opus-5-6", 2, 172, 2_722, 11_573, 14_297)
+	if math.Abs(got-0.0965764) > 1e-9 {
+		t.Fatalf("opus 5.6 run = %.7f; want 0.0965764", got)
+	}
 }
 
 func TestPriceForPrefixAndProvider(t *testing.T) {
 	for model, want := range map[string]float64{
-		"claude-opus-5":                  5,
-		"claude-opus-5-5":                4,
-		"anthropic/claude-sonnet-5-5":    2,
-		"CLAUDE-HAIKU-5-5":               0.10,
-		"claude-haiku-4-5-20251001":      1,
+		"claude-opus-5":               5,
+		"claude-opus-5-5":             4,
+		"claude-opus-5-6":             4,
+		"anthropic/claude-sonnet-5-5": 2,
+		"CLAUDE-HAIKU-5-5":            0.10,
+		"claude-haiku-4-5-20251001":   1,
 	} {
 		p, ok := PriceFor(model)
 		if !ok || p.Input != want {

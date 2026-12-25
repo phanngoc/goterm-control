@@ -128,7 +128,7 @@ Picks the model per turn (T0/T1/T2) so customers see credit, not models. See
 |-----|---------|--|
 | `mode` | `on` | customer workspaces: `on`, `shadow`, `off` |
 | `internal_mode` | `shadow` | the operator's own workspace and chats |
-| `t0` / `t1` / `t2` | Haiku 5.5 / Sonnet 5.5 / Opus 5.5 | model per tier |
+| `t0` / `t1` / `t2` | Haiku 5.5 / Sonnet 5.5 / Opus 5.6 | model per tier |
 | `classifier` | `false` | ask the T0 model about unclear messages |
 
 ### `sandbox`

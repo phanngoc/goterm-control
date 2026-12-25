@@ -18,6 +18,9 @@ import "strings"
 //
 // Source: Anthropic's price list as of 2026-10-06. Haiku 5.5's cache-read
 // price is not on that list; it is taken as 0.1× input like every other model.
+// Opus 5.6 (2026-12-25) is read off the CLI's own list-price costUSD
+// (costBasis "list") on three runs with different token mixes, each matched
+// to the cent fraction by the 5.5 prices below.
 
 // APIPrice is one model's per-million-token prices.
 type APIPrice struct {
@@ -28,6 +31,7 @@ type APIPrice struct {
 // a dated id ("claude-opus-5-5-20261001") prices as its family.
 var apiPrices = map[string]APIPrice{
 	"claude-fable-5-1":  {Input: 10, Output: 50, CacheRead: 0.25, CacheWrite: 20},
+	"claude-opus-5-6":   {Input: 4, Output: 20, CacheRead: 0.20, CacheWrite: 8},
 	"claude-opus-5-5":   {Input: 4, Output: 20, CacheRead: 0.20, CacheWrite: 8},
 	"claude-opus-5":     {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 10},
 	"claude-opus-4-8":   {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 10},

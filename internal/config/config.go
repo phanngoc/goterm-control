@@ -87,7 +87,7 @@ type RouterConfig struct {
 	// (default) | on | off.
 	InternalMode string `yaml:"internal_mode"`
 	// Models per tier; empty keeps the router's defaults (Haiku 5.5, Sonnet
-	// 5.5, Opus 5.5).
+	// 5.5, Opus 5.6).
 	T0 string `yaml:"t0"`
 	T1 string `yaml:"t1"`
 	T2 string `yaml:"t2"`
@@ -717,7 +717,7 @@ func Load(path string) (*Config, error) {
 		cfg.Sandbox.CPUPercent = 100
 	}
 	if cfg.Claude.Model == "" {
-		cfg.Claude.Model = "claude-opus-5-5"
+		cfg.Claude.Model = "claude-opus-5-6"
 	}
 	if cfg.Claude.MaxTokens == 0 {
 		cfg.Claude.MaxTokens = 8192

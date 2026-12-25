@@ -7,7 +7,7 @@ charged in credit; people see the mode and the credit, never a model name.
 |------|---------------|--------|----------|
 | T0 | `claude-haiku-5-5` | low | titles, summaries, short questions, `#nhanh` |
 | T1 | `claude-sonnet-5-5` | CLI default | everyday agent work: drafting, multi-step lookups, small edits, tasks, schedules |
-| T2 | `claude-opus-5-5` | high (`max` for `#max`) | code with a repo attached, long research/analysis, `/goal`, a task's second attempt, "sai rồi / làm lại", `#kỹ` |
+| T2 | `claude-opus-5-6` | high (`max` for `#max`) | code with a repo attached, long research/analysis, `/goal`, a task's second attempt, "sai rồi / làm lại", `#kỹ` |
 
 Code: `internal/router` (decision), `internal/billing` (one turn end to end),
 `internal/coord/credits.go` (ledger), `internal/models/pricing.go` (API prices).
