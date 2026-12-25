@@ -93,11 +93,16 @@ func (db *DB) ReleaseInterruptedRuns(agentID string) ([]string, error) {
 		// it until it has been handed to the queue. So the restart hands it
 		// off: pinned to this agent, counted as a continuation, with a note
 		// saying where it stopped.
+		//
+		// A task anyone could take is pinned to this agent too. Its CLI holds
+		// the run's conversation (written down when the CLI named it), and all
+		// three gateways come back together after a deploy: a peer claiming it
+		// first could not resume that session and would start the work over.
 		res, err := db.conn.Exec(`UPDATE tasks SET
 				state         = ?,
 				lease_until   = ?,
 				attempts      = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END,
-				assigned_to   = CASE WHEN kind = 'mention' AND continuations = 0 THEN ? ELSE assigned_to END,
+				assigned_to   = CASE WHEN (kind = 'mention' AND continuations = 0) OR assigned_to = '' THEN ? ELSE assigned_to END,
 				checkpoint    = CASE WHEN kind = 'mention' AND continuations = 0 AND checkpoint = '' THEN ? ELSE checkpoint END,
 				continuations = CASE WHEN kind = 'mention' AND continuations = 0 THEN 1 ELSE continuations END,
 				updated_at    = ?

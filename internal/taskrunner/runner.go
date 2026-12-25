@@ -739,6 +739,18 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		return
 	}
 
+	// The CLI session is written down the moment the CLI names it, not only
+	// when the run ends: a restart that cuts this run off — a deploy — then
+	// resumes the same conversation, even on the task's first run. A room
+	// turn does the same for its thread (gateway/resume.go).
+	sess.OnSessionID(func(id string) {
+		ref := coord.SessionRef{Provider: r.llm.Name(), SessionID: id, Account: sess.GetAccount()}
+		if err := r.db.NoteTaskSession(task.ID, r.cfg.AgentID, ref); err != nil {
+			log.Printf("taskrunner: note session of %s: %v", task.ID, err)
+		}
+	})
+	defer sess.OnSessionID(nil)
+
 	// The owner can cut in while it runs (see ErrSteered).
 	go r.watchSteer(runCtx, task.ID, sess, steerPoll, abort)
 

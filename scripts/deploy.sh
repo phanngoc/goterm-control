@@ -19,8 +19,12 @@
 # this script's caller included, and the script with it if it stayed in the
 # caller's process group. Everything that can fail is done first, in the
 # foreground, where the caller sees it: build, sign, verify. Only the restart
-# runs in a session of its own, and it reports to the room when it is done,
-# because the turn that started it will not be there to.
+# runs in a session of its own. The turn that started it ends; when the
+# gateways answer again, the outcome is handed back to that same session —
+# a room turn in its thread, a task run as a follow-up in its task session
+# (`bomclaw deploy resume`, internal/gateway/deployresume.go) — which checks
+# the change on the live site and reports. Until 2026-12-25 the outcome was
+# one line in the room and that session never heard back.
 #
 # Why it waits instead of refusing: until 2026-12-23 "all" refused while any
 # other turn was running. With three agents at work one always was, so agents
@@ -78,16 +82,30 @@ report() {
   "$BIN" ch post "$REPORT" --agent "${BOMCLAW_AGENT_ID:-bomclaw}" "$1" >/dev/null 2>&1 || true
 }
 
-# running is how many agent turns the gateways are on right now.
+# running is how many agent turns the gateways are on right now. A room turn
+# is listed twice by its gateway (its chat session and its channel run), so
+# turns are counted by session, per gateway.
 running() {
-  runs=0
   for p in 18789 18790 18791; do
-    n=$(curl -s -m 5 "http://127.0.0.1:$p/api/status" | python3 -c 'import json,sys
-try: print(len(json.load(sys.stdin).get("runs") or []))
-except Exception: print(0)')
-    runs=$((runs + n))
-  done
-  echo "$runs"
+    curl -s -m 5 "http://127.0.0.1:$p/api/status" | python3 -c 'import json,sys
+try:
+  for r in json.load(sys.stdin).get("runs") or []:
+    print(sys.argv[1], r.get("session_id") or r.get("task") or "?")
+except Exception: pass' "$p"
+  done | sort -u | grep -c . || true
+}
+
+# handback gives the outcome to every session that ran this deploy, in that
+# session itself, and to the room when none of them was in it. An older
+# binary (after a rollback) has no `deploy resume`: then the room line only.
+handback() {
+  # shellcheck disable=SC2086
+  if "$BIN" deploy resume --agent "${BOMCLAW_AGENT_ID:-bomclaw}" --sessions "$SESSIONS" \
+    --text "$1" --log "${DEPLOY_LOG:-}" ${REPORT:+--report "$REPORT"} $2; then
+    rm -f "$SESSIONS"
+  else
+    report "$1"
+  fi
 }
 
 # $LIVE/.deploying: line 1 the commit, line 2 "waiting" or "restarting",
@@ -126,26 +144,44 @@ if [ "$DETACHED" -eq 1 ]; then
   # Read after the wait: a deploy that joined it may have shipped a newer one.
   COMMIT=$(pending 1)
   mark "$COMMIT" restarting $$
+  # The sessions that ran this deploy, and those that joined it, taken now:
+  # one that runs deploy.sh from here on gets a restart of its own.
+  SESSIONS=$LIVE/.deploy-sessions.$$
+  mv "$LIVE/.deploy-sessions" "$SESSIONS" 2>/dev/null || true
   say "restarting gateways for $COMMIT"
   before=""
-  for g in $GATEWAYS; do p=$(gwpid "$g"); before="$before ${p:--}"; launchctl stop "$g" || true; done
-  # -p right after the binary: the gateway's own CLIs. Never "claude.*--resume",
-  # which also matches the operator's interactive Claude Code sessions.
-  pkill -f "claude -p .*--resume" || true
+  for g in $GATEWAYS; do p=$(gwpid "$g"); before="$before ${p:--}"; done
+  # kickstart -k: launchd sends the running gateway SIGTERM and starts the new
+  # binary. SIGTERM is the graceful stop: the gateway cancels its turns, leaves
+  # each room turn's line unread and its record working, kills the CLIs it
+  # spawned, and the next gateway resumes them in the same session
+  # (internal/gateway/resume.go, coord.ReleaseInterruptedRuns).
+  #
+  # Until 2026-12-25 this was `launchctl stop`, then `pkill -f "claude -p
+  # .*--resume"`, then `launchctl start`. From an agent's sandbox stop and
+  # start answer "Not privileged" — every deploy an agent ran — so the pkill
+  # landed on CLIs whose gateways were still up: each turn still running
+  # ended as a failure, its half answer posted and its line marked read, and
+  # the restart that followed found nothing to resume.
+  for g in $GATEWAYS; do launchctl kickstart -k "gui/$(id -u)/$g" || true; done
   sleep 3
-  for g in $GATEWAYS; do launchctl start "$g" || true; done
-  sleep 2
-  # On 2026-12-18 launchctl answered "Not privileged" to both, the old
-  # processes stayed up, and health said 4/4. The pid is what tells.
+  # On 2026-12-18 launchctl answered "Not privileged", the old processes
+  # stayed up, and health said 4/4. The pid is what tells.
   # shellcheck disable=SC2086
   set -- $before
   for g in $GATEWAYS; do
     now=$(gwpid "$g")
     if [ -z "$now" ] || [ "$now" = "$1" ]; then
-      say "$g did not restart (pid ${now:-none}); kickstart"
-      launchctl kickstart -k "gui/$(id -u)/$g" || true
+      say "$g did not restart (pid ${now:-none})"
     fi
     shift
+  done
+  # A CLI whose gateway died without its cleanup (a SIGKILL) is reparented to
+  # launchd and may hold a Telegram poll: only those are killed. -p right after
+  # the binary is the gateway's own CLIs; never "claude.*--resume", which also
+  # matches the operator's interactive Claude Code sessions.
+  for pid in $(pgrep -f "claude -p .*--resume" 2>/dev/null || true); do
+    if [ "$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" = 1 ]; then kill "$pid" 2>/dev/null || true; fi
   done
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard" || true
   # The runtime supervisor, if installed: its apps keep running through
@@ -155,10 +191,10 @@ if [ "$DETACHED" -eq 1 ]; then
   rm -f "$LIVE/.deploying"
   if [ "$ok" -eq 4 ]; then
     say "done: $COMMIT, health 4/4"
-    report "🚀 Deploy xong: \`$COMMIT\` · gateway + dashboard health 4/4."
+    handback "🚀 Deploy xong: \`$COMMIT\` · gateway + dashboard health 4/4." --ok
   else
     say "health $ok/4 after restart — rollback: cp \$(ls -t $LIVE/bomclaw.bak-* | head -1) $BIN, then restart the gateways"
-    report "⚠️ Deploy \`$COMMIT\`: sau khi restart chỉ $ok/4 cổng trả lời health. Bản trước: \`$(ls -t "$LIVE"/bomclaw.bak-* 2>/dev/null | head -1)\`."
+    handback "⚠️ Deploy \`$COMMIT\`: sau khi restart chỉ $ok/4 cổng trả lời health. Bản trước: \`$(ls -t "$LIVE"/bomclaw.bak-* 2>/dev/null | head -1)\`." ""
     exit 1
   fi
   exit 0
@@ -267,9 +303,22 @@ if [ "$MODE" = dashboard ]; then
   exit 0
 fi
 
+# Who ran this deploy, so the restart can hand the outcome back to this very
+# session: a room turn ($BOMCLAW_MENTION_ID) in its thread, a task run
+# ($BOMCLAW_TASK_ID) as a follow-up in its task session. A deploy that joins
+# a waiting restart adds itself to the same list. From a terminal there is
+# nobody to go back to.
+if [ -n "${BOMCLAW_TASK_ID:-}${BOMCLAW_MENTION_ID:-}" ]; then
+  printf '%s\t%s\t%s\n' "${BOMCLAW_AGENT_ID:-}" "${BOMCLAW_TASK_ID:-}" "${BOMCLAW_MENTION_ID:-}" >>"$LIVE/.deploy-sessions"
+  BACK="when the gateways answer again this same session is resumed with the outcome: check the change on bot.bomclaw.org then, and report"
+else
+  BACK="the outcome is posted to ${REPORT:-the log only}"
+fi
+
 if [ "$(pending 2)" = waiting ] && alive "$(pending 3)" && [ "$FORCE" -eq 0 ]; then
   mark "$COMMIT" waiting "$(pending 3)"
   say "built and signed $COMMIT; it ships with the restart already waiting."
+  say "finish this turn now — do not wait and do not open a task for it; $BACK."
   exit 0
 fi
 
@@ -283,7 +332,7 @@ fi
 mark "$COMMIT" waiting $$
 # A session of its own: the gateways' shutdown signals the process group of
 # every CLI they spawned, and this script's caller is one of those.
-nohup python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["/bin/sh"] + sys.argv[1:])' \
+DEPLOY_LOG=$LOG nohup python3 -c 'import os, sys; os.setsid(); os.execv("/bin/sh", ["/bin/sh"] + sys.argv[1:])' \
   "$0" all --detached $FLAG ${REPORT:+--report "$REPORT"} >"$LOG" 2>&1 &
 say "built and signed $COMMIT; the gateways restart when the running turns end, within ${DEPLOY_WAIT}s (log: $LOG)."
-say "do not wait for it and do not open a task for it: finish this turn. The outcome is posted to ${REPORT:-the log only}."
+say "finish this turn now — do not wait and do not open a task for it; $BACK."

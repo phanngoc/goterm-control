@@ -50,6 +50,12 @@ const (
 	FollowUpFailed    = "failed"
 )
 
+// FollowUpFromDeploy is the author of the follow-up a deploy leaves on the
+// task whose run started it (gateway/deployresume.go). The turn answering it
+// also posts its reply in the task's thread: nobody typed it into the drawer,
+// so nobody is reading the drawer for the answer.
+const FollowUpFromDeploy = "deploy"
+
 // maxLogContent caps one entry. A tool that prints a megabyte is a megabyte
 // nobody will scroll through, written to a file three processes share.
 const maxLogContent = 16 << 10
@@ -383,6 +389,20 @@ func (db *DB) SetTaskSessionRef(taskID string, ref SessionRef) error {
 		return nil // nothing to resume; keep whatever was there
 	}
 	_, err := db.conn.Exec(`UPDATE tasks SET session_ref = ? WHERE id = ?`, ref.String(), taskID)
+	return err
+}
+
+// NoteTaskSession records the CLI session a run is in as soon as the CLI
+// names it, while agentID still holds the task. FinishRun writes it again
+// when the run ends; this is for the run that never gets there because a
+// restart cut it off, so the next run resumes the conversation instead of
+// starting over.
+func (db *DB) NoteTaskSession(taskID, agentID string, ref SessionRef) error {
+	if ref.SessionID == "" {
+		return nil
+	}
+	_, err := db.conn.Exec(`UPDATE tasks SET session_ref = ? WHERE id = ? AND state = ? AND claimed_by = ?`,
+		ref.String(), taskID, TaskWorking, agentID)
 	return err
 }
 

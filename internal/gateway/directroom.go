@@ -105,18 +105,18 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 
 	w.live.Store(m.ID, sess)
 	w.running.Store(key, &runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
-	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, body, rt.Sink())
+	res, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, body, rt.Sink())
 	w.running.Delete(key)
 	w.live.Delete(m.ID)
 
+	// Same rule as a room: a turn killed by shutdown is left unread so the
+	// next gateway answers it.
+	if cutByShutdown(ctx, res, err) {
+		log.Printf("direct: %s interrupted by shutdown — leaving it unread for the next run", m.ID)
+		rt.Abandon()
+		return
+	}
 	if err != nil {
-		// Same rule as a room: a turn killed by shutdown is left unread so the
-		// next gateway answers it.
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-			log.Printf("direct: %s interrupted by shutdown — leaving it unread for the next run", m.ID)
-			rt.Abandon()
-			return
-		}
 		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, ErrRoomStopped) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}

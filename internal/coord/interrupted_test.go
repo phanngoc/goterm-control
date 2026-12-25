@@ -485,3 +485,91 @@ func TestAnOrphanRunReapDoesNotTakeARoomTurn(t *testing.T) {
 		t.Fatalf("reaped %v: the turn's run was called lost while its record is working", ids)
 	}
 }
+
+// A task anyone could take, cut off by a deploy, goes back to the agent whose
+// CLI holds its conversation. All three gateways come back together; a peer
+// claiming it first could not resume that session and would start over.
+func TestARestartPinsUnassignedWorkToTheAgentHoldingItsSession(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw", "bomclaw2")
+	task, err := db.CreateTask(NewTask{CreatedBy: "owner", Title: "việc dài cho ai cũng được"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.ClaimTask("bomclaw2")
+	if err != nil || claimed.ID != task.ID {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, err := db.StartRun(claimed.ID, "bomclaw2", claimed.Attempts, ""); err != nil {
+		t.Fatal(err)
+	}
+	// The CLI named its session mid-run; a run cut off never reaches FinishRun.
+	if err := db.NoteTaskSession(task.ID, "bomclaw2", SessionRef{Provider: "claude", SessionID: "cli-T"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ReleaseInterruptedRuns("bomclaw2"); err != nil {
+		t.Fatal(err)
+	}
+	back, _ := db.GetTask(task.ID)
+	if back.AssignedTo != "bomclaw2" {
+		t.Errorf("assigned_to = %q, want the agent whose session it is", back.AssignedTo)
+	}
+	if ref := ParseSessionRef(back.SessionRef); ref.SessionID != "cli-T" {
+		t.Errorf("session ref = %+v, want the one noted mid-run", ref)
+	}
+	if c, err := db.ClaimTask("bomclaw"); err == nil {
+		t.Errorf("a peer claimed %s and would start the work over", c.ID)
+	}
+	if c, err := db.ClaimTask("bomclaw2"); err != nil || c.ID != task.ID {
+		t.Errorf("its own agent could not take it back: %v", err)
+	}
+}
+
+// The same when the run is canceled by the shutdown itself and gets to say
+// so before the process exits.
+func TestACanceledRunGoesBackToItsAgent(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw", "bomclaw2")
+	task, err := db.CreateTask(NewTask{CreatedBy: "owner", Title: "việc dài"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.ClaimTask("bomclaw2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.StartRun(claimed.ID, "bomclaw2", claimed.Attempts, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := db.FinishRun(run.ID, RunOutcome{Liveness: RunCanceled, Note: "run canceled",
+		SessionRef: SessionRef{Provider: "claude", SessionID: "cli-T"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.State != TaskSubmitted || back.AssignedTo != "bomclaw2" || back.Attempts != 0 {
+		t.Errorf("after a canceled run: state %s, assigned %q, attempts %d", back.State, back.AssignedTo, back.Attempts)
+	}
+	_ = task
+}
+
+// Noting the session is fenced: a run that lost its task does not write over
+// the session of whoever holds it now.
+func TestNoteTaskSessionOnlyForTheHolder(t *testing.T) {
+	db := testDB(t)
+	registerTestAgents(t, db, "bomclaw", "bomclaw2")
+	task, err := db.CreateTask(NewTask{CreatedBy: "owner", AssignedTo: "bomclaw", Title: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ClaimTask("bomclaw"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.NoteTaskSession(task.ID, "bomclaw2", SessionRef{Provider: "claude", SessionID: "not-mine"})
+	_ = db.NoteTaskSession(task.ID, "bomclaw", SessionRef{Provider: "claude", SessionID: "mine"})
+	got, _ := db.GetTask(task.ID)
+	if ref := ParseSessionRef(got.SessionRef); ref.SessionID != "mine" {
+		t.Errorf("session ref = %+v", ref)
+	}
+}

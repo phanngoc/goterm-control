@@ -199,6 +199,8 @@ func main() {
 		runBrowser(os.Args[2:])
 	case "accounts":
 		runAccounts(os.Args[2:])
+	case "deploy":
+		runDeploy(os.Args[2:])
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -225,6 +227,7 @@ Commands:
   dashboard          Serve the web dashboard in its own process (install/uninstall/restart/status)
   runtime            Supervise project servers in place of pm2 (serve/install/restart/status)
   infra              What runs on this machine: apps, LaunchAgents, ports (run/adopt/migrate-pm2)
+  deploy resume      End of scripts/deploy.sh all: hand the outcome back to the sessions that ran it
   send               Send a message to the agent via gateway
   status             Show gateway status (via WebSocket)
   models             List available models

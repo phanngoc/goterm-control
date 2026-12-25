@@ -395,20 +395,19 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	sess.MarkRunning("channel: " + truncateLine(m.Body, 40))
 	w.live.Store(m.ID, sess)
 	w.running.Store(key, &runningTurn{messageID: m.ID, thread: thread, channelID: m.ChannelID, sess: sess, turn: rt})
-	_, err = w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, prompt, rt.Sink())
+	res, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, prompt, rt.Sink())
 	w.running.Delete(key)
 	advanced = true
 	sess.MarkIdle()
 	w.live.Delete(m.ID)
+	// A turn killed by shutdown is not an answered question: leave the
+	// mention unread so the next gateway picks it up (resume.go).
+	if cutByShutdown(ctx, res, err) {
+		log.Printf("mentions: %s interrupted by shutdown — leaving it unread for the next run", m.ID)
+		rt.Abandon()
+		return false
+	}
 	if err != nil {
-		// A turn killed by shutdown is not an answered question: leave the
-		// mention unread so the next gateway picks it up. Our own timeout and
-		// an interrupt do count.
-		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-			log.Printf("mentions: %s interrupted by shutdown — leaving it unread for the next run", m.ID)
-			rt.Abandon()
-			return false
-		}
 		if cause := context.Cause(turnCtx); errors.Is(cause, ErrRoomSteered) || errors.Is(cause, ErrRoomStopped) || errors.Is(cause, billing.ErrCreditCap) {
 			err = cause
 		}
