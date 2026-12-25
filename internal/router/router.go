@@ -213,7 +213,7 @@ func (c Config) Defaults() Config {
 	if c.InternalMode == "" {
 		c.InternalMode = ModeShadow
 	}
-	models := map[Tier]string{T0: "claude-haiku-5-5", T1: "claude-sonnet-5-5", T2: "claude-opus-5-5"}
+	models := map[Tier]string{T0: "claude-haiku-5-5", T1: "claude-sonnet-5-5", T2: "claude-opus-5-6"}
 	for t, m := range c.Models {
 		if m != "" {
 			models[t] = m

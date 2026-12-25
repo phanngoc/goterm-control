@@ -59,7 +59,7 @@ func TestKeywordsWinAndPlanCaps(t *testing.T) {
 		t.Fatalf("#nhanh: %+v", d)
 	}
 	d = route(r, Signals{Kind: KindRoom, Text: "x", Keyword: KeyMax, TurnCap: 100, MaxTurnCap: 300})
-	if d.Tier != T2 || d.Cap != 300 || d.Effort != "max" || d.Model != "claude-opus-5-5" {
+	if d.Tier != T2 || d.Cap != 300 || d.Effort != "max" || d.Model != "claude-opus-5-6" {
 		t.Fatalf("#max: %+v", d)
 	}
 	// Free reaches T0 only, and #max does not raise its cap.

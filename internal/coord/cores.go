@@ -39,6 +39,8 @@ func Cores() []Core {
 			Models: []CoreModel{
 				{ID: "", Label: "Mặc định (theo router)"},
 				{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5"},
+				{ID: "claude-opus-5-6", Label: "Opus 5.6"},
+				// Kept so an agent already set to 5.5 still passes CoreAllows.
 				{ID: "claude-opus-5-5", Label: "Opus 5.5"},
 				{ID: "claude-haiku-5-5", Label: "Haiku 5.5"},
 			},
