@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/config"
 	"github.com/ngocp/goterm-control/internal/coord"
@@ -30,7 +32,8 @@ import (
 //   - its conversation is idle: a turn starts in a goroutine of its own, as
 //     long as the agent is answering fewer than turns.room_parallel room
 //     threads. The Direct room does not count against that: the owner is
-//     never kept waiting by the agent's work in rooms.
+//     never kept waiting by the agent's work in rooms. A line that waits for
+//     a slot gets a card in its thread saying so, gone when it starts.
 //
 // The lock is held while deciding, never while a turn runs. In one thread the
 // order is still oldest first; between threads there is no order, which is
@@ -92,7 +95,7 @@ func (w *MentionWatcher) dispatch(ctx context.Context) {
 		if w.heldForRun(m) {
 			continue
 		}
-		if !w.claim(key, m.ID, room) {
+		if !w.claim(key, m, room) {
 			continue
 		}
 		w.turns.Add(1)
@@ -117,12 +120,13 @@ func (w *MentionWatcher) heldForRun(m coord.ChannelMessage) bool {
 	return err == nil && t.State == coord.TaskWorking && t.ClaimedBy == w.deps.AgentID
 }
 
-// claim marks conversation key as answering line id, or reports false when
+// claim marks conversation key as answering line m, or reports false when
 // it already has a turn, or when it is a room thread and the agent is at its
 // room_parallel, or when the line just gave its slot up (yield).
-func (w *MentionWatcher) claim(key, id string, room bool) bool {
+func (w *MentionWatcher) claim(key string, m coord.ChannelMessage, room bool) bool {
 	w.cmu.Lock()
 	defer w.cmu.Unlock()
+	id := m.ID
 	if w.yielded[id] {
 		delete(w.yielded, id)
 		return false
@@ -131,19 +135,49 @@ func (w *MentionWatcher) claim(key, id string, room bool) bool {
 		return false
 	}
 	if room && w.roomBusy >= w.roomParallel() {
-		if !w.waiting[id] {
-			w.waiting[id] = true
+		if _, told := w.waiting[id]; !told {
 			log.Printf("mentions: %s waits for a slot — %s is answering %d room threads (turns.room_parallel)",
 				id, w.deps.AgentID, w.roomBusy)
+			w.waiting[id] = w.waitingCard(m)
 		}
 		return false
 	}
-	delete(w.waiting, id)
+	if card, ok := w.waiting[id]; ok {
+		delete(w.waiting, id)
+		w.dropCard(card)
+	}
 	w.convs[key] = id
 	if room {
 		w.roomBusy++
 	}
 	return true
+}
+
+// waitingCard tells m's thread that its line has been seen and waits for a
+// slot, so a thread that names a busy agent does not look ignored. It returns
+// the card's id, "" if it could not be posted. A restart's sweep of progress
+// lines (coord.SweepProgressLines) removes one left behind.
+func (w *MentionWatcher) waitingCard(m coord.ChannelMessage) string {
+	card, _, err := w.deps.Coord.PostMessage(coord.NewChannelMessage{
+		ChannelID: m.ChannelID, ThreadRoot: coord.ThreadKey(m),
+		AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID,
+		Body: workingLine(progressView{waiting: true, label: "chờ slot", since: time.Now(),
+			notice: fmt.Sprintf("Đang trả lời %d thread khác (turns.room_parallel) — chạy ngay khi có chỗ.", w.roomBusy)}),
+	})
+	if err != nil {
+		log.Printf("mentions: waiting card for %s: %v", m.ID, err)
+		return ""
+	}
+	return card.ID
+}
+
+func (w *MentionWatcher) dropCard(card string) {
+	if card == "" {
+		return
+	}
+	if err := w.deps.Coord.DeleteMessage(card); err != nil {
+		log.Printf("mentions: drop waiting card %s: %v", card, err)
+	}
 }
 
 func (w *MentionWatcher) unclaim(key string, room bool) {
@@ -152,9 +186,6 @@ func (w *MentionWatcher) unclaim(key string, room bool) {
 	delete(w.convs, key)
 	if room {
 		w.roomBusy--
-	}
-	if w.roomBusy < w.roomParallel() {
-		clear(w.waiting) // nobody is waiting on a full house any more
 	}
 }
 
@@ -181,12 +212,13 @@ func (w *MentionWatcher) inflight() []string {
 	return out
 }
 
-// forgetYields drops the yields of lines that are no longer unread: answered
-// elsewhere, or steered, they will never come back to use them.
+// forgetYields drops the yields and waiting cards of lines that are no longer
+// unread: answered elsewhere, steered, or marked read, they will never come
+// back to use them.
 func (w *MentionWatcher) forgetYields(unread []coord.ChannelMessage) {
 	w.cmu.Lock()
 	defer w.cmu.Unlock()
-	if len(w.yielded) == 0 {
+	if len(w.yielded) == 0 && len(w.waiting) == 0 {
 		return
 	}
 	still := make(map[string]bool, len(unread))
@@ -196,6 +228,12 @@ func (w *MentionWatcher) forgetYields(unread []coord.ChannelMessage) {
 	for id := range w.yielded {
 		if !still[id] {
 			delete(w.yielded, id)
+		}
+	}
+	for id, card := range w.waiting {
+		if !still[id] {
+			delete(w.waiting, id)
+			w.dropCard(card)
 		}
 	}
 }

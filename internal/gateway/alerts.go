@@ -52,6 +52,7 @@ func alertChecks(deps Deps) []alertCheck {
 		{"prod", func(context.Context) ([]coord.Alert, error) { return prodAlerts(db) }},
 		{"schedule", func(context.Context) ([]coord.Alert, error) { return scheduleAlerts(db) }},
 		{"agent", func(context.Context) ([]coord.Alert, error) { return agentAlerts(db, time.Now()) }},
+		{"turn_stalled", func(context.Context) ([]coord.Alert, error) { return stallAlerts(db, time.Now()) }},
 		{"credit", func(context.Context) ([]coord.Alert, error) { return creditAlerts(db) }},
 		{"credential", func(context.Context) ([]coord.Alert, error) {
 			return credentialAlerts(credentials.OpenTokenStore(db.Path()), time.Now())
@@ -242,6 +243,29 @@ func agentAlerts(db *coord.DB, now time.Time) ([]coord.Alert, error) {
 			Title:  fmt.Sprintf("Agent %s không chạy (lần cuối %s)", a.ID, a.LastSeenAt.Local().Format("15:04 02/01")),
 			Detail: "Gateway không còn báo sống — xem tab Máy này, hoặc `bomclaw gateway restart`.",
 			Link:   "/app/infra/machine",
+		})
+	}
+	return out, nil
+}
+
+// stallAlerts: a turn that has shown no progress for a while (stall.go). A
+// warning, never more: a turn waiting on CI looks just like a stuck one, and
+// a person decides with ■ Dừng.
+func stallAlerts(db *coord.DB, now time.Time) ([]coord.Alert, error) {
+	stalls, err := db.TurnStalls()
+	if err != nil {
+		return nil, err
+	}
+	var out []coord.Alert
+	for _, s := range stalls {
+		name, ws := alertRoom(db, s.ChannelID)
+		out = append(out, coord.Alert{
+			ID: "turn_stalled:" + s.MessageID, Source: "turn_stalled", Severity: coord.AlertWarn,
+			Title: fmt.Sprintf("Lượt của %s ở %s không có tiến độ %d phút", s.AgentID, name,
+				int(now.Sub(s.Since).Minutes())),
+			Detail:      "Không stream gì và gần như không dùng CPU. Có thể đang chờ CI/deploy; nếu treo, bấm ■ Dừng trên card trong thread.",
+			Link:        "/app/messages/" + url.PathEscape(s.ChannelID),
+			WorkspaceID: ws,
 		})
 	}
 	return out, nil

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ngocp/goterm-control/internal/approvals"
 	"github.com/ngocp/goterm-control/internal/chat"
@@ -187,6 +188,27 @@ type TurnsConfig struct {
 	// not take every slot on the machine. The owner's Direct room is not
 	// counted. 0 (default) = 4.
 	RoomParallel int `yaml:"room_parallel"`
+	// StallNoticeMinutes is how long a turn may stream nothing and use next
+	// to no CPU before its card says "⚠️ N phút không có tiến độ — bấm ■
+	// Dừng nếu treo" and the Infra page raises a turn_stalled alert. Nothing
+	// is killed (owner, 2026-12-25): a person decides with ■ Dừng. 0
+	// (default) = 30; negative = never.
+	StallNoticeMinutes int `yaml:"stall_notice_minutes"`
+}
+
+// DefaultStallNotice is turns.stall_notice_minutes when the config says
+// nothing.
+const DefaultStallNotice = 30 * time.Minute
+
+// StallNotice resolves StallNoticeMinutes; 0 means never.
+func (t TurnsConfig) StallNotice() time.Duration {
+	switch {
+	case t.StallNoticeMinutes < 0:
+		return 0
+	case t.StallNoticeMinutes == 0:
+		return DefaultStallNotice
+	}
+	return time.Duration(t.StallNoticeMinutes) * time.Minute
 }
 
 // DefaultRoomParallel is turns.room_parallel when the config says nothing

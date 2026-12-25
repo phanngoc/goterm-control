@@ -53,7 +53,7 @@ const TABS: { id: InfraTab; label: string }[] = [
 ]
 
 const SOURCE: Record<string, string> = {
-  prod: 'PROD', schedule: 'Lịch', machine: 'Máy', agent: 'Agent', cloud: 'Cloud', credit: 'Credit', credential: 'Khoá model',
+  prod: 'PROD', schedule: 'Lịch', machine: 'Máy', agent: 'Agent', cloud: 'Cloud', credit: 'Credit', credential: 'Khoá model', turn_stalled: 'Lượt treo',
 }
 
 const num = (n: number) => Math.round(n).toLocaleString('vi-VN')

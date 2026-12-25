@@ -184,6 +184,9 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		return fmt.Errorf("start codex: %w", err)
 	}
 	defer execution.Track(cmd)()
+	// The stall watch reads the CPU of this process group (gateway/stall.go).
+	sess.SetPID(cmd.Process.Pid)
+	defer sess.SetPID(0)
 
 	// Drain stderr to logs. Codex logs auth/model diagnostics here; the last
 	// lines are the only clue when a turn dies before emitting any event.

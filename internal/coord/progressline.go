@@ -33,6 +33,15 @@ type Progress struct {
 	Thinking  string         `json:"thinking,omitempty"` // the newest paragraph
 	Todos     []ProgressTodo `json:"todos,omitempty"`
 	Partial   string         `json:"partial,omitempty"` // the answer so far, already cut to a preview
+	// Notice is a line the card shows apart from the work: the turn waits
+	// for a slot, or has shown no progress for a while (gateway/stall.go).
+	// Waiting: the card of a line that has not started yet — nothing to
+	// stop, so the dashboard shows no ■ Dừng.
+	Waiting bool   `json:"waiting,omitempty"`
+	Notice  string `json:"notice,omitempty"`
+	// Stalled is the last sign of progress of a turn quiet long enough to
+	// say so; zero while it is moving.
+	Stalled time.Time `json:"stalled,omitzero"`
 }
 
 // ProgressTodo is one line of the model's plan.

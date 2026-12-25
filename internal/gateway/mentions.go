@@ -109,10 +109,10 @@ type MentionWatcher struct {
 	cmu      sync.Mutex
 	convs    map[string]string
 	roomBusy int
-	waiting  map[string]bool // lines already logged as waiting for a slot
-	yielded  map[string]bool // lines passed over on the next dispatch (yield)
-	turns    sync.WaitGroup  // every dispatched turn
-	advanced atomic.Int64    // turns that ran or cleared their line
+	waiting  map[string]string // line waiting for a slot → its "chờ slot" card ("" if none)
+	yielded  map[string]bool   // lines passed over on the next dispatch (yield)
+	turns    sync.WaitGroup    // every dispatched turn
+	advanced atomic.Int64      // turns that ran or cleared their line
 
 	// Steering (roomsteer.go): the turns in flight by conversation, the lines
 	// that went into one, and the lock that keeps a line from being both
@@ -129,7 +129,7 @@ func NewMentionWatcher(deps Deps) *MentionWatcher {
 		return nil
 	}
 	return &MentionWatcher{deps: deps, poke: make(chan struct{}, 1), convs: map[string]string{},
-		waiting: map[string]bool{}, yielded: map[string]bool{}}
+		waiting: map[string]string{}, yielded: map[string]bool{}}
 }
 
 // NewHostedMentionWatcher answers the mentions of a workspace's own agent p,
@@ -213,7 +213,9 @@ func (w *MentionWatcher) Start(ctx context.Context) {
 		defer t.Stop()
 		// At once, not at the first poll: a turn the last restart cut off
 		// resumes now (resume.go), and lines that came in while the gateway
-		// was down are answered.
+		// was down are answered. No turn of ours is running yet, so no
+		// stall notice of ours is true any more.
+		w.deps.Coord.ClearTurnStallsOf(w.deps.AgentID)
 		w.dispatch(ctx)
 		for {
 			select {
@@ -371,6 +373,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
 	rt := OpenRoomTurn(w.deps, m, thread, sess.CurrentTrace)
 	rt.WatchInterrupts(cancel)
+	rt.WatchStall(sess.PID, w.deps.StallNotice)
 	rt.TrackSession(sessionRefOf(w.deps, sess))
 	if resumed != nil {
 		rt.Resume()
@@ -954,11 +957,47 @@ type replySink struct {
 	// onToolInput gets each tool call in full (chat.ToolInputSink). Nil to
 	// ignore.
 	onToolInput func(name, input string)
+
+	// lastEvent is when the turn last streamed anything; stalled is the last
+	// sign of progress of a turn the stall watch found quiet (stall.go),
+	// zero while it moves.
+	lastEvent time.Time
+	stalled   time.Time
+	notice    string
+}
+
+// touch notes that the turn streamed something. Under r.mu.
+func (r *replySink) touch() { r.lastEvent = time.Now() }
+
+// quietSince is when the turn last streamed anything, or since when it has
+// existed if it never has.
+func (r *replySink) quietSince(opened time.Time) time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastEvent.After(opened) {
+		return r.lastEvent
+	}
+	return opened
+}
+
+// setStalled shows (since non-zero) or clears the stall notice on the card,
+// and reports whether the turn went from moving to stalled or back.
+func (r *replySink) setStalled(since time.Time, notice string) bool {
+	r.mu.Lock()
+	changed := r.stalled.IsZero() != since.IsZero()
+	redraw := changed || r.notice != notice
+	r.stalled, r.notice = since, notice
+	r.mu.Unlock()
+	if redraw {
+		r.report(true)
+	}
+	return changed
 }
 
 // NoteToolInput passes a tool call in full to whoever asked for it.
 func (r *replySink) NoteToolInput(name, input string) {
 	r.mu.Lock()
+	r.touch()
 	fn, done := r.onToolInput, r.done
 	r.mu.Unlock()
 	if fn != nil && !done {
@@ -974,6 +1013,10 @@ type progressView struct {
 	todos    []chat.Todo
 	partial  string
 	since    time.Time
+	label    string    // "" = "đang làm"
+	notice   string    // a line apart from the work (stall.go, dispatch.go)
+	stalled  time.Time // the last sign of progress of a quiet turn
+	waiting  bool      // a line waiting for a slot, not a turn (dispatch.go)
 }
 
 // stop ends progress reporting. A turn whose caller has given up keeps running
@@ -1001,6 +1044,7 @@ const thinkingRedraw = 160
 func (r *replySink) Write(chunk string) {
 	r.tap.Text(chunk)
 	r.mu.Lock()
+	r.touch()
 	r.b.WriteString(chunk)
 	grown := r.preview.Ready(r.b.String())
 	r.mu.Unlock()
@@ -1012,6 +1056,9 @@ func (r *replySink) Write(chunk string) {
 // given it by whoever steered.
 func (r *replySink) NoteSteer(text string) {
 	r.tap.User(coord.OwnerUserID, text)
+	r.mu.Lock()
+	r.touch()
+	r.mu.Unlock()
 }
 
 // NoteTool is the part worth watching: "reading the log" says more about what
@@ -1023,6 +1070,7 @@ func (r *replySink) NoteTool(label string) {
 	}
 	r.tap.Tool(label, "")
 	r.mu.Lock()
+	r.touch()
 	if len(r.tools) == 0 || r.tools[len(r.tools)-1] != label {
 		r.tools = append(r.tools, label)
 	}
@@ -1040,6 +1088,7 @@ func (r *replySink) NoteTool(label string) {
 func (r *replySink) NoteThinking(chunk string) {
 	r.tap.Thinking(chunk)
 	r.mu.Lock()
+	r.touch()
 	if chunk == "" {
 		if r.thinking.Len() > 0 && !strings.HasSuffix(r.thinking.String(), "\n\n") {
 			r.thinking.WriteString("\n\n")
@@ -1056,6 +1105,7 @@ func (r *replySink) NoteThinking(chunk string) {
 // NoteTodos takes the model's plan. A new plan is news: report at once.
 func (r *replySink) NoteTodos(todos []chat.Todo) {
 	r.mu.Lock()
+	r.touch()
 	r.todos = append([]chat.Todo(nil), todos...)
 	r.mu.Unlock()
 	r.report(true)
@@ -1082,6 +1132,8 @@ func (r *replySink) report(now bool) {
 		todos:    append([]chat.Todo(nil), r.todos...),
 		partial:  r.b.String(),
 		since:    r.started,
+		notice:   r.notice,
+		stalled:  r.stalled,
 	}
 	fn := r.onProgress
 	r.mu.Unlock()
@@ -1110,14 +1162,24 @@ func workingLine(p progressView) string {
 	return coord.WithProgress(workingMarkdown(p), progressData(p))
 }
 
+func (p progressView) labelOr() string {
+	if p.label != "" {
+		return p.label
+	}
+	return "đang làm"
+}
+
 // progressData is p as the dashboard reads it.
 func progressData(p progressView) coord.Progress {
 	out := coord.Progress{
-		Label:     "đang làm",
+		Waiting:   p.waiting,
+		Label:     p.labelOr(),
 		Since:     p.since,
 		Steps:     p.tools,
 		StepCount: len(p.tools),
 		Thinking:  latestThought(p.thinking),
+		Notice:    p.notice,
+		Stalled:   p.stalled,
 	}
 	for _, t := range p.todos {
 		out.Todos = append(out.Todos, coord.ProgressTodo{Content: t.Content, Status: t.Status, Active: t.ActiveForm})
@@ -1130,12 +1192,15 @@ func progressData(p progressView) coord.Progress {
 
 func workingMarkdown(p progressView) string {
 	var b strings.Builder
-	b.WriteString(coord.ProgressPrefix + "_đang làm_")
+	b.WriteString(coord.ProgressPrefix + "_" + p.labelOr() + "_")
 	if !p.since.IsZero() {
 		fmt.Fprintf(&b, " · %s", time.Since(p.since).Round(time.Second))
 	}
 	if n := len(p.tools); n > 0 {
 		fmt.Fprintf(&b, " · %d bước", n)
+	}
+	if p.notice != "" {
+		b.WriteString("\n\n" + p.notice)
 	}
 	if t := latestThought(p.thinking); t != "" {
 		// A quote block, italic: it reads as the agent's aside, apart from

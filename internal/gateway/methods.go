@@ -92,6 +92,9 @@ type Deps struct {
 	// answers at once (turns.room_parallel). Zero means
 	// config.DefaultRoomParallel.
 	RoomParallel int
+	// StallNotice is how long a turn may show no progress before its card
+	// and the alerts say so (stall.go); 0 = never. config.TurnsConfig.
+	StallNotice time.Duration
 
 	// Restart restarts this agent's own service, for the settings screen. Nil
 	// when the gateway was not started by a service manager, in which case the

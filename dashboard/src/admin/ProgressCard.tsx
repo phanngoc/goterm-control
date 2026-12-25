@@ -21,6 +21,12 @@ export interface Progress {
   thinking?: string
   todos?: ProgressTodo[]
   partial?: string
+  /** A line under the header: the turn has gone quiet (stalled set), or it waits for a slot. */
+  notice?: string
+  /** Since when a quiet turn has shown no progress (gateway stall.go). */
+  stalled?: string
+  /** A line waiting for a slot, not a turn yet: nothing to stop. */
+  waiting?: boolean
 }
 
 const MARKER = '<!--bomclaw:progress '
@@ -73,6 +79,7 @@ export function ProgressSummary({ p, fallbackSince }: { p: Progress; fallbackSin
       <span className="font-mono text-indigo-300 shrink-0">{p.agent}</span>
       <span className="text-amber-300/90 shrink-0">{p.label}</span>
       {elapsed && <span className="text-gray-500 shrink-0 tabular-nums">· {elapsed}</span>}
+      {validSince(p.stalled) && <span className="text-red-300 shrink-0" title={p.notice}>· ⚠️ không có tiến độ</span>}
       {step
         ? <span className="font-mono text-gray-400 truncate">· ▸ {step}</span>
         : p.thinking ? <span className="italic text-gray-500 truncate">· {p.thinking}</span> : null}
@@ -97,9 +104,12 @@ export default function ProgressCard({ p, author, fallbackSince, onStop }: {
   const todos = p.todos ?? []
   const done = todos.filter(t => t.status === 'completed').length
   const now = todos.find(t => t.status === 'in_progress')
+  const stalled = !!validSince(p.stalled)
 
   return (
-    <div className="rounded-lg bg-gray-950/80 ring-1 ring-amber-500/25 px-3 py-2 text-xs shadow-lg shadow-black/30">
+    <div className={`rounded-lg bg-gray-950/80 ring-1 px-3 py-2 text-xs shadow-lg shadow-black/30 ${
+      stalled ? 'ring-red-500/40' : 'ring-amber-500/25'
+    }`}>
       {/* Header: who, what, how long — the line you glance at. */}
       <div className="flex items-center gap-1.5 min-w-0">
         <Spinner className="text-sm" />
@@ -109,7 +119,7 @@ export default function ProgressCard({ p, author, fallbackSince, onStop }: {
         <span className="ml-auto shrink-0 tabular-nums text-gray-400">
           {elapsed}{p.step_count > 0 && <span className="text-gray-600"> · {p.step_count} bước</span>}
         </span>
-        {onStop && (
+        {onStop && !p.waiting && (
           <button
             onClick={async () => {
               setStopping(true); setStopErr(null)
@@ -132,6 +142,11 @@ export default function ProgressCard({ p, author, fallbackSince, onStop }: {
         </button>
       </div>
       {stopErr && <div className="mt-1 pl-4 font-sans text-[12px] text-red-300">{stopErr}</div>}
+
+      {/* Notice: a turn that has gone quiet, or a line waiting for a slot. */}
+      {p.notice && (
+        <div className={`mt-1 pl-4 font-sans text-[12px] ${stalled ? 'text-red-300' : 'text-gray-400'}`}>{p.notice}</div>
+      )}
 
       {/* Thinking: dim and italic, the newest paragraph only. */}
       {p.thinking && (

@@ -76,3 +76,39 @@ func TestAgentAlertsSkipRetired(t *testing.T) {
 		t.Fatalf("an agent gone for a month still alerts: %+v", got)
 	}
 }
+
+// A turn's stall row is a warning on the Infra page while its card is up; a
+// row whose card is gone belongs to a gateway that died mid-turn and is
+// dropped, not reported.
+func TestStallAlerts(t *testing.T) {
+	db := testCoordDB(t)
+	now := time.Now()
+	card, _, err := db.PostMessage(coord.NewChannelMessage{ChannelID: coord.GeneralChannelID,
+		AuthorKind: coord.MemberAgent, AuthorID: "a1", Body: coord.ProgressPrefix + "_đang làm_"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []coord.TurnStall{
+		{MessageID: "m1", AgentID: "a1", ChannelID: coord.GeneralChannelID, ThreadRoot: "m1", ProgressID: card.ID, Since: now.Add(-40 * time.Minute)},
+		{MessageID: "m2", AgentID: "a1", ChannelID: coord.GeneralChannelID, ThreadRoot: "m2", ProgressID: "gone", Since: now.Add(-40 * time.Minute)},
+	} {
+		if err := db.NoteTurnStall(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := stallAlerts(db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Source != "turn_stalled" || got[0].Severity != coord.AlertWarn ||
+		!strings.Contains(got[0].Title, "40 phút") {
+		t.Fatalf("alerts = %+v, want one warning for the live turn", got)
+	}
+	if left, _ := db.TurnStalls(); len(left) != 1 {
+		t.Fatalf("%d stall rows left, want the dead one dropped", len(left))
+	}
+	db.ClearTurnStallsOf("a1")
+	if got, _ := stallAlerts(db, now); len(got) != 0 {
+		t.Fatalf("alerts after the gateway restarted = %+v", got)
+	}
+}
