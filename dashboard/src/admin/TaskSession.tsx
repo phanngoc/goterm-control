@@ -70,9 +70,11 @@ function rows(entries: TaskLogEntry[]): Row[] {
   }
   for (const e of entries) {
     if (e.kind === 'tool_result') {
-      const items = tools()
-      const lastItem = items?.[items.length - 1]
-      if (lastItem && !lastItem.result) { lastItem.result = e; continue }
+      // Calls made in one go come back in order: the oldest call still
+      // waiting, of that tool when the result names it, is the one answered.
+      const open = (tools() ?? []).filter(it => !it.result)
+      const match = open.find(it => toolHead(it.e).name === e.label) ?? open[0]
+      if (match) { match.result = e; continue }
       out.push({ type: 'tools', key: e.id, items: [{ e: { ...e, kind: 'tool', label: e.label || 'kết quả', content: '' }, result: e }] })
       continue
     }
@@ -88,27 +90,50 @@ function rows(entries: TaskLogEntry[]): Row[] {
 }
 
 // The argument worth showing for a call, read from its input: the whole
-// command, the path, the URL. The stored label is shortened to fit a status
-// line; a row has the width for the real thing, and CSS cuts what does not fit.
+// command, the path, the URL — every line of it, the way Claude Code prints
+// a call. The stored label is shortened to fit a status line; a row has the
+// room for the real thing and wraps it.
 const ARG_KEYS = ['command', 'file_path', 'path', 'url', 'query', 'pattern', 'description', 'prompt', 'script', 'expression', 'name', 'ref', 'text', 'glob', 'regex']
+
+/** A call's input as an object. An input over the log's 16k cap is cut and no
+ *  longer parses; its leading fields (the command, the path) are read from
+ *  the text that is left. */
+function inputOf(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw)
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch { /* clipped, or not JSON */ }
+  if (!raw.trimStart().startsWith('{')) return null
+  raw = raw.replace(/\n… \(\d+ bytes more\)$/, '') // what the cap appends (coord.clip)
+  const out: Record<string, unknown> = {}
+  if (/"run_in_background"\s*:\s*true/.test(raw)) out.run_in_background = true
+  for (const k of ARG_KEYS) {
+    const m = raw.match(new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)("?)`))
+    if (!m) continue
+    let body = m[1]
+    if (!m[2]) body = body.replace(/\\+$/, s => s.length % 2 ? s.slice(0, -1) : s) // cut mid-escape
+    try { out[k] = JSON.parse(`"${body}"`) + (m[2] ? '' : ' …') } catch { /* leave it out */ }
+  }
+  return Object.keys(out).length ? out : null
+}
 
 function toolHead(e: TaskLogEntry): { name: string; arg: string } {
   const label = e.label ?? ''
   const paren = label.indexOf('(')
   const name = (paren > 0 ? label.slice(0, paren) : label) || 'Tool'
   let arg = paren > 0 && label.endsWith(')') ? label.slice(paren + 1, -1) : ''
-  try {
-    const v = JSON.parse(e.content ?? '')
-    if (v && typeof v === 'object') {
-      for (const k of ARG_KEYS) {
-        if (typeof v[k] === 'string' && v[k].trim()) {
-          arg = v[k].trim().split('\n')[0]
-          if (k === 'file_path' || k === 'path') arg = arg.replace(/^\/Users\/[^/]+\//, '~/')
-          break
-        }
+  const v = inputOf(e.content)
+  if (v) {
+    for (const k of ARG_KEYS) {
+      const s = v[k]
+      if (typeof s === 'string' && s.trim()) {
+        arg = s.trim()
+        if (k === 'file_path' || k === 'path') arg = arg.replace(/^\/Users\/[^/]+\//, '~/')
+        break
       }
     }
-  } catch { /* not JSON: keep the label's own argument */ }
+  }
   return { name, arg }
 }
 
@@ -116,17 +141,13 @@ function toolHead(e: TaskLogEntry): { name: string; arg: string } {
  *  CLI's Bash tool carries a one-line description of every command, which is
  *  what a person can read at a glance; the command itself is the proof. */
 function toolMeta(e: TaskLogEntry): { desc: string; command: string; background: boolean } {
-  try {
-    const v = JSON.parse(e.content ?? '')
-    if (v && typeof v === 'object') {
-      return {
-        desc: typeof v.description === 'string' ? v.description.trim() : '',
-        command: typeof v.command === 'string' ? v.command.trim() : '',
-        background: v.run_in_background === true || v.run_in_background === 'true',
-      }
-    }
-  } catch { /* not JSON */ }
-  return { desc: '', command: '', background: false }
+  const v = inputOf(e.content)
+  if (!v) return { desc: '', command: '', background: false }
+  return {
+    desc: typeof v.description === 'string' ? v.description.trim() : '',
+    command: typeof v.command === 'string' ? v.command.trim() : '',
+    background: v.run_in_background === true || v.run_in_background === 'true',
+  }
 }
 
 /** "2m05s" since iso, ticking while mounted. */
@@ -194,6 +215,20 @@ function summarize(items: ToolItem[]): string {
 
 const Dot = ({ cls }: { cls: string }) => <span className={`w-3 shrink-0 text-center text-[11px] leading-5 ${cls}`}>●</span>
 
+/** A command longer than this many lines shows its head; a click shows it all. */
+const HEAD_LINES = 24
+/** Output lines shown under a call before "… +N dòng", as Claude Code does. */
+const OUT_LINES = 3
+
+/** Toggle on click, but not when the click ended a text selection: a
+ *  developer copies the command out of the row it is shown in. */
+function toggleUnlessSelecting(set: (f: (o: boolean) => boolean) => void) {
+  return () => {
+    if (window.getSelection()?.toString()) return
+    set(o => !o)
+  }
+}
+
 function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
   const [open, setOpen] = useState(false)
   const { e, result } = item
@@ -205,41 +240,56 @@ function ToolLine({ item, live }: { item: ToolItem; live?: boolean }) {
   const input = prettyInput(e.content ?? '')
   const out = (result?.content ?? '').trim()
   const outLines = out ? out.split('\n') : []
+  const argLines = arg ? arg.split('\n') : []
+  const capped = !open && argLines.length > HEAD_LINES
+  const shownArg = capped ? argLines.slice(0, HEAD_LINES).join('\n') : arg
+  // The head already prints the command whole; the details need not repeat it.
+  const inputShown = !!input && input.trim() !== arg
+  const toggle = toggleUnlessSelecting(setOpen)
   return (
-    <div className="font-mono text-[12px] leading-5">
-      <button
-        onClick={() => setOpen(o => !o)}
+    // No ligatures: a command reads as typed, `!=` and not `≠`.
+    <div className="font-mono text-[12px] leading-5 [font-variant-ligatures:none]">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={toggle}
+        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setOpen(o => !o) } }}
         title={`${clock(e.created_at)} — bấm để xem đầy đủ`}
-        className="w-full flex items-start gap-1.5 text-left hover:bg-gray-900/70 rounded px-1 -mx-1"
+        className="w-full flex items-start gap-1.5 text-left cursor-pointer select-text hover:bg-gray-900/70 rounded px-1 -mx-1"
       >
         <Dot cls={live ? 'text-amber-400 animate-pulse' : failed ? 'text-red-400' : result ? 'text-emerald-500' : 'text-gray-500'} />
-        <span className="min-w-0 truncate">
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
           <span className="font-semibold text-gray-100">{name}</span>
-          {arg && <span className="text-gray-400">({arg})</span>}
+          {arg && (
+            <span className="text-gray-300">
+              ({shownArg}
+              {capped && <span className="font-sans text-gray-500">{`\n… +${argLines.length - HEAD_LINES} dòng, bấm để xem hết`}</span>})
+            </span>
+          )}
           {meta.desc && meta.desc !== arg && <span className="font-sans text-gray-500"> — {meta.desc}</span>}
         </span>
         {meta.background && <span className="shrink-0 rounded px-1 text-[11px] font-sans bg-amber-500/10 text-amber-300 ring-1 ring-amber-500/20" title="Chạy nền: chết theo lượt khi lượt kết thúc">nền</span>}
-        {running && elapsed && <span className="ml-auto shrink-0 pl-2 font-sans text-[12px] text-amber-300/90 tabular-nums">{elapsed}</span>}
-      </button>
+        {running && elapsed && <span className="shrink-0 pl-2 font-sans text-[12px] text-amber-300/90 tabular-nums">{elapsed}</span>}
+      </div>
       {!open && outLines.length > 0 && (
         <div className="flex gap-1.5 pl-[18px] text-gray-500">
           <span className="shrink-0">⎿</span>
-          <span className={`min-w-0 truncate ${failed ? 'text-red-300/80' : ''}`}>
-            {outLines[0]}
-            {outLines.length > 1 && <span className="text-gray-600"> … +{outLines.length - 1} dòng</span>}
+          <span className={`min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${failed ? 'text-red-300/80' : ''}`}>
+            {outLines.slice(0, OUT_LINES).join('\n')}
+            {outLines.length > OUT_LINES && <span className="font-sans text-gray-600">{`\n… +${outLines.length - OUT_LINES} dòng`}</span>}
           </span>
         </div>
       )}
       {open && (
         <div className="pl-[18px] mt-0.5 mb-1 space-y-1">
-          {input && <pre className="text-[12px] text-gray-400 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-64 overflow-auto">{input}</pre>}
+          {inputShown && <pre className="text-[12px] text-gray-400 bg-gray-900 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-64 overflow-auto">{input}</pre>}
           {out && (
             <div className="flex gap-1.5">
               <span className="shrink-0 text-gray-500">⎿</span>
               <pre className={`flex-1 min-w-0 text-[12px] rounded p-2 ring-1 whitespace-pre-wrap break-words max-h-64 overflow-auto ${failed ? 'text-red-300 bg-red-500/5 ring-red-500/20' : 'text-gray-300 bg-black/40 ring-gray-800'}`}>{out}</pre>
             </div>
           )}
-          {!input && !out && <div className="text-[12px] text-gray-600">không có chi tiết</div>}
+          {!inputShown && !out && <div className="font-sans text-[12px] text-gray-600">{running ? 'chưa có output' : result ? 'không có output' : 'không có chi tiết'}</div>}
         </div>
       )}
     </div>
@@ -772,10 +822,10 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
   )
 }
 
-/** The line under a live session: what the agent is doing this second. A
- *  command that has not returned is named in full — what it is for, the
- *  command itself, how long it has run — so a three-minute wait loop reads as
- *  a wait loop, not as an agent that went quiet. */
+/** The line under a live session: what the agent is doing this second — what
+ *  the call in flight is for and how long it has run, so a three-minute wait
+ *  loop reads as a wait loop, not as an agent that went quiet. The call itself
+ *  is the live row just above, printed whole. */
 function RunningNow({ entries, tools }: { entries: TaskLogEntry[]; tools: number }) {
   // The newest call with no result after it is the one in flight.
   let pending: TaskLogEntry | undefined
@@ -790,10 +840,10 @@ function RunningNow({ entries, tools }: { entries: TaskLogEntry[]; tools: number
   const meta = pending ? toolMeta(pending) : null
   return (
     <div className="pt-1 text-[12px]">
-      <div className="flex items-center gap-1.5 text-amber-300/90">
-        <span className="w-3 text-center animate-spin [animation-duration:2.5s]">✻</span>
+      <div className="flex items-start gap-1.5 text-amber-300/90">
+        <span className="w-3 shrink-0 text-center animate-spin [animation-duration:2.5s]">✻</span>
         {pending && head ? (
-          <span className="min-w-0 truncate">
+          <span className="min-w-0 break-words">
             {meta?.command ? 'Đang chạy lệnh' : `Đang chạy ${head.name}`}
             {meta?.desc && <span className="text-gray-300">: {meta.desc}</span>}
             {elapsed && <span className="text-gray-500 tabular-nums"> · {elapsed}</span>}
@@ -803,12 +853,6 @@ function RunningNow({ entries, tools }: { entries: TaskLogEntry[]; tools: number
         )}
         {tools > 0 && <span className="text-gray-600 shrink-0">· {tools} tool call</span>}
       </div>
-      {pending && meta?.command && (
-        <pre className="mt-1 ml-[18px] text-[12px] text-gray-300 bg-black/40 rounded p-2 ring-1 ring-gray-800 whitespace-pre-wrap break-words max-h-40 overflow-auto font-mono">{meta.command}</pre>
-      )}
-      {pending && head && !meta?.command && head.arg && (
-        <div className="mt-0.5 ml-[18px] font-mono text-[12px] text-gray-400 truncate">{head.arg}</div>
-      )}
     </div>
   )
 }

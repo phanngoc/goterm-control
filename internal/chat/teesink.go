@@ -34,6 +34,14 @@ func (t teeSink) NoteToolInput(name, input string) {
 	}
 }
 
+func (t teeSink) NoteToolResult(name, output string, isErr bool) {
+	for _, s := range []TurnSink{t.a, t.b} {
+		if ts, ok := s.(ToolResultSink); ok {
+			ts.NoteToolResult(name, output, isErr)
+		}
+	}
+}
+
 func (t teeSink) NoteTodos(todos []Todo) {
 	for _, s := range []TurnSink{t.a, t.b} {
 		if ts, ok := s.(TodoSink); ok {

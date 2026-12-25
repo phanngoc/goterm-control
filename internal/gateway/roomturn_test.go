@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
 )
 
@@ -57,6 +58,55 @@ func TestRoomTurnRecordsWorkAsATaskWithItsSession(t *testing.T) {
 	}
 	if ids, _ := cdb.ThreadTaskIDs(line.ID); len(ids) != 1 || ids[0] != task.ID {
 		t.Fatalf("thread tasks = %v", ids)
+	}
+}
+
+// The session log of a room turn carries each call in full — the command,
+// not the status line's 25-character label — and what it returned, so a
+// developer reading the thread sees what actually ran. A line no input
+// follows (the queue notice) is still logged, bare and in its place.
+func TestRoomTurnLogsToolCallsInFull(t *testing.T) {
+	deps, cdb := mentionTestDeps(t, &recordingTurn{})
+	dm, _ := cdb.EnsureOwnerDM("bomclaw2")
+	line, _, _ := cdb.PostMessage(coord.NewChannelMessage{
+		ChannelID: dm.ID, AuthorKind: coord.MemberUser, AuthorID: coord.OwnerUserID, Body: "chạy test",
+	})
+	rt := OpenRoomTurn(deps, *line, line.ID, nil)
+	sink := rt.Sink()
+
+	sink.NoteTool("đang xếp hàng — máy đang chạy 2 lượt khác")
+	cmd := `{"command":"cd /Users/x/goterm-projects/kien-truc-dashboard/wt-a && go test ./internal/gateway/ -run TestRoomTurn -count=1\necho done","description":"Chạy test"}`
+	label := chat.ToolLabel("Bash", cmd)
+	sink.NoteTool(label)
+	sink.NoteToolInput("Bash", cmd)
+	sink.NoteToolResult("Bash", "ok  \tgateway\t1.2s", false)
+	todo := `{"todos":[{"content":"a","status":"pending"}]}`
+	sink.NoteToolInput("TodoWrite", todo) // a plan edit: no status line before it
+	sink.NoteToolResult("TodoWrite", "updated", false)
+	sink.Write("Xong.")
+	rt.Finish(sink.Text(), nil)
+
+	task := rt.Task()
+	if task == nil {
+		t.Fatal("no task")
+	}
+	entries, _ := cdb.TaskLog(task.ID, 0, 0)
+	var got []string
+	for _, e := range entries {
+		switch e.Kind {
+		case coord.LogTool, coord.LogToolResult:
+			got = append(got, e.Kind+"|"+e.Label+"|"+e.Content)
+		}
+	}
+	want := []string{
+		"tool|đang xếp hàng — máy đang chạy 2 lượt khác|",
+		"tool|" + label + "|" + cmd,
+		"tool_result|Bash|ok  \tgateway\t1.2s",
+		"tool|TodoWrite|" + todo,
+		"tool_result|TodoWrite|updated",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("tool lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -271,6 +321,7 @@ func TestThreadLogShowsATurnBeforeItIsATask(t *testing.T) {
 	cursor := s.Entries[len(s.Entries)-1].ID
 
 	rt.Sink().NoteTool("Bash(curl /dev/null)") // now it is a task
+	rt.Sink().NoteToolInput("Bash", `{"command":"curl /dev/null"}`)
 	task := rt.Task()
 	if task == nil {
 		t.Fatal("no task after a tool call")

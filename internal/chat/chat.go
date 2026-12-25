@@ -244,6 +244,12 @@ type ToolInputSink interface {
 	NoteToolInput(name, inputJSON string)
 }
 
+// ToolResultSink is a TurnSink that also wants what each tool call returned —
+// the session log shows it under the call, as Claude Code does. Optional.
+type ToolResultSink interface {
+	NoteToolResult(name, output string, isErr bool)
+}
+
 // TodoSink is a TurnSink that shows the model's plan: what is done, what it
 // is on now, what is left. Called with the whole list each time it changes.
 type TodoSink interface {
