@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 45
+const schemaVersion = 46
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -925,6 +925,12 @@ func (db *DB) migrate() error {
 	// length; see turnstalls.go.
 	if _, err := db.conn.Exec(turnStallsSchema); err != nil {
 		return fmt.Errorf("turn stalls: %w", err)
+	}
+	// v46: how a person's line reaches a turn already running in its
+	// conversation — steered in (''), or queued for after it ('queue'); see
+	// ChannelMessage.Deliver.
+	if err := db.ensureColumn("channel_messages", "deliver", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

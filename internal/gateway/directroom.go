@@ -50,7 +50,9 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	// The conversation may already be mid-turn — one the owner started from
 	// Telegram, which this watcher knows nothing about. The line goes into
 	// that turn rather than queueing behind it for a turn of its own.
-	if st, ok := w.deps.Turn.(TurnSteerer); ok && st.SteerTurn(sess, strings.TrimSpace(m.Body)) {
+	// Unless the owner queued it: then it waits behind that turn, on the
+	// conversation's lane, and is answered as a turn of its own.
+	if st, ok := w.deps.Turn.(TurnSteerer); ok && m.Deliver != coord.DeliverQueue && st.SteerTurn(sess, strings.TrimSpace(m.Body)) {
 		if _, _, err := w.deps.Coord.PostMessage(coord.NewChannelMessage{
 			ChannelID: m.ChannelID, ThreadRoot: coord.ThreadKey(m),
 			AuthorKind: coord.MemberAgent, AuthorID: w.deps.AgentID, Mirror: true,
@@ -62,6 +64,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 		return
 	}
 
+	w.takeQueued(m)
 	rt := OpenRoomTurn(w.deps, m, coord.ThreadKey(m), sess.CurrentTrace)
 
 	// Marked so the engine does not copy this turn back into the room it came

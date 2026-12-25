@@ -114,7 +114,9 @@ type FollowUp struct {
 	// Mode is how it reaches a task that is running: "queue" waits for the
 	// run to end; "interrupt" stops it, and the run that follows — same
 	// agent, same CLI session — starts from this line. Claude Code's
-	// Esc-and-type, for a task.
+	// Esc-and-type, for a task. "later" is never steered into the run in
+	// flight: it waits for the next run, or the follow-up turn of a task
+	// that has finished.
 	Mode      string    `json:"mode"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -124,6 +126,10 @@ type FollowUp struct {
 const (
 	FollowUpQueue     = "queue"
 	FollowUpInterrupt = "interrupt"
+	// FollowUpLater is a line the owner queued rather than steered — Codex's
+	// Tab where Enter steers. The run working now finishes as briefed; the
+	// next run's prompt, or a finished task's follow-up turn, carries it.
+	FollowUpLater = "later"
 )
 
 // IsTerminalState reports whether a task in this state will not run again by
@@ -201,6 +207,21 @@ var ErrFollowUpRefused = errors.New("coord: this task cannot take a follow-up")
 // claimed it — has no session to continue; that is refused rather than queued
 // for an agent that does not exist.
 func (db *DB) AddFollowUp(taskID, author, body string, interrupt bool) (*FollowUp, error) {
+	mode := FollowUpQueue
+	if interrupt {
+		mode = FollowUpInterrupt
+	}
+	return db.AddFollowUpMode(taskID, author, body, mode)
+}
+
+// AddFollowUpMode is AddFollowUp with the delivery spelled out: FollowUpQueue
+// (steered into the run in flight), FollowUpInterrupt or FollowUpLater.
+func (db *DB) AddFollowUpMode(taskID, author, body, mode string) (*FollowUp, error) {
+	switch mode {
+	case FollowUpQueue, FollowUpInterrupt, FollowUpLater:
+	default:
+		return nil, fmt.Errorf("follow-up: unknown mode %q", mode)
+	}
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, fmt.Errorf("follow-up: message is required")
@@ -215,10 +236,7 @@ func (db *DB) AddFollowUp(taskID, author, body string, interrupt bool) (*FollowU
 	now := time.Now()
 	f := &FollowUp{
 		ID: "fu_" + uuid.NewString()[:13], TaskID: taskID, Author: author, Body: body,
-		State: FollowUpQueued, Mode: FollowUpQueue, CreatedAt: now, UpdatedAt: now,
-	}
-	if interrupt {
-		f.Mode = FollowUpInterrupt
+		State: FollowUpQueued, Mode: mode, CreatedAt: now, UpdatedAt: now,
 	}
 	if _, err := db.conn.Exec(`INSERT INTO task_followups (id, task_id, author, body, state, mode, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, f.ID, f.TaskID, f.Author, f.Body, f.State, f.Mode, ts(now), ts(now)); err != nil {
@@ -254,8 +272,9 @@ func scanFollowUps(rows *sql.Rows) ([]FollowUp, error) {
 }
 
 // QueuedFollowUps lists the follow-ups of a task that are waiting for a run and
-// did not ask to interrupt one, oldest first. Read-only: a run in flight looks
-// here for lines it can take in without stopping (DeliverFollowUps).
+// asked neither to interrupt one nor to wait for the next (FollowUpLater),
+// oldest first. Read-only: a run in flight looks here for lines it can take in
+// without stopping (DeliverFollowUps).
 func (db *DB) QueuedFollowUps(taskID string) ([]FollowUp, error) {
 	rows, err := db.conn.Query(`SELECT id, task_id, author, body, state, agent_id, mode, created_at, updated_at
 		FROM task_followups WHERE task_id = ? AND state = ? AND mode = ? ORDER BY created_at`,
@@ -293,15 +312,22 @@ func (db *DB) TakeFollowUps(taskID, agentID string) ([]FollowUp, error) {
 	if err != nil {
 		return nil, err
 	}
-	fs, err := scanFollowUps(rows)
-	if err != nil || len(fs) == 0 {
-		return fs, err
+	all, err := scanFollowUps(rows)
+	if err != nil || len(all) == 0 {
+		return all, err
 	}
 	now := ts(time.Now())
-	for _, f := range fs {
+	fs := make([]FollowUp, 0, len(all))
+	for _, f := range all {
 		if _, err := tx.Exec(`UPDATE task_followups SET state = ?, agent_id = ?, updated_at = ? WHERE id = ?`,
 			FollowUpDelivered, agentID, now, f.ID); err != nil {
 			return nil, err
+		}
+		// A ■ Dừng left behind by a run that ended before it looked is
+		// cleared here, so the run starting now does not trip on it — but it
+		// has no words, and is not a line for the prompt.
+		if f.Mode != FollowUpStop {
+			fs = append(fs, f)
 		}
 	}
 	return fs, tx.Commit()
@@ -318,12 +344,13 @@ func (db *DB) ClaimFollowUp(agentID string, busy func(taskID string) bool) (*Fol
 	rows, err := db.conn.Query(`SELECT f.id, f.task_id, f.author, f.body, f.state, f.agent_id, f.mode, f.created_at, f.updated_at
 		FROM task_followups f JOIN tasks t ON t.id = f.task_id
 		WHERE (f.state = ? OR (f.state = ? AND f.updated_at < ?))
+		  AND f.mode != ?
 		  AND t.claimed_by = ?
 		  AND t.state IN (?, ?, ?, ?)
 		  AND NOT EXISTS (SELECT 1 FROM task_followups g
 		                  WHERE g.task_id = f.task_id AND g.state = ? AND g.updated_at >= ?)
 		ORDER BY f.created_at LIMIT 20`,
-		FollowUpQueued, FollowUpRunning, stale, agentID,
+		FollowUpQueued, FollowUpRunning, stale, FollowUpStop, agentID,
 		TaskCompleted, TaskFailed, TaskCanceled, TaskRejected,
 		FollowUpRunning, stale)
 	if err != nil {
