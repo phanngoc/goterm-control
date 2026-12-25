@@ -413,6 +413,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 			err = cause
 		}
 		log.Printf("mentions: turn for %s: %v", m.ID, err)
+		w.dropCIWaits(m, err)
 		rt.Finish(rt.Sink().Text(), err)
 		w.saveThread(thread, sess)
 		clear("")
@@ -559,6 +560,7 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString(BOPBrief(w.deps, m))
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
+	b.WriteString(w.ciWaits(key))
 	b.WriteString(w.schedulesFor(m.ChannelID))
 	b.WriteString(w.roster(m.ChannelID))
 
@@ -578,6 +580,9 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString("This turn has no time limit: do the whole request here, in this turn — the change, " +
 		"the tests, the PR, the merge, the deploy, and the report back in this thread. A long job does not " +
 		"need a task to be allowed to finish.\n")
+	if w.trustedRoom(m.ChannelID) {
+		b.WriteString(coord.CIWaitRule + "\n")
+	}
 	fmt.Fprintf(&b, "Open a task only when you are asked for one, or to hand a part to a peer: ONE task for "+
 		"the whole request — not one per step, and none for its review or its deploy; "+
 		"whoever takes it does those too. Work nobody asked for is a line in your reply, not a task. Open it with "+

@@ -263,7 +263,7 @@ func stallAlerts(db *coord.DB, now time.Time) ([]coord.Alert, error) {
 			ID: "turn_stalled:" + s.MessageID, Source: "turn_stalled", Severity: coord.AlertWarn,
 			Title: fmt.Sprintf("Lượt của %s ở %s không có tiến độ %d phút", s.AgentID, name,
 				int(now.Sub(s.Since).Minutes())),
-			Detail:      "Không stream gì và gần như không dùng CPU. Có thể đang chờ CI/deploy; nếu treo, bấm ■ Dừng trên card trong thread.",
+			Detail:      "Không stream gì và gần như không dùng CPU. Có thể đang chạy một lệnh dài; nếu treo, bấm ■ Dừng trên card trong thread.",
 			Link:        "/app/messages/" + url.PathEscape(s.ChannelID),
 			WorkspaceID: ws,
 		})

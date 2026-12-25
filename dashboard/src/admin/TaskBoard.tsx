@@ -715,8 +715,9 @@ function TaskDrawer({ call, id, agents, operator, onClose, onChanged, onOpenTask
                 )}
                 {t.state === 'blocked' && (
                   <div className="mt-1 text-xs text-violet-300">
-                    waiting on {t.blocked_on || 'a person'}
+                    waiting on {t.blocked_on === 'ci' ? 'CI' : t.blocked_on || 'a person'}
                     {blockedOnChildren && <> — it resumes when its child tasks finish</>}
+                    {t.blocked_on === 'ci' && <> — it resumes when the checks are done</>}
                   </div>
                 )}
                 <h3 className="mt-2 text-base text-gray-100">{t.title}</h3>

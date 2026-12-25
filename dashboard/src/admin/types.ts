@@ -121,7 +121,7 @@ export interface Task {
   session_ref?: string
   continuations: number
   max_continuations: number
-  blocked_on?: 'children' | 'human' | ''
+  blocked_on?: 'children' | 'human' | 'ci' | ''
   // What a task blocked on a person asks them, as written (`task block --ask`).
   question?: string
   fail_reason?: 'exhausted' | 'continuations-exhausted' | 'empty-exhausted' | ''

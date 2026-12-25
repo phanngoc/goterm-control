@@ -27,11 +27,13 @@ import (
 // room — and a reply inside one of those threads continues the same
 // conversation.
 
-// isOwnerDirect reports whether m is the owner speaking in their Direct room
-// with this agent.
+// isOwnerDirect reports whether m belongs to the owner's conversation with
+// this agent: the owner speaking in their Direct room, or the outcome of a
+// deploy or a CI wait that conversation started, which the agent addresses to
+// itself (handBackToThread).
 func (w *MentionWatcher) isOwnerDirect(m coord.ChannelMessage) bool {
 	return w.deps.Sessions != nil &&
-		m.AuthorKind == coord.MemberUser &&
+		(m.AuthorKind == coord.MemberUser || m.AuthorID == w.deps.AgentID) &&
 		m.ChannelID == coord.DMChannelID(coord.OwnerUserID, w.deps.AgentID)
 }
 
@@ -105,6 +107,11 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	}
 	bt.Arm(sess, cancel)
 	rt.Bill(bt, sess)
+	// What this turn leaves waiting (deploy.sh, `bomclaw ci wait`) comes back
+	// to this line's thread. Cleared after: the session is also Telegram's,
+	// whose turns answer no line.
+	sess.SetEnv("BOMCLAW_MENTION_ID", m.ID)
+	defer sess.SetEnv("BOMCLAW_MENTION_ID", "")
 
 	w.live.Store(m.ID, sess)
 	w.running.Store(key, &runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
@@ -124,6 +131,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 			err = cause
 		}
 		log.Printf("direct: turn for %s: %v", m.ID, err)
+		w.dropCIWaits(m, err)
 	}
 	rt.Finish(rt.Sink().Text(), err)
 	clear()
