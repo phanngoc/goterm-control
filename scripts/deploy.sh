@@ -177,12 +177,12 @@ if [ "$DETACHED" -eq 1 ]; then
     shift
   done
   # A CLI whose gateway died without its cleanup (a SIGKILL) is reparented to
-  # launchd and may hold a Telegram poll: only those are killed. -p right after
-  # the binary is the gateway's own CLIs; never "claude.*--resume", which also
-  # matches the operator's interactive Claude Code sessions.
-  for pid in $(pgrep -f "claude -p .*--resume" 2>/dev/null || true); do
-    if [ "$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" = 1 ]; then kill "$pid" 2>/dev/null || true; fi
-  done
+  # launchd and may hold a Telegram poll: only those (-P 1) are killed. -p
+  # right after the binary is the gateway's own CLIs; never "claude.*--resume",
+  # which also matches the operator's interactive Claude Code sessions. Not
+  # `ps -o ppid=`: an agent's sandbox refuses to exec /bin/ps, and the sweep
+  # then silently matched nothing.
+  pkill -P 1 -f "claude -p .*--resume" 2>/dev/null || true
   launchctl kickstart -k "gui/$(id -u)/com.bomclaw.dashboard" || true
   # The runtime supervisor, if installed: its apps keep running through
   # this and are adopted by the new one (internal/supervisor).
