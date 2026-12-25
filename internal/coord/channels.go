@@ -915,14 +915,30 @@ func (db *DB) MentionedAgents(messageID string) ([]string, error) {
 // UnreadMentions is what an agent is obliged to look at: the lines that named
 // it, newest first, across every channel.
 func (db *DB) UnreadMentions(memberKind, memberID string, limit int) ([]ChannelMessage, error) {
+	return db.UnreadMentionsExcept(memberKind, memberID, limit, nil)
+}
+
+// UnreadMentionsExcept is UnreadMentions without the lines in except: the ones
+// a watcher already has a turn answering, which stay unread until that turn
+// ends and must not take up the window meant for new ones.
+func (db *DB) UnreadMentionsExcept(memberKind, memberID string, limit int, except []string) ([]ChannelMessage, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	rows, err := db.conn.Query(`SELECT m.id, m.channel_id, m.thread_root, m.author_kind, m.author_id,
+	q := `SELECT m.id, m.channel_id, m.thread_root, m.author_kind, m.author_id,
 			m.body, m.task_id, m.created_at
 		FROM channel_messages m JOIN channel_mentions n ON n.message_id = m.id
-		WHERE n.member_kind = ? AND n.member_id = ? AND n.read_at = ''
-		ORDER BY m.created_at DESC LIMIT ?`, memberKind, memberID, limit)
+		WHERE n.member_kind = ? AND n.member_id = ? AND n.read_at = ''`
+	args := []any{memberKind, memberID}
+	if len(except) > 0 {
+		q += ` AND m.id NOT IN (?` + strings.Repeat(",?", len(except)-1) + `)`
+		for _, id := range except {
+			args = append(args, id)
+		}
+	}
+	q += ` ORDER BY m.created_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := db.conn.Query(q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("unread mentions of %s: %w", memberID, err)
 	}

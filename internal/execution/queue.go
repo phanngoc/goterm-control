@@ -8,15 +8,26 @@ import (
 	"time"
 )
 
-// Engine manages per-session FIFO execution queues.
-// Only one RunFunc executes at a time per chatID, preventing concurrent
-// Claude CLI calls that would corrupt conversation state.
+// Engine manages per-conversation FIFO execution queues.
+//
+// A lane is one conversation: a Telegram chat, the owner's Direct room (the
+// same conversation as their Telegram chat), one thread of a room. Only one
+// RunFunc executes at a time per lane, which keeps two turns from writing into
+// the same CLI session at once; lanes run side by side, so a long turn in one
+// thread does not hold up a question in another. How many run at once is the
+// slots' business (sem, gate), not the lanes'.
+//
+// Until 2026-12-25 the lane was keyed by chat id, and every room thread of
+// every room shared chat -2: one lane, so the watcher could only ever answer
+// one thread at a time, and a long turn held up every other conversation the
+// agent had (wiki plans/luot-tra-loi-khong-gioi-han.md).
 type Engine struct {
 	mu    sync.Mutex
-	lanes map[int64]*lane
+	lanes map[string]*lane
 	hooks Hooks
 	sem   chan struct{} // global concurrency limiter; nil = unlimited
 	gate  Gate          // machine-wide limiter across processes; nil = none
+	idle  time.Duration // a lane with nothing to do for this long is retired
 }
 
 // Gate limits turns across every process on the machine (coord.TurnGate).
@@ -37,10 +48,21 @@ func (e *Engine) SetGate(g Gate) {
 	}
 }
 
+// LaneIdle is how long a lane with nothing queued and nothing running is
+// kept before its goroutine exits. A thread per lane means lanes come and go
+// all day; kept forever, every thread anyone ever opened would leave a
+// goroutine behind.
+const LaneIdle = 10 * time.Minute
+
 type lane struct {
+	key  string
 	ch   chan request
 	sem  chan struct{} // shared reference to Engine.sem
 	gate Gate
+	// refs counts the Enqueue calls holding this lane, the one executing
+	// included. Guarded by Engine.mu. A lane is only retired at zero, so a
+	// request is never handed to a lane whose goroutine has gone.
+	refs int
 }
 
 type request struct {
@@ -57,16 +79,18 @@ func NewEngine(hooks Hooks, maxConcurrent int) *Engine {
 		sem = make(chan struct{}, maxConcurrent)
 	}
 	return &Engine{
-		lanes: make(map[int64]*lane),
+		lanes: make(map[string]*lane),
 		hooks: hooks,
 		sem:   sem,
+		idle:  LaneIdle,
 	}
 }
 
-// Enqueue submits work to the per-chatID queue and blocks until completion.
+// Enqueue submits work to the lane's queue and blocks until completion.
 // Returns the RunResult or an error if ctx is canceled before execution.
-func (e *Engine) Enqueue(ctx context.Context, chatID int64, fn RunFunc) (*RunResult, error) {
-	l := e.getOrCreateLane(chatID)
+func (e *Engine) Enqueue(ctx context.Context, laneKey string, fn RunFunc) (*RunResult, error) {
+	l := e.acquireLane(laneKey)
+	defer e.releaseLane(l)
 	resCh := make(chan *RunResult, 1)
 
 	req := request{fn: fn, ctx: ctx, result: resCh}
@@ -88,15 +112,22 @@ func (e *Engine) Enqueue(ctx context.Context, chatID int64, fn RunFunc) (*RunRes
 	}
 }
 
-// QueueDepth returns the number of pending requests for a chatID.
-func (e *Engine) QueueDepth(chatID int64) int {
+// QueueDepth returns the number of pending requests on a lane.
+func (e *Engine) QueueDepth(laneKey string) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	l, ok := e.lanes[chatID]
+	l, ok := e.lanes[laneKey]
 	if !ok {
 		return 0
 	}
 	return len(l.ch)
+}
+
+// Lanes is how many lanes exist right now, for tests and diagnostics.
+func (e *Engine) Lanes() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.lanes)
 }
 
 // Close shuts down all lanes gracefully.
@@ -109,29 +140,54 @@ func (e *Engine) Close() {
 	}
 }
 
-func (e *Engine) getOrCreateLane(chatID int64) *lane {
+func (e *Engine) acquireLane(key string) *lane {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if l, ok := e.lanes[chatID]; ok {
-		return l
+	l, ok := e.lanes[key]
+	if !ok {
+		l = &lane{
+			key:  key,
+			ch:   make(chan request, 32),
+			sem:  e.sem,
+			gate: e.gate,
+		}
+		e.lanes[key] = l
+		go e.runLane(l)
 	}
-
-	l := &lane{
-		ch:   make(chan request, 32),
-		sem:  e.sem,
-		gate: e.gate,
-	}
-	e.lanes[chatID] = l
-
-	go l.run(e.hooks)
+	l.refs++
 	return l
 }
 
-func (l *lane) run(hooks Hooks) {
-	for req := range l.ch {
-		result := l.executeOne(req, hooks)
-		req.result <- result
+func (e *Engine) releaseLane(l *lane) {
+	e.mu.Lock()
+	l.refs--
+	e.mu.Unlock()
+}
+
+// runLane executes the lane's requests one at a time, and retires the lane
+// once it has been idle for e.idle with nobody holding it.
+func (e *Engine) runLane(l *lane) {
+	idle := time.NewTimer(e.idle)
+	defer idle.Stop()
+	for {
+		select {
+		case req, ok := <-l.ch:
+			if !ok {
+				return // Close
+			}
+			req.result <- l.executeOne(req, e.hooks)
+			idle.Reset(e.idle)
+		case <-idle.C:
+			e.mu.Lock()
+			if l.refs == 0 && len(l.ch) == 0 && e.lanes[l.key] == l {
+				delete(e.lanes, l.key)
+				e.mu.Unlock()
+				return
+			}
+			e.mu.Unlock()
+			idle.Reset(e.idle)
+		}
 	}
 }
 

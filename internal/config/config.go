@@ -180,6 +180,25 @@ type TurnsConfig struct {
 	// PerAgent is how many chat turns this gateway runs at once. 0 (default)
 	// = as many as the machine-wide limit allows, or 3 when there is none.
 	PerAgent int `yaml:"per_agent"`
+	// RoomParallel is how many room threads one agent answers at once. A
+	// turn has no time limit, so a long one would otherwise hold up every
+	// other thread that names the agent; with this, threads run side by side
+	// and only this many at a time, so an agent named in twenty threads does
+	// not take every slot on the machine. The owner's Direct room is not
+	// counted. 0 (default) = 4.
+	RoomParallel int `yaml:"room_parallel"`
+}
+
+// DefaultRoomParallel is turns.room_parallel when the config says nothing
+// (owner, 2026-12-25).
+const DefaultRoomParallel = 4
+
+// RoomParallelMax resolves RoomParallel.
+func (t TurnsConfig) RoomParallelMax() int {
+	if t.RoomParallel > 0 {
+		return t.RoomParallel
+	}
+	return DefaultRoomParallel
 }
 
 // PerAgentMax resolves PerAgent against the machine's slot count (0 = no

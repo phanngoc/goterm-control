@@ -36,8 +36,8 @@ func (w *MentionWatcher) isOwnerDirect(m coord.ChannelMessage) bool {
 }
 
 // answerDirect runs one Direct-room line as a turn of the owner's conversation
-// and answers it in the line's thread.
-func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessage) {
+// and answers it in the line's thread. key is the conversation (dispatch.go).
+func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessage, key string) {
 	clear := func() {
 		if _, err := w.deps.Coord.MarkMentionsRead(coord.MemberAgent, w.deps.AgentID, []string{m.ID}); err != nil {
 			log.Printf("direct: clear %s: %v", m.ID, err)
@@ -91,9 +91,9 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	rt.Bill(bt, sess)
 
 	w.live.Store(m.ID, sess)
-	w.current.Store(&runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
+	w.running.Store(key, &runningTurn{messageID: m.ID, thread: coord.ThreadKey(m), channelID: m.ChannelID, sess: sess, direct: true, turn: rt})
 	_, err := w.deps.Turn.RunTurn(turnCtx, sess, sess.ChatID, bt.Model, body, rt.Sink())
-	w.current.Store(nil)
+	w.running.Delete(key)
 	w.live.Delete(m.ID)
 
 	if err != nil {

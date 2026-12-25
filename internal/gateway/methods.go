@@ -87,6 +87,11 @@ type Deps struct {
 	// two hours.
 	GoalTimeout time.Duration
 
+	// RoomParallel is how many room threads this agent's mention watcher
+	// answers at once (turns.room_parallel). Zero means
+	// config.DefaultRoomParallel.
+	RoomParallel int
+
 	// Restart restarts this agent's own service, for the settings screen. Nil
 	// when the gateway was not started by a service manager, in which case the
 	// screen says so rather than editing a file nothing will reload.

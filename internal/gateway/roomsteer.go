@@ -11,15 +11,16 @@ import (
 
 // Steering a room turn.
 //
-// The watcher answers one mention at a time, so a line that arrived while it
-// was answering waited for the whole turn to end and then got a turn of its
-// own: the agent finished the job as first asked, and the correction ran
-// afterwards. The only way to reach a running turn was to interrupt it, which
-// throws away the step in flight.
+// The watcher answers each conversation one turn at a time (dispatch.go), so
+// a line that arrived while its conversation was being answered used to wait
+// for the whole turn to end and then got a turn of its own: the agent finished
+// the job as first asked, and the correction ran afterwards. The only way to
+// reach a running turn was to interrupt it, which throws away the step in
+// flight.
 //
-// A person's line that belongs to the conversation being answered now goes
-// into the running turn instead (TurnSteerer). "Belongs" is narrow on
-// purpose:
+// A person's line that belongs to a conversation being answered now goes
+// into that conversation's running turn instead (TurnSteerer). "Belongs" is
+// narrow on purpose:
 //
 //   - in a project room, a reply in the very thread the agent is answering;
 //   - in the owner's Direct room, any line — that room is one conversation,
@@ -36,7 +37,8 @@ type TurnSteerer interface {
 	SteerTurn(sess *session.Session, text string) bool
 }
 
-// runningTurn is the turn the watcher is in the middle of.
+// runningTurn is a turn the watcher is in the middle of, one per conversation
+// (MentionWatcher.running).
 type runningTurn struct {
 	messageID string           // the line being answered
 	thread    string           // its thread key
@@ -97,28 +99,43 @@ func (w *MentionWatcher) steerInto(cur *runningTurn, m coord.ChannelMessage) boo
 	return true
 }
 
-// steerRunning looks at what arrived while a turn is in flight and hands over
-// whatever belongs to it. Called on every doorbell; a no-op when the watcher
-// is idle, when the sweep is what answers.
+// steerRunning looks at what arrived while turns are in flight and hands each
+// line to the turn of its own conversation, if it belongs there. Called on
+// every doorbell; a no-op when the watcher is idle, when dispatch is what
+// answers.
 func (w *MentionWatcher) steerRunning() {
-	cur := w.current.Load()
-	if cur == nil {
+	if !w.anyRunning() {
 		return
 	}
-	// One at a time, and never while a sweep is reading its list: a line
+	// One at a time, and never while a dispatch is reading its list: a line
 	// must be either steered or swept, not both.
 	w.steerMu.Lock()
 	defer w.steerMu.Unlock()
-	if cur = w.current.Load(); cur == nil {
-		return
-	}
-	msgs, err := w.deps.Coord.UnreadMentions(coord.MemberAgent, w.deps.AgentID, MentionsPerSweep)
+	msgs, err := w.deps.Coord.UnreadMentionsExcept(coord.MemberAgent, w.deps.AgentID, MentionsPerSweep, w.inflight())
 	if err != nil {
 		return
 	}
 	for i := len(msgs) - 1; i >= 0; i-- { // oldest first
-		w.steerInto(cur, msgs[i])
+		if cur := w.runningIn(msgs[i]); cur != nil {
+			w.steerInto(cur, msgs[i])
+		}
 	}
+}
+
+// runningIn is the turn in flight in m's conversation, nil when there is none.
+func (w *MentionWatcher) runningIn(m coord.ChannelMessage) *runningTurn {
+	key, _ := w.conversationOf(m)
+	if v, ok := w.running.Load(key); ok {
+		return v.(*runningTurn)
+	}
+	return nil
+}
+
+// anyRunning reports whether any turn is in flight.
+func (w *MentionWatcher) anyRunning() bool {
+	found := false
+	w.running.Range(func(_, _ any) bool { found = true; return false })
+	return found
 }
 
 // noteSteered leaves a pointer under a line that went into a turn answering

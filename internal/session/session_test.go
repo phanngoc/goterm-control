@@ -28,3 +28,25 @@ func TestSessionEnvIsPerConversation(t *testing.T) {
 		t.Errorf("nil session returned %v", got)
 	}
 }
+
+// A room thread is its own lane; anything else is its chat's, so the owner's
+// Direct room and Telegram — one conversation — stay one lane.
+func TestLaneKeyIsTheConversation(t *testing.T) {
+	a := New(ChannelChatID)
+	a.ID = "ch_m_1"
+	b := New(ChannelChatID)
+	b.ID = "ch_m_2"
+	if a.LaneKey() == b.LaneKey() {
+		t.Fatalf("two room threads share lane %q", a.LaneKey())
+	}
+	if got := a.LaneKey(); got != "th:ch_m_1" {
+		t.Errorf("thread lane = %q", got)
+	}
+	tg, retired := NewWithSeq(42, 1), NewWithSeq(42, 2)
+	if tg.LaneKey() != "tg:42" || retired.LaneKey() != tg.LaneKey() {
+		t.Errorf("a chat's sessions are not one lane: %q, %q", tg.LaneKey(), retired.LaneKey())
+	}
+	if g := New(-1001234); g.LaneKey() != "tg:-1001234" {
+		t.Errorf("a Telegram group chat (negative id) got lane %q", g.LaneKey())
+	}
+}
