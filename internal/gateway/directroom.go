@@ -74,6 +74,7 @@ func (w *MentionWatcher) answerDirect(ctx context.Context, m coord.ChannelMessag
 	turnCtx, cancel, endTurn := w.turnContext(chat.FromDirectRoom(ctx), isGoal)
 	defer endTurn()
 	rt.WatchInterrupts(cancel)
+	rt.WatchStall(sess.PID, w.deps.StallNotice)
 	rt.TrackSession(sessionRefOf(w.deps, sess))
 	if resumed != nil {
 		rt.Resume()

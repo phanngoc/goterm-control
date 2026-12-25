@@ -156,9 +156,15 @@ func (db *DB) TaskReturn(taskID string) string {
 // holds none. For the roster one agent is shown of the others.
 func (db *DB) WorkingOn(agentID string) string {
 	var title string
-	_ = db.conn.QueryRow(`SELECT title FROM tasks
-		WHERE claimed_by = ? AND state = ? AND lease_until > ?
-		ORDER BY updated_at DESC LIMIT 1`, agentID, TaskWorking, ts(time.Now())).Scan(&title)
+	var n int
+	_ = db.conn.QueryRow(`SELECT COUNT(*), COALESCE(MAX(CASE WHEN rn = 1 THEN title END), '') FROM (
+			SELECT title, ROW_NUMBER() OVER (ORDER BY updated_at DESC) AS rn FROM tasks
+			WHERE claimed_by = ? AND state = ? AND lease_until > ?)`,
+		agentID, TaskWorking, ts(time.Now())).Scan(&n, &title)
+	if n > 1 {
+		// Threads run side by side now: one title would hide the rest.
+		return fmt.Sprintf("%d việc, mới nhất: %s", n, title)
+	}
 	return title
 }
 

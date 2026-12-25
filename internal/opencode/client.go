@@ -186,6 +186,9 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		return fmt.Errorf("start opencode: %w", err)
 	}
 	defer execution.Track(cmd)()
+	// The stall watch reads the CPU of this process group (gateway/stall.go).
+	sess.SetPID(cmd.Process.Pid)
+	defer sess.SetPID(0)
 
 	var lastErrLine string
 	stderrDone := make(chan struct{})

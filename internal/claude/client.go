@@ -578,6 +578,9 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		return fmt.Errorf("start claude: %w", err)
 	}
 	defer execution.Track(cmd)()
+	// The stall watch reads the CPU of this process group (gateway/stall.go).
+	sess.SetPID(cmd.Process.Pid)
+	defer sess.SetPID(0)
 	spawned := time.Now()
 
 	turn := &liveTurn{stdin: stdin, pending: map[string]bool{}}

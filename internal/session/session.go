@@ -63,6 +63,9 @@ type Session struct {
 	// onSessionID is told the CLI session id the moment the CLI names one
 	// (OnSessionID). Not persisted: it belongs to the turn in flight.
 	onSessionID func(id string)
+	// pid is the CLI process of the turn in flight, 0 between turns. It is
+	// also its process group (execution.Detach).
+	pid int
 
 	// effort overrides the CLI's --effort for this session's next turns: the
 	// router's choice (internal/router). meter is told every API call's
@@ -184,6 +187,26 @@ func (s *Session) SetSessionID(id string) {
 	if changed && fn != nil {
 		fn(id)
 	}
+}
+
+// SetPID records the CLI process of the turn now running; 0 when it ends.
+func (s *Session) SetPID(pid int) {
+	if s == nil {
+		return // a bare call with no session
+	}
+	s.mu.Lock()
+	s.pid = pid
+	s.mu.Unlock()
+}
+
+// PID is the CLI process of the turn running on this session, 0 if none.
+func (s *Session) PID() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pid
 }
 
 // OnSessionID asks to be told when the CLI names a new session id for this

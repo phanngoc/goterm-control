@@ -844,6 +844,7 @@ func runGateway(args []string) {
 		ConfigPath:    absPath(*configPath),
 		GoalTimeout:   time.Duration(cfg.Claude.GoalTimeout) * time.Minute,
 		RoomParallel:  cfg.Turns.RoomParallelMax(),
+		StallNotice:   cfg.Turns.StallNotice(),
 		Restart:       restartSelf(cfg.Agent.ID),
 		ReviveAgent:   reviveAgent,
 	}

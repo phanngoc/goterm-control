@@ -377,13 +377,14 @@ var steerPoll = 2 * time.Second
 
 func (t *RoomTurn) stop() {
 	t.stopOnce.Do(func() {
-		// The engine stops WAITING for a turn when the deadline passes; the
-		// turn itself keeps going in its lane. Nothing it produces from here
-		// is ours to publish.
+		// Whatever the turn produces from here is not ours to publish.
 		t.sink.stop()
 		t.longTurn.Stop()
 		close(t.unwatch)
 		t.log.Close()
+		if t.sink.setStalled(time.Time{}, "") {
+			t.deps.Coord.ClearTurnStall(t.root.ID)
+		}
 	})
 }
 

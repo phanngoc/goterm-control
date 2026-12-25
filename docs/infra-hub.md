@@ -37,6 +37,7 @@ source whose check errors is left out of the sync, so its alerts do not flap.
 | `cloud` | > 25% of 24h requests errors | > 5% errors, metrics unreadable |
 | `credit` | a metered workspace is out | under 10% of its allowance (5 credits when it has none) |
 | `credential` | a model key failed auth or expired | expires within 7 days |
+| `turn_stalled` | | a turn streamed nothing and used next to no CPU for `turns.stall_notice_minutes` (30); its card says so too. Never killed: ■ Dừng (`gateway/stall.go`) |
 
 Every gateway with a Telegram bot runs `gateway.AlertNotifier`: a bad alert
 seen by evaluations at least 3 minutes apart is claimed (`ClaimAlertNotices`, an `UPDATE … RETURNING`,
