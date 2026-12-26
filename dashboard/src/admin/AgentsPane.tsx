@@ -85,10 +85,10 @@ export default function AgentsPane({ call }: { call: Call }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-3xl mx-auto px-6 pb-6 pt-14 md:pt-6 space-y-6">
+      <div className="max-w-3xl mx-auto px-4 py-4 md:p-6 space-y-6">
         <header className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-lg font-semibold text-gray-100">Agents</h1>
+            <h1 className="text-lg font-semibold text-gray-100 max-md:hidden">Agents</h1>
             <p className="mt-1 text-sm text-gray-400">
               Agent riêng của workspace. Gọi trong phòng bằng <code>@handle</code>. Mỗi agent có lõi, model, hướng dẫn và
               bộ nhớ riêng, nằm trong thư mục của workspace. Chi phí trừ vào credit AI của workspace.

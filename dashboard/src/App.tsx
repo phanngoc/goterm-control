@@ -6,6 +6,7 @@ import type { Me } from './Root'
 import { isOperator } from './lib/session'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import ThemeToggle from './components/ThemeToggle'
+import { isPhone, useAppHeight, usePhone } from './lib/phone'
 import { parseRoute, pathFor, isRefinement, lineFromHash, type AdminPane, type InfraTab } from './lib/route'
 
 // Monaco is several MB; only the editor's own page and dialog load it.
@@ -13,6 +14,8 @@ const ProjectEditor = lazy(() => import('./admin/ProjectEditor'))
 
 export default function App({ me, onLogout }: { me: Me; onLogout?: () => void }) {
   const { call } = useGateway()
+  const phone = usePhone()
+  useAppHeight()
   const tab = useStore(s => s.tab)
   const setTab = useStore(s => s.setTab)
   const connected = useStore(s => s.connected)
@@ -75,7 +78,8 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
       }
       // Only when the address names one. A bare /app/messages leaves the
       // pane's own pick alone rather than blanking the room it just chose.
-      if (r.channelId) setAdminChannel(r.channelId)
+      // On a phone it is the list of rooms, a screen of its own.
+      if (r.channelId || (isPhone() && r.adminPane === 'messages')) setAdminChannel(r.channelId ?? '')
     }
     apply()
     window.addEventListener('popstate', apply)
@@ -112,8 +116,20 @@ export default function App({ me, onLogout }: { me: Me; onLogout?: () => void })
     // query and fragment, rather than left behind for Back to bounce off.
     const alias = pathFor(parseRoute(here)) === path
     const keep = alias ? location.search + location.hash : ''
-    history[alias || isRefinement(here, path) ? 'replaceState' : 'pushState'](null, '', path + keep)
-  }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath, infraTab])
+    // On a phone, picking a room is a step into it, and leaving one that was
+    // opened cold goes up to the list instead of stacking the list on top.
+    const replace = phone
+      ? alias || here.startsWith(path + '/') || (adminPane !== 'messages' && isRefinement(here, path))
+      : alias || isRefinement(here, path)
+    if (replace) history.replaceState(history.state, '', path + keep)
+    else history.pushState({ inApp: true }, '', path + keep)
+  }, [tab, adminPane, adminTask, adminChannel, adminRecord, wikiChannel, wikiPath, infraTab, phone])
+
+  // The phone's own tabs are Messages on a wide screen (a rotated tablet, a
+  // link sent from a phone).
+  useEffect(() => {
+    if (!phone && (adminPane === 'dms' || adminPane === 'more')) setAdminPane('messages')
+  }, [phone, adminPane])
 
   const operator = isOperator(me)
 

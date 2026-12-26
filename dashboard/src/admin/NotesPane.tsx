@@ -73,17 +73,17 @@ export default function NotesPane({ call }: { call: Call }) {
             <button onClick={() => setSupersedes(null)} className="ml-auto text-gray-500 hover:text-gray-300">✕</button>
           </div>
         )}
-        <div className="flex gap-2">
+        <div className="flex gap-2 max-md:flex-wrap">
           <input
             value={title}
             onChange={e => setTitle(e.target.value)}
             placeholder="Something worth remembering…"
-            className="flex-1 px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
+            className="flex-1 min-w-0 max-md:basis-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
           />
           <select
             value={newKind}
             onChange={e => setNewKind(e.target.value)}
-            className="px-2 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
+            className="px-2 py-2 max-md:flex-1 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
           >
             {KINDS.map(k => <option key={k} value={k}>{k}</option>)}
           </select>
@@ -109,7 +109,7 @@ export default function NotesPane({ call }: { call: Call }) {
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Search notes…"
-          className="flex-1 px-2.5 py-1.5 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
+          className="flex-1 min-w-0 px-2.5 py-1.5 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
         />
         <select
           value={kind}
@@ -129,7 +129,7 @@ export default function NotesPane({ call }: { call: Call }) {
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-2">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden break-words p-4 space-y-2">
         {err && <div className="text-xs text-red-300">{err}</div>}
         {!err && notes.length === 0 && (
           <div className="text-sm text-gray-500">

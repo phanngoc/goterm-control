@@ -1,3 +1,4 @@
+import { usePhone } from '../lib/phone'
 import { useCallback, useEffect, useState } from 'react'
 import type {
   AgentPayload, Channel, CommandPayload, HeartbeatPayload, Schedule, ScheduleKind, SchedulePage,
@@ -251,7 +252,7 @@ function ScheduleDrawer({ call, id, onClose, onChanged }: {
         <div className="px-4 py-3 border-b border-gray-800 flex items-center gap-2">
           <span className="text-sm font-medium text-gray-100">Schedule</span>
           <span className="font-mono text-xs text-gray-500 truncate">{s?.name ?? id}</span>
-          <button onClick={onClose} className="ml-auto text-gray-500 hover:text-gray-300 text-sm">✕</button>
+          <button onClick={onClose} aria-label="Đóng" className="ml-auto text-gray-500 hover:text-gray-300 text-sm max-md:h-10 max-md:w-10">✕</button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -390,10 +391,10 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
     return (
       <div className="p-4 border-b border-gray-800 bg-gray-900/40 flex items-center gap-3">
         <button onClick={() => setOpen(true)}
-          className="px-4 py-2 text-sm rounded bg-gray-100 text-gray-900 font-medium hover:bg-white">
+          className="px-4 py-2 text-sm rounded bg-gray-100 text-gray-900 font-medium hover:bg-white max-md:w-full">
           New schedule
         </button>
-        <span className="text-xs text-gray-500">
+        <span className="text-xs text-gray-500 max-md:hidden">
           A schedule creates a task or runs a command at the appointed time. The gateway that has
           <code className="mx-1 font-mono text-gray-400">schedules.enabled</code> fires it; results go to Telegram.
         </span>
@@ -403,7 +404,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
 
   return (
     <div className="p-4 border-b border-gray-800 bg-gray-900/40 space-y-3">
-      <div className="flex gap-2">
+      <div className="flex gap-2 max-md:flex-col">
         <input value={name} onChange={e => setName(e.target.value)} placeholder="name (unique, e.g. morning-briefing)" className={`flex-1 ${field}`} />
         <select value={owner} onChange={e => setOwner(e.target.value)} className={field} title="Which gateway fires it">
           <option value="">any gateway</option>
@@ -411,7 +412,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
         </select>
       </div>
 
-      <div className="flex gap-2 items-start">
+      <div className="flex gap-2 items-start max-md:flex-col max-md:items-stretch">
         <div className="flex rounded ring-1 ring-gray-800 overflow-hidden shrink-0">
           {(['cron', 'every', 'at'] as ScheduleKind[]).map(k => (
             <button key={k} onClick={() => setKind(k)}
@@ -424,10 +425,10 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
           <input value={spec} onChange={e => setSpec(e.target.value)} placeholder={SPEC_HINT[kind].placeholder} className={`w-full font-mono ${field}`} />
           <div className="mt-1 text-[12px] text-gray-500">{SPEC_HINT[kind].help}</div>
         </div>
-        <input value={tz} onChange={e => setTz(e.target.value)} placeholder="tz (machine's)" title="IANA zone, e.g. Asia/Ho_Chi_Minh. Empty = the gateway machine's zone." className={`w-44 ${field}`} />
+        <input value={tz} onChange={e => setTz(e.target.value)} placeholder="tz (machine's)" title="IANA zone, e.g. Asia/Ho_Chi_Minh. Empty = the gateway machine's zone." className={`w-44 max-md:w-full ${field}`} />
       </div>
 
-      <div className="flex gap-2 items-start">
+      <div className="flex gap-2 items-start max-md:flex-col max-md:items-stretch">
         <div className="flex rounded ring-1 ring-gray-800 overflow-hidden shrink-0">
           {(['agent', 'command'] as const).map(k => (
             <button key={k} onClick={() => setPayloadKind(k)}
@@ -463,7 +464,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
         )}
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 flex-wrap">
         <label className="flex items-center gap-2 text-xs text-gray-400">
           <input type="checkbox" checked={skipMissed} onChange={e => setSkipMissed(e.target.checked)} />
           skip missed — after downtime, re-arm instead of running the missed firing once
@@ -484,6 +485,7 @@ function NewScheduleForm({ call, agents, onCreated }: { call: Call; agents: stri
 const PAGE_SIZES = [20, 50, 100]
 
 export default function SchedulesPane({ call, agents }: { call: Call; agents: string[] }) {
+  const phone = usePhone()
   const [page, setPage] = useState<SchedulePage | null>(null)
   const [openID, setOpenID] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -554,12 +556,12 @@ export default function SchedulesPane({ call, agents }: { call: Call; agents: st
   return (
     <div className="h-full flex flex-col">
       <NewScheduleForm call={call} agents={agents} onCreated={load} />
-      <div className="flex items-center gap-3 px-4 pt-3 text-xs flex-wrap">
+      <div className="flex items-center gap-3 px-4 pt-3 text-xs flex-wrap max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0 max-md:pb-2">
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="tìm theo tên, lệnh, tiêu đề task…"
-          className={`w-64 ${sel} placeholder:text-gray-600`}
+          className={`w-64 max-md:w-52 ${sel} placeholder:text-gray-600`}
         />
         <label className="flex items-center gap-1.5">
           <span className="text-gray-500">trạng thái</span>
@@ -606,6 +608,33 @@ export default function SchedulesPane({ call, agents }: { call: Call; agents: st
               <pre className="mt-2 text-xs text-gray-400 font-mono">bomclaw schedule add --name disk --every 10m --command "df -h /"</pre>
             </div>
           )
+        ) : phone ? (
+          <ul className="-mx-4 -mt-2">
+            {rows.map(s => {
+              const done = s.next_run_at.startsWith(NEVER)
+              return (
+                <li key={s.id} className={`border-b border-gray-800/70 px-4 py-3 ${s.enabled ? '' : 'opacity-60'}`}>
+                  <button onClick={() => setOpenID(s.id)} className="block w-full text-left">
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 truncate text-[15px] font-medium text-gray-100">{s.name}</span>
+                      <span className={`shrink-0 text-[11px] px-1.5 rounded ring-1 ${PAYLOAD_STYLE[s.payload_kind] ?? ''}`}>{s.payload_kind}</span>
+                    </span>
+                    <span className="mt-1 block truncate font-mono text-xs text-gray-400">{s.when}</span>
+                    <span className="mt-1 block truncate text-xs text-gray-500">{payloadText(s)}</span>
+                  </button>
+                  <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-500">
+                    {!isZeroTime(s.last_run_at) && (<>
+                      <span className={`px-1.5 rounded ring-1 ${statusStyle(s.last_status)}`}>{s.last_status}</span>
+                      <span>{ago(s.last_run_at)}</span>
+                    </>)}
+                    <span className="ml-auto" />
+                    {s.enabled && !done && <button onClick={() => quick('schedules.run', { id: s.id })} className="h-9 rounded-md px-3 text-indigo-300 ring-1 ring-gray-800">Chạy</button>}
+                    {!done && <button onClick={() => quick('schedules.toggle', { id: s.id, enabled: !s.enabled })} className="h-9 rounded-md px-3 text-gray-300 ring-1 ring-gray-800">{s.enabled ? 'Tắt' : 'Bật'}</button>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
         ) : (
           <table className="w-full text-sm">
             <thead>

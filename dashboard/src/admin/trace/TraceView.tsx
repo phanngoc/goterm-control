@@ -219,7 +219,7 @@ export default function TraceView({ call, traceId, initialObs, initialView, onBa
           </span>
         </div>
       </div>
-      <SplitPane left={left} right={right} />
+      <SplitPane left={left} right={right} picked={session ? 'session' : selected.id} />
     </div>
   )
 }

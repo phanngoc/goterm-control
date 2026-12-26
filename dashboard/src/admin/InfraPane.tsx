@@ -365,7 +365,7 @@ export function MachinePane({ call }: { call: Call }) {
         {groups.map(([project, apps]) => (
           <div key={project} className="px-3 py-2 border-b border-gray-800/60 last:border-0">
             <div className="text-[11px] uppercase tracking-wider text-gray-500 mb-1">{project}</div>
-            <table className="w-full text-xs">
+            <div className="overflow-x-auto"><table className="w-full text-xs">
               <tbody>
                 {apps.map(a => {
                   const kind = a.kind ?? 'pm2'
@@ -401,7 +401,7 @@ export function MachinePane({ call }: { call: Call }) {
                   )
                 })}
               </tbody>
-            </table>
+            </table></div>
           </div>
         ))}
       </section>
@@ -415,7 +415,7 @@ export function MachinePane({ call }: { call: Call }) {
             <input type="checkbox" checked={showIdle} onChange={e => setShowIdle(e.target.checked)} /> hiện job chưa nạp
           </label>
         </header>
-        <table className="w-full text-xs">
+        <div className="overflow-x-auto"><table className="w-full text-xs">
           <tbody>
             {services.map(s => {
               const st = serviceState(s)
@@ -450,7 +450,7 @@ export function MachinePane({ call }: { call: Call }) {
               )
             })}
           </tbody>
-        </table>
+        </table></div>
       </section>
 
       {/* ports */}
@@ -462,7 +462,7 @@ export function MachinePane({ call }: { call: Call }) {
             <input type="checkbox" checked={showSystem} onChange={e => setShowSystem(e.target.checked)} /> hiện của macOS/app
           </label>
         </header>
-        <table className="w-full text-xs">
+        <div className="overflow-x-auto"><table className="w-full text-xs">
           <tbody>
             {listeners.map(l => (
               <tr key={`${l.pid}:${l.port}`} className="border-t border-gray-800/40">
@@ -504,7 +504,7 @@ export function MachinePane({ call }: { call: Call }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </section>
 
       {snap.errors?.map(e => <p key={e} className="text-[12px] text-amber-300/80">⚠ {e}</p>)}

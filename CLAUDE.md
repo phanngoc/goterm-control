@@ -185,3 +185,18 @@ sandbox with the operator's GitHub login: it does those two things and never a
 command an agent supplies, only for the operator's own workspace, and an
 approval rule on `gh pr merge` or `deploy.sh` still stops it. In a `/goal` turn
 the CLI does not let the turn end, so there wait in the turn.
+
+## The dashboard on a phone
+
+Below md (768px) the dashboard is a stack of full screens, as in Slack's app:
+five tabs, then list → room → thread, each one a history entry. `usePhone` and
+the history helpers are in `dashboard/src/lib/phone.ts`, the frame in
+`dashboard/src/mobile/`. When adding to the UI:
+
+- A page gets its title and ‹ from the shell's `AppBar`; hide its own title
+  with `max-md:hidden`. A new page needs an icon in `mobile/icons.tsx`.
+- Close a phone screen with `goBack(up)`, never by only clearing state, or the
+  phone's Back button leaves the wrong screen.
+- Actions that show on hover need a `Sheet` on a phone, and a table wider than
+  the screen needs a two-line row.
+- `/app/messages/<room>?thread=<id>` opens a thread on every screen size.

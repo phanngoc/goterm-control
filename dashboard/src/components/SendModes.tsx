@@ -92,7 +92,7 @@ export function useSendModes({ busy, hasDraft, send, stop }: {
   }
 }
 
-const btn = 'h-7 shrink-0 inline-flex items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40'
+const btn = 'h-7 max-md:h-10 shrink-0 inline-flex items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40'
 const kbd = 'max-sm:hidden font-mono text-[11px] opacity-70'
 
 /** The buttons for a busy agent: ■ Cắt ngang · Xếp hàng · Gửi vào lượt. */

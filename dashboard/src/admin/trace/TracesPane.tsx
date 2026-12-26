@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { goBack, isPhone, pushEntry } from '../../lib/phone'
 import OptimizePane from './OptimizePane'
 import TraceList, { DEFAULT_FILTERS, type ListFilters } from './TraceList'
 import TraceView, { type ViewKind } from './TraceView'
@@ -20,11 +21,18 @@ export default function TracesPane({ call, agents }: { call: Call; agents: strin
 
   const openTrace = useCallback((id: string) => {
     setObs(''); setTraceId(id); setTab('traces')
+    // On a phone a trace is a screen of its own: Back leaves it for the list.
+    if (isPhone() && readParam('trace') !== id) pushEntry(location.pathname + location.search)
     writeParams({ trace: id, obs: null, tab: null })
   }, [])
   const back = useCallback(() => {
-    setTraceId('')
-    writeParams({ trace: null, obs: null })
+    const up = () => { setTraceId(''); writeParams({ trace: null, obs: null }) }
+    if (isPhone()) goBack(up); else up()
+  }, [])
+  useEffect(() => {
+    const read = () => { setTraceId(readParam('trace')); setObs(readParam('obs')) }
+    window.addEventListener('popstate', read)
+    return () => window.removeEventListener('popstate', read)
   }, [])
   const goTab = (t: Tab) => { setTab(t); writeParams({ tab: t === 'optimize' ? 'optimize' : null }) }
   // A tag click becomes a search over the list, as in the old viewer.

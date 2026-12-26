@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ago } from './format'
+import { SHEET_ROW } from '../mobile/Sheet'
 import { CloudIcon, Dot, host, prodState, prodVersion, toneClass, useEnvStatus } from './InfraBadge'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -14,10 +15,12 @@ type Call = (method: string, params?: any) => Promise<any>
 // dead end here: the popover asks an agent to set it up, which it does with
 // the publish_setup tool.
 
-export default function PublishButton({ call, channelID, onDetails, compact }: {
+export default function PublishButton({ call, channelID, onDetails, compact, row }: {
   call: Call; channelID: string; onDetails?: () => void
   /** compact drops the label below a narrow container (the room header). */
   compact?: boolean
+  /** row draws it as a line of the phone's room sheet. */
+  row?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { st, err, reload } = useEnvStatus(call, channelID)
@@ -112,25 +115,25 @@ export default function PublishButton({ call, channelID, onDetails, compact }: {
     // In a room header (compact) the menu hangs from the header, not from the
     // button: the header clips what leaves its column, and a 380px menu
     // anchored to a button in a narrow column would lose its left side.
-    <div ref={box} className={compact ? 'shrink-0' : 'relative shrink-0'}>
+    <div ref={box} className={compact || row ? 'shrink-0' : 'relative shrink-0'}>
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label}
-        className="flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-[12px] font-semibold cursor-pointer text-[#ffffff]
+        className={row ? SHEET_ROW : `flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full text-[12px] font-semibold cursor-pointer text-[#ffffff]
           bg-accent ring-1 ring-accent
           transition-[filter,transform] duration-150 hover:brightness-110 active:scale-[0.98]
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg`}
       >
         {running
-          ? <span className="h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin" aria-hidden />
-          : <GlobeIcon className="h-3.5 w-3.5" />}
-        <span className={compact ? 'hidden @6xl:inline' : 'hidden sm:inline'}>{label}</span>
+          ? <span className="h-3.5 w-3.5 rounded-full border-2 border-current/40 border-t-current motion-safe:animate-spin" aria-hidden />
+          : <GlobeIcon className={row ? 'h-5 w-5 shrink-0 text-fg-muted' : 'h-3.5 w-3.5'} />}
+        <span className={row ? '' : compact ? 'hidden @6xl:inline' : 'hidden sm:inline'}>{label}</span>
         {live && !running && <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" title="đang live" aria-hidden />}
       </button>
 
       {open && (
         <div role="dialog" aria-label="Publish"
-          className={`absolute ${compact ? 'right-2' : 'right-0'} top-full mt-2 z-50 w-[380px] max-w-[min(calc(100vw-1.5rem),calc(100cqw-1rem))] rounded-2xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl text-gray-200 overflow-hidden`}>
+          className={`absolute ${compact ? 'right-2' : 'right-0'} top-full mt-2 z-50 w-[380px] max-w-[min(calc(100vw-1.5rem),calc(100cqw-1rem))] rounded-2xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl text-gray-200 overflow-hidden max-md:fixed max-md:inset-x-2 max-md:top-auto max-md:bottom-2 max-md:mt-0 max-md:w-auto max-md:max-w-none max-md:max-h-[85dvh] max-md:overflow-y-auto`}>
           <div className="p-4 space-y-3">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-gray-50">Publish</span>

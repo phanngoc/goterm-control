@@ -43,6 +43,8 @@ const LABELS: Record<Pane, string> = {
   accounts: 'Accounts',
   connectors: 'Connectors',
   settings: 'Settings',
+  dms: 'Tin riêng',
+  more: 'Thêm',
 }
 
 // The sidebar's System section, in the order work reaches for them: what is

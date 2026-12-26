@@ -76,6 +76,9 @@ export function useAlerts(call: Call, enabled = true, every = 60000) {
   return { data, err, reload: load }
 }
 
+// The open tab, scrolled into view where the row is wider than the screen.
+const showTab = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest', inline: 'center' })
+
 export default function InfraHub({ call, tab, onTab, overview, agents, alerts }: {
   call: Call; tab: InfraTab; onTab: (t: InfraTab) => void
   overview: OverviewData | null; agents: string[]
@@ -87,12 +90,12 @@ export default function InfraHub({ call, tab, onTab, overview, agents, alerts }:
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex items-end gap-4 pl-12 pr-4 md:px-4 pt-3 border-b border-gray-800 shrink-0 overflow-x-auto">
-        <h2 className="text-sm text-gray-200 font-medium pb-2 shrink-0">Hạ tầng</h2>
+      <div className="flex items-end gap-4 px-2 md:px-4 pt-1 md:pt-3 border-b border-gray-800 shrink-0 overflow-x-auto">
+        <h2 className="text-sm text-gray-200 font-medium pb-2 shrink-0 max-md:hidden">Hạ tầng</h2>
         <div role="tablist" className="flex gap-1">
           {TABS.map(t => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => onTab(t.id)}
-              className={cx('px-3 pb-2 pt-1 text-xs border-b-2 -mb-px cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1.5',
+            <button key={t.id} role="tab" aria-selected={tab === t.id} ref={tab === t.id ? showTab : undefined} onClick={() => onTab(t.id)}
+              className={cx('px-3 pb-2 pt-1 max-md:py-2.5 max-md:text-[14px] text-xs border-b-2 -mb-px cursor-pointer transition-colors whitespace-nowrap inline-flex items-center gap-1.5',
                 tab === t.id ? 'border-indigo-400 text-gray-100' : 'border-transparent text-gray-500 hover:text-gray-300')}>
               {t.label}
               {t.id === 'alerts' && needs.length > 0 && (

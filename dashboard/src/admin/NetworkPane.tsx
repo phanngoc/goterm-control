@@ -141,9 +141,9 @@ export default function NetworkPane({ call }: { call: Call }) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-3xl mx-auto px-6 pb-6 pt-14 md:pt-6 space-y-6">
+      <div className="max-w-3xl mx-auto px-4 py-4 md:p-6 space-y-6">
         <header>
-          <h1 className="text-lg font-semibold text-gray-100">Bảo mật Internet</h1>
+          <h1 className="text-lg font-semibold text-gray-100 max-md:hidden">Bảo mật Internet</h1>
           <p className="mt-1 text-sm text-gray-400">
             Agent của workspace chạy trong sandbox riêng, không có mạng. Mọi kết nối ra ngoài đi qua proxy của hệ thống,
             và proxy làm theo chính sách ở đây.

@@ -12,10 +12,11 @@
 // One screen and the editor page. 'chat' and 'status' were tabs of their own
 // until the dashboard became channel > thread > message with every other page
 // in the same sidebar; their addresses still resolve, to where that went.
+// 'dms' and 'more' are the phone's tabs; a wide screen shows Messages there.
 export type Tab = 'admin' | 'files'
-export type AdminPane = 'inbox' | 'workspace' | 'agents' | 'network' | 'business' | 'wiki' | 'infra' | 'access' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connectors' | 'settings'
+export type AdminPane = 'inbox' | 'workspace' | 'agents' | 'network' | 'business' | 'wiki' | 'infra' | 'access' | 'traces' | 'tasks' | 'schedules' | 'notes' | 'messages' | 'plugins' | 'accounts' | 'connectors' | 'settings' | 'dms' | 'more'
 
-export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'infra', 'access', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connectors', 'settings']
+export const ADMIN_PANES: AdminPane[] = ['inbox', 'workspace', 'agents', 'network', 'business', 'wiki', 'infra', 'access', 'traces', 'tasks', 'schedules', 'notes', 'messages', 'plugins', 'accounts', 'connectors', 'settings', 'dms', 'more']
 
 export interface Route {
   tab: Tab
@@ -195,7 +196,7 @@ export function wikiHref(channelId: string, pagePath?: string): string {
 export function navigate(href: string) {
   href = withApp(href)
   if (href === location.pathname + location.search + location.hash) return
-  history.pushState(null, '', href)
+  history.pushState({ inApp: true }, '', href)
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 

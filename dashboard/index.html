@@ -2,11 +2,18 @@
 <html lang="en" class="h-full bg-gray-950">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <!-- Added to a phone's home screen, it opens as an app of its own. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="BomClaw" />
+    <meta name="theme-color" content="#1a1d24" />
     <title>BomClaw</title>
     <script>
       // Apply the saved theme before anything paints (see src/lib/theme.ts).
-      try { if (localStorage.getItem('bomclaw.theme') === 'light') document.documentElement.classList.add('light') } catch (e) {}
+      try { if (localStorage.getItem('bomclaw.theme') === 'light') { document.documentElement.classList.add('light'); document.querySelector('meta[name="theme-color"]').content = '#f6f7f9' } } catch (e) {}
     </script>
   </head>
   <body class="h-full">

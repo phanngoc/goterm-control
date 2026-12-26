@@ -80,7 +80,7 @@ export default function GatewayEditor({ call, channelID, channelName, agents, bo
   const gateways = list?.gateways ?? []
 
   return (
-    <div onClick={onClose} className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6">
+    <div onClick={onClose} className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-2 sm:p-6">
       <div
         onClick={e => e.stopPropagation()}
         className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl"

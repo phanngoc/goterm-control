@@ -34,6 +34,10 @@ button, input, select, textarea { font-family: inherit; }
   outline-offset: 1px;
 }
 
+/* Except where the frame around it already shows the focus (the composer's
+   border), or where focus only moved there for a screen reader (a sheet). */
+.composer-body:focus-visible, [role="dialog"]:focus-visible { outline: none; }
+
 /* Light theme: the palette turned upside down (generated), plus the few
    places that do not go through a palette variable. Toggled by the `light`
    class on <html> — see src/lib/theme.ts. The flipped palette itself is
@@ -82,3 +86,34 @@ html.light .bg-black\/40, html.light .bg-black\/30, html.light .bg-black\/20 {
    take the pointer, or the drag stops at the preview's edge. */
 body.col-resizing { cursor: col-resize; user-select: none; }
 body.col-resizing iframe { pointer-events: none; }
+
+/* --- Phone ------------------------------------------------------------------
+   Below md the dashboard is a stack of full screens (src/lib/phone.ts). */
+@media (max-width: 767.98px) {
+  html, body { overflow: hidden; overscroll-behavior: none; }
+  /* What is visible, keyboard included: --app-h is kept by useAppHeight. */
+  #root { height: var(--app-h, 100dvh); }
+  /* Overlays too, so a field at the foot of one stays above the keyboard. */
+  .fixed.inset-0 { height: var(--app-h, 100dvh); bottom: auto; }
+  /* iOS zooms the whole page into a field set smaller than 16px. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px !important; }
+  button, a, select, summary, [role="button"] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  html.kb-open .tab-bar { display: none; }
+  /* The account row under "Thêm": the sidebar's footer, at thumb size. */
+  .more-footer > div { min-height: 3.25rem; font-size: 15px; padding-inline: 1rem; }
+  .more-footer button { min-height: 2.75rem; min-width: 2.75rem; }
+}
+/* A held message opens its actions; without this the hold selects a word. */
+@media (max-width: 767.98px) and (pointer: coarse) {
+  .msg-hold { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-up { animation: sheet-up 200ms cubic-bezier(.2, .8, .3, 1); }
+  .sheet-fade { animation: sheet-fade 160ms ease-out; }
+}
+@media (max-width: 767.98px) and (prefers-reduced-motion: no-preference) {
+  .screen-in { animation: screen-in 180ms cubic-bezier(.2, .8, .3, 1); }
+}
+@keyframes screen-in { from { transform: translateX(30%); opacity: .4; } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@keyframes sheet-fade { from { opacity: 0; } }
