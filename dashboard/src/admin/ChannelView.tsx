@@ -8,10 +8,10 @@ import MessageMarkdown from '../components/MessageMarkdown'
 import { AttachmentChips, PostedFiles, attachmentBlock, splitAttachments, useAttachments } from '../components/attachments'
 import { ArtifactModal } from './ArtifactView'
 import { saveArtifactToWiki } from './wiki/lib'
-import { goHome, isDenied, wikiHref } from '../lib/route'
+import { APP, goHome, isDenied, parseRoute, wikiHref } from '../lib/route'
 import GatewayEditor from './GatewayEditor'
 import EnvPanel from './EnvPanel'
-import { BookIcon, CodeIcon, InfraBadge, SignalIcon, useEnvStatus } from './InfraBadge'
+import { BookIcon, CloudIcon, CodeIcon, InfraBadge, SignalIcon, useEnvStatus } from './InfraBadge'
 import PublishButton from './PublishButton'
 import ConnectorsButton from './Connectors'
 import { ProjectPluginsDialog, PuzzleIcon } from './ProjectPlugins'
@@ -21,6 +21,9 @@ import ProgressCard, { ProgressSummary, isProgressLine, parseProgress } from './
 import { ago, clock } from './format'
 import { AgentAvatar, AgentName, agentLook } from './AgentAvatar'
 import { personName, usePeople, type WorkspaceMember } from '../lib/session'
+import Sheet, { SHEET_ROW } from '../mobile/Sheet'
+import { AppBar, BackButton, DMList, MoreScreen, ROOT_TABS, SearchBox, TabBar } from '../mobile/shell'
+import { goBack, isPhone, pushEntry, usePhone } from '../lib/phone'
 import TaskSession, { ThreadSession } from './TaskSession'
 import { SendModeButtons, useSendModes, type SendMode } from '../components/SendModes'
 
@@ -94,13 +97,18 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     setToolsOpenState(v)
     try { localStorage.setItem('bomclaw.toolsOpen', v ? '1' : '0') } catch { /* storage unavailable */ }
   }
-  // Below md the room list is a drawer: a 15rem column beside a 375px screen
-  // leaves no room for the room.
-  const [navOpen, setNavOpen] = useState(false)
+  // Below md the columns are screens of their own (lib/phone): the room list,
+  // the room over it, the thread over that.
+  const phone = usePhone()
+  const [roomSheet, setRoomSheet] = useState(false)
+  const [roomFilter, setRoomFilter] = useState('')
   const [channels, setChannels] = useState<Channel[]>([])
   const active = channelID
   const setActive = onChannel
   const [msgs, setMsgs] = useState<ChannelMessage[]>([])
+  // Whose messages those are: a room just opened shows none until its own
+  // arrive, rather than the last room's.
+  const [msgsOf, setMsgsOf] = useState('')
   const [thread, setThread] = useState<ChannelMessage[] | null>(null)
   const [threadRoot, setThreadRoot] = useState<string>('')
   const [body, setBody] = useState('')
@@ -173,6 +181,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   const loadingOlder = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const lastTop = useRef(0)
   const bottom = useRef<HTMLDivElement>(null)
 
   const loadChannels = useCallback(async () => {
@@ -200,10 +209,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     if (!channelID) return
     try {
       const page: ChannelMessage[] = (await call('channels.messages', { channel_id: channelID, limit: PAGE })) || []
+      if (wanted.current !== channelID) return // moved on while it was loading
       setMsgs(page)
+      setMsgsOf(channelID)
       setMore(page.length === PAGE)
       setErr(null)
     } catch (e: any) {
+      if (wanted.current !== channelID) return
       // A room the person is not in (a link from elsewhere, another
       // workspace's): back to the workspace's own rooms, naming nothing.
       if (isDenied(e)) { setMsgs([]); onChannel(''); goHome(); return }
@@ -216,7 +228,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   // when it grows upwards is a list you cannot read.
   const loadOlder = useCallback(async () => {
     const box = scroller.current
-    if (!box || !active || loadingOlder.current || !more) return
+    if (!box || !active || msgsOf !== active || loadingOlder.current || !more) return
     const oldest = msgs[msgs.length - 1]
     if (!oldest) return
     loadingOlder.current = true
@@ -225,6 +237,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       const page: ChannelMessage[] = (await call('channels.messages', {
         channel_id: active, limit: PAGE, before: oldest.created_at,
       })) || []
+      if (wanted.current !== active) return
       if (page.length) {
         setMsgs(m => [...m, ...page])
       }
@@ -237,7 +250,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     } finally {
       loadingOlder.current = false
     }
-  }, [active, call, more, msgs])
+  }, [active, call, more, msgs, msgsOf])
 
   const loadTasks = useCallback(async (channelID: string) => {
     if (!channelID) return
@@ -248,9 +261,13 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   }, [call])
   useEffect(() => { setTasks({}); loadTasks(active) }, [active, loadTasks])
 
+  // The thread meant to be on screen. A poll that answers after the thread was
+  // closed, or another opened, must not bring the old one back.
+  const wantThread = useRef('')
   const loadThread = useCallback(async (rootID: string) => {
     try {
       const msgs: ChannelMessage[] = (await call('channels.messages', { thread_root: rootID })) || []
+      if (wantThread.current !== rootID) return
       setThread(msgs)
       if (rootID !== threadRoot) {
         // A new thread: a task's opens on its session, anything else on talk.
@@ -266,11 +283,55 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       // Only a thread bound to a task can have produced anything; that binding
       // is what #134 put on the root message.
       const taskID = msgs[0]?.task_id
-      setFiles(taskID ? ((await call('artifacts.list', { task_id: taskID, tree: true })) || []) : [])
+      const made = taskID ? ((await call('artifacts.list', { task_id: taskID, tree: true })) || []) : []
+      if (wantThread.current === rootID) setFiles(made)
     } catch (e: any) {
       setErr(String(e?.message ?? e))
     }
   }, [call, threadRoot])
+
+  const openThread = useCallback((rootID: string) => {
+    wantThread.current = rootID
+    return loadThread(rootID)
+  }, [loadThread])
+  const dropThread = useCallback(() => {
+    wantThread.current = ''
+    setThread(null); setThreadRoot(''); setThreadTask(null)
+  }, [])
+
+  // ?thread=<id> on a room's address opens that thread: the link a phone's
+  // "Chép link" gives, and what makes a thread a screen Back can leave. Only
+  // the phone writes it; every screen size reads it.
+  const threadNow = useRef(threadRoot)
+  threadNow.current = threadRoot
+  useEffect(() => {
+    const read = () => {
+      const id = threadParam()
+      if (id) { if (id !== threadNow.current) void openThread(id) }
+      else if (isPhone() && parseRoute(location.pathname).adminPane === 'messages') dropThread()
+    }
+    read()
+    window.addEventListener('popstate', read)
+    return () => window.removeEventListener('popstate', read)
+    // Once: what it calls only closes over call.
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!phone || !threadRoot || tool) return
+    // After App has written the room's own address in this same commit.
+    const t = setTimeout(() => {
+      const r = parseRoute(location.pathname)
+      if (wantThread.current !== threadRoot || r.adminPane !== 'messages' || r.channelId !== active) return
+      if (threadParam() !== threadRoot) pushEntry(threadHref(active, threadRoot))
+    }, 0)
+    return () => clearTimeout(t)
+  }, [phone, threadRoot, active, tool])
+  const closeThread = () => {
+    const up = () => {
+      dropThread()
+      if (threadParam()) history.replaceState(history.state, '', location.pathname)
+    }
+    if (phone) goBack(up); else up()
+  }
 
   // First load picks the busiest room so the tab opens on something to read —
   // but only when the address named no room. A link to one has to survive the
@@ -284,11 +345,12 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   useEffect(() => {
     let cancelled = false
     loadChannels().then(list => {
-      if (cancelled || !list.length || wanted.current) return
+      // A phone opens on the list itself, as Slack's app does.
+      if (cancelled || phone || !list.length || wanted.current) return
       setActive((list.find(c => c.mentions > 0) ?? list[0]).id)
     })
     return () => { cancelled = true }
-  }, [loadChannels, setActive])
+  }, [loadChannels, setActive, phone])
 
   useEffect(() => { loadMessages(active) }, [active, loadMessages])
   useEffect(() => {
@@ -308,7 +370,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     if (atBottom.current) bottom.current?.scrollIntoView({ block: 'end' })
   }, [msgs])
 
-  useEffect(() => { atBottom.current = true }, [active])
+  useEffect(() => { atBottom.current = true; lastTop.current = 0 }, [active])
+  // Still at the newest line after the room's own height changed under it:
+  // the keyboard opened, the composer grew.
+  useEffect(() => stayAtEnd(scroller.current, atBottom), [])
 
   // Arriving from the board: open the conversation the task came out of.
   useEffect(() => {
@@ -317,6 +382,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
       .then((t: ChannelMessage[]) => {
         if (!t?.length) return
         setActive(t[0].channel_id)
+        wantThread.current = openThreadID
         setThread(t)
         setThreadRoot(openThreadID)
         // Its files too, now rather than at the next poll.
@@ -439,7 +505,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         // Naming an agent is asking it something, and its answer goes into this
         // message's thread. Open that thread now so the reply arrives in view
         // instead of behind a click nobody knew to make.
-        await loadThread(posted.id)
+        await openThread(posted.id)
       } else {
         atBottom.current = true
         bottom.current?.scrollIntoView({ behavior: 'smooth' })
@@ -461,12 +527,23 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
     setThreadBody(`@${who} Xem lại giúp mình artifact \`${a.id}\` (${a.title}) — đọc nội dung rồi nói thẳng chỗ nào sai, thiếu, hoặc đáng ngờ.`)
   }
 
-  const ordered = useMemo(() => [...msgs].reverse(), [msgs])
+  const loaded = msgsOf === active
+  const ordered = useMemo(() => loaded ? [...msgs].reverse() : [], [msgs, loaded])
   const pickRoom = (id: string) => {
-    setActive(id); setThread(null); setThreadRoot(''); setNavOpen(false)
+    setActive(id); dropThread()
     if (tool) onTool?.('')
   }
+  // The phone's tabs. Home is the list of rooms, not the room last read.
+  const pickTab = (key: string) => {
+    if (key === '') { setActive(''); dropThread() }
+    onTool?.(key)
+  }
+  const roomOpen = !tool && !!active
+  const threadOpen = !tool && !!thread
   const current = channels.find(c => c.id === active)
+  const listed = (c: Channel) => !phone || !roomFilter.trim() || c.name.toLowerCase().includes(roomFilter.trim().toLowerCase())
+  const news = (kind: string) => channels.reduce((n, c) =>
+    n + (c.kind === kind && c.joined !== false ? c.mentions || (kind === 'dm' ? c.unread : 0) : 0), 0)
   // A direct room has one agent in it, and talking there is talking to it:
   // no @ needed. Naming someone else still goes to them instead.
   const dmAgent = active.startsWith('dm_') ? current?.members?.find(m => m.kind === 'agent')?.id ?? '' : ''
@@ -498,20 +575,21 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
 
   return (
     <MsgActionsCtx.Provider value={msgActions}>
-    <div className="h-full min-w-0 flex min-h-0">
+    <div className="relative h-full min-w-0 flex min-h-0 max-md:flex-col max-md:overflow-hidden">
       {/* Rooms */}
-      {navOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setNavOpen(false)} aria-hidden />}
       {/* Folded: a thin strip that brings it back. Not in full page — that
           has its own way out. */}
       {railFolded && !focus && (
         <button onClick={() => setRailHidden(false)} title="Hiện sidebar (⌘\)" aria-label="Hiện sidebar"
           className="hidden md:flex w-5 shrink-0 items-start justify-center pt-3 border-r border-line bg-surface-raised text-fg-subtle hover:text-fg hover:bg-surface-hover">»</button>
       )}
-      <aside className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-72 max-md:shadow-2xl ${navOpen ? '' : 'max-md:hidden'} ${railFolded ? 'md:hidden' : ''}`}>
+      <aside inert={phone && roomOpen}
+        className={`w-60 shrink-0 border-r border-line bg-surface-raised flex flex-col min-h-0 max-md:w-full max-md:flex-1 max-md:shrink max-md:border-r-0 max-md:bg-surface ${tool ? 'max-md:hidden' : ''} ${railFolded ? 'md:hidden' : ''}`}>
         {brand}
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto max-md:overscroll-contain max-md:pb-4">
+        {phone && <div className="px-3 pb-1 pt-3"><SearchBox value={roomFilter} onChange={setRoomFilter} placeholder="Tìm phòng" /></div>}
         <div className="px-3 py-2 text-[12px] font-semibold uppercase tracking-wide text-fg-subtle">Channels</div>
-        {channels.filter(c => c.kind === 'channel' && c.joined !== false).map(c => (
+        {channels.filter(c => c.kind === 'channel' && c.joined !== false && listed(c)).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
         {/* Public rooms you have not joined, Slack's "browse channels": open
@@ -519,11 +597,11 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         {channels.some(c => c.kind === 'channel' && c.joined === false) && (
           <div className="px-3 pt-2 pb-1 text-[11px] uppercase tracking-wide text-fg-subtle">Có thể tham gia</div>
         )}
-        {channels.filter(c => c.kind === 'channel' && c.joined === false).map(c => (
+        {channels.filter(c => c.kind === 'channel' && c.joined === false && listed(c)).map(c => (
           <ChannelRow key={c.id} c={c} active={!tool && c.id === active} onPick={() => pickRoom(c.id)} />
         ))}
         <div className="px-3 py-2 mt-2 text-[12px] font-semibold uppercase tracking-wide text-fg-subtle">Direct</div>
-        {channels.filter(c => c.kind === 'dm').map(c => (
+        {channels.filter(c => c.kind === 'dm' && listed(c)).map(c => (
           <ChannelRow
             key={c.id} c={c} active={!tool && c.id === active} bot={bots?.[c.name]}
             onPick={() => pickRoom(c.id)}
@@ -535,7 +613,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         )}
         <NewProject call={call} onCreated={loadChannels} />
 
-        {tools && tools.length > 0 && (
+        {!phone && tools && tools.length > 0 && (
           <>
             <button
               onClick={() => setToolsOpen(!toolsOpen)}
@@ -554,7 +632,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             {tools.filter(t => toolsOpen || t.key === tool).map(t => (
               <button
                 key={t.key}
-                onClick={() => { setNavOpen(false); onTool?.(t.key) }}
+                onClick={() => onTool?.(t.key)}
                 className={`w-full text-left px-3 py-1.5 text-sm flex items-center gap-2 ${
                   t.key === tool ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800/50 hover:text-gray-200'
                 }`}
@@ -572,25 +650,62 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           className="max-md:hidden flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[12px] text-fg-subtle hover:text-fg">
           « Thu gọn sidebar
         </button>
-        {footer}
+        {!phone && footer}
       </aside>
 
-<button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
-        className={`fixed left-2 top-2 z-20 grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface-raised text-fg md:hidden ${tool ? '' : 'hidden'}`}>☰</button>
-      {tool && <div className="flex-1 min-w-0 min-h-0 overflow-hidden">{toolPane}</div>}
+      {tool && (
+        <div className="flex-1 min-w-0 min-h-0 overflow-hidden max-md:flex max-md:flex-col">
+          {phone && (
+            <AppBar title={tool === 'dms' ? 'Tin riêng' : tool === 'more' ? 'Thêm' : tools?.find(t => t.key === tool)?.label ?? ''}
+              onBack={ROOT_TABS.includes(tool) ? undefined : () => goBack(() => onTool?.('more'))} />
+          )}
+          {phone && tool === 'dms' ? (
+            <DMList rooms={channels.filter(c => c.kind === 'dm')} onPick={pickRoom}
+              startDM={<StartDM call={call} agents={agents} onOpened={async id => { await loadChannels(); pickRoom(id) }} />} />
+          ) : phone && tool === 'more' ? (
+            <MoreScreen tools={tools ?? []} onTool={k => onTool?.(k)} footer={footer} />
+          ) : <div className="h-full min-h-0 max-md:h-auto max-md:flex-1">{toolPane}</div>}
+        </div>
+      )}
+      {phone && (
+        <div inert={roomOpen}>
+          <TabBar tab={tool ?? ''} onTab={pickTab}
+            badges={{ home: news('channel'), dms: news('dm'), inbox: tools?.find(t => t.key === 'inbox')?.badge }} />
+        </div>
+      )}
 
       {/* Main line — kept mounted under a tool, so coming back finds the room
           scrolled where you left it. */}
-      <div className={tool ? 'hidden' : 'isolate flex-1 min-w-0 overflow-x-clip flex flex-col bg-surface'}>
+      <div inert={phone && threadOpen}
+        className={tool || (phone && !active) ? 'hidden' : 'isolate flex-1 min-w-0 overflow-x-clip flex flex-col bg-surface max-md:absolute max-md:inset-0 max-md:z-10 screen-in'}>
+        {phone && (
+          // Slack's room header: ‹, the name over who is here, and the name
+          // opens everything else about the room.
+          <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface-raised px-3">
+            <BackButton onClick={() => goBack(() => setActive(''))} label="Về danh sách phòng" />
+            <button onClick={() => setRoomSheet(true)} aria-haspopup="dialog" className="flex h-full min-w-0 flex-1 flex-col justify-center text-left">
+              <span className="flex max-w-full items-center gap-1 text-[17px] font-bold leading-tight text-fg">
+                <span className="truncate">{current?.kind === 'channel' && <span className="font-normal text-fg-subtle"># </span>}{current?.name ?? '—'}</span>
+                <span className="shrink-0 text-fg-subtle" aria-hidden>›</span>
+              </span>
+              <span className="truncate text-xs text-fg-subtle">
+                {current ? `${current.members?.length ?? 0} thành viên` : ''}{current?.workspace ? ' · dự án' : ''}{current?.read_only ? ' · read-only' : ''}
+              </span>
+            </button>
+            {current && (
+              <button onClick={() => onOpenWiki?.(current.id)} aria-label="Wiki của phòng" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-fg-muted active:bg-surface-hover">
+                <BookIcon className="h-5 w-5" />
+              </button>
+            )}
+          </header>
+        )}
         {/* A container, so the header answers to its own width: opening a
             thread halves the column, and the window size says nothing about
             that. Narrow, the actions drop their words and keep their icons
             (words only from @6xl: with every label the row is about 1000px
             wide, and at @4xl it pushed the members off the edge);
             the room's name truncates instead of running under them. */}
-        <header className="@container relative h-12 px-3 border-b border-line bg-surface flex items-center gap-1.5 @md:gap-2 @3xl:gap-2.5 min-w-0 overflow-x-clip">
-          <button onClick={() => setNavOpen(true)} aria-label="Mở danh sách phòng"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-surface-hover md:hidden">☰</button>
+        {!phone && <header className="@container relative h-12 px-3 border-b border-line bg-surface flex items-center gap-1.5 @md:gap-2 @3xl:gap-2.5 min-w-0 overflow-x-clip">
           <div className="flex-1 flex items-baseline gap-2 min-w-[3.5rem]">
             <span className="text-[15px] text-fg font-bold truncate shrink-0 max-w-full" title={current?.name}>{current?.kind === 'channel' && <span className="text-fg-subtle font-normal"># </span>}{current?.name ?? '—'}</span>
             {current?.purpose && <span className="text-xs text-fg-subtle truncate min-w-0 hidden @6xl:block">{current.purpose}</span>}
@@ -720,24 +835,28 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
               <RoomMembers call={call} channel={current} members={members} meID={meID} onChanged={loadChannels} />
             )}
           </div>
-        </header>
+        </header>}
 
         <div
           ref={scroller}
           onScroll={e => {
             const el = e.currentTarget
-            atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+            if (!el.clientHeight) return // hidden under a page: not a scroll
+            atBottom.current = followsEnd(el, atBottom.current, lastTop, 80)
             if (el.scrollTop < 120) loadOlder()
           }}
-          className="flex-1 overflow-y-auto py-3 chat-scroll"
+          // A picture arrives after its message and pushes the end down.
+          onLoadCapture={() => { if (atBottom.current) bottom.current?.scrollIntoView({ block: 'end' }) }}
+          className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain py-3 chat-scroll"
         >
-          {more && (
+          {loaded && more && (
             <div className="text-center text-[12px] text-fg-subtle py-1">
               kéo lên để xem thêm…
             </div>
           )}
           {err && <div className="px-4 text-xs text-danger">{err}</div>}
-          {ordered.length === 0 && !err && (
+          {!loaded && !err && active && <div className="px-4 text-sm text-fg-subtle">Đang tải…</div>}
+          {loaded && ordered.length === 0 && !err && (
             <div className="px-4 text-sm text-fg-subtle">
               Nothing here yet. Agents post with{' '}
               <code className="font-mono text-fg-muted">bomclaw ch post {active || '&lt;channel&gt;'} "…"</code>.
@@ -754,7 +873,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 {atNew && <NewDivider n={newFrom} />}
                 <Line m={m} selfID={selfID} task={m.task_id ? tasks[m.task_id] : undefined}
                   grouped={continues(prev, m) && !atNew}
-                  active={m.id === threadRoot} onThread={() => loadThread(m.id)} onOpenTask={onOpenTask} />
+                  active={m.id === threadRoot} onThread={() => openThread(m.id)} onOpenTask={onOpenTask} />
               </Fragment>
             )
           })}
@@ -775,7 +894,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
           asTask={asTask} setAsTask={setAsTask}
           placeholder={asTask
             ? (dmAgent ? `Mô tả việc giao cho ${dmAgent} — dòng đầu là tiêu đề` : '@agent rồi mô tả việc — dòng đầu là tiêu đề')
-            : dmAgent ? `Nhắn ${dmAgent}` : agents.length ? 'Nhắn cả phòng — gõ @ để gọi agent' : 'Nhắn cả phòng'}
+            : dmAgent ? `Nhắn ${dmAgent}` : phone ? `Nhắn #${current?.name ?? ''}` : agents.length ? 'Nhắn cả phòng — gõ @ để gọi agent' : 'Nhắn cả phòng'}
         />
         )}
       </div>
@@ -812,6 +931,44 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         />
       )}
 
+      {roomSheet && current && (
+        <Sheet label="Chi tiết phòng" onClose={() => setRoomSheet(false)}
+          title={<>
+            <span className="block truncate">{current.kind === 'channel' ? '# ' : ''}{current.name}</span>
+            {current.purpose && <span className="mt-0.5 block text-[13px] font-normal text-fg-muted">{current.purpose}</span>}
+          </>}>
+          {(() => {
+            const go = (fn: () => void) => () => { setRoomSheet(false); fn() }
+            const primary = repos.find(x => x.role === 'primary')
+            const ic = 'h-5 w-5 shrink-0 text-fg-muted'
+            return (<>
+              <button className={SHEET_ROW} onClick={go(() => onOpenWiki?.(current.id))}><BookIcon className={ic} />Wiki</button>
+              {operator && current.workspace && (<>
+                <button className={SHEET_ROW} onClick={go(() => setEnvFor(current.id))}><CloudIcon className={ic} />Môi trường DEV / PROD</button>
+                <PublishButton call={call} channelID={current.id} onDetails={go(() => setEnvFor(current.id))} row />
+                <ConnectorsButton call={call} channelID={current.id} projectName={current.name} row />
+              </>)}
+              {current.workspace && <button className={SHEET_ROW} onClick={go(() => setPluginsFor(current.id))}><PuzzleIcon className={ic} />Plugins</button>}
+              {operator && current.workspace && (
+                <a className={SHEET_ROW} href={`/app/files/${encodeURIComponent(current.id)}/AGENTS.md?code=1`} target="_blank" rel="noopener noreferrer"><CodeIcon className={ic} />Code, Preview và Agent</a>
+              )}
+              {operator && primary && (
+                <a className={SHEET_ROW} href={primary.url} target="_blank" rel="noopener noreferrer"><GitHubMark className={ic} /><span className="truncate">{primary.repo}</span></a>
+              )}
+              {operator && (<>
+                <button className={SHEET_ROW} onClick={go(() => setReposFor(current.id))}><GitHubMark className={ic} />Repo GitHub của phòng</button>
+                <button className={SHEET_ROW} onClick={go(() => setGatewaysFor(current.id))}><SignalIcon className={ic} />Gateways{roomGateways.length ? ` · ${roomGateways.length}` : ''}</button>
+              </>)}
+              {current.kind === 'channel' && (
+                <div className="mt-2 border-t border-line px-1 pt-3">
+                  <RoomMembers call={call} channel={current} members={members} meID={meID} onChanged={loadChannels} inline />
+                </div>
+              )}
+            </>)
+          })()}
+        </Sheet>
+      )}
+
       {/* Thread */}
       {thread && !tool && (() => {
         const rootTask = thread[0]?.task_id ? (threadTask ?? tasks[thread[0].task_id]) : undefined
@@ -828,9 +985,10 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         const threadBusy = thread.slice(1).some(m => isProgressLine(m.body) && !!parseProgress(m.body))
           || (runnerTask && rootTask?.state === 'working')
         return (
-        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full max-md:max-w-none`}>
+        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:max-w-none max-md:border-l-0 screen-in`}>
           <header className="px-3 py-2 border-b border-line min-w-0">
-            <div className="flex items-start gap-2">
+            <div className="flex items-start gap-2 max-md:items-center max-md:gap-1">
+              {phone && <BackButton onClick={closeThread} label="Đóng thread" />}
               {rootTask ? (
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -847,16 +1005,16 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
                 <span className="text-[15px] font-bold text-fg">Thread{current && <span className="ml-2 text-xs font-normal text-fg-subtle">{current.kind === 'channel' ? '# ' : ''}{current.name}</span>}</span>
               )}
               <button
-                onClick={() => { setThread(null); setThreadRoot(''); setThreadTask(null) }}
+                onClick={closeThread}
                 aria-label="Đóng thread"
-                className="ml-auto grid h-7 w-7 place-items-center rounded-md text-lg leading-none text-fg-muted hover:bg-surface-hover hover:text-fg"
+                className="ml-auto max-md:hidden grid h-7 w-7 place-items-center rounded-md text-lg leading-none text-fg-muted hover:bg-surface-hover hover:text-fg"
               >×</button>
             </div>
             {hasSession && (
               <div className="mt-2 flex gap-1 text-xs">
                 {([['session', runnerTask ? 'Agent đang làm' : 'Phiên agent'], ['talk', `Thảo luận${thread.length > 1 ? ` · ${thread.length - 1}` : ''}`]] as const).map(([k, label]) => (
                   <button key={k} onClick={() => setThreadTab(k)}
-                    className={`px-2.5 py-1 rounded-md ${tab === k ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}>
+                    className={`px-2.5 py-1 max-md:py-2 max-md:flex-1 max-md:text-[13px] rounded-md ${tab === k ? 'bg-gray-800 text-gray-100' : 'text-gray-500 hover:text-gray-300'}`}>
                     {label}
                   </button>
                 ))}
@@ -936,6 +1094,29 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
   )
 }
 
+/** Whether a scroller is following its end after a scroll event. Only moving
+ *  up leaves it: a picture that loads also puts distance under the last line,
+ *  and that is not the reader scrolling away. */
+function followsEnd(el: HTMLElement, was: boolean, lastTop: { current: number }, near: number): boolean {
+  const up = el.scrollTop < lastTop.current - 1
+  lastTop.current = el.scrollTop
+  return el.scrollHeight - el.scrollTop - el.clientHeight < near || (was && !up)
+}
+
+/** Keeps a scroller at its end across changes of its own height, while the
+ *  reader is there. */
+function stayAtEnd(el: HTMLElement | null, atEnd: { current: boolean }) {
+  if (!el) return
+  const ro = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight })
+  ro.observe(el)
+  return () => ro.disconnect()
+}
+
+/** The thread the address names, on a room's address: ?thread=<id>. */
+const threadParam = () => new URLSearchParams(location.search).get('thread') ?? ''
+const threadHref = (channelID: string, rootID: string) =>
+  `${APP}/messages/${encodeURIComponent(channelID)}?thread=${encodeURIComponent(rootID)}`
+
 // plainPreview is a reply's markdown as one plain line, for the two-line
 // preview under a message: "⏳ _đang làm_ · 5s > _💭 x_" reads as noise there.
 function plainPreview(s?: string): string {
@@ -961,6 +1142,7 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
 }) {
   const box = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
+  const lastTop = useRef(0)
   const lastID = useRef('')
   const keepFrom = useRef<number | null>(null) // scrollHeight before older lines were added
   const [showAll, setShowAll] = useState(false)
@@ -974,9 +1156,12 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
   if (openRoot.current !== rootID) {
     openRoot.current = rootID
     atEnd.current = true
+    lastTop.current = 0
     lastID.current = ''
     if (showAll) setShowAll(false)
   }
+
+  useEffect(() => stayAtEnd(box.current, atEnd), [])
 
   const actions = useContext(MsgActionsCtx)
   const root = thread[0]
@@ -1029,9 +1214,10 @@ function ThreadPane({ thread, rootID, selfID, onOpenTask }: {
         ref={box}
         onScroll={e => {
           const el = e.currentTarget
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+          atEnd.current = followsEnd(el, atEnd.current, lastTop, 60)
           if (atEnd.current) setUnseen(false)
         }}
+        onLoadCapture={() => { if (atEnd.current) toEnd() }}
         // The position is kept by hand when older lines arrive; the browser's
         // own scroll anchoring would apply it a second time, and only
         // sometimes (never at the very top).
@@ -1095,7 +1281,7 @@ function ChannelRow({ c, active, onPick, bot }: {
     <button
       onClick={onPick}
       aria-current={active ? 'page' : undefined}
-      className={`min-w-0 flex-1 text-left px-2.5 py-1.5 text-sm flex items-center gap-1.5 ${
+      className={`min-w-0 flex-1 text-left px-2.5 py-1.5 max-md:min-h-11 max-md:text-[16px] max-md:gap-2.5 text-sm flex items-center gap-1.5 ${
         active || news ? 'text-fg font-semibold' : 'text-fg-muted group-hover:text-fg'
       }`}
     >
@@ -1246,6 +1432,16 @@ const ResendIcon = (
     <path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9" /><path d="M16 3.5v3.6h-3.6" />
   </svg>
 )
+const LinkIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.5-2.5A3.2 3.2 0 0 0 11 4.5l-.8.8" /><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.5 11A3.2 3.2 0 0 0 9 15.5l.8-.8" />
+  </svg>
+)
+const TaskIcon = (
+  <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="3.5" y="3.5" width="13" height="13" rx="2.5" /><path d="M7 10.2l2.2 2.2L13.2 8" />
+  </svg>
+)
 const CopyIcon = (
   <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <rect x="7" y="7" width="9.5" height="9.5" rx="1.8" /><path d="M13 7V5.3a1.8 1.8 0 0 0-1.8-1.8H5.3a1.8 1.8 0 0 0-1.8 1.8v5.9A1.8 1.8 0 0 0 5.3 13H7" />
@@ -1305,6 +1501,42 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
     setActErr(await actions.resend(m.id))
     setBusy(false)
   }
+  // On a phone a tap opens the thread and holding the line opens what can be
+  // done with it, as in Slack's app: there is no hover to hang a toolbar on.
+  const phone = usePhone()
+  const [sheet, setSheet] = useState(false)
+  const hold = useRef<{ t: number; x: number; y: number } | null>(null)
+  const held = useRef(false)
+  const letGo = () => { if (hold.current) { clearTimeout(hold.current.t); hold.current = null } }
+  useEffect(() => letGo, [])
+  const openSheet = () => { letGo(); held.current = true; navigator.vibrate?.(8); setSheet(true) }
+  const native = (t: EventTarget) => !!(t as HTMLElement).closest?.('a, button, input, textarea, select, summary, img, video, audio, iframe, [role="button"]')
+  const touch = phone && !editing ? {
+    onTouchStart: (e: React.TouchEvent) => {
+      letGo()
+      held.current = false
+      // A link or a picture keeps the phone's own hold menu.
+      if (e.touches.length > 1 || (e.target as HTMLElement).closest('a, img, textarea, input')) return
+      const { clientX: x, clientY: y } = e.touches[0]
+      hold.current = { t: window.setTimeout(openSheet, 420), x, y }
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      const h = hold.current
+      if (h && Math.hypot(e.touches[0].clientX - h.x, e.touches[0].clientY - h.y) > 10) letGo()
+    },
+    // Lifting the finger that opened the sheet must not click what is under it.
+    onTouchEnd: (e: React.TouchEvent) => { letGo(); if (held.current && e.cancelable) e.preventDefault() },
+    onTouchCancel: letGo,
+    onContextMenu: (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest('a, img')) return
+      e.preventDefault()
+      if (!held.current) openSheet()
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (held.current) { held.current = false; return }
+      if (!compact && !native(e.target)) onThread?.()
+    },
+  } : {}
   const [copied, setCopied] = useState(false)
   const copy = () => {
     navigator.clipboard?.writeText(posted.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) }).catch(() => {})
@@ -1313,10 +1545,13 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
     <time dateTime={m.created_at} title={`${ago(m.created_at)} · ${clock(m.created_at)}`}>{hm(m.created_at)}</time>
   )
 
-  return (
+  const doing = asTask && task && task.kind !== 'mention'
+  const act = (fn: () => void) => () => { held.current = false; setSheet(false); fn() }
+  return (<>
     <div
       data-msg={m.id}
-      className={`group relative flex gap-3 px-4 transition-colors ${grouped ? 'py-0.5' : 'pb-1 pt-2'} ${
+      {...touch}
+      className={`${editing ? '' : 'msg-hold'} group relative flex gap-3 px-4 transition-colors ${grouped ? 'py-0.5' : 'pb-1 pt-2'} ${
         active ? 'bg-surface-hover shadow-[inset_2px_0_0_var(--c-accent)]' : mentionsMe ? 'bg-mention-me' : 'hover:bg-surface-raised'
       } ${mentionsMe ? 'border-l-[3px] border-mention-bar pl-[13px]' : ''}`}
     >
@@ -1444,7 +1679,7 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
 
       {/* Hover toolbar: what you can do with this message. Your own line can
           be edited and sent again; nothing is ever deleted. */}
-      <div className="absolute -top-1 right-3 z-20 hidden items-center rounded-lg border border-line bg-surface p-0.5 shadow-md group-has-[:focus-visible]:flex group-hover:flex pointer-coarse:flex">
+      <div className="absolute -top-1 right-3 z-20 hidden items-center rounded-lg border border-line bg-surface p-0.5 shadow-md group-has-[:focus-visible]:flex group-hover:flex pointer-coarse:flex max-md:hidden!">
         {!compact && (
           <HoverButton title={asTask && task && task.kind !== 'mention' ? 'Xem agent làm' : 'Trả lời trong thread'} onClick={onThread}>{ReplyIcon}</HoverButton>
         )}
@@ -1457,7 +1692,20 @@ function Line({ m, selfID, compact, task, active, grouped, onThread, onOpenTask 
         </HoverButton>
       </div>
     </div>
-  )
+    {sheet && (
+      <Sheet label="Thao tác với tin nhắn" onClose={act(() => {})}
+        title={<span className="line-clamp-2 text-[13px] font-normal text-fg-muted"><b className="text-fg">{name}</b> {plainPreview(posted.text).slice(0, 160)}</span>}>
+        {!compact && onThread && <button className={SHEET_ROW} onClick={act(onThread)}>{ReplyIcon}{doing ? 'Xem agent làm' : 'Trả lời trong thread'}</button>}
+        <button className={SHEET_ROW} onClick={act(copy)}>{CopyIcon}Sao chép nội dung</button>
+        <button className={SHEET_ROW} onClick={act(() => {
+          navigator.clipboard?.writeText(location.origin + threadHref(m.channel_id, m.thread_root || m.id)).catch(() => {})
+        })}>{LinkIcon}Chép link tới thread</button>
+        {own && <button className={SHEET_ROW} onClick={act(startEdit)}>{EditIcon}Sửa tin</button>}
+        {asksAgent && <button className={SHEET_ROW} disabled={busy} onClick={act(resend)}>{ResendIcon}Gửi lại — agent trả lời lần nữa</button>}
+        {m.task_id && onOpenTask && <button className={SHEET_ROW} onClick={act(() => onOpenTask(m.task_id!))}>{TaskIcon}Mở task trên bảng</button>}
+      </Sheet>
+    )}
+  </>)
 }
 
 function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTask, setAsTask, channel, busy = false, onStop }: {
@@ -1499,7 +1747,7 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
   const calls = named.length ? named : fallback
   const taskReady = !asTask || calls.length > 0
   return (
-    <div className="bg-surface px-4 pb-4 pt-1 max-md:px-2 max-md:pb-2">
+    <div data-composer className="bg-surface px-4 pb-4 pt-1 max-md:px-2 max-md:pb-[max(env(safe-area-inset-bottom),0.5rem)]">
       <RichComposer
         value={value} onChange={onChange} onSend={modes.enter}
         onTab={modes.tab} onEscape={modes.escape}
@@ -1520,7 +1768,7 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
               ))}
             </span>
           ) : agents.length > 0 && (
-            <span className={`text-xs ${asTask ? 'text-fuchsia-300' : 'text-fg-subtle'}`}
+            <span className={`text-xs ${asTask ? '' : 'max-md:hidden'} ${asTask ? 'text-fuchsia-300' : 'text-fg-subtle'}`}
               title={asTask ? undefined : 'Tin không nhắc @agent nào thì không bot nào bị gọi'}>
               {asTask ? '@ chọn agent nhận việc' : '@ gọi agent'}
             </span>
@@ -1531,11 +1779,11 @@ function Composer({ value, onChange, onSend, agents, fallback, placeholder, asTa
               onClick={() => setAsTask(!asTask)}
               aria-pressed={!!asTask}
               title="Gửi thành task: agent nhận và làm như một việc (chạy lâu, có thẻ, có phiên để xem và chỉ hướng) thay vì trả lời một câu"
-              className={`ml-1.5 h-7 shrink-0 rounded-full px-2.5 text-xs ring-1 ${asTask
+              className={`ml-1.5 max-md:ml-0 h-7 max-md:h-9 shrink-0 rounded-full px-2.5 text-xs ring-1 ${asTask
                 ? 'bg-fuchsia-500/20 text-fuchsia-200 ring-fuchsia-400/60'
                 : 'text-gray-400 ring-gray-700 hover:text-fuchsia-300 hover:ring-fuchsia-500/40'}`}
             >
-              📋 Giao việc
+              📋<span className="max-[360px]:sr-only"> Giao việc</span>
             </button>
           )}
         </>}
@@ -1657,7 +1905,7 @@ function NewProject({ call, onCreated }: { call: Call; onCreated: () => void }) 
     return (
       <button
         onClick={() => { setTemplate(''); setOpen(true) }}
-        className="w-full text-left px-3 py-1.5 mt-2 text-xs text-gray-500 hover:text-indigo-300"
+        className="w-full text-left px-3 py-1.5 mt-2 max-md:min-h-11 max-md:px-4 max-md:text-[15px] text-xs text-gray-500 hover:text-indigo-300"
       >
         + dự án mới
       </button>
@@ -1766,7 +2014,7 @@ function StartDM({ call, agents, onOpened }: { call: Call; agents: string[]; onO
             onOpened(c.id)
           } catch (x: any) { setErr(String(x?.message ?? x)) }
         }}
-        className="w-full h-7 rounded-md bg-transparent text-xs text-gray-500 hover:text-gray-300 outline-none"
+        className="w-full h-7 max-md:h-11 rounded-md bg-transparent text-xs text-gray-500 hover:text-gray-300 outline-none"
       >
         <option value="">+ Nhắn riêng bot…</option>
         {agents.map(a => <option key={a} value={a}>@{a}</option>)}
@@ -1778,7 +2026,9 @@ function StartDM({ call, agents, onOpened }: { call: Call; agents: string[]; onO
 
 // RoomMembers is who is in this room, and adding someone from the workspace:
 // the people you work with and the bots that work for you, in one list.
-function RoomMembers({ call, channel, members, meID, onChanged }: {
+function RoomMembers({ call, channel, members, meID, onChanged, inline }: {
+  /** The list itself, always open: inside the phone's room sheet. */
+  inline?: boolean
   call: Call; channel: Channel; members: WorkspaceMember[]; meID: string; onChanged: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -1799,7 +2049,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         title="Thành viên của phòng"
-        className="h-7 shrink-0 flex items-center gap-1 rounded-full ring-1 ring-line-strong bg-surface px-2 text-[12px] text-fg-muted hover:bg-surface-hover hover:text-fg"
+        className={(inline ? 'hidden ' : 'flex ') + 'h-7 shrink-0 items-center gap-1 rounded-full ring-1 ring-line-strong bg-surface px-2 text-[12px] text-fg-muted hover:bg-surface-hover hover:text-fg'}
       >
         <span className="hidden @2xl:flex items-center -space-x-1.5">
           {(channel.members ?? []).slice(0, 4).map(m => (
@@ -1810,10 +2060,10 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
         </span>
         <span>{channel.members?.length ?? 0}</span>
       </button>
-      {open && (
-        <div className="absolute right-0 top-9 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-surface-raised ring-1 ring-line shadow-xl p-2 space-y-1">
+      {(open || inline) && (
+        <div className={inline ? 'space-y-1 px-2 max-md:[&_button]:min-h-9 max-md:[&_select]:h-10' : 'absolute right-0 top-9 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg bg-surface-raised ring-1 ring-line shadow-xl p-2 space-y-1'}>
           <div className="flex items-center gap-2 px-1 pb-1 text-[12px] uppercase tracking-wide text-gray-500">
-            <span className="truncate"># {channel.name}</span>
+            <span className="truncate">{inline ? `Thành viên · ${channel.members?.length ?? 0}` : `# ${channel.name}`}</span>
             {channel.read_only && <span className="normal-case tracking-normal rounded px-1 text-amber-300 ring-1 ring-amber-500/30">read-only</span>}
           </div>
           {(channel.members ?? []).map(m => {
@@ -1828,7 +2078,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
                   {channel.can_manage && m.kind === 'user' && (
                     <button onClick={() => act(() => call('channels.set_role', { channel_id: channel.id, member: m.id, role: manager ? '' : 'manager' }))}
                       title={manager ? 'Gỡ quyền manager' : 'Cho làm manager của phòng'}
-                      className="hidden group-hover:inline text-indigo-300 hover:text-indigo-200">{manager ? 'gỡ' : '+manager'}</button>
+                      className="hidden group-hover:inline pointer-coarse:inline text-indigo-300 hover:text-indigo-200">{manager ? 'gỡ' : '+manager'}</button>
                   )}
                 </span>
               </div>
@@ -1838,7 +2088,7 @@ function RoomMembers({ call, channel, members, meID, onChanged }: {
             <div className="px-1 pt-1 text-[12px] text-gray-500">Chỉ manager của phòng (hoặc admin workspace) thêm được người và bot.</div>
           )}
           {channel.can_manage && channel.kind === 'channel' && (
-            <div className="flex items-center gap-2 border-t border-line px-1 pt-2 mt-1 text-[12px]">
+            <div className="flex flex-wrap items-center gap-2 border-t border-line px-1 pt-2 mt-1 text-[12px]">
               <button onClick={() => act(() => call('channels.set_read_only', { channel_id: channel.id, read_only: !channel.read_only }))}
                 title="Read-only: chỉ manager, admin workspace và bot được nhắn"
                 className="rounded px-2 py-0.5 ring-1 ring-line-strong text-fg-muted hover:text-fg">

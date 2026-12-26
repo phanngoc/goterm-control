@@ -14,6 +14,7 @@ export function getTheme(): Theme {
 
 export function setTheme(t: Theme) {
   document.documentElement.classList.toggle('light', t === 'light')
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', t === 'light' ? '#f6f7f9' : '#1a1d24')
   try { localStorage.setItem(KEY, t) } catch { /* private mode: just not remembered */ }
   window.dispatchEvent(new CustomEvent('bomclaw-theme', { detail: t }))
 }

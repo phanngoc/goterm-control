@@ -332,9 +332,9 @@ export default function PageView({ call, channelID, channelName, path, pages, on
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       {/* Where the page sits, and what can be done with it. */}
-      <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-line py-1.5 pl-12 pr-3 text-xs md:pl-3">
-        {onMenu && <button onClick={onMenu} className="rounded px-1.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>}
-        <nav className="flex min-w-0 flex-1 items-center gap-1 text-fg-subtle" aria-label="Breadcrumb">
+      <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-xs max-md:text-[13px] max-md:[&_button]:min-h-9">
+        {onMenu && <button onClick={onMenu} className="rounded-lg px-2.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>}
+        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-fg-subtle max-md:[&>:not(.crumb-here)]:hidden" aria-label="Breadcrumb">
           <a href="/app/wiki" onClick={e => { e.preventDefault(); navigate('/app/wiki') }} className="shrink-0 hover:text-fg">Wiki</a>
           <span>›</span>
           <a href={wikiHref(channelID)} onClick={e => { e.preventDefault(); navigate(wikiHref(channelID)) }} className="max-w-[10rem] shrink-0 truncate hover:text-fg">{channelName}</a>
@@ -342,8 +342,8 @@ export default function PageView({ call, channelID, channelName, path, pages, on
             <span key={i} className="flex min-w-0 items-center gap-1"><span>›</span><span className="truncate">{s === KINDS.plan.folder ? '📋 plans' : s === KINDS.doc.folder ? '📄 docs' : s}</span></span>
           ))}
           <span>›</span>
-          <span className="truncate text-fg-muted">{title}</span>
-          {dirty && <span className="shrink-0 text-warn">● chưa lưu</span>}
+          <span className="crumb-here truncate text-fg-muted">{title}</span>
+          {dirty && <span className="crumb-here shrink-0 text-warn">● chưa lưu</span>}
         </nav>
 
         <button onClick={() => setFocus(!focus)} aria-pressed={focus}
@@ -365,13 +365,15 @@ export default function PageView({ call, channelID, channelName, path, pages, on
           </button>
         </>) : (<>
           <button onClick={() => startEdit()} className="shrink-0 rounded bg-accent px-3 py-0.5 font-medium text-white">✎ Sửa</button>
-          <button onClick={copyLink} className="shrink-0 rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-indigo-300" title="Sao chép link trang để gửi">🔗 Link</button>
+          <button onClick={copyLink} className="max-md:hidden shrink-0 rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-indigo-300" title="Sao chép link trang để gửi">🔗 Link</button>
           <button onClick={openHistory} aria-pressed={!!history}
-            className={`shrink-0 rounded px-2 py-0.5 ring-1 ${history ? 'text-indigo-300 ring-indigo-500/40' : 'text-fg-muted ring-line hover:text-fg'}`}>🕘 Lịch sử</button>
+            className={`max-md:hidden shrink-0 rounded px-2 py-0.5 ring-1 ${history ? 'text-indigo-300 ring-indigo-500/40' : 'text-fg-muted ring-line hover:text-fg'}`}>🕘 Lịch sử</button>
           <div className="relative shrink-0">
             <button onClick={() => setMenu(v => !v)} aria-label="Thêm" className="rounded px-2 py-0.5 text-fg-muted ring-1 ring-line hover:text-fg">⋯</button>
             {menu && (
               <div className="absolute right-0 top-7 z-20 w-52 rounded-lg bg-surface-raised py-1 ring-1 ring-line shadow-xl" onMouseLeave={() => setMenu(false)}>
+                <button onClick={() => { setMenu(false); copyLink() }} className="block w-full px-3 py-1.5 text-left text-fg-muted hover:bg-surface-hover hover:text-fg md:hidden">Chép link trang</button>
+                <button onClick={() => { setMenu(false); openHistory() }} className="block w-full px-3 py-1.5 text-left text-fg-muted hover:bg-surface-hover hover:text-fg md:hidden">Lịch sử phiên bản</button>
                 <a href={hostedURL(channelID, path)} target="_blank" rel="noopener noreferrer" onClick={() => setMenu(false)}
                   className="block px-3 py-1.5 text-fg-muted hover:bg-surface-hover hover:text-fg">Mở file gốc ↗</a>
                 <button onClick={download} className="block w-full px-3 py-1.5 text-left text-fg-muted hover:bg-surface-hover hover:text-fg">Tải về</button>

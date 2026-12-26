@@ -114,7 +114,7 @@ function Space({ call, channelID, path }: { call: Call; channelID: string; path:
   }
 
   const sidebar = (
-    <aside className={`${navOpen ? 'fixed inset-y-0 left-0 z-30 flex shadow-2xl' : 'hidden'} w-72 shrink-0 flex-col border-r border-line bg-surface md:static md:shadow-none ${treeFolded && !navOpen ? 'md:hidden' : 'md:flex'}`}>
+    <aside className={`${navOpen ? 'fixed inset-y-0 left-0 z-30 flex max-w-[85vw] shadow-2xl' : 'hidden'} w-72 shrink-0 flex-col border-r border-line bg-surface md:static md:shadow-none ${treeFolded && !navOpen ? 'md:hidden' : 'md:flex'}`}>
       <div className="border-b border-line px-3 py-3">
         <div className="flex items-center gap-2">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-base">📚</span>
@@ -297,9 +297,9 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
   const recent = [...list].sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, 12)
   return (
     <div className="chat-scroll h-full overflow-y-auto">
-      <div className="mx-auto max-w-[980px] px-5 pb-8 pt-14 sm:px-10 md:pt-8">
+      <div className="mx-auto max-w-[980px] px-4 pb-8 pt-4 sm:px-10 md:pt-8">
         <div className="flex items-start gap-3">
-          <button onClick={onMenu} className="mt-1 rounded px-1.5 text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>
+          <button onClick={onMenu} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-fg-muted ring-1 ring-line md:hidden" aria-label="Danh sách trang">☰</button>
           <div className="min-w-0 flex-1">
             <div className="text-xs text-fg-subtle">
               <a href="/app/wiki" onClick={e => { e.preventDefault(); navigate('/app/wiki') }} className="hover:text-fg">Wiki</a> › {name}
@@ -331,7 +331,7 @@ function SpaceHome({ channel, channelID, name, pages, onOpen, onAdd, onMenu }: {
           </button>
         )}
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-2">
+        <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
           {plans.length > 0 && <Section title="📋 Plans" pages={plans} onOpen={onOpen} />}
           {docs.length > 0 && <Section title="📄 Docs" pages={docs} onOpen={onOpen} />}
         </div>
@@ -356,7 +356,7 @@ function Section({ title, pages, onOpen, wide }: { title: string; pages: WikiPag
                 <span className="block truncate font-mono text-[11px] text-fg-subtle">{p.path}</span>
               </span>
               <span className="shrink-0 text-right text-[12px] text-fg-subtle">
-                {ago(p.mtime)}<br />{who(p.updated_by)}{p.version && p.version > 1 ? ` · v${p.version}` : ''}
+                {ago(p.mtime)}<span className="max-md:hidden"><br />{who(p.updated_by)}{p.version && p.version > 1 ? ` · v${p.version}` : ''}</span>
               </span>
             </button>
           </li>
@@ -398,7 +398,7 @@ function WikiHome({ call }: { call: Call }) {
 
   return (
     <div className="chat-scroll h-full overflow-y-auto bg-surface">
-      <div className="mx-auto max-w-[1080px] px-5 pb-8 pt-14 sm:px-10 md:pt-8">
+      <div className="mx-auto max-w-[1080px] px-4 pb-8 pt-4 sm:px-10 md:pt-8">
         <h1 className="text-[28px] font-semibold text-fg">📚 Wiki</h1>
         <p className="mt-1 text-sm text-fg-muted">Plan, doc và báo cáo của từng dự án — mỗi phòng một wiki, mỗi trang một link riêng.</p>
         {err && <p className="mt-4 text-xs text-red-300">{err}</p>}

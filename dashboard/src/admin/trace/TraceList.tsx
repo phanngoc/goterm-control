@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import { ago, clock, tokens, truncate } from '../format'
 import { dur, usd } from './lib/fmt'
 import { FOCUS, LEVEL_CHIP, STATUS_DOT, effLevel } from './lib/style'
+import { usePhone } from '../../lib/phone'
 import type { Level, Status, TraceKind, TraceSummary, TracesListParams, TracesListResult } from './types'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -58,6 +59,8 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
   const reqId = useRef(0)
   const pages = useRef(1)
   const listRef = useRef<HTMLDivElement>(null)
+  // Eleven columns do not fit a phone: a row there is two lines.
+  const phone = usePhone()
 
   // Typing is debounced into the filter so each keystroke is not a query.
   useEffect(() => { setSearchText(filters.search) }, [filters.search])
@@ -154,9 +157,9 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
   return (
     <div className={`h-full flex flex-col min-h-0 ${active ? '' : 'hidden'}`}>
       <div className="p-3 space-y-2 border-b border-gray-800 bg-gray-900/40 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0 max-md:pb-1 max-md:[&_button]:min-h-9">
           <input value={searchText} onChange={e => setSearchText(e.target.value)} placeholder="Tìm trace…" aria-label="Tìm trace"
-            className={`w-64 px-2.5 py-1 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 placeholder:text-gray-600 ${FOCUS}`} />
+            className={`w-64 max-md:w-44 px-2.5 py-1 max-md:py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 placeholder:text-gray-600 ${FOCUS}`} />
           <select value={filters.agent} onChange={e => set({ agent: e.target.value })} className={sel} aria-label="Agent">
             <option value="">mọi agent</option>
             {agents.map(a => <option key={a} value={a}>{a}</option>)}
@@ -189,18 +192,36 @@ export default function TraceList({ call, agents, filters, onFilters, active, se
 
       <div ref={listRef} tabIndex={0} onKeyDown={onKey} aria-label="Danh sách trace (J/K để di chuyển, Enter để mở)"
         className="flex-1 min-h-0 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500/50">
-        <div className="min-w-[1100px]">
-          <div className={`${COLS} px-3 py-1.5 sticky top-0 z-10 bg-gray-950 border-b border-gray-800 text-[11px] uppercase tracking-wide text-gray-600`}>
+        <div className={phone ? '' : 'min-w-[1100px]'}>
+          {!phone && <div className={`${COLS} px-3 py-1.5 sticky top-0 z-10 bg-gray-950 border-b border-gray-800 text-[11px] uppercase tracking-wide text-gray-600`}>
             <span>Thời điểm</span><span>Agent</span><span>Loại</span><span>Tên / input</span>
             <span className="text-right">Thời lượng</span><span className="text-right">TTFT</span><span className="text-right">Cost</span>
             <span className="text-right">Tokens</span><span className="text-right">Tools</span><span>Lỗi</span><span>Room</span>
-          </div>
+          </div>}
           {error && <div className="p-4 text-xs text-red-300">{error}</div>}
           {!error && !loading && traces.length === 0 && (
             <div className="p-6 text-sm text-gray-500">Chưa có trace nào khớp bộ lọc. Gửi tin cho agent là turn sẽ hiện ở đây.</div>
           )}
           {traces.map((t, i) => {
             const lv = worst(t)
+            if (phone) return (
+              <button key={t.trace_id} data-row={i} type="button" onClick={() => { setCur(i); onOpen(t.trace_id) }}
+                className="block w-full border-b border-gray-800/60 px-4 py-2.5 text-left active:bg-gray-900">
+                <span className="flex items-center gap-2 text-xs text-gray-500">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[t.status] ?? ''}`} />
+                  <span className="truncate text-gray-300">{t.agent_id}</span>
+                  <span className={`text-[11px] px-1.5 rounded ring-1 ${KIND_CHIP[t.kind] ?? KIND_CHIP.other}`}>{t.kind}</span>
+                  {t.errors > 0 && <span className={`text-[11px] px-1.5 rounded ring-1 ${LEVEL_CHIP[lv]}`}>{t.errors} lỗi</span>}
+                  <span className="ml-auto shrink-0">{ago(t.started_at)}</span>
+                </span>
+                <span className="mt-1 line-clamp-2 break-words text-sm text-gray-200">
+                  {t.bookmarked && <span className="text-amber-300">★ </span>}{t.input_preview ? truncate(t.input_preview, 160) : t.name}
+                </span>
+                <span className="mt-1 block font-mono text-xs text-gray-500">
+                  {t.status === 'pending' ? 'đang chạy…' : dur(t.duration_ms)}{t.cost_usd > 0 && ` · ${usd(t.cost_usd)}`}{t.tokens > 0 && ` · ${tokens(t.tokens)} tok`}{t.tools > 0 && ` · ${t.tools} tool`}
+                </span>
+              </button>
+            )
             return (
               <div key={t.trace_id} data-row={i} role="button" tabIndex={-1} onClick={() => { setCur(i); onOpen(t.trace_id) }}
                 className={`${COLS} px-3 py-2 border-b border-gray-800/60 cursor-pointer ${

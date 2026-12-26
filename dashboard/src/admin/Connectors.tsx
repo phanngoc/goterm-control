@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { SHEET_ROW } from '../mobile/Sheet'
 import { ProjectBindings, type Binding, type Conn } from './ConnectionsBox'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -21,10 +22,12 @@ function useProjectConnections(call: Call) {
   return { data, err, reload }
 }
 
-export default function ConnectorsButton({ call, channelID, projectName, compact }: {
+export default function ConnectorsButton({ call, channelID, projectName, compact, row }: {
   call: Call; channelID: string; projectName?: string
   /** compact drops the label below a narrow container (the room header). */
   compact?: boolean
+  /** row draws it as a line of the phone's room sheet. */
+  row?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { data, err, reload } = useProjectConnections(call)
@@ -37,12 +40,12 @@ export default function ConnectorsButton({ call, channelID, projectName, compact
         onClick={() => { setOpen(true); void reload() }}
         title={connectors.length ? `Connectors: ${connectors.join(', ')}` : 'Connectors — Stripe, email, Google, AI…'}
         aria-label="Connectors"
-        className="relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] cursor-pointer
+        className={row ? SHEET_ROW : `relative shrink-0 flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] cursor-pointer
           text-fg-muted ring-1 ring-line-strong bg-surface hover:bg-surface-hover hover:text-fg transition-colors duration-150
-          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg"
+          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-fg`}
       >
-        <PlugIcon className="h-3.5 w-3.5" />
-        <span className={compact ? 'hidden @6xl:inline' : 'hidden md:inline'}>Connectors</span>
+        <PlugIcon className={row ? 'h-5 w-5 shrink-0 text-fg-muted' : 'h-3.5 w-3.5'} />
+        <span className={row ? '' : compact ? 'hidden @6xl:inline' : 'hidden md:inline'}>Connectors</span>
         {connectors.length > 0 && (
           <span className={`min-w-4 h-4 px-1 hidden @md:grid place-items-center rounded-full text-[11px] font-semibold
             ${broken ? 'bg-warn/15 text-warn' : 'bg-surface-hover text-fg-muted'}`}>{connectors.length}</span>
@@ -94,7 +97,7 @@ function ProjectConnectorsDialog({ call, channelID, projectName, data, err, relo
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 overflow-y-auto" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-2 sm:p-4 overflow-y-auto" onClick={onClose}>
       <div role="dialog" aria-label="Connectors của dự án" onClick={e => e.stopPropagation()}
         className="w-full max-w-2xl mt-[8vh] rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-xl p-5 space-y-4">
         <div className="flex items-start gap-3">

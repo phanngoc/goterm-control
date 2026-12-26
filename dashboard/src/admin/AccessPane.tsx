@@ -75,7 +75,7 @@ export default function AccessPane({ call, meID }: { call: Call; meID: string })
   return (
     <div className="h-full overflow-y-auto p-4 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-lg font-semibold text-gray-100">Phân quyền</h2>
+        <h2 className="text-lg font-semibold text-gray-100 max-md:hidden">Phân quyền</h2>
         <div className="flex rounded-md ring-1 ring-gray-700 overflow-hidden text-xs">
           <button onClick={() => setTab('members')} className={`px-3 py-1 ${tab === 'members' ? 'bg-gray-100 text-gray-900' : 'text-gray-300 hover:bg-gray-800'}`}>Thành viên · {accounts.length}</button>
           <button onClick={() => setTab('channels')} className={`px-3 py-1 ${tab === 'channels' ? 'bg-gray-100 text-gray-900' : 'text-gray-300 hover:bg-gray-800'}`}>Phòng · {channels.filter(c => c.kind === 'channel').length}</button>

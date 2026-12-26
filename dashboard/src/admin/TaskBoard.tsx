@@ -5,6 +5,8 @@ import { useArtifactOpener } from './ArtifactView'
 import MessageMarkdown from '../components/MessageMarkdown'
 import TaskSession from './TaskSession'
 import { useStore } from '../stores/store'
+import { goBack, usePhone } from '../lib/phone'
+import { BackButton } from '../mobile/shell'
 import { goHome, isDenied } from '../lib/route'
 import {
   DONE_WINDOWS, LANES, LANE_LABEL, LANE_STYLE, LEVEL_LABEL, LEVEL_STYLE,
@@ -161,8 +163,8 @@ function TaskCard({ task, lane, parent, kids, onOpen }: {
 // what went down with it comes back with it.
 const canceledByPerson = (t: Task) => t.state === 'canceled' && !!t.canceled_by && !t.canceled_with
 
-// Columns is the workflow, left to right. On a phone the columns scroll
-// sideways one at a time; on a wide screen they share the width.
+// Columns is the workflow, left to right. A phone shows one column as a list,
+// with the others a tap away in a row of chips; a wide screen shows them all.
 function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string) => void }) {
   const [doneWindow, setDoneWindow] = useState<DoneWindow>(() => {
     const v = localStorage.getItem('bomclaw.board.done') as DoneWindow | null
@@ -180,14 +182,32 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
     return m
   }, [tasks])
 
+  const phone = usePhone()
+  // The column on a phone: the one picked, else the first that has work.
+  const [picked, setPicked] = useState<LaneKey | null>(null)
+  const oneLane = picked ?? (['doing', 'waiting', 'review', 'ready'] as LaneKey[]).find(k => lanes.get(k)?.length) ?? 'done'
+
   const pickWindow = (w: DoneWindow) => {
     setDoneWindow(w)
     try { localStorage.setItem('bomclaw.board.done', w) } catch { /* not remembered */ }
   }
 
   return (
-    <div className="h-full flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 lg:snap-none px-4 py-4">
+    <div className="h-full flex flex-col">
+    {phone && (
+      <div role="tablist" aria-label="Cột" className="flex shrink-0 gap-2 overflow-x-auto px-4 pb-1 pt-3">
+        {LANES.filter(l => l.key !== 'backlog' || lanes.get(l.key)?.length).map(l => (
+          <button key={l.key} role="tab" aria-selected={oneLane === l.key}
+            onClick={() => { setPicked(l.key); if (l.key === 'dropped') setDroppedOpen(true) }}
+            className={`h-9 shrink-0 rounded-full px-3.5 text-[13px] ring-1 ${oneLane === l.key ? 'bg-accent-soft font-semibold text-accent-fg ring-accent-fg/40' : 'text-gray-400 ring-gray-800'}`}>
+            {l.label} <span className="tabular-nums opacity-80">{(l.key === 'done' ? lanes.get(l.key)?.filter(t => finishedWithin(t, doneWindow)) : lanes.get(l.key))?.length ?? 0}</span>
+          </button>
+        ))}
+      </div>
+    )}
+    <div className="flex-1 min-h-0 flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 lg:snap-none px-4 py-4">
       {LANES.map(lane => {
+        if (phone && lane.key !== oneLane) return null
         const all = lanes.get(lane.key) ?? []
         // Nothing files into the backlog any more: the column is there only
         // for tickets that still sit in it.
@@ -198,7 +218,7 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
           // Folded: a strip on a wide screen, a line on a phone — what was
           // dropped is worth a count, not a column's width.
           return (
-            <section key={lane.key} data-lane={lane.key} className="snap-start shrink-0 w-[70vw] sm:w-48 lg:w-9">
+            <section key={lane.key} data-lane={lane.key} className="snap-start shrink-0 w-full md:w-48 lg:w-9">
               <button
                 onClick={() => setDroppedOpen(true)}
                 title="Mở cột Không làm: thất bại, huỷ, từ chối"
@@ -215,7 +235,7 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
           <section
             key={lane.key}
             data-lane={lane.key}
-            className="snap-start shrink-0 flex flex-col min-h-0 w-[85vw] sm:w-72 lg:w-auto lg:flex-1 lg:min-w-[170px]"
+            className="snap-start shrink-0 flex flex-col min-h-0 w-full md:w-72 lg:w-auto lg:flex-1 lg:min-w-[170px]"
           >
             <div className="flex items-center gap-2 mb-2 min-h-[26px]">
               {lane.key === 'dropped' ? (
@@ -276,6 +296,7 @@ function Columns({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string
           </section>
         )
       })}
+    </div>
     </div>
   )
 }
@@ -645,29 +666,31 @@ function TaskDrawer({ call, id, agents, operator, onClose, onChanged, onOpenTask
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/50" onClick={onClose}>
       <div
-        className="w-[1200px] max-w-full h-full bg-gray-950 ring-1 ring-gray-800 flex flex-col"
+        className="w-[1200px] max-w-full h-full bg-gray-950 ring-1 ring-gray-800 flex flex-col screen-in"
         onClick={e => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-gray-800 flex items-center gap-2">
-          <span className="text-sm font-medium text-gray-100">Task</span>
-          <span className="font-mono text-xs text-gray-500 truncate">{id}</span>
+        <div className="px-4 py-3 max-md:px-3 max-md:py-1 border-b border-gray-800 flex items-center gap-2">
+          <span className="md:hidden"><BackButton onClick={onClose} label="Đóng task" /></span>
+          <span className="text-sm max-md:hidden font-medium text-gray-100">Task</span>
+          <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-gray-100 md:hidden">{t?.title ?? 'Task'}</span>
+          <span className="max-md:hidden font-mono text-xs text-gray-500 truncate">{id}</span>
           {/* The address bar already holds this task, so the link is just the
               current one — the button exists because nobody thinks to look up
               there, and "send me that task" should cost one click. */}
           <button
             onClick={() => { void navigator.clipboard?.writeText(location.href) }}
             title="Chép link tới task này"
-            className="shrink-0 px-1.5 py-0.5 rounded ring-1 ring-gray-800 text-[12px] text-gray-500 hover:text-indigo-300 hover:ring-indigo-500/40"
+            className="shrink-0 px-1.5 py-0.5 max-md:h-9 max-md:px-3 rounded ring-1 ring-gray-800 text-[12px] text-gray-500 hover:text-indigo-300 hover:ring-indigo-500/40"
           >
             link
           </button>
-          <button onClick={onClose} className="ml-auto text-gray-500 hover:text-gray-300 text-sm">✕</button>
+          <button onClick={onClose} aria-label="Đóng" className="ml-auto text-gray-500 hover:text-gray-300 text-sm max-md:hidden">✕</button>
         </div>
 
         <div className="md:hidden flex border-b border-gray-800 text-xs">
           {(['session', 'detail'] as const).map(k => (
             <button key={k} onClick={() => setPane(k)}
-              className={`flex-1 py-2 ${pane === k ? 'text-gray-100 border-b-2 border-indigo-500' : 'text-gray-500'}`}>
+              className={`flex-1 py-2.5 text-[13px] ${pane === k ? 'text-gray-100 border-b-2 border-indigo-500' : 'text-gray-500'}`}>
               {k === 'session' ? 'Phiên' : 'Chi tiết'}
             </button>
           ))}
@@ -1012,6 +1035,9 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
   const [body, setBody] = useState('')
   const [to, setTo] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  // On a phone the form waits behind a button: it cost a third of the board.
+  const phone = usePhone()
+  const [creating, setCreating] = useState(false)
 
   // Which project's board this is. "" is every project, which is what the
   // board was before projects existed; "-" is the work that belongs to none,
@@ -1111,7 +1137,7 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
         // anywhere else would put it somewhere the person cannot see it.
         ...(project && project !== '-' ? { channel_id: project } : {}),
       })
-      setTitle(''); setBody(''); setTo('')
+      setTitle(''); setBody(''); setTo(''); setCreating(false)
       load()
     } catch (e: any) {
       setErr(String(e?.message ?? e))
@@ -1120,16 +1146,15 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
 
   return (
     <div className="h-full flex flex-col">
-      <div className="p-4 border-b border-gray-800 bg-gray-900/40 space-y-2">
-        {/* pl-8: on a phone the menu button floats over this corner. */}
-        <div className="flex items-center gap-2 text-xs flex-wrap pl-8 md:pl-0">
+      <div className="p-4 max-md:p-3 border-b border-gray-800 bg-gray-900/40 space-y-2">
+        <div className="flex items-center gap-2 text-xs flex-wrap">
           {projects.length > 0 && (
             <>
               <span className="text-gray-500">dự án</span>
               <select
                 value={project}
                 onChange={e => setProject(e.target.value)}
-                className="px-2 py-1 bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none max-w-[55vw]"
+                className="px-2 py-1 bg-gray-950 rounded ring-1 ring-gray-800 text-gray-200 outline-none max-w-[55vw] max-md:w-28 max-md:h-9"
               >
                 <option value="">tất cả</option>
                 {projects.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -1144,7 +1169,13 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
               title="Dừng mọi task đang chạy (chúng quay lại hàng đợi) và không nhận task mới"
               className="ml-auto px-2.5 py-1 rounded ring-1 ring-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
             >
-              ⏸ Tạm dừng tất cả
+              ⏸ Tạm dừng<span className="max-md:hidden"> tất cả</span>
+            </button>
+          )}
+          {phone && (
+            <button onClick={() => setCreating(v => !v)} aria-expanded={creating}
+              className="order-last ml-auto h-9 rounded-md bg-brand px-3 text-[13px] font-medium text-white">
+              {creating ? 'Đóng' : '+ Task mới'}
             </button>
           )}
           {hasEpics && (
@@ -1161,18 +1192,18 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
             </div>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className={`flex gap-2 max-md:flex-wrap ${creating || !phone ? '' : 'hidden'}`}>
           <input
             value={title}
             onChange={e => setTitle(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) create() }}
             placeholder={needsRoom ? 'Chọn một phòng ở trên để giao việc trong đó…' : 'Give an agent something to do…'}
-            className="flex-1 min-w-0 px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
+            className="flex-1 min-w-0 max-md:basis-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600"
           />
           <select
             value={to}
             onChange={e => setTo(e.target.value)}
-            className="px-2 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
+            className="px-2 py-2 max-md:flex-1 text-sm bg-gray-950 rounded ring-1 ring-gray-800 text-gray-300 outline-none"
           >
             <option value="">any agent</option>
             {agents.map(a => <option key={a} value={a}>{a}</option>)}
@@ -1193,7 +1224,7 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
           rows={2}
           // On a phone the box costs a third of the board; it shows once
           // there is a title to give details for.
-          className={`w-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600 resize-none ${title || body ? '' : 'hidden sm:block'}`}
+          className={`w-full px-3 py-2 text-sm bg-gray-950 rounded ring-1 ring-gray-800 focus:ring-gray-600 outline-none text-gray-200 placeholder:text-gray-600 resize-none ${phone ? (creating ? '' : 'hidden') : ''}`}
         />
         {err && <div className="text-xs text-red-300">{err}</div>}
       </div>
@@ -1220,7 +1251,7 @@ export default function TaskBoard({ call, agents, operator = true, openTaskID, o
       </div>
 
       {openID && (
-        <TaskDrawer call={call} id={openID} agents={agents} operator={operator} onClose={() => onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
+        <TaskDrawer call={call} id={openID} agents={agents} operator={operator} onClose={() => phone ? goBack(() => onOpenTask('')) : onOpenTask('')} onChanged={() => { load(); loadProjects() }} onOpenTask={onOpenTask} onOpenThread={onOpenThread} onOpenChannel={onOpenChannel} onOpenFiles={onOpenFiles} />
       )}
     </div>
   )

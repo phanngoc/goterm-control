@@ -64,7 +64,7 @@ export default function SkillModal({ call, agent, name, onClose, onSaved }: {
   return (
     <div
       onClick={() => { if (draft === null) onClose() }}
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6"
+      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-2 sm:p-6"
     >
       <div onClick={e => e.stopPropagation()}
         className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl">

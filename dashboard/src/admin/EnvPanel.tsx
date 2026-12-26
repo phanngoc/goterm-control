@@ -104,8 +104,8 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
         className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-gray-950 ring-1 ring-gray-800 shadow-2xl overflow-hidden"
       >
         <div className="flex items-center gap-3 px-5 h-12 border-b border-gray-800 shrink-0">
-          <span id="env-title" className="text-sm font-semibold text-gray-100">Môi trường · #{channelName}</span>
-          {st?.project_dir && <span className="text-[12px] font-mono text-gray-600 truncate min-w-0">{st.project_dir}</span>}
+          <span id="env-title" className="min-w-0 truncate md:shrink-0 text-sm font-semibold text-gray-100">Môi trường · #{channelName}</span>
+          {st?.project_dir && <span className="text-[12px] font-mono text-gray-600 truncate min-w-0 max-md:hidden">{st.project_dir}</span>}
           <button onClick={onClose} aria-label="Đóng"
             className="ml-auto h-8 w-8 grid place-items-center rounded-lg text-gray-500 cursor-pointer transition-colors duration-200 hover:text-gray-200 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
             <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="m5 5 10 10M15 5 5 15" strokeLinecap="round" /></svg>

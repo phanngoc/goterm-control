@@ -265,7 +265,7 @@ function Apps({ call, canManage, onInstalled, empty }: { call: Call; canManage: 
     <div className={empty ? 'h-full overflow-y-auto p-6' : ''}>
       <div className="max-w-3xl space-y-4">
         {empty && <>
-          <h2 className="text-lg font-semibold text-gray-100">Business</h2>
+          <h2 className="text-lg font-semibold text-gray-100 max-md:hidden">Business</h2>
           <p className="text-sm text-gray-400">Workspace này chưa có object nào. Một app là một bộ object, workflow, quy trình và view dựng sẵn. Các app dùng chung dữ liệu: CRM và Support cùng thấy một Company.</p>
           {!canManage && <p className="text-sm text-gray-500">Chỉ owner hoặc admin của workspace cài được app.</p>}
         </>}

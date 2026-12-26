@@ -590,7 +590,7 @@ export default function TaskSession({ call, task, onChanged, threadRoot, onOpenT
         <LogView entries={entries} followUps={followUps} running={running} showThinking={showThinking} />
       </div>
 
-      <div className="border-t border-gray-800 p-3 min-w-0">
+      <div data-composer className="border-t border-gray-800 p-3 max-md:p-2 max-md:pb-[max(env(safe-area-inset-bottom),0.5rem)] min-w-0">
         {err && <div className="mb-2 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2">{err}</div>}
         {inThread ? (
           <button
@@ -769,7 +769,7 @@ export function ThreadSession({ call, rootID, channelID, agent, onPosted }: {
         )}
         <LogView entries={entries} running={live} showThinking={showThinking} />
       </div>
-      <div className="border-t border-gray-800 p-3 min-w-0">
+      <div data-composer className="border-t border-gray-800 p-3 max-md:p-2 max-md:pb-[max(env(safe-area-inset-bottom),0.5rem)] min-w-0">
         {err && <div className="mb-2 text-xs text-red-300 bg-red-500/10 ring-1 ring-red-500/30 rounded p-2">{err}</div>}
         <div className="rounded-lg ring-1 bg-gray-900 ring-gray-700 focus-within:ring-indigo-500/60">
           <textarea
