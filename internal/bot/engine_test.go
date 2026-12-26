@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -273,7 +274,7 @@ func TestMemoryOnResumeIsOnlyForBackendsThatRenderAgain(t *testing.T) {
 		if err := f.h.memory.Bootstrap(); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.h.memory.AppendNote(time.Now(), "owner prefers pnpm"); err != nil {
+		if err := os.WriteFile(f.h.memory.MemoryFilePath(), []byte("## User\n- owner prefers pnpm\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		sess := f.sess.Get(1)

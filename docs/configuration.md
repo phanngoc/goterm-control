@@ -81,11 +81,25 @@ models:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `data_dir` | string | `~/.goterm/data` | Directory for sessions and transcripts. |
-| `reset.daily_at` | string | `"04:00"` | Rotate each chat's session daily at this local time (`"off"` disables). Memory is flushed first. |
+| `reset.daily_at` | string | `"off"` | Rotate each chat's session daily at this local time, e.g. `"04:00"`. Memory is flushed first. |
 | `reset.idle_minutes` | int | `0` | Rotate after this many idle minutes. `0` disables. |
 | `reset.max_context_tokens` | int | `0` | Rotate a session whose conversation has grown past this many tokens, once the chat has been quiet for 20 minutes. `0` disables. |
 
+Nothing rotates by default: how long a conversation gets, and when it is compacted, is left to the agent CLI. A task that waited for hours resumes its conversation too.
+
 Rotation and the soft-threshold memory flush run from a background sweeper while a chat is quiet, so nobody waits for them. A message that arrives before a sweep has (the first after a restart) still rotates inline.
+
+### `memory`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | Give the agent a long-term memory: `MEMORY.md` and daily notes `memory/YYYY-MM-DD.md`. |
+| `dir` | string | `claude.workspace` | Where those files are. Exported to turns as `BOMCLAW_MEMORY_DIR`. |
+| `inject` | string | `index` | What a new conversation is given. `index`: the User/Preferences/Rules sections of `MEMORY.md`, and one line for every other entry; the agent looks the rest up. `full`: `MEMORY.md` and two days of notes, whole. |
+| `max_file_chars`, `max_total_chars` | int | `20000`, `60000` | Caps for `inject: full`. |
+| `flush.soft_threshold_tokens` | int | `0` | Have the agent write its memory out once a conversation passes this size. `0` never does. |
+
+With `index`, the agent uses `bomclaw memory search <words>`, `bomclaw memory get <file>:<line>` and `bomclaw memory add <fact>`. Search is by words, in-process, over the files as they are; case and Vietnamese accents do not count. A `MEMORY.md` under 4,000 characters is given whole. An entry shows only its beginning in the index, so begin it with what it is about and when it matters.
 
 ### `security`
 

@@ -20,12 +20,19 @@ import (
 type Config struct {
 	Enabled             bool
 	Dir                 string        // memory root; normally the claude workspace
+	Inject              string        // InjectIndex (default) or InjectFull
 	MaxFileChars        int           // per embedded file cap
 	MaxTotalChars       int           // cap for the whole injected block
 	FlushPrompt         string        // custom flush prompt ("" = default)
 	SoftThresholdTokens int           // context tokens that trigger an early flush
 	FlushTimeout        time.Duration // max duration of a flush turn
 }
+
+// What a new session is given of the memory.
+const (
+	InjectIndex = "index" // an index; the content is looked up when needed (index.go)
+	InjectFull  = "full"  // MEMORY.md and two days of notes, whole
+)
 
 // Manager owns the markdown memory files inside the agent workspace.
 type Manager struct {
@@ -77,11 +84,15 @@ func (m *Manager) Bootstrap() error {
 }
 
 // BuildContext returns the memory block appended to the system prompt of a
-// brand-new session: usage policy + MEMORY.md + today's + yesterday's notes.
+// brand-new session: how to use the memory and an index of it, or with
+// InjectFull the policy + MEMORY.md + today's + yesterday's notes.
 // Returns "" when memory is disabled.
 func (m *Manager) BuildContext(now time.Time) string {
 	if !m.Enabled() {
 		return ""
+	}
+	if m.cfg.Inject != InjectFull {
+		return fmt.Sprintf(indexHeader, m.MemoryFilePath(), m.NotesDir()) + m.index()
 	}
 
 	var sb strings.Builder

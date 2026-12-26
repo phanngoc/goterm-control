@@ -627,7 +627,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	if task.ChannelID != "" {
 		sess.SetEnv("BOMCLAW_TASK_CHANNEL", task.ChannelID)
 	}
-	resumed, coldFresh := false, false
+	resumed := false
 	priorRuns, err := r.db.TaskRuns(task.ID)
 	if err != nil {
 		log.Printf("taskrunner: runs of %s: %v", task.ID, err)
@@ -640,14 +640,11 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 			if ref.Account != "" {
 				sess.SetAccount(ref.Account) // the credential pool honours the pin
 			}
-			if ref.SessionID != "" && coldResume(ref, lastEnded(priorRuns), task.Checkpoint, time.Now()) {
-				coldFresh = true
-				log.Printf("taskrunner: %s: not resuming %s (%d tokens, cache cold) — fresh session from the checkpoint",
-					task.ID, ref.SessionID, ref.ContextTokens)
-			} else {
-				sess.SetSessionID(ref.SessionID)
-				resumed = ref.SessionID != ""
-			}
+			// However old and large it is: a conversation is not set aside to
+			// save rewriting its cache (owner, 2026-12-26). What it still holds
+			// is for the CLI's own compaction to decide.
+			sess.SetSessionID(ref.SessionID)
+			resumed = ref.SessionID != ""
 		}
 	}
 
@@ -674,7 +671,7 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 		SessionID: sess.ID,
 		Model:     model,
 		Provider:  r.llm.Name(),
-		Tags:      trace.Tags(append(bt.Decision.Tags(), coldTag(coldFresh))...),
+		Tags:      trace.Tags(bt.Decision.Tags()...),
 		ChannelID: task.ChannelID,
 	})
 	// A task this run hands on remembers it came from here.
@@ -686,9 +683,6 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	children, _ := r.db.Children(task.ID)
 	inbox := r.taskMail(task.ID)
 	prompt := taskPrompt(task, r.cfg.Timeout, resumed, children, inbox, r.peers(), workspace, r.db.RunspacePath(task.ContextID), shared)
-	if coldFresh {
-		prompt += coldFreshNote
-	}
 	if len(priorRuns) > 0 && priorRuns[len(priorRuns)-1].Liveness == coord.RunEmpty {
 		prompt += emptyRunNote
 	}

@@ -589,10 +589,12 @@ type SessionConfig struct {
 	Reset   ResetConfig `yaml:"reset"`
 }
 
-// ResetConfig controls automatic session rotation (openclaw pattern).
+// ResetConfig controls automatic session rotation. All of it is off by
+// default (owner, 2026-12-26): how long a conversation gets, and when it is
+// compacted, is the agent CLI's own business.
 // Memory is flushed to disk before any automatic reset.
 type ResetConfig struct {
-	DailyAt     string `yaml:"daily_at"`     // "HH:MM" local time; "off" disables (default "04:00")
+	DailyAt     string `yaml:"daily_at"`     // "HH:MM" local time; "off" disables (default)
 	IdleMinutes int    `yaml:"idle_minutes"` // rotate after this much inactivity; 0 disables
 	// MaxContextTokens rotates a session whose conversation has grown past
 	// this many tokens, once the chat has been quiet for a while — never
@@ -604,17 +606,21 @@ type ResetConfig struct {
 
 // MemoryConfig controls the markdown-based persistent memory system.
 type MemoryConfig struct {
-	Enabled       bool        `yaml:"enabled"`
-	Dir           string      `yaml:"dir"`             // memory root; default: claude.workspace
-	MaxFileChars  int         `yaml:"max_file_chars"`  // per injected file cap (default 20000)
-	MaxTotalChars int         `yaml:"max_total_chars"` // whole memory block cap (default 60000)
+	Enabled bool   `yaml:"enabled"`
+	Dir     string `yaml:"dir"` // memory root; default: claude.workspace
+	// Inject is what a new session is given: "index" (default), a table of
+	// contents the agent looks things up from with `bomclaw memory search`, or
+	// "full", MEMORY.md and two days of notes whole.
+	Inject        string      `yaml:"inject"`
+	MaxFileChars  int         `yaml:"max_file_chars"`  // inject full: per injected file cap (default 20000)
+	MaxTotalChars int         `yaml:"max_total_chars"` // inject full: whole memory block cap (default 60000)
 	Flush         FlushConfig `yaml:"flush"`
 }
 
 // FlushConfig controls the silent memory-flush turn that runs before a
 // session is reset or when its context grows past the soft threshold.
 type FlushConfig struct {
-	SoftThresholdTokens int    `yaml:"soft_threshold_tokens"` // default 100000
+	SoftThresholdTokens int    `yaml:"soft_threshold_tokens"` // 0 (default) = never
 	TimeoutSeconds      int    `yaml:"timeout_seconds"`       // default 120
 	Prompt              string `yaml:"prompt"`                // override default flush prompt; {today} expands to today's note path
 }
@@ -755,7 +761,7 @@ func Load(path string) (*Config, error) {
 		cfg.Session.DataDir = home + cfg.Session.DataDir[1:]
 	}
 	if cfg.Session.Reset.DailyAt == "" {
-		cfg.Session.Reset.DailyAt = "04:00"
+		cfg.Session.Reset.DailyAt = "off"
 	}
 	if cfg.Memory.Dir == "" {
 		cfg.Memory.Dir = cfg.Claude.Workspace
@@ -768,9 +774,6 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Memory.MaxTotalChars == 0 {
 		cfg.Memory.MaxTotalChars = 60000
-	}
-	if cfg.Memory.Flush.SoftThresholdTokens == 0 {
-		cfg.Memory.Flush.SoftThresholdTokens = 100000
 	}
 	if cfg.Memory.Flush.TimeoutSeconds == 0 {
 		cfg.Memory.Flush.TimeoutSeconds = 120
