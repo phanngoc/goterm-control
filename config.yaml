@@ -270,7 +270,8 @@ models:
 session:
   data_dir: ""           # default: ~/.goterm/data
   reset:
-    daily_at: "04:00"    # rotate the session daily at this local time ("off" to disable)
+    # Off by default: the agent CLI compacts its own conversations.
+    daily_at: "off"      # "04:00" rotates the session daily at that local time
     idle_minutes: 0      # rotate after this many idle minutes (0 = disabled)
     # max_context_tokens: 0  # rotate a session grown past this, once the chat is quiet (0 = disabled)
   # Memory is flushed to disk before any automatic rotation, and recent
@@ -279,10 +280,11 @@ session:
 memory:
   enabled: true
   dir: ""                # memory root; default: claude.workspace
-  max_file_chars: 20000  # per-file cap when injecting memory into the system prompt
-  max_total_chars: 60000 # total cap for the injected memory block
+  inject: index          # index = a table of contents, looked up with `bomclaw memory search`; full = the files whole
+  max_file_chars: 20000  # inject full: per-file cap
+  max_total_chars: 60000 # inject full: cap for the whole block
   flush:
-    soft_threshold_tokens: 100000 # flush memory early once session context exceeds this
+    soft_threshold_tokens: 0      # flush memory early once session context exceeds this (0 = never)
     timeout_seconds: 120          # max duration of a silent flush turn
     prompt: ""                    # override default flush prompt ({today} = today's note path)
 

@@ -199,6 +199,8 @@ func main() {
 		runBrowser(os.Args[2:])
 	case "accounts":
 		runAccounts(os.Args[2:])
+	case "memory":
+		runMemory(os.Args[2:])
 	case "ci":
 		runCI(os.Args[2:])
 	case "deploy":
@@ -243,6 +245,7 @@ Commands:
   task               Create, claim and finish work shared between agents
   schedule           Timed work: run a task or a command on a cron, interval or one-shot
   heartbeat          This agent's scratchpad and its periodic look at it
+  memory             This agent's own memory: search | get | add
   note               Record and search what the agents have learned
   inbox              Read messages other agents sent to this one
   msg                Send a message to another agent
@@ -339,6 +342,12 @@ func runGateway(args []string) {
 	if cfg.Coord.Path != "" {
 		if err := os.Setenv("BOMCLAW_COORD_DB", cfg.Coord.Path); err != nil {
 			log.Printf("gateway: could not export BOMCLAW_COORD_DB: %v", err)
+		}
+	}
+	// And its own memory, which its prompt only has the index of.
+	if cfg.Memory.Enabled && cfg.Memory.Dir != "" {
+		if err := os.Setenv("BOMCLAW_MEMORY_DIR", cfg.Memory.Dir); err != nil {
+			log.Printf("gateway: could not export BOMCLAW_MEMORY_DIR: %v", err)
 		}
 	}
 	// Same reason for artifacts: `bomclaw artifact put` run from the agent's

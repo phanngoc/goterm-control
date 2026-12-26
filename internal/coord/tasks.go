@@ -162,7 +162,7 @@ type SessionRef struct {
 	Account   string `json:"account,omitempty"`
 	// ContextTokens is how big the conversation was at the end of the run
 	// that recorded it: what resuming it costs once the provider's prompt
-	// cache has expired (taskrunner.coldResume).
+	// cache has expired. A record only; nothing decides by it.
 	ContextTokens int `json:"context_tokens,omitempty"`
 }
 

@@ -96,6 +96,18 @@ replays it on every resume until the conversation is compacted
 change reaches a conversation that already exists only after its next
 compaction or rotation, whatever `--append-system-prompt` says on later turns.
 
+## Memory and long conversations (2026-12-26)
+
+- An agent's memory is looked up, not injected. A new conversation gets an
+  index of `MEMORY.md` (`internal/memory/index.go`) and finds the rest with
+  `bomclaw memory search|get|add`. The index is built from `MEMORY.md` each
+  time and must not carry a date or a note, so the prompt stays cacheable.
+- The memory is the operator's: keep `memory` out of `remoteCommands` and
+  `BOMCLAW_MEMORY_DIR` out of the sandbox's environment.
+- The gateway does not rotate, summarise or set aside a conversation, in chat
+  or in tasks. The CLI compacts its own. The owner decided this; the
+  `session.reset` and `memory.flush` settings remain but are off by default.
+
 ## Workspace folders (coord v32)
 
 A customer workspace's files all live in `<sandbox.root>/<workspace-id>/`:

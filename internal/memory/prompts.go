@@ -10,6 +10,29 @@ import (
 // turn when it has nothing to say to the user (openclaw NO_REPLY pattern).
 const NoReplySentinel = "NO_REPLY"
 
+// indexHeader opens the memory block of a new session: what is there and how
+// to look it up. It carries no date and no notes, so it changes only when
+// MEMORY.md does and the prompt before a conversation stays cached.
+// Placeholders: %[1]s = MEMORY.md path, %[2]s = notes dir.
+const indexHeader = `
+
+## Persistent Memory
+
+You remember earlier conversations through markdown files: %[1]s (curated, long-term) and %[2]s/YYYY-MM-DD.md (daily notes). Below is only an index of them. The content is not in this prompt; look it up when the work touches it:
+
+    bomclaw memory search "<words>"      # entries that match, from every file; accents do not matter
+    bomclaw memory get MEMORY.md:12      # read on from a line that search printed
+
+1. Search BEFORE you answer about earlier work, decisions, dates, people or preferences, and BEFORE you change, run, deploy or publish anything named in the index: its entry may say that the obvious way is wrong. An entry's first words below are not the entry.
+2. Do not search for what this conversation, the project's own docs or the code already tell you.
+3. When an important fact emerges (a decision, a preference, a change of state, a follow-up), save it without announcing it: bomclaw memory add "<one line that makes sense on its own>"
+4. A lasting fact goes into %[1]s as well: correct the entry that is there rather than adding a second one, and begin it with words that say when it matters — the index shows only its beginning.
+5. Never store secrets. These files are the memory; do not write to ~/.claude/projects/.../memory/.
+
+### Index of MEMORY.md
+
+`
+
 // policyHeader is the memory usage policy injected at the top of the memory
 // block. All paths are ABSOLUTE: the Claude CLI has its own built-in memory
 // feature pointing at ~/.claude/projects/<cwd>/memory/, and relative paths

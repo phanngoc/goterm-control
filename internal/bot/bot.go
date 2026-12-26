@@ -445,6 +445,7 @@ func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions
 	memManager := memory.NewManager(memory.Config{
 		Enabled:             cfg.Memory.Enabled,
 		Dir:                 cfg.Memory.Dir,
+		Inject:              cfg.Memory.Inject,
 		MaxFileChars:        cfg.Memory.MaxFileChars,
 		MaxTotalChars:       cfg.Memory.MaxTotalChars,
 		FlushPrompt:         cfg.Memory.Flush.Prompt,

@@ -44,7 +44,7 @@ func TestBootstrapIdempotent(t *testing.T) {
 }
 
 func TestBuildContextIncludesFiles(t *testing.T) {
-	m := testManager(t, Config{MaxFileChars: 20000, MaxTotalChars: 60000})
+	m := testManager(t, Config{Inject: InjectFull, MaxFileChars: 20000, MaxTotalChars: 60000})
 	if err := m.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestBuildContextIncludesFiles(t *testing.T) {
 }
 
 func TestBuildContextEmptyFiles(t *testing.T) {
-	m := testManager(t, Config{})
+	m := testManager(t, Config{Inject: InjectFull})
 	now := time.Date(2026, 7, 2, 10, 0, 0, 0, time.Local)
 	got := m.BuildContext(now)
 	for _, want := range []string{"(empty)", "(no notes yet)", "(no notes)"} {
@@ -94,7 +94,7 @@ func TestBuildContextDisabled(t *testing.T) {
 }
 
 func TestBuildContextPerFileCap(t *testing.T) {
-	m := testManager(t, Config{MaxFileChars: 100, MaxTotalChars: 60000})
+	m := testManager(t, Config{Inject: InjectFull, MaxFileChars: 100, MaxTotalChars: 60000})
 	now := time.Now()
 	os.WriteFile(m.MemoryFilePath(), []byte(strings.Repeat("x", 500)), 0644)
 
@@ -108,7 +108,7 @@ func TestBuildContextPerFileCap(t *testing.T) {
 }
 
 func TestBuildContextTotalCap(t *testing.T) {
-	m := testManager(t, Config{MaxFileChars: 20000, MaxTotalChars: 500})
+	m := testManager(t, Config{Inject: InjectFull, MaxFileChars: 20000, MaxTotalChars: 500})
 	now := time.Now()
 	os.WriteFile(m.MemoryFilePath(), []byte(strings.Repeat("y", 2000)), 0644)
 
