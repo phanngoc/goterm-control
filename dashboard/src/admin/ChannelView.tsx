@@ -23,6 +23,7 @@ import { AgentAvatar, AgentName, agentLook } from './AgentAvatar'
 import { personName, usePeople, type WorkspaceMember } from '../lib/session'
 import Sheet, { SHEET_ROW } from '../mobile/Sheet'
 import { AppBar, BackButton, DMList, MoreScreen, ROOT_TABS, SearchBox, TabBar } from '../mobile/shell'
+import ThreadColumn from './ThreadColumn'
 import { goBack, isPhone, pushEntry, usePhone } from '../lib/phone'
 import TaskSession, { ThreadSession } from './TaskSession'
 import { SendModeButtons, useSendModes, type SendMode } from '../components/SendModes'
@@ -985,7 +986,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
         const threadBusy = thread.slice(1).some(m => isProgressLine(m.body) && !!parseProgress(m.body))
           || (runnerTask && rootTask?.state === 'working')
         return (
-        <aside className={`${hasSession ? 'w-[min(600px,46vw)]' : 'w-96'} shrink-0 min-w-0 max-w-[calc(100%-35rem)] overflow-x-hidden border-l border-line bg-surface flex flex-col min-h-0 max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:max-w-none max-md:border-l-0 screen-in`}>
+        <ThreadColumn wide={hasSession} railFolded={railFolded}>
           <header className="px-3 py-2 border-b border-line min-w-0">
             <div className="flex items-start gap-2 max-md:items-center max-md:gap-1">
               {phone && <BackButton onClick={closeThread} label="Đóng thread" />}
@@ -1086,7 +1087,7 @@ export default function ChannelView({ call, agents, selfID, bots, channelID, onC
             }}
           />
           </>)}
-        </aside>
+        </ThreadColumn>
         )
       })()}
     </div>
