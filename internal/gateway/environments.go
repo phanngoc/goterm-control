@@ -71,14 +71,76 @@ func (m *EnvManager) resolve(channelID string) (*coord.Channel, *deploy.Spec, er
 		return c, nil, fmt.Errorf("%s has no project folder — environments belong to project rooms", channelID)
 	}
 	s, err := deploy.Read(c.Workspace)
+	if err == nil && s != nil && s.Target == deploy.HostTarget && !operatorRoom(c) {
+		// This machine's processes are the operator's, whatever a
+		// customer's project file says.
+		return c, nil, fmt.Errorf("deploy.target %q is not available in this workspace", s.Target)
+	}
 	return c, s, err
+}
+
+// operatorRoom: the room is in the operator's own workspace, not a customer's.
+func operatorRoom(c *coord.Channel) bool {
+	return c.WorkspaceID == "" || c.WorkspaceID == coord.DefaultWorkspaceID
+}
+
+// looking resolves a project whose PROD is about to be read. A customer's
+// Worker lives in the operator's account under a name their project file does
+// not decide, so theirs is refused rather than guessed.
+func (m *EnvManager) looking(channelID string) (deploy.Provider, deploy.Resolved, error) {
+	c, spec, err := m.resolve(channelID)
+	if err != nil {
+		return nil, deploy.Resolved{}, err
+	}
+	if !operatorRoom(c) {
+		return nil, deploy.Resolved{}, fmt.Errorf("log và metric của PROD chưa có cho workspace khách")
+	}
+	if spec == nil {
+		return nil, deploy.Resolved{}, fmt.Errorf("%s chưa khai báo PROD (\"deploy\" trong %s)", channelID, deploy.Manifest)
+	}
+	prov, err := m.Provider(spec.Target)
+	return prov, spec.Resolve(c.Workspace, channelID), err
+}
+
+// AppLogs is what a project's running PROD logged.
+func (m *EnvManager) AppLogs(ctx context.Context, channelID string, q deploy.LogQuery) (*deploy.AppLogs, error) {
+	prov, r, err := m.looking(channelID)
+	if err != nil {
+		return nil, err
+	}
+	lr, ok := prov.(deploy.LogReader)
+	if !ok {
+		return nil, fmt.Errorf("bomclaw chưa đọc được log của app trên %s", prov.Title())
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return lr.AppLogs(ctx, r, q)
+}
+
+// Metrics is what a project's running PROD is doing.
+func (m *EnvManager) Metrics(ctx context.Context, channelID string, window time.Duration) (*deploy.ProjectMetrics, error) {
+	prov, r, err := m.looking(channelID)
+	if err != nil {
+		return nil, err
+	}
+	mr, ok := prov.(deploy.ProjectMetricsReader)
+	if !ok {
+		return nil, fmt.Errorf("bomclaw chưa đọc được metric theo dự án trên %s", prov.Title())
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return mr.ProjectMetrics(ctx, r, window)
 }
 
 // Status reports both environments. It never changes anything.
 func (m *EnvManager) Status(ctx context.Context, channelID string) EnvStatus {
 	st := m.status(ctx, channelID)
 	if v := st.Prod.Version; v != nil && v.Commit != "" {
-		st.DevAhead = deploy.CommitsSince(ctx, st.ProjectDir, v.Commit)
+		dir := st.ProjectDir
+		if st.Spec != nil && st.Spec.Cwd != "" && deploy.Git(ctx, dir) == nil {
+			dir = filepath.Join(dir, st.Spec.Cwd)
+		}
+		st.DevAhead = deploy.CommitsSince(ctx, dir, v.Commit)
 	}
 	return st
 }
@@ -112,6 +174,10 @@ func (m *EnvManager) status(ctx context.Context, channelID string) EnvStatus {
 		return st
 	}
 	st.Declared, st.Spec = true, spec
+	if st.Dev.Git == nil && spec.Cwd != "" {
+		// The checkout is a folder inside the project's.
+		st.Dev.Git = deploy.Git(ctx, filepath.Join(c.Workspace, spec.Cwd))
+	}
 	r := spec.Resolve(c.Workspace, channelID)
 	dev := deploy.Dev(r)
 	st.Dev.Build = &dev

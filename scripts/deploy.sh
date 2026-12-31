@@ -234,7 +234,9 @@ fi
 COMMIT=$(git -C "$WT" log --oneline -1 | cut -c1-80)
 say "building $COMMIT"
 
-(cd "$WT" && go build -o "$WT/bomclaw.out" ./cmd/bomclaw/ && go build -o "$WT/bomclaw-runtime.out" ./cmd/bomclaw-runtime/)
+# The commit is stamped in, so each process can say which one it runs
+# (internal/selfinfo): after a dashboard-only deploy they differ.
+(cd "$WT" && go build -ldflags "-X github.com/ngocp/goterm-control/internal/selfinfo.Commit=$(git rev-parse HEAD)" -o "$WT/bomclaw.out" ./cmd/bomclaw/ && go build -o "$WT/bomclaw-runtime.out" ./cmd/bomclaw-runtime/)
 (
   cd "$WT/dashboard"
   # node_modules stays in the worktree; reinstall only when the lockfile moved.

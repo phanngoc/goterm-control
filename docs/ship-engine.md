@@ -133,7 +133,11 @@ PROD. Stored in `project-env.json` beside coord.db, mode 0600.
 
 - **Monitor.** A project with `health` is checked every minute. Three failures
   in a row say "🔴 PROD không trả lời" in its room; the first success after
-  says "🟢". (`"monitor": false` to opt out.)
+  says "🟢". (`"monitor": false` to opt out.) What is checked is the last
+  version published through bomclaw or, for a PROD that went out another way,
+  the declared `domain` — that one only once it has been seen up, since a
+  domain may be declared before anything is published there. The dashboard
+  process does the checking, so it cannot report its own death.
 - **Notifications.** `"notify": ["failure", "rollback", "down", "up"]` picks
   what the room hears; the default is everything but `start`.
 - **Database copies.** Before `--with-db` replaces PROD's tables, PROD's

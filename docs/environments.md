@@ -253,6 +253,44 @@ hand in a project uses the same token. The cloudflared tunnel (`~/.cloudflared`)
 is a separate thing: it publishes *local* services through this machine, and
 PROD does not use it.
 
+## Looking at a running PROD
+
+```bash
+bomclaw env status  <channel>
+bomclaw env logs    <channel> --app --since 1h --errors   # what the app logged
+bomclaw env metrics <channel> --window 24h
+```
+
+Agents have the same as MCP tools — `env_status`, `env_logs`, `env_metrics`
+(`bomclaw mcp env`) — from the bundled `environments` plugin, which loads by
+itself in every project whose `bomclaw.json` declares `deploy`. They change
+nothing. A customer workspace's projects do not have them yet: their Workers
+live in the operator's account.
+
+| provider | logs | metrics |
+|---|---|---|
+| Cloudflare | Workers Observability, for a Worker with `main` published since `observability` is in the generated config; an older one keeps no logs until its next publish, and the answer says so | requests, errors, CPU per Worker; the D1's size and queries |
+| host | the recipe's log files, last 4 MB of each | the machine now, and each process (`/api/self`, loopback only) |
+| Fly.io, AWS, Vercel | not yet | not yet |
+
+Files alone run no code: such a site has no logs, and Cloudflare does not count
+its requests per Worker. Credentials are masked in every line
+(`internal/redact`); a visitor's address and query string are never read.
+
+## PROD on this machine: `host`
+
+```json
+{ "deploy": { "target": "host", "recipe": "bomclaw", "cwd": "goterm-control",
+              "domain": "bot.bomclaw.org", "health": { "path": "/health" } } }
+```
+
+bomclaw watches such a PROD and does not publish it: a publish is refused with
+how it is deployed (`scripts/deploy.sh`). The processes and log files are the
+recipe's, compiled in, so a project file cannot name others, and only rooms in
+the operator's own workspace may use it. `scripts/deploy.sh` stamps the commit
+into the binary; each process reports the one it runs, which differ after a
+`dashboard` deploy.
+
 ## Providers
 
 `internal/deploy.Provider` is the seam. Each provider implements `Validate`,

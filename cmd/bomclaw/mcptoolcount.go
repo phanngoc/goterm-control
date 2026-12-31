@@ -15,6 +15,7 @@ func firstPartyToolCounts() map[string]int {
 	return map[string]int{
 		"bomclaw":            len(publishTools(nil, nil, nil)),
 		"bomclaw-connectors": len(connectionTools(nil, nil, coord.Scope{}, "")),
+		"bomclaw-env":        len(envTools(nil, nil)),
 		"bomclaw-wiki":       len(wikiTools(nil, nil)),
 		"bomclaw-business":   len(bop.AgentTools(nil, nil)),
 	}

@@ -141,6 +141,8 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                     className={`${btn} inline-flex items-center ring-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25`}>
                     Kết nối {provider} ▸
                   </a>
+                ) : p?.manual ? (
+                  <div className="max-w-xs text-xs text-gray-400 md:text-right">Không publish từ đây. Deploy: {p.manual}</div>
                 ) : st?.declared ? (
                   <>
                     <div className="flex gap-2">
@@ -266,13 +268,23 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                     <Row label="Domain"><span className="text-amber-300">{p.want_domain} — gắn ở lần deploy tới</span></Row>
                   )}
                   {p.database && <Row label="Database"><DB d={p.database} /></Row>}
+                  {p.processes?.map(x => (
+                    <Row key={x.name} label={x.name}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Dot tone={x.up ? 'ok' : 'bad'} size="h-1.5 w-1.5" />
+                        {x.up ? 'đang chạy' : <span className="text-red-300">không trả lời</span>}
+                        {x.commit && <span className="font-mono text-gray-500">{shortVer(x.commit)}</span>}
+                      </span>
+                      {!x.up && x.error && <div className="text-[12px] text-gray-500 break-words">{x.error}</div>}
+                    </Row>
+                  ))}
                   {!p.deployed && !p.error && <Row label="Trạng thái"><span className="text-gray-500">chưa deploy lần nào</span></Row>}
                 </>
               ) : null}
-              <a href="/app/infra/cloud"
+              <a href={p?.manual ? '/app/infra/machine' : '/app/infra/cloud'}
                 className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80 text-[12px] text-gray-500 hover:text-indigo-300">
                 <CloudIcon className="h-3.5 w-3.5" />
-                Tài khoản, gói, metric của {provider} → Infra ▸
+                {p?.manual ? 'CPU, RAM, ổ đĩa, log của máy → Infra ▸' : <>Tài khoản, gói, metric của {provider} → Infra ▸</>}
               </a>
             </section>
           </div>
@@ -287,7 +299,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
             </div>
           )}
 
-          {st?.declared && (
+          {st?.declared && !p?.manual && (
             <ShipPane call={call} channelID={channelID} busy={running || (st.queued ?? 0) > 0}
               hasDatabase={!!st.spec?.database} onChanged={load} />
           )}

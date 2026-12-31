@@ -13,7 +13,8 @@ type Call = (method: string, params?: any) => Promise<any>
 //
 // A project that cannot publish yet (no "deploy" in bomclaw.json) is not a
 // dead end here: the popover asks an agent to set it up, which it does with
-// the publish_setup tool.
+// the publish_setup tool — from the publish plugin, turned on for the project
+// first, since a room that never published does not load it.
 
 export default function PublishButton({ call, channelID, onDetails, compact, row }: {
   call: Call; channelID: string; onDetails?: () => void
@@ -98,9 +99,12 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
       const ch = chans.find(c => c.id === channelID)
       const agent = ch?.members?.find((m: any) => m.kind === 'agent')?.id || 'bomclaw'
       const found = p?.deployed && p?.name ? ` Dự án đang live ở Worker ${p.name}${p.url ? ` (${host(p.url)})` : ''} — giữ nguyên tên và domain đó.` : ''
+      // Whoever may not change the project's plugins still gets to ask: the
+      // message names the shell command too.
+      await call('projects.plugins.set', { channel_id: channelID, name: 'publish', enabled: true }).catch(() => {})
       await call('channels.post', {
         channel_id: channelID, notify: [agent],
-        body: `@${agent} thiết lập Publish cho dự án này bằng tool publish_setup (thư mục build, lệnh build, domain), rồi chạy publish và gửi link.${found}`,
+        body: `@${agent} thiết lập Publish cho dự án này bằng tool publish_setup (thư mục build, lệnh build, domain), rồi chạy publish và gửi link. Không thấy tool đó thì dùng lệnh bomclaw env init và bomclaw env deploy.${found}`,
       })
       setAsked(true)
     } catch (e: any) {
@@ -178,6 +182,8 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
                 className="flex items-center justify-center h-9 rounded-xl text-sm font-medium bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/25">
                 Kết nối {p?.title || 'Cloudflare'} để publish ▸
               </a>
+            ) : p.manual ? (
+              <p className="text-xs text-gray-400">Dự án này không publish từ đây. Deploy: {p.manual}</p>
             ) : !st.declared ? (
               <div className="space-y-2">
                 <p className="text-xs text-gray-400">
@@ -210,7 +216,7 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
 
             {msg && <div role="status" className={`text-xs ${msg.ok ? 'text-emerald-300' : 'text-red-300'}`}>{msg.ok ? '✓ ' : '✗ '}{msg.text}</div>}
 
-            {(running || logs) && (
+            {!p?.manual && (running || logs) && (
               <pre ref={logBox}
                 className="max-h-40 overflow-auto rounded-lg bg-gray-900 ring-1 ring-gray-800 p-2 text-[10.5px] leading-relaxed font-mono text-gray-400 whitespace-pre-wrap">
                 {logs || '…'}
@@ -218,7 +224,7 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
             )}
           </div>
           <div className="flex items-center gap-3 px-4 h-10 border-t border-gray-800 text-[12px] text-gray-500">
-            <span>Agent cũng publish được bằng tool <span className="font-mono text-gray-400">publish</span></span>
+            {!p?.manual && <span>Agent cũng publish được bằng tool <span className="font-mono text-gray-400">publish</span></span>}
             {onDetails && (
               <button onClick={() => { setOpen(false); onDetails() }} className="ml-auto text-indigo-300 cursor-pointer hover:underline">Môi trường ▸</button>
             )}

@@ -639,7 +639,7 @@ func newProjectPluginRow(p *plugins.Plugin, c *coord.Channel, declared map[strin
 	r := &ProjectPluginRow{Name: p.Name, Kind: p.Kind, Description: p.Description, Version: p.Version,
 		Declared: isDeclared, Commands: p.Commands, Agents: []ProjectPluginAgent{}}
 	switch {
-	case plugins.IsCore(p.Name):
+	case plugins.IsCore(p.Name), plugins.LoadsWithProd(p.Name, c.Workspace):
 		r.Source = "core"
 	case p.InProjectRepo():
 		r.Source = "repo"
@@ -790,6 +790,9 @@ func EnablePluginForProject(dir, label, name string, on bool, agents []string) (
 	}
 	if len(agents) == 0 {
 		agents = []string{""}
+	}
+	if plugins.LoadsWithProd(name, dir) {
+		return ProjectPluginChange{Message: fmt.Sprintf("%s loads by itself wherever bomclaw.json declares a PROD (\"deploy\")", name)}, nil
 	}
 	var p *plugins.Plugin
 	for _, ws := range agents {

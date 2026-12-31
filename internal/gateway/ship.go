@@ -161,6 +161,9 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mp, ok := prov.(deploy.Manual); ok {
+		return nil, fmt.Errorf("PROD này không publish từ đây: %s", mp.HowTo(spec.Resolve(c.Workspace, c.ID)))
+	}
 	if ok, hint := prov.Connected(); !req.DryRun && !ok {
 		return nil, fmt.Errorf("%s", hint)
 	}

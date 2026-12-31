@@ -40,6 +40,11 @@ type ProdStatus struct {
 	// DiscoveredFrom is set when PROD is not declared in bomclaw.json but a
 	// live Worker was matched to the project (see discover.go): what matched.
 	DiscoveredFrom string `json:"discovered_from,omitempty"`
+	// Manual is how this PROD is deployed when bomclaw does not publish it
+	// (Manual); a screen shows it in place of a Publish button.
+	Manual string `json:"manual,omitempty"`
+	// Processes are what a PROD on this machine runs (host.go).
+	Processes []HostProcess `json:"processes,omitempty"`
 }
 
 // DBStatus is one environment's database.

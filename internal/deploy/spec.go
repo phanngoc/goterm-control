@@ -44,8 +44,11 @@ const Manifest = "bomclaw.json"
 // Spec is bomclaw.json's "deploy" object.
 type Spec struct {
 	// Target is the provider PROD lives on (see Provider): "cloudflare"
-	// (the default), "fly", "aws" or "vercel".
+	// (the default), "fly", "aws" or "vercel" — or "host", for a PROD that
+	// is processes on this machine.
 	Target string `json:"target"`
+	// Recipe names what runs on the host ("bomclaw"). Host only.
+	Recipe string `json:"recipe,omitempty"`
 	// Name is the Worker's name, which is also its workers.dev subdomain.
 	// Default: the channel's id without "ch_", made DNS-safe.
 	Name string `json:"name,omitempty"`
@@ -54,7 +57,7 @@ type Spec struct {
 	// Cwd is where Build runs and Static is found, relative to the project.
 	Cwd string `json:"cwd,omitempty"`
 	// Static is the folder of built files to serve.
-	Static string `json:"static"`
+	Static string `json:"static,omitempty"`
 	// SPA serves index.html for unknown paths, for client-side routers.
 	SPA bool `json:"spa,omitempty"`
 	// Main is an optional Worker script (an API in front of the files).
@@ -207,11 +210,14 @@ func Parse(raw []byte) (*Spec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Manifest, err)
 	}
-	if s.Static == "" && s.Main == "" && s.Dockerfile == "" && s.Framework == "" {
+	if s.Static == "" && s.Main == "" && s.Dockerfile == "" && s.Framework == "" && s.Target != HostTarget {
 		return nil, fmt.Errorf("%s: deploy needs \"static\" (the built folder), \"main\" (a Cloudflare Worker script), \"dockerfile\" (an app with a server, on Fly.io or AWS) or \"framework\" (source Vercel builds)", Manifest)
 	}
 	if s.Name != "" && DefaultName(s.Name) != s.Name {
 		return nil, fmt.Errorf("%s: deploy.name %q must be lowercase letters, digits and dashes", Manifest, s.Name)
+	}
+	if s.Recipe != "" && s.Target != HostTarget {
+		return nil, fmt.Errorf("%s: deploy.recipe is for \"target\": \"host\"", Manifest)
 	}
 	if err := prov.Validate(s); err != nil {
 		return nil, fmt.Errorf("%s: %w", Manifest, err)

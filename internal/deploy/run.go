@@ -349,6 +349,9 @@ func WranglerConfig(r Resolved, dbID string) map[string]any {
 	}
 	if r.MainPath != "" {
 		cfg["main"] = r.MainPath
+		// Without it Cloudflare keeps none of the script's logs, and "why
+		// did it fail an hour ago" has no answer (cflogs.go).
+		cfg["observability"] = map[string]any{"enabled": true}
 	}
 	if r.StaticDir != "" {
 		assets := map[string]any{"directory": r.StaticDir}

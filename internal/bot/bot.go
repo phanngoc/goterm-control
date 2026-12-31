@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/ngocp/goterm-control/internal/approvals"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/ngocp/goterm-control/internal/memory"
 	"github.com/ngocp/goterm-control/internal/models"
 	"github.com/ngocp/goterm-control/internal/msgqueue"
+	"github.com/ngocp/goterm-control/internal/redact"
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/storage"
 	"github.com/ngocp/goterm-control/internal/titler"
@@ -354,6 +356,9 @@ func New(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions *sessio
 // That is what ran from #243 until this fix. A nil pool builds one from
 // config, for callers with nobody to share with (cmd/goterm).
 func NewWithPool(cfg *config.Config, db *storage.DB, coordDB *coord.DB, sessions *session.Manager, pool *credentials.Pool) (*Bot, error) {
+	// The library logs a failed poll with its URL, and the URL holds the
+	// bot's token.
+	_ = tgbotapi.SetLogger(log.New(redact.Writer(os.Stderr), "", log.LstdFlags))
 	endpoint := tgbotapi.APIEndpoint
 	if cfg.Telegram.APIEndpoint != "" {
 		endpoint = cfg.Telegram.APIEndpoint

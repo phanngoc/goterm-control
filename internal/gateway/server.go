@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/ngocp/goterm-control/internal/auth"
+	"github.com/ngocp/goterm-control/internal/selfinfo"
 )
 
 // Server is a WebSocket JSON-RPC server for remote control of the agent.
@@ -118,6 +119,8 @@ func (s *Server) Start(ctx context.Context) error {
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, `{"status":"ok","uptime":"%s"}`, time.Since(s.startedAt).Round(time.Second))
 	})
+	// What this process runs, for others on this machine (internal/selfinfo).
+	mux.HandleFunc(selfinfo.Path, selfinfo.Handler(auth.IsLocalDirect))
 	// Dashboard auth endpoints (username/password → session cookie).
 	// Accounts: login, signup, invites, workspace switch — see internal/auth.
 	if s.auth != nil {
