@@ -42,6 +42,9 @@ type openGen struct {
 	thinking         string
 	thinkLen         int
 	stop             string
+	// streamed: the response's stream events are coming too, so its end is
+	// its message_delta and nothing before it.
+	streamed bool
 }
 
 func newGenTracker(emit func(chat.TraceEvent)) *genTracker {
@@ -117,6 +120,7 @@ func (g *genTracker) assistant(scope string, msg *cliMessage, fallbackModel stri
 			model = fallbackModel
 		}
 		cur = &openGen{id: id, scope: scope, model: model, start: start}
+		_, cur.streamed = g.firstTok[scope]
 		if ft, ok := g.firstTok[scope]; ok && !ft.Before(start) && !ft.After(at) {
 			cur.firstTok = ft
 		} else {
@@ -156,9 +160,14 @@ func (g *genTracker) messageDelta(scope string, u *cliUsage) {
 	if g == nil || u == nil {
 		return
 	}
-	if cur := g.open[scope]; cur != nil && u.OutputTokens > cur.usage.Output {
+	cur := g.open[scope]
+	if cur == nil {
+		return
+	}
+	if u.OutputTokens > cur.usage.Output {
 		cur.usage.Output = u.OutputTokens
 	}
+	g.close(scope)
 }
 
 // toolStart is a tool_use block of the current response in scope.
@@ -170,12 +179,17 @@ func (g *genTracker) toolStart(scope, id, name, input string, at time.Time) {
 }
 
 // toolEnd is a tool_result handed back to the model in scope. The response
-// that asked for the tool is complete by then.
+// that asked for the tool is not always complete by then: the CLI starts a tool
+// as soon as its block is written, and a quick one can finish while the
+// response goes on to ask for the next. Closing it here recorded that one
+// request twice. Without stream events there is no better sign of its end.
 func (g *genTracker) toolEnd(scope, id, output string, isErr bool, at time.Time) {
 	if g == nil {
 		return
 	}
-	g.close(scope)
+	if cur := g.open[scope]; cur != nil && !cur.streamed {
+		g.close(scope)
+	}
 	g.emit(chat.TraceEvent{Kind: chat.TraceToolEnd, ID: id, ParentID: scope, Output: output, IsError: isErr, At: at})
 	if at.After(g.boundary[scope]) {
 		g.boundary[scope] = at

@@ -197,3 +197,34 @@ echo '{"type":"result","is_error":false,"result":"hi","user_message_uuids":["'"$
 		t.Fatal(err)
 	}
 }
+
+// A tool can finish while the response that asked for it is still asking for
+// the next one. It is one request all the same.
+func TestAToolFinishingEarlyDoesNotSplitTheRequest(t *testing.T) {
+	notifyingCLI(t, resumedInit+`
+echo '{"type":"stream_event","event":{"type":"message_start"}}'
+echo '{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}],"usage":{"input_tokens":5,"output_tokens":2}}}'
+echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}'
+echo '{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{}}],"usage":{"input_tokens":5,"output_tokens":2}}}'
+echo '{"type":"stream_event","event":{"type":"message_delta","delta":{},"usage":{"output_tokens":90}}}'
+echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}'
+echo '{"type":"result","is_error":false,"result":"hi","user_message_uuids":["'"$(uuid "$first")"'"]}'`)
+	var starts, ends, out int
+	err := New("", nil).SendMessage(context.Background(), resumedSession("s-early"), "m", "go", "", chat.StreamCallbacks{
+		OnTrace: func(ev chat.TraceEvent) {
+			switch ev.Kind {
+			case chat.TraceGenStart:
+				starts++
+			case chat.TraceGenEnd:
+				ends++
+				out += ev.Usage.Output
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starts != 1 || ends != 1 || out != 90 {
+		t.Errorf("%d started, %d ended, %d output; want one request of 90", starts, ends, out)
+	}
+}
