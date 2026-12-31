@@ -593,7 +593,8 @@ func (s *Session) LastCompaction() Compaction {
 
 // SetFreshPrompt leaves the prompt a turn needs should its conversation turn
 // out to be gone and a new one start: the turn's own prompt may lean on what
-// the old conversation held. "" when it does not.
+// the old conversation held. "" when it does not. Also sent when the turn had to
+// wait for a compaction, whose summary may have dropped it.
 func (s *Session) SetFreshPrompt(p string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

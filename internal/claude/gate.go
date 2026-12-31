@@ -24,10 +24,11 @@ type sessionGate struct {
 
 var gate = &sessionGate{turns: map[string]int{}, compacting: map[string]chan struct{}{}}
 
-// enter begins a turn on id, after any compaction of it.
-func (g *sessionGate) enter(ctx context.Context, id string) (leave func(), err error) {
+// enter begins a turn on id, after any compaction of it. waited says there was
+// one.
+func (g *sessionGate) enter(ctx context.Context, id string) (leave func(), waited bool, err error) {
 	if id == "" {
-		return func() {}, nil // a new conversation: nothing to compact yet
+		return func() {}, false, nil // a new conversation: nothing to compact yet
 	}
 	for {
 		g.mu.Lock()
@@ -41,13 +42,14 @@ func (g *sessionGate) enter(ctx context.Context, id string) (leave func(), err e
 				if g.turns[id]--; g.turns[id] <= 0 {
 					delete(g.turns, id)
 				}
-			}, nil
+			}, waited, nil
 		}
 		g.mu.Unlock()
+		waited = true
 		select {
 		case <-busy:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, waited, ctx.Err()
 		}
 	}
 }

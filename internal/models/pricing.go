@@ -20,7 +20,8 @@ import "strings"
 // price is not on that list; it is taken as 0.1× input like every other model.
 // Opus 5.6 (2026-12-25) is read off the CLI's own list-price costUSD
 // (costBasis "list") on three runs with different token mixes, each matched
-// to the cent fraction by the 5.5 prices below.
+// to the cent fraction by the 5.5 prices below. Sonnet 5.5 and 5.6 read the
+// cache at 0.05× input, as Opus 5.5 and 5.6 do (price list, 2026-12-31).
 
 // APIPrice is one model's per-million-token prices.
 type APIPrice struct {
@@ -37,7 +38,8 @@ var apiPrices = map[string]APIPrice{
 	"claude-opus-4-8":   {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 10},
 	"claude-opus-4-7":   {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 10},
 	"claude-opus-4-6":   {Input: 5, Output: 25, CacheRead: 0.50, CacheWrite: 10},
-	"claude-sonnet-5-5": {Input: 2, Output: 10, CacheRead: 0.20, CacheWrite: 4},
+	"claude-sonnet-5-6": {Input: 2, Output: 10, CacheRead: 0.10, CacheWrite: 4},
+	"claude-sonnet-5-5": {Input: 2, Output: 10, CacheRead: 0.10, CacheWrite: 4},
 	"claude-sonnet-5":   {Input: 2, Output: 10, CacheRead: 0.20, CacheWrite: 4},
 	"claude-sonnet-4-6": {Input: 3, Output: 15, CacheRead: 0.30, CacheWrite: 6},
 	"claude-haiku-5-5":  {Input: 0.10, Output: 0.50, CacheRead: 0.01, CacheWrite: 0.20},
