@@ -35,7 +35,7 @@ func runEnv(args []string) {
 		asJSON := fs.Bool("json", false, "Print the status as JSON")
 		id, _ := parseLeading(fs, rest)
 		c := envProject(*dbPath, id)
-		envStatus(c, *asJSON)
+		envStatus(c, *asJSON, *dbPath)
 
 	case "init":
 		fs := flag.NewFlagSet("env init", flag.ExitOnError)
@@ -84,7 +84,7 @@ func runEnv(args []string) {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %s/%s\n\n", c.Workspace, deploy.Manifest)
-		envStatus(c, false)
+		envStatus(c, false, *dbPath)
 
 	case "deploy":
 		fs := flag.NewFlagSet("env deploy", flag.ExitOnError)
@@ -92,12 +92,18 @@ func runEnv(args []string) {
 		withDB := fs.Bool("with-db", false, "Also upload the local database — REPLACES the PROD tables (PROD's is backed up first)")
 		dry := fs.Bool("dry-run", false, "Build and say what would be published; send nothing to the provider")
 		dirty := fs.Bool("dirty", false, "Publish the folder as it is, uncommitted files included (default: a clean checkout of HEAD)")
-		commit := fs.String("commit", "", "Publish this commit instead of HEAD")
+		commit := fs.String("commit", "", "Publish this commit instead of the newest")
+		dev := fs.Bool("dev", false, "Deploy to DEV on this machine instead of PROD (with --with-db: fill DEV's database again)")
+		skipDev := fs.Bool("skip-dev", false, "PROD without DEV first, for a hotfix; the ledger records it")
 		id, _ := parseLeading(fs, rest)
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
-		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Trigger: "cli", By: cliActor(),
-			WithDB: *withDB, DryRun: *dry, AllowDirty: *dirty, Commit: *commit,
+		slot := ""
+		if *dev {
+			slot = coord.DevSlot
+		}
+		d, err := m.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Slot: slot, Trigger: "cli", By: cliActor(),
+			WithDB: *withDB, DryRun: *dry, AllowDirty: *dirty, SkipDev: *skipDev, Commit: *commit,
 			TaskID: os.Getenv("BOMCLAW_TASK_ID"), Thread: os.Getenv("BOMCLAW_MENTION_ID")})
 		envFollow(m, d, err, "env deploy")
 
@@ -157,6 +163,7 @@ func runEnv(args []string) {
 		fs := flag.NewFlagSet("env logs", flag.ExitOnError)
 		dbPath := dbFlag(fs)
 		dep := fs.String("id", "", "Deployment (dep_…); default: the newest")
+		dev := fs.Bool("dev", false, "What DEV's app printed since it started")
 		app := fs.Bool("app", false, "What the running PROD logged, not a deployment's output")
 		since := fs.Duration("since", deploy.DefaultLogSince, "--app: how far back (30m, 6h; at most 168h)")
 		onlyErr := fs.Bool("errors", false, "--app: only errors")
@@ -164,6 +171,17 @@ func runEnv(args []string) {
 		service := fs.String("service", "", "--app, PROD on this machine: one process (gateway-1)")
 		n := fs.Int("n", deploy.DefaultLogLimit, "--app: how many of the newest lines")
 		id, _ := parseLeading(fs, rest)
+		if *dev {
+			c, m, done := envEngine(*dbPath, id)
+			defer done()
+			text, err := m.DevLogs(c.ID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "env logs: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Print(text)
+			return
+		}
 		if *app {
 			c, m, done := envEngine(*dbPath, id)
 			defer done()
@@ -497,7 +515,7 @@ func runEnv(args []string) {
 	}
 }
 
-func envStatus(c *coord.Channel, asJSON bool) {
+func envStatus(c *coord.Channel, asJSON bool, dbPath string) {
 	st := gateway.EnvStatus{ChannelID: c.ID, ProjectDir: c.Workspace}
 	if p, err := gateway.ReadPreviewSpec(c.Workspace); err == nil && p != nil {
 		st.Dev.Preview = &gateway.PreviewStatus{ChannelID: c.ID, Declared: true}
@@ -549,6 +567,14 @@ func envStatus(c *coord.Channel, asJSON bool) {
 	}
 	if d := b.Database; d != nil {
 		fmt.Printf("  database: %s\n", describeDB(d))
+	}
+
+	if spec.Development != nil {
+		db := openCoord(dbPath)
+		if dev := gateway.NewEnvManager(db, nil).Status(context.Background(), c.ID).Development; dev != nil {
+			fmt.Print("\n" + describeDev(dev))
+		}
+		db.Close()
 	}
 
 	p := st.Prod
@@ -679,10 +705,14 @@ Cloudflare DNS when the Cloudflare token can edit it.
                               another commit. --dry-run sends nothing; --with-db
                               also uploads the local database, which REPLACES the
                               PROD tables (after backing PROD's up) — never implied.
+                              A project with "environments.development" goes
+                              through DEV first; --dev deploys there only,
+                              --skip-dev leaves it out
   history <channel>           Every publish, rollback and preview, newest first
   logs    <channel> [--id]    A deployment's output
   logs    <channel> --app     What the running PROD logged: --since 1h --errors
                               --grep text [--service gateway-1] [-n 100]
+  logs    <channel> --dev     What DEV's app printed since it started
   metrics <channel>           The running PROD: requests and errors, or the
                               machine and its processes [--window 24h]
   rollback <channel> [--to]   Return PROD to the version before, or to a deployment
@@ -814,7 +844,11 @@ func envFollow(m *gateway.EnvManager, d *coord.Deployment, err error, what strin
 		os.Exit(1)
 	}
 	if final.URL != "" && !final.DryRun {
-		fmt.Printf("\nPROD: %s\n", final.URL)
+		where := "PROD"
+		if final.Slot == coord.DevSlot {
+			where = "DEV"
+		}
+		fmt.Printf("\n%s: %s\n", where, final.URL)
 	}
 }
 

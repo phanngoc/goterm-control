@@ -27,7 +27,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 48
+const schemaVersion = 49
 
 // ProgressPrefix marks a message that exists only while something is running.
 // It lives here because two packages write these lines — the mention watcher
@@ -941,6 +941,13 @@ func (db *DB) migrate() error {
 	// already holds; see gateway/brief.go.
 	if err := db.ensureColumn("channel_sessions", "brief", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	// v49: DEV (slot "dev") and what PROD took from it, and the session a
+	// deployment is handed back to; see deploywaits.go.
+	for _, c := range deployColumnsV49 {
+		if err := db.ensureColumn("deployments", c.name, c.decl); err != nil {
+			return err
+		}
 	}
 	// When re-reading reworks began on this database; see NeedsVerification.
 	// Stamped once, by whichever gateway opens it first with that code.

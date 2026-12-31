@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ago } from './format'
 import ShipPane from './ShipPane'
 import {
-  CloudIcon, Dot, devState, devVersion, host, prodState, prodVersion, projectState, shortVer, toneClass,
-  type DBStatus, type EnvStatus,
+  CloudIcon, Dot, developmentState, devState, devVersion, host, prodState, prodVersion, projectState, shortVer, toneClass,
+  type DBStatus, type Development, type EnvStatus,
 } from './InfraBadge'
 
 type Call = (method: string, params?: any) => Promise<any>
@@ -67,7 +67,18 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   const deploy = async (dryRun: boolean) => {
     if (!dryRun && withDB && !confirm('Tải database local lên sẽ THAY THẾ toàn bộ bảng trên PROD. Tiếp tục?')) return
     try {
-      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB, allow_dirty: dirty })
+      // With a DEV, what goes up is the version shown there, not a commit
+      // that landed a moment ago.
+      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB, allow_dirty: dirty, commit: st?.development?.commit })
+      setErr(null)
+      await load()
+    } catch (e: any) {
+      setErr(String(e?.message ?? e))
+    }
+  }
+  const deployDev = async () => {
+    try {
+      await call('env.deploy', { channel_id: channelID, env: 'development' })
       setErr(null)
       await load()
     } catch (e: any) {
@@ -84,8 +95,10 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
   }
 
   const running = !!st?.deploy?.running
+  const ahead = st?.development ? st.development.ahead : st?.dev_ahead ?? -1
   const uncommitted = st?.dev.git?.dirty ?? 0
-  const fromCommit = !!st?.dev.git && st?.spec?.source !== 'workdir'
+  const development = st?.development
+  const fromCommit = !!st?.dev.git && st?.spec?.source !== 'workdir' && !development
   const p = st?.prod
   const b = st?.dev.build
   const g = st?.dev.git
@@ -127,7 +140,8 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
                   {pv && <span>PROD <Ver text={pv.text} title={p?.version?.message || p?.version?.id} /></span>}
-                  {g && <span>DEV <Ver text={devVersion(st)} title={g.subject} />{g.branch && <span className="text-gray-500"> · {g.branch}</span>}</span>}
+                  {development?.commit && <span>DEV <Ver text={shortVer(development.commit)} title={development.subject} /></span>}
+                  {g && !development && <span>DEV <Ver text={devVersion(st)} title={g.subject} />{g.branch && <span className="text-gray-500"> · {g.branch}</span>}</span>}
                   {p?.deployed_at && <span>publish {ago(p.deployed_at)}</span>}
                   {p?.url && prod.tone === 'live' && (
                     <a href={p.url} target="_blank" rel="noreferrer" className="font-mono text-indigo-300 hover:underline">{host(p.url)} ↗</a>
@@ -153,7 +167,7 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                       </button>
                       <button disabled={running} onClick={() => deploy(false)}
                         className={`${btn} ring-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 font-medium`}>
-                        {running ? 'Đang deploy…' : 'Deploy lên PROD'}
+                        {running ? 'Đang deploy…' : development?.deployed ? `Đưa ${shortVer(development.commit)} lên PROD` : 'Deploy lên PROD'}
                       </button>
                     </div>
                     {st.spec?.database && (
@@ -202,10 +216,10 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
             )}
           </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* DEV */}
+          <div className={`grid grid-cols-1 gap-3 ${development ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+            {/* The folder being edited: DEV for a project that declares no other. */}
             <section className="rounded-xl ring-1 ring-gray-800 bg-gray-900/40 p-4 space-y-2.5">
-              <EnvHead tag="DEV" tagCls="bg-indigo-500/15 text-indigo-300" title="máy này (local)" tone={dev.tone} state={dev.label} />
+              <EnvHead tag={development ? 'SỬA' : 'DEV'} tagCls="bg-indigo-500/15 text-indigo-300" title={development ? 'thư mục dự án' : 'máy này (local)'} tone={dev.tone} state={dev.label} />
               <Row label="Phiên bản">
                 {g ? (
                   <>
@@ -235,6 +249,8 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
               {b?.database && <Row label="Database"><DB d={b.database} /></Row>}
             </section>
 
+            {development && <DevCard d={development} onDeploy={deployDev} />}
+
             {/* PROD */}
             <section className="rounded-xl ring-1 ring-gray-800 bg-gray-900/40 p-4 space-y-2.5">
               <EnvHead tag="PROD" tagCls="bg-orange-500/15 text-orange-300" title={provider} tone={prod.tone} state={prod.label} />
@@ -249,9 +265,9 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
                     <Row label="Phiên bản">
                       {pv ? <Ver text={pv.text} title={p.version?.id} /> : <span className="text-gray-500">không rõ</span>}
                       {p.version?.commit
-                        ? (st!.dev_ahead > 0
-                            ? <span className="text-amber-300"> · chậm {st!.dev_ahead} commit so với DEV</span>
-                            : st!.dev_ahead === 0 ? <span className="text-emerald-300"> · trùng DEV</span> : null)
+                        ? (ahead > 0
+                            ? <span className="text-amber-300"> · chậm {ahead} commit so với DEV</span>
+                            : ahead === 0 ? <span className="text-emerald-300"> · trùng DEV</span> : null)
                         : <span className="text-gray-500"> · không ghi commit (deploy ngoài bomclaw)</span>}
                       {p.version?.message && <div className="text-[12px] text-gray-500 truncate" title={p.version.message}>{p.version.message}</div>}
                       {p.version?.id && p.version.commit && <div className="text-[12px] font-mono text-gray-600 truncate">{shortVer(p.version.id)} · {p.version.by}</div>}
@@ -312,6 +328,38 @@ export default function EnvPanel({ call, channelID, channelName, onClose }: {
         </div>
       </div>
     </div>
+  )
+}
+
+/** DevCard is the commit accepted (or waiting to be) before PROD takes it. */
+function DevCard({ d, onDeploy }: { d: Development; onDeploy: () => void }) {
+  const s = developmentState(d)
+  return (
+    <section className="rounded-xl ring-1 ring-gray-800 bg-gray-900/40 p-4 space-y-2.5">
+      <EnvHead tag="DEV" tagCls="bg-sky-500/15 text-sky-300" title="đã deploy" tone={s.tone} state={s.label} />
+      {d.deployed && (
+        <Row label="Phiên bản">
+          <Ver text={shortVer(d.commit)} title={d.commit} />
+          {d.deployed_at && <span className="text-gray-500"> · {ago(d.deployed_at)}</span>}
+          {d.ahead > 0 && <span className="text-amber-300"> · {d.ahead} commit chưa lên PROD</span>}
+          {d.ahead === 0 && <span className="text-emerald-300"> · PROD đã có đủ</span>}
+          {d.subject && <div className="text-[12px] text-gray-500 truncate" title={d.subject}>{d.subject}</div>}
+        </Row>
+      )}
+      {d.health && <Row label="Health">{d.health}</Row>}
+      <Row label="Tự deploy">{d.auto ? <>khi nhánh {d.branch || 'chính'} có commit mới</> : 'tắt, deploy khi được yêu cầu'}</Row>
+      {d.last?.error && (
+        <Row label="Lần gần nhất"><span className="text-red-300 break-words">{shortVer(d.last.commit)} lỗi: {d.last.error}</span></Row>
+      )}
+      <div className="flex gap-2 pt-1">
+        {d.deployed && d.url && (
+          <a href={d.url} target="_blank" rel="noreferrer" className={`${btn} inline-flex items-center whitespace-nowrap ring-gray-700 text-indigo-300 hover:bg-gray-800`}>Mở DEV ↗</a>
+        )}
+        <button onClick={onDeploy} disabled={!!d.last?.running} className={`${btn} ring-gray-700 text-gray-300 hover:bg-gray-800`}>
+          {d.last?.running ? 'Đang deploy…' : 'Deploy bản mới nhất'}
+        </button>
+      </div>
+    </section>
   )
 }
 

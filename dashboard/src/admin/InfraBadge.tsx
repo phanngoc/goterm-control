@@ -46,8 +46,27 @@ export interface EnvStatus {
     processes?: { name: string; port?: number; up: boolean; error?: string; commit?: string; started_at?: string; mem_bytes?: number }[]
   }
   deploy?: { running: boolean; started: string; finished?: string; with_db: boolean; dry_run: boolean; error?: string; result?: { url?: string } }
-  /** Commits DEV has that PROD does not run; -1 when it cannot be told. */
+  /** Commits the project folder has that PROD does not run; -1 when it cannot be told. */
   dev_ahead: number
+  /** DEV as deployed (environments.development); `dev` above is the folder being edited. */
+  development?: Development
+}
+
+export interface Development {
+  branch?: string; auto: boolean; deployed: boolean
+  url?: string; commit?: string; subject?: string; deployed_at?: string
+  kind?: string; state?: string; health?: string
+  /** Commits DEV has that PROD does not run; -1 unknown. */
+  ahead: number
+  last?: { id?: string; status?: string; commit?: string; running: boolean; error?: string; finished?: string }
+}
+
+/** developmentState is the deployed DEV in one tone and a few words. */
+export function developmentState(d: Development): { tone: Tone; label: string } {
+  if (d.last?.running) return { tone: 'busy', label: 'đang deploy…' }
+  if (d.last?.error) return { tone: d.deployed ? 'warn' : 'bad', label: d.deployed ? 'bản mới lỗi' : 'deploy lỗi' }
+  if (!d.deployed) return { tone: 'idle', label: 'chưa có bản nào' }
+  return d.state === 'stopped' ? { tone: 'idle', label: 'chạy khi có người mở' } : { tone: 'live', label: 'đang chạy' }
 }
 
 // The last answer per room, so coming back to a room shows its infrastructure
@@ -76,9 +95,9 @@ export function useEnvStatus(call: Call, channelID: string, enabled = true) {
   useEffect(() => { setSt(lastSeen.get(channelID) ?? null); setErr(null); void load() }, [load, channelID])
   useEffect(() => {
     if (!enabled) return
-    const t = setInterval(load, st?.deploy?.running ? 2000 : 60000)
+    const t = setInterval(load, st?.deploy?.running || st?.development?.last?.running ? 2000 : 60000)
     return () => clearInterval(t)
-  }, [load, enabled, st?.deploy?.running])
+  }, [load, enabled, st?.deploy?.running, st?.development?.last?.running])
   return { st, err, reload: load }
 }
 
@@ -174,6 +193,12 @@ export function projectState(st: EnvStatus | null): { tone: Tone; label: string 
   if (p.error) return { tone: 'bad', label: 'PROD lỗi: ' + p.error }
   if (st.deploy?.error && !st.deploy.dry_run) return { tone: 'bad', label: 'Lần publish gần nhất lỗi — PROD vẫn chạy bản cũ' }
   if (!p.deployed) return { tone: 'ok', label: 'Chưa publish lần nào' }
+  if (st.development) {
+    const d = st.development
+    if (!d.deployed) return { tone: 'live', label: 'Đang live · DEV chưa có bản nào' }
+    if (d.ahead > 0) return { tone: 'warn', label: `Đang live · DEV có ${d.ahead} commit chưa lên PROD` }
+    return { tone: 'live', label: d.ahead === 0 ? 'Đang live · PROD đã có mọi thứ ở DEV' : 'Đang live' }
+  }
   const dirty = st.dev.git?.dirty ?? 0
   if (st.dev_ahead > 0) return { tone: 'warn', label: `Đang live · DEV mới hơn PROD ${st.dev_ahead} commit — chưa publish` }
   if (st.dev_ahead === 0) {
@@ -193,13 +218,14 @@ export function projectState(st: EnvStatus | null): { tone: Tone; label: string 
  */
 export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: string | null; onOpen: () => void }) {
   const prod = prodState(st)
-  const dev = devState(st)
+  const dev = st?.development ? developmentState(st.development) : devState(st)
   const proj = projectState(st)
   const p = st?.prod
   const c = toneClass[err ? 'bad' : prod.tone]
   const where = prod.tone === 'live' ? host(p?.url) : ''
   const pv = prodVersion(st)
-  const behind = (st?.dev_ahead ?? 0) > 0
+  const ahead = st?.development ? st.development.ahead : st?.dev_ahead ?? 0
+  const behind = ahead > 0
   const summary = err
     ? `Không đọc được trạng thái môi trường: ${err}`
     : `PROD: ${prod.label}${where ? ` tại ${where}` : ''}${pv ? `, bản ${pv.text}` : ''}. DEV: ${dev.label}. ${proj.label}. Bấm để mở Môi trường.`
@@ -224,8 +250,8 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
         {where && <span className="font-mono text-gray-400 max-w-[180px] truncate hidden @6xl:inline">{where}</span>}
         {pv && (
           <span className={`hidden @2xl:inline font-mono px-1.5 rounded-full ring-1 ${behind ? 'ring-amber-500/40 text-amber-200' : 'ring-gray-700 text-gray-300'}`}
-            title={behind ? `PROD chậm ${st?.dev_ahead} commit so với DEV` : 'phiên bản đang chạy trên PROD'}>
-            {pv.text}{behind ? ` · −${st?.dev_ahead}` : ''}
+            title={behind ? `PROD chậm ${ahead} commit so với DEV` : 'phiên bản đang chạy trên PROD'}>
+            {pv.text}{behind ? ` · −${ahead}` : ''}
           </span>
         )}
         <span className="h-3 w-px bg-gray-700 hidden @3xl:block" aria-hidden />
@@ -259,7 +285,9 @@ export function InfraBadge({ st, err, onOpen }: { st: EnvStatus | null; err: str
             <dt className="text-indigo-300 font-semibold text-[11px] tracking-wider pt-px">DEV</dt>
             <dd className="min-w-0 text-gray-300">
               <span className={toneClass[dev.tone].text}>{dev.label}</span>
-              {st.dev.git && <span className="font-mono text-gray-400"> · {devVersion(st)}{st.dev.git.branch ? ` (${st.dev.git.branch})` : ''}</span>}
+              {st.development
+                ? st.development.commit && <span className="font-mono text-gray-400"> · {shortVer(st.development.commit)}</span>
+                : st.dev.git && <span className="font-mono text-gray-400"> · {devVersion(st)}{st.dev.git.branch ? ` (${st.dev.git.branch})` : ''}</span>}
             </dd>
           </dl>
         </div>

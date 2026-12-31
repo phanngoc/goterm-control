@@ -28,8 +28,9 @@ type Server struct {
 	httpSrv       *http.Server
 	startedAt     time.Time
 	extra         map[string]http.HandlerFunc // routes added with Handle before Start
-	relay         *Relay                      // set on a dashboard server; see relay.go
-	authzDeps     Deps                        // what Authorize reads room membership from
+	wrap          func(http.Handler) http.Handler
+	relay         *Relay // set on a dashboard server; see relay.go
+	authzDeps     Deps   // what Authorize reads room membership from
 	mu            sync.Mutex
 	// clients maps each open dashboard socket to its write mutex — gorilla
 	// forbids concurrent writes, and Broadcast writes from outside the
@@ -95,6 +96,9 @@ func (s *Server) Broadcast(v any) {
 	}
 }
 
+// Wrap puts a handler in front of every route. Call it before Start.
+func (s *Server) Wrap(f func(http.Handler) http.Handler) { s.wrap = f }
+
 // Handle registers an additional HTTP route. It must be called before Start;
 // the pattern follows http.ServeMux rules and wins over the dashboard's "/"
 // catch-all by being longer.
@@ -154,7 +158,11 @@ func (s *Server) Start(ctx context.Context) error {
 		log.Printf("gateway: serving the site and the dashboard (%s) under %s", s.dashboardDir, AppPrefix)
 	}
 
-	s.httpSrv = &http.Server{Addr: s.addr, Handler: mux}
+	var root http.Handler = mux
+	if s.wrap != nil {
+		root = s.wrap(mux)
+	}
+	s.httpSrv = &http.Server{Addr: s.addr, Handler: root}
 
 	log.Printf("gateway: listening on %s", s.addr)
 

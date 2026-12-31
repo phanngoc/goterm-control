@@ -98,6 +98,10 @@ type Spec struct {
 	// Notify is which events are said in the project's room: start, success,
 	// failure, rollback, down, up. Default: all but start.
 	Notify []string `json:"notify,omitempty"`
+
+	// Development is environments.development, beside "deploy" in the file
+	// (dev.go). Nil: the project has no DEV and publishes as it always did.
+	Development *DevSpec `json:"-"`
 }
 
 // Health is the check a live version has to pass.
@@ -200,9 +204,17 @@ func Parse(raw []byte) (*Spec, error) {
 		return nil, fmt.Errorf("%s: %w", Manifest, err)
 	}
 	s := mf.Deploy
+	dev, err := parseDev(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", Manifest, err)
+	}
 	if s == nil {
+		if dev != nil {
+			return nil, fmt.Errorf("%s: %w", Manifest, dev.validate(nil))
+		}
 		return nil, nil
 	}
+	s.Development = dev
 	if s.Target == "" {
 		s.Target = DefaultTarget
 	}
@@ -235,6 +247,11 @@ func Parse(raw []byte) (*Spec, error) {
 		case "", "daily", "weekly", "off":
 		default:
 			return nil, fmt.Errorf("%s: deploy.database.backup %q must be \"daily\", \"weekly\" or \"off\"", Manifest, d.Backup)
+		}
+	}
+	if dev != nil {
+		if err := dev.validate(s); err != nil {
+			return nil, fmt.Errorf("%s: %w", Manifest, err)
 		}
 	}
 	return s, nil

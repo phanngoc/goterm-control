@@ -79,6 +79,61 @@ The same shape here:
 `bomclaw env init <channel> --static dist --build "npm run build" --domain x.bomclaw.org --database data/app.db`
 writes this section.
 
+## DEV as a deployed version (`environments.development`)
+
+The Preview shows whatever is being edited. A project can also have a DEV that
+is *deployed*: one commit, built from a clean checkout the way PROD is, on this
+machine, with its own variables (scope `dev`) and its own database. It is what
+a person accepts before PROD gets it.
+
+```json
+{
+  "deploy": { "target": "cloudflare", "build": "npm run build", "static": "dist", "health": { "path": "/" } },
+  "environments": { "development": { "auto": { "branch": "main" } } }
+}
+```
+
+| field | meaning |
+|---|---|
+| `auto.branch` | the branch DEV follows (default: the repository's default branch). New commits deploy within a minute, or at once on a GitHub push. |
+| `manual` | `true`: DEV is deployed only when asked |
+| `health` | the check here; default `deploy.health` |
+| `run`, `base` | the command that starts an app with a server on `$PORT` (`base` as in `preview`). Built files and Worker scripts (`main`, under `wrangler dev`) need none. |
+
+It is served at `/dev/<channel>/`, behind the dashboard login. A new version is
+started and checked beside the live one and takes over only when it answers.
+Processes stop with the dashboard and start again on the first visit. DEV's
+database is filled once from `deploy.database.file`, then kept
+(`--dev --with-db` fills it again); PROD's is never involved.
+
+Declaring it changes what PROD takes:
+
+- A publish carries the newest commit of the branch. One DEV has not passed is
+  deployed there first, inside the same publish; if DEV refuses it, PROD stays.
+- When the build reads the same variables and `.env` files in both places, PROD
+  gets the very files DEV served. Otherwise, and for a Worker script, the same
+  commit is built again; the log says which.
+- `deploy.auto` is not used: a push goes to DEV, and PROD waits to be asked.
+- `--skip-dev` (a hotfix) and `--dirty --skip-dev` leave DEV out, on record.
+- `"source": "workdir"` is refused: whatever the build needs has to be committed.
+
+```bash
+bomclaw env deploy <channel> --dev       # the newest commit to DEV
+bomclaw env deploy <channel>             # to PROD, through DEV
+bomclaw env logs <channel> --dev         # what DEV's app printed
+```
+
+Agents have `env_deploy` and `env_rollback` beside `env_status`, `env_logs` and
+`env_metrics`. A deployment longer than 45 seconds does not hold the turn: the
+session is opened again with the outcome.
+
+Limits: DEV lives under a path, so a client-side router that reads the address
+bar must be told its base; absolute links (`/assets/…`, `/api/…`) are sent back
+into DEV by their Referer, WebSockets are not. It is not the provider's own
+runtime: PROD's health check and rollback remain the last word. Not available
+to customer workspaces (it runs the project's code outside a sandbox) nor to a
+project whose PROD is this machine's own processes.
+
 ## Deploying
 
 Every deploy goes through the [ship engine](ship-engine.md): one queue and one
