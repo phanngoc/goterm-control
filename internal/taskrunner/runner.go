@@ -51,7 +51,7 @@ const verificationsPerSweep = 5
 const renewEvery = 2 * time.Minute
 
 // taskChatID namespaces task sessions away from real Telegram chats.
-const taskChatID = -1
+const taskChatID = session.TaskChatID
 
 // Config configures a Runner.
 type Config struct {
@@ -84,6 +84,11 @@ type Config struct {
 	// Billing routes each run to a model and charges its credit; nil = the
 	// default model, never refused.
 	Billing *billing.Planner
+
+	// ModelKnown says whether a model can still be run, for a conversation
+	// that stays on the model it has a warm cache on (coord.WarmModel). Nil:
+	// every run takes Model.
+	ModelKnown func(model string) bool
 
 	// Gated reports the approval rule a shell command falls under, if any
 	// (security.approvals). A goal's own checks never run such a command.
@@ -653,7 +658,9 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	// unblocking it carries on.
 	bt, berr := r.cfg.Billing.Plan(runCtx, billing.Input{
 		Kind: router.KindTask, ChannelID: task.ChannelID, Session: sess.ID,
-		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts, Model: r.modelNow(),
+		Text: task.Title + "\n" + task.Body, Attempt: task.Attempts,
+		// A changed default waits until this conversation's cache is cold.
+		Model:  r.db.WarmModel(r.cfg.AgentID, sess.ID, r.modelNow(), r.cfg.ModelKnown),
 		TaskID: task.ID, Requester: taskRequester(task.CreatedBy),
 	})
 	if berr != nil {
@@ -768,6 +775,13 @@ func (r *Runner) execute(ctx context.Context, task *coord.Task) {
 	todoPending := false
 	call := span.Child(r.llm.Name(), coord.RunTypeLLM)
 	callTrace := trace.NewTurn(call)
+	if resumed {
+		if prev, err := r.db.LastCallOf(r.cfg.AgentID, sess.ID); err != nil {
+			log.Printf("taskrunner: %v", err)
+		} else {
+			callTrace.Follows(prev)
+		}
+	}
 	// Say what is happening in the room that asked for it. Nil when this task
 	// did not come from a conversation, and every call below tolerates that.
 	progress := openProgress(r.db, task)

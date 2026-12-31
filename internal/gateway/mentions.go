@@ -15,6 +15,7 @@ import (
 
 	"github.com/ngocp/goterm-control/internal/chat"
 	"github.com/ngocp/goterm-control/internal/coord"
+	"github.com/ngocp/goterm-control/internal/execution"
 	"github.com/ngocp/goterm-control/internal/session"
 	"github.com/ngocp/goterm-control/internal/skills"
 )
@@ -336,7 +337,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	// refusal is said in the thread; nothing runs.
 	bt, berr := w.deps.Billing.Plan(ctx, billing.Input{
 		Kind: router.KindRoom, ChannelID: m.ChannelID, Session: sess.ID, Text: m.Body,
-		HasFiles: strings.Contains(m.Body, "/files/"), Goal: isGoal, Model: w.model(),
+		HasFiles: strings.Contains(m.Body, "/files/"), Goal: isGoal, Model: w.warmModel(sess.ID),
 		Requester: requesterOf(m), TaskID: m.TaskID,
 	})
 	if berr != nil {
@@ -358,16 +359,26 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	defer release()
 	bt.Apply(sess)
 
-	prompt := w.prompt(m, mem, thread)
+	// The standing sections this conversation already holds are left out; all
+	// of them go in when it may not have read them (brief.go).
+	var given map[string]string
+	if resumed == nil {
+		given = givenBrief(mem.Brief, sess.GetSessionID())
+	}
+	prompt, full, brief := w.compose(m, mem, thread, given)
 	if isGoal {
-		prompt = goalText
+		prompt, full = goalText, ""
 	} else if bt.Decision.Keyword != router.KeyNone {
 		// The keyword was for the router, not the model.
 		prompt = strings.Replace(prompt, strings.TrimSpace(m.Body), bt.Text, 1)
+		full = strings.Replace(full, strings.TrimSpace(m.Body), bt.Text, 1)
 	}
 	if resumed != nil && !isGoal {
 		prompt = resumeNote + prompt
 	}
+	sess.SetFreshPrompt(full)
+	defer sess.SetFreshPrompt("")
+	compactions := sess.Compactions()
 
 	// Everything the room sees — the progress line, the task a long turn
 	// becomes, its session log, the answer — is the RoomTurn's (roomturn.go).
@@ -400,6 +411,11 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	w.running.Delete(key)
 	advanced = true
 	sess.MarkIdle()
+	if sess.Compactions() != compactions {
+		// The CLI compacted the conversation: the summary does not keep the
+		// standing sections, whatever becomes of this turn.
+		w.saveBrief(thread, "")
+	}
 	w.live.Delete(m.ID)
 	// A turn killed by shutdown is not an answered question: leave the
 	// mention unread so the next gateway picks it up (resume.go).
@@ -416,6 +432,7 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 		w.dropCIWaits(m, err)
 		rt.Finish(rt.Sink().Text(), err)
 		w.saveThread(thread, sess)
+		w.saveBrief(thread, "") // it may not have been read
 		clear("")
 		return
 	}
@@ -425,6 +442,13 @@ func (w *MentionWatcher) answer(ctx context.Context, m coord.ChannelMessage, key
 	}
 
 	w.saveThread(thread, sess)
+	if sess.Compactions() == compactions && !isGoal {
+		held := "" // a turn cut short may not have read its prompt
+		if res != nil && res.Status == execution.RunSuccess {
+			held = briefRecord{Session: sess.GetSessionID(), Sections: brief}.String()
+		}
+		w.saveBrief(thread, held)
+	}
 	clear("")
 	return
 }
@@ -454,6 +478,22 @@ func (w *MentionWatcher) saveThread(key string, sess *session.Session) {
 	if err := w.deps.Coord.SaveThreadSession(key, w.deps.AgentID, w.deps.ProviderName, sess.GetSessionID()); err != nil {
 		log.Printf("mentions: save thread session %s: %v", key, err)
 	}
+}
+
+func (w *MentionWatcher) saveBrief(key, brief string) {
+	if err := w.deps.Coord.SaveThreadBrief(key, w.deps.AgentID, brief); err != nil {
+		log.Printf("mentions: %v", err)
+	}
+}
+
+// warmModel is the model for the next turn of a conversation: the default,
+// unless the conversation's cache is still warm on the default before it.
+func (w *MentionWatcher) warmModel(sessionID string) string {
+	want := w.model()
+	if w.hosted.Load() != nil || w.deps.Resolver == nil {
+		return want // a workspace's agent runs on the model its admins chose
+	}
+	return w.deps.Coord.WarmModel(w.deps.AgentID, sessionID, want, func(m string) bool { return w.deps.Resolver.Lookup(m) != nil })
 }
 
 func (w *MentionWatcher) model() string {
@@ -537,7 +577,23 @@ func (w *MentionWatcher) sayCapReached(m coord.ChannelMessage, key string) {
 // prompt carries the three things the agent cannot look up: what was said and
 // by whom, that its reply is posted into this thread rather than spoken to a
 // user, and what to do when the ask turns out to be bigger than a reply.
-func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession, key string) string {
+//
+// given is the standing sections the conversation already holds: they are left
+// out of prompt. full has them all, for a conversation that turns out to be
+// gone, and is "" when prompt already does. sums is what the conversation holds
+// once it has read prompt.
+func (w *MentionWatcher) compose(m coord.ChannelMessage, mem *coord.ThreadSession, key string, given map[string]string) (prompt, full string, sums map[string]string) {
+	head := w.promptHead(m, mem, key)
+	sections := w.standing(m, key)
+	prompt = head + renderBrief(sections, given)
+	if len(given) > 0 {
+		full = head + renderBrief(sections, nil)
+	}
+	return prompt, full, briefSums(sections)
+}
+
+// promptHead is the part of the prompt that is about this turn.
+func (w *MentionWatcher) promptHead(m coord.ChannelMessage, mem *coord.ThreadSession, key string) string {
 	var b strings.Builder
 	channel := m.ChannelID
 	if c, err := w.deps.Coord.GetChannel(m.ChannelID); err == nil {
@@ -555,15 +611,33 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 
 	fmt.Fprintf(&b, "## %s said\n\n%s\n\n", w.speaker(m), strings.TrimSpace(m.Body))
 	b.WriteString(w.alsoNamed(m))
-	b.WriteString(w.project(m.ChannelID))
 	b.WriteString(w.alsoWorkingHere(m))
 	b.WriteString(BOPBrief(w.deps, m))
 	b.WriteString(w.threadArtifacts(m))
 	b.WriteString(w.blockedTask(m))
 	b.WriteString(w.ciWaits(key))
-	b.WriteString(w.schedulesFor(m.ChannelID))
-	b.WriteString(w.roster(m.ChannelID))
+	if w.trustedRoom(m.ChannelID) {
+		// On every turn, not with the standing sections: a turn that forgets it
+		// holds a room for as long as CI takes.
+		b.WriteString(coord.CIWaitRule + "\n\n")
+	}
+	return b.String()
+}
 
+// standing is the part that is the same on every turn of a thread until
+// somebody changes it.
+func (w *MentionWatcher) standing(m coord.ChannelMessage, key string) []briefSection {
+	return []briefSection{
+		{name: "project", title: "the project's brief", text: w.project(m.ChannelID)},
+		{name: "clock", title: "work on a clock", text: w.schedulesFor(m.ChannelID)},
+		// Who is online changes by the minute and is not worth the list again.
+		{name: "roster", title: "the other agents", text: w.roster(m.ChannelID, true), stamp: w.roster(m.ChannelID, false)},
+		{name: "answer", title: "how to answer", text: w.howToAnswer(m, key)},
+	}
+}
+
+func (w *MentionWatcher) howToAnswer(m coord.ChannelMessage, key string) string {
+	var b strings.Builder
 	b.WriteString("## How to answer\n\n")
 	b.WriteString("Reply in plain prose. What you write is posted into that thread as your " +
 		"message — it is not spoken to a user in a chat window, and nobody sees a preamble " +
@@ -580,9 +654,6 @@ func (w *MentionWatcher) prompt(m coord.ChannelMessage, mem *coord.ThreadSession
 	b.WriteString("This turn has no time limit: do the whole request here, in this turn — the change, " +
 		"the tests, the PR, the merge, the deploy, and the report back in this thread. A long job does not " +
 		"need a task to be allowed to finish.\n")
-	if w.trustedRoom(m.ChannelID) {
-		b.WriteString(coord.CIWaitRule + "\n")
-	}
 	fmt.Fprintf(&b, "Open a task only when you are asked for one, or to hand a part to a peer: ONE task for "+
 		"the whole request — not one per step, and none for its review or its deploy; "+
 		"whoever takes it does those too. Work nobody asked for is a line in your reply, not a task. Open it with "+
@@ -799,7 +870,9 @@ func (w *MentionWatcher) schedulesFor(channelID string) string {
 //
 // Generated, it cannot drift: the same table `bomclaw agents` reads, which
 // every gateway writes to at startup with its own provider and model.
-func (w *MentionWatcher) roster(channelID string) string {
+//
+// live includes who is online and what they are busy with.
+func (w *MentionWatcher) roster(channelID string, live bool) string {
 	agents, err := w.deps.Coord.ListAgents()
 	if err != nil {
 		return ""
@@ -839,6 +912,11 @@ func (w *MentionWatcher) roster(channelID string) string {
 	}
 	if len(peers) == 0 {
 		return ""
+	}
+	if !live {
+		for i := range peers {
+			peers[i].Online, peers[i].Busy = true, ""
+		}
 	}
 	list := skills.Roster(peers)
 	if list == "" {

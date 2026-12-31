@@ -32,6 +32,9 @@ type Turn struct {
 	tools   map[string]*Span // tool_use_id → tool
 	genN    map[string]int
 	genCost float64
+	// prev is the conversation's last call before this one, until the first
+	// request has been compared with it (Follows).
+	prev *coord.LastCall
 
 	// The plugins the call loaded: the event that records them, what it
 	// says (JSON, to skip a retry that loaded the same kit) and which plugin
@@ -52,6 +55,17 @@ const PluginsEvent = "plugins"
 func NewTurn(call *Span) *Turn {
 	return &Turn{call: call, gens: map[string]*Span{}, models: map[string]string{},
 		curGen: map[string]*Span{}, tools: map[string]*Span{}, genN: map[string]int{}}
+}
+
+// Follows tells the call which one came before it in the same conversation, so
+// that a first request which finds the cache gone says why. nil is no call.
+func (t *Turn) Follows(prev *coord.LastCall) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.prev = prev
 }
 
 // Handle is a chat.StreamCallbacks.OnTrace.
@@ -86,6 +100,12 @@ func (t *Turn) Handle(ev chat.TraceEvent) {
 		var level, msg string
 		if ev.StopReason == "max_tokens" {
 			level, msg = coord.LevelWarning, "response cut off at max_tokens"
+		}
+		if ev.ParentID == "" {
+			if miss := coord.CacheMiss(t.prev, model, t.call.startedAt, ev.Usage.CacheRead, ev.Usage.CacheWrite); miss != "" && msg == "" {
+				msg = miss
+			}
+			t.prev = nil
 		}
 		sp.EndAt(ev.At, generationOutput(ev), nil, EndOpts{KeepTokens: true, Level: level, StatusMessage: msg})
 

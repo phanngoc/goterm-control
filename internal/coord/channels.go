@@ -1004,6 +1004,9 @@ type ThreadSession struct {
 	Provider  string
 	SessionID string
 	Turns     int
+	// Brief is what the conversation already holds of the room prompt's
+	// standing sections, as the gateway wrote it (gateway/brief.go).
+	Brief     string
 	UpdatedAt time.Time
 }
 
@@ -1011,11 +1014,11 @@ type ThreadSession struct {
 // answered yet is not an error — it is a zero-value row, which is what the
 // first turn wants.
 func (db *DB) GetThreadSession(threadKey, agentID string) (*ThreadSession, error) {
-	row := db.conn.QueryRow(`SELECT thread_key, agent_id, provider, session_id, turns, updated_at
+	row := db.conn.QueryRow(`SELECT thread_key, agent_id, provider, session_id, turns, brief, updated_at
 		FROM channel_sessions WHERE thread_key = ? AND agent_id = ?`, threadKey, agentID)
 	var t ThreadSession
 	var updated string
-	switch err := row.Scan(&t.ThreadKey, &t.AgentID, &t.Provider, &t.SessionID, &t.Turns, &updated); {
+	switch err := row.Scan(&t.ThreadKey, &t.AgentID, &t.Provider, &t.SessionID, &t.Turns, &t.Brief, &updated); {
 	case err == sql.ErrNoRows:
 		return &ThreadSession{ThreadKey: threadKey, AgentID: agentID}, nil
 	case err != nil:
@@ -1040,6 +1043,16 @@ func (db *DB) SaveThreadSession(threadKey, agentID, provider, sessionID string) 
 		threadKey, agentID, provider, sessionID, ts(time.Now()))
 	if err != nil {
 		return fmt.Errorf("save thread session %s/%s: %w", threadKey, agentID, err)
+	}
+	return nil
+}
+
+// SaveThreadBrief records which standing sections the thread's conversation
+// holds; "" for none.
+func (db *DB) SaveThreadBrief(threadKey, agentID, brief string) error {
+	if _, err := db.conn.Exec(`UPDATE channel_sessions SET brief = ? WHERE thread_key = ? AND agent_id = ?`,
+		brief, threadKey, agentID); err != nil {
+		return fmt.Errorf("save thread brief %s/%s: %w", threadKey, agentID, err)
 	}
 	return nil
 }

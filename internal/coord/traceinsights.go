@@ -71,17 +71,19 @@ type FlaggedTrace struct {
 // TraceStats is the optimisation page: how the agents' turns behaved over a
 // window.
 type TraceStats struct {
-	Since      time.Time      `json:"since"`
-	Until      time.Time      `json:"until"`
-	Turns      int            `json:"turns"`
-	LatencyMS  Percentiles    `json:"latency_ms"`
-	TTFTMS     Percentiles    `json:"ttft_ms"`
-	CLIStartMS Percentiles    `json:"cli_start_ms"`
-	QueueMS    Percentiles    `json:"queue_ms"`
-	CostByDay  []CostDay      `json:"cost_by_day"`
-	TopTools   []ToolStat     `json:"top_tools"`
-	Cache      []CacheStat    `json:"cache"`
-	Flagged    []FlaggedTrace `json:"flagged"`
+	Since      time.Time   `json:"since"`
+	Until      time.Time   `json:"until"`
+	Turns      int         `json:"turns"`
+	LatencyMS  Percentiles `json:"latency_ms"`
+	TTFTMS     Percentiles `json:"ttft_ms"`
+	CLIStartMS Percentiles `json:"cli_start_ms"`
+	QueueMS    Percentiles `json:"queue_ms"`
+	CostByDay  []CostDay   `json:"cost_by_day"`
+	TopTools   []ToolStat  `json:"top_tools"`
+	Cache      []CacheStat `json:"cache"`
+	// CacheMisses is how often a conversation had to be written again, by why.
+	CacheMisses []CacheMissStat `json:"cache_misses"`
+	Flagged     []FlaggedTrace  `json:"flagged"`
 }
 
 // floats runs a one-column query of numbers.
@@ -205,6 +207,10 @@ func (db *DB) TraceStatsSince(since time.Time, agentID string) (*TraceStats, err
 		out.Cache = append(out.Cache, c)
 	}
 	rows.Close()
+
+	if out.CacheMisses, err = db.cacheMisses(since, agentID); err != nil {
+		return nil, err
+	}
 
 	// The rules over the most recent turns: what a person should look at.
 	recent, err := db.ListTraces(TraceFilter{AgentID: agentID, Since: since, Limit: 60})

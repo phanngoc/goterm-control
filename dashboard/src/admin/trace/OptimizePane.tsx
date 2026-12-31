@@ -7,6 +7,10 @@ import type { Percentiles, TracesStats } from './types'
 type Call = (method: string, params?: any) => Promise<any>
 
 const WINDOWS = [{ k: '24h', ms: 86_400_000 }, { k: '7d', ms: 7 * 86_400_000 }, { k: '30d', ms: 30 * 86_400_000 }]
+/** coord.CacheMiss causes, as the owner reads them. */
+const MISS_CAUSE: Record<string, string> = { 'idle over 1h': 'thread nghỉ quá 1 giờ', 'model changed': 'đổi model', unknown: 'chưa rõ' }
+
+
 const PALETTE = ['bg-brand', 'bg-violet-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500', 'bg-cyan-500', 'bg-fuchsia-500', 'bg-lime-500']
 
 function Kpi({ label, p }: { label: string; p?: Percentiles }) {
@@ -125,6 +129,21 @@ export default function OptimizePane({ call, agents, onOpenTrace }: { call: Call
                       </li>
                     ))}
                   </ul>
+                )}
+                {(stats.cache_misses ?? []).length > 0 && (
+                  <>
+                    <h4 className="text-xs text-gray-500 mt-4 mb-1">Phải ghi lại cache vì</h4>
+                    <ul className="space-y-1">
+                      {(stats.cache_misses ?? []).map(m => (
+                        <li key={m.cause} className="flex items-center gap-3 text-xs">
+                          <span className="flex-1 min-w-0 truncate text-gray-300">{MISS_CAUSE[m.cause] ?? m.cause}</span>
+                          <span className="font-mono text-gray-400">{m.count} lần</span>
+                          <span className="font-mono text-gray-400">{Math.round(m.cache_write / 1000)}k token</span>
+                          <span className="font-mono text-gray-300 w-14 text-right">{usd(m.cost_usd)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 )}
               </section>
 

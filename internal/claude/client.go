@@ -56,6 +56,9 @@ type Client struct {
 	// isolationArgs.
 	settingSources string
 	effort         string
+	// disallowed and bashOutputMax: see SetEconomy.
+	disallowed    []string
+	bashOutputMax int
 	// live maps a session id to its turn in flight, for Steer (steer.go).
 	live sync.Map
 }
@@ -120,6 +123,49 @@ func (c *Client) recordOutcome(acct credentials.Account, err error) {
 func (c *Client) SetIsolation(settingSources, effort string) {
 	c.settingSources = strings.TrimSpace(settingSources)
 	c.effort = strings.TrimSpace(effort)
+}
+
+// SetEconomy sets what keeps a turn's context small: the CLI's own tools an
+// agent here has no use for, and how much of a command's output goes into the
+// conversation (0 or less leaves the CLI's default for either).
+func (c *Client) SetEconomy(disallowedTools []string, bashOutputMaxChars int) {
+	c.disallowed = disallowedTools
+	c.bashOutputMax = bashOutputMaxChars
+}
+
+// economyArgs leaves the disallowed tools out of the request altogether: a
+// denied tool's description is not sent. Measured against CLI 2.1.357, the
+// five in config.DefaultDisallowedTools are 5k of the 19k tokens every
+// conversation begins with.
+//
+// One comma-separated value in the "=" form: the flag takes any number of
+// values and would swallow whatever came after it.
+func economyArgs(disallowed []string) []string {
+	if len(disallowed) == 0 {
+		return nil
+	}
+	return []string{"--disallowedTools=" + strings.Join(disallowed, ",")}
+}
+
+// cliSettings is the one --settings value: the plugins' hooks, when there are
+// any, and the cap on command output. The CLI writes a longer output to a file
+// and gives the model its beginning and the file's path.
+func cliSettings(hooks string, bashOutputMax int) string {
+	if bashOutputMax <= 0 {
+		return hooks
+	}
+	m := map[string]any{}
+	if hooks != "" {
+		if err := json.Unmarshal([]byte(hooks), &m); err != nil {
+			return hooks // never trade a plugin's hook for a smaller context
+		}
+	}
+	m["bashOutputMaxChars"] = bashOutputMax
+	b, err := json.Marshal(m)
+	if err != nil {
+		return hooks
+	}
+	return string(b)
 }
 
 // RefreshesSystemPrompt tells the turn engine to hand this client memory on
@@ -217,6 +263,12 @@ type streamEvent struct {
 	Tasks []struct {
 		TaskType string `json:"task_type"`
 	} `json:"tasks,omitempty"`
+	// CompactMetadata, on a compact_boundary line, is the conversation's
+	// size before and after the CLI compacted it.
+	CompactMetadata *struct {
+		PreTokens  int `json:"pre_tokens"`
+		PostTokens int `json:"post_tokens"`
+	} `json:"compact_metadata,omitempty"`
 }
 
 // mcpReport is the "init" line's account of the call's MCP servers and
@@ -259,6 +311,10 @@ type cliStreamEvent struct {
 	ContentBlock *struct {
 		Type string `json:"type"`
 	} `json:"content_block,omitempty"`
+	// Usage, on message_delta, is the response's final count. The one on the
+	// "assistant" lines was taken when the response began, so its output is
+	// next to nothing.
+	Usage *cliUsage `json:"usage,omitempty"`
 }
 
 // cliUsage is a usage object: on an "assistant" line it is that one API
@@ -319,13 +375,19 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 	if err != nil {
 		return err
 	}
+	// Not while the conversation is being compacted (gate.go).
+	leave, err := gate.enter(ctx, sess.GetSessionID())
+	if err != nil {
+		return err
+	}
+	defer leave()
 	prompt := userText
 	retriedCrash := false
 	for attempt := 0; ; attempt++ {
 		var emitted bool
 		// What was steered into this attempt and never answered by it.
 		var unread []string
-		err = c.sendOnce(ctx, sess, modelID, prompt, memoryContext, markEmitted(cb, &emitted), acct, &unread)
+		err = c.sendOnce(ctx, sess, modelID, prompt, memoryContext, markEmitted(cb, &emitted), acct, &unread, false)
 		if err == nil || ctx.Err() != nil || attempt >= maxTokenFailovers {
 			c.recordOutcome(acct, err)
 			return err
@@ -433,7 +495,10 @@ func firstLine(err error) string {
 //
 // unread receives what was steered into the attempt and not answered by it,
 // which is only ever something when the attempt failed.
-func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID string, userText string, memoryContext string, cb StreamCallbacks, acct credentials.Account, unread *[]string) (err error) {
+//
+// compacting is for Compact alone: userText is the CLI's own command. The same
+// text typed by a person is a message like any other.
+func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID string, userText string, memoryContext string, cb StreamCallbacks, acct credentials.Account, unread *[]string, compacting bool) (err error) {
 	sessionID := sess.GetSessionID()
 	isNewSession := sessionID == ""
 
@@ -456,7 +521,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 	var systemPrompt string
 	if !sandboxed {
-		systemPrompt = c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt
+		systemPrompt = c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt + toolOutputPrompt
 	} else {
 		// The operator's system_prompt is about his machine; a customer's
 		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
@@ -464,6 +529,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			activeSandbox.Load().PromptNote(sess.SandboxWorkspace())
 		// A workspace's own agent: who it is, and what its admins asked of it.
 		systemPrompt += chat.PersonaPrompt(sess.Persona())
+		systemPrompt += toolOutputPrompt
 	}
 	if memoryContext != "" {
 		systemPrompt += memoryContext
@@ -487,6 +553,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		effort = e // the router's choice for this turn
 	}
 	args = append(args, isolationArgs(c.settingSources, effort)...)
+	args = append(args, economyArgs(c.disallowed)...)
 	// A turn that sets a goal is the one turn the CLI's slash commands are
 	// let through (goal.go). A goal already set keeps running on later turns
 	// with the flag back on: the Stop hook lives in the session, not in the
@@ -496,10 +563,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		args = allowSlashCommands(args)
 		goalSet = true
 	}
+	if compacting {
+		args = allowSlashCommands(args)
+	}
 	// Plugin hooks, when any plugin has them: claude runs `bomclaw hook`
-	// around each tool call. Absent otherwise, so nothing changes for a turn
-	// without hooks.
-	if s := kit.ClaudeSettings(); s != "" {
+	// around each tool call.
+	if s := cliSettings(kit.ClaudeSettings(), c.bashOutputMax); s != "" {
 		args = append(args, "--settings", s)
 	}
 
@@ -686,6 +755,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// ten tool calls on a 60k context reads as 600k.
 	lastContext := 0
 	metered := map[string]bool{}
+	// own response being received: its model and the output already metered.
+	meterModel, meterOut := "", 0
+	var subagents subagentMeter
+	booked := false // a result of this process is in the ledger
+	compactRead := 0.0
 	// judged is set once a goal's judge has spoken in this call.
 	judged := false
 	// mcpReported: the CLI's init line has been passed to the trace.
@@ -729,6 +803,12 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				if own && !firstToken && !readyAt.IsZero() {
 					firstToken = true
 					phase(chat.PhaseFirstToken, readyAt, time.Now(), fmt.Sprintf("ttft_ms=%d", ev.TTFTMs))
+				}
+			case "message_delta":
+				gens.messageDelta(ev.ParentToolUseID, ev.Event.Usage)
+				if u := ev.Event.Usage; own && u != nil && meterModel != "" && u.OutputTokens > meterOut {
+					sess.Meter(meterModel, 0, u.OutputTokens-meterOut, 0, 0, lastContext)
+					meterOut = u.OutputTokens
 				}
 			case "content_block_start":
 				if own && ev.Event.ContentBlock != nil && ev.Event.ContentBlock.Type == "text" {
@@ -795,6 +875,17 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				turn.noteAgents(agents)
 			case "task_notification":
 				turn.noteNotification()
+			case "compact_boundary":
+				if m := ev.CompactMetadata; own && m != nil {
+					sess.NoteCompaction(m.PreTokens, m.PostTokens)
+					log.Printf("claude: session %s compacted: %d → %d tokens", sess.ID, m.PreTokens, m.PostTokens)
+					if m.PostTokens > 0 {
+						lastContext = m.PostTokens
+					}
+					// Summarising reads the whole conversation and writes
+					// the summary; no usage line says so.
+					compactRead += priceOf(modelID, &cliUsage{CacheReadInputTokens: m.PreTokens, OutputTokens: m.PostTokens})
+				}
 			}
 
 		case "assistant":
@@ -803,6 +894,13 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 			}
 			lineAt := time.Now()
 			gens.assistant(ev.ParentToolUseID, ev.Message, modelID, lineAt)
+			if !own {
+				m := ev.Message.Model
+				if m == "" {
+					m = modelID
+				}
+				subagents.add(ev.Message.ID, m, ev.Message.Usage)
+			}
 			if own {
 				if n := ev.Message.Usage.contextTokens(); n > 0 {
 					lastContext = n
@@ -818,6 +916,7 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 					if m == "" {
 						m = modelID
 					}
+					meterModel, meterOut = m, u.OutputTokens
 					sess.Meter(m, u.InputTokens, u.OutputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens, u.contextTokens())
 				}
 			}
@@ -916,14 +1015,18 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 		case "result":
 			gens.finish()
 			sess.IncrementMessages()
+			// This result's own share of the conversation's totals (ledger.go).
+			cost, perModel := ledger.book(sess.GetSessionID(), isNewSession && !booked, ev.TotalCostUSD, ev.ModelUsage,
+				priceOf(modelID, ev.Usage)+subagents.take()+compactRead)
+			booked, compactRead = true, 0
 			if (goalSet || judged) && cb.OnGoalUsage != nil {
-				if in, out := judgeUsage(ev.ModelUsage, ev.Usage); in+out > 0 {
+				if in, out := judgeUsage(perModel, ev.Usage); in+out > 0 {
 					cb.OnGoalUsage(in, out)
 				}
 			}
 			if ev.Usage != nil {
 				sess.AddTokens(ev.Usage.InputTokens, ev.Usage.OutputTokens)
-				sess.AddUsage(ev.Usage.CacheReadInputTokens, ev.Usage.CacheCreationInputTokens, ev.TotalCostUSD)
+				sess.AddUsage(ev.Usage.CacheReadInputTokens, ev.Usage.CacheCreationInputTokens, cost)
 			}
 			// Context size, for the threshold memory flush and for rotation:
 			// what the last call actually carried. A CLI too old to report
@@ -939,7 +1042,11 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 				<-stderrDone
 				return cliError(sessionID, ev.Result, ev.Errors, stderrText.String())
 			}
-			if turn.settle(ev.UserMessageUUIDs) {
+			// A command is answered by a result that names no message.
+			if compacting {
+				turn.abort()
+			}
+			if compacting || turn.settle(ev.UserMessageUUIDs) {
 				finished = true
 				// Closing stdin is what tells the CLI to exit, and it does,
 				// within a second. One that does not must not hold the lane.
@@ -983,6 +1090,14 @@ const fsGuardPrompt = "\n\n## File access\n" +
 	"unless the user explicitly asks for a file there.\n" +
 	"- Avoid recursive searches rooted at the home directory (~); root them at the " +
 	"workspace or a specific project directory instead.\n"
+
+// toolOutputPrompt is about what stays in the conversation: every line a tool
+// prints is read again by each request after it.
+const toolOutputPrompt = "\n\n## Tool output\n" +
+	"- What a tool prints stays in this conversation and is read again at every later step. Ask for what you " +
+	"need: search first, then read the lines that matter (`sed -n 120,180p`), not several whole files in one command.\n" +
+	"- A command's long output is cut: you get its beginning and the path of a file holding all of it. " +
+	"Search or read a range of that file rather than printing it.\n"
 
 // thinkingDisplay is the CLI's --thinking-display value. BOMCLAW_THINKING_DISPLAY
 // overrides it; "off" leaves the flag out, for a CLI too old to know it.
@@ -1121,6 +1236,7 @@ func init() {
 		c.SetPool(d.Pool)
 		c.SetSystemExtra(d.SystemExtra)
 		c.SetIsolation(d.SettingSources, d.Effort)
+		c.SetEconomy(d.DisallowedTools, d.BashOutputMaxChars)
 		c.plugins = d.Plugins
 		return c
 	})

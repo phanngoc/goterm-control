@@ -148,6 +148,19 @@ const (
 	PhaseFirstToken = "first-token"
 )
 
+// Compaction is what compacting a conversation did to its size, in tokens.
+type Compaction = session.Compaction
+
+// ErrSessionBusy: the conversation has a turn, or a compaction, under way.
+var ErrSessionBusy = errors.New("the conversation is in use")
+
+// Compacter is a Client that can compact a conversation on request, between
+// turns. It refuses with ErrSessionBusy while a turn runs on it, and a turn
+// that arrives meanwhile waits for it to finish.
+type Compacter interface {
+	Compact(ctx context.Context, sess *session.Session, modelID, memoryContext string, cb StreamCallbacks) (Compaction, error)
+}
+
 // SystemPromptRefresher is a Client whose system prompt can be rendered again
 // after the first turn, so cross-session memory is worth handing to it on
 // every turn rather than only the first.

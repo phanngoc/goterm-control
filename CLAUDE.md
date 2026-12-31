@@ -104,9 +104,31 @@ compaction or rotation, whatever `--append-system-prompt` says on later turns.
   time and must not carry a date or a note, so the prompt stays cacheable.
 - The memory is the operator's: keep `memory` out of `remoteCommands` and
   `BOMCLAW_MEMORY_DIR` out of the sandbox's environment.
-- The gateway does not rotate, summarise or set aside a conversation, in chat
-  or in tasks. The CLI compacts its own. The owner decided this; the
+- The gateway does not rotate or set aside a conversation, in chat or in
+  tasks. The CLI compacts its own. The owner decided this; the
   `session.reset` and `memory.flush` settings remain but are off by default.
+- One exception, agreed on 2026-12-31: a conversation over 200k tokens that has
+  been idle 50 minutes gets one `/compact`, while the prompt cache still holds
+  it (`internal/gateway/idlecompact.go`). Operator's workspace only.
+
+## Token economy (coord v48)
+
+Writing a conversation to the prompt cache costs 40 times reading it, and the
+cache lasts an hour from its last use. Design: `docs/token-economy.md`.
+
+- `total_cost_usd` and `modelUsage` on the CLI's result line are the
+  CONVERSATION's running totals. Book a call through `ledger.book`
+  (`internal/claude/ledger.go`), never the raw figure. Costs in traces from
+  before 2026-12-31 are several times too high for that reason.
+- Everything that runs `claude --resume` on a conversation passes
+  `internal/claude/gate.go`, so a turn and a compaction never share one.
+- A room prompt's standing sections (project, clock, roster, how to answer) are
+  said once per conversation (`internal/gateway/brief.go`). A new section that
+  does not change from turn to turn belongs in `standing`; what is about this
+  turn belongs in `promptHead`. Nothing that changes by the minute may be part
+  of a section's stamp.
+- A changed default model reaches a conversation once its cache has expired
+  (`coord.WarmModel`); `/model` in a chat still switches at once.
 
 ## Workspace folders (coord v32)
 

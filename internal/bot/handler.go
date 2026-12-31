@@ -1136,6 +1136,10 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 	currentMemory := memoryContext
 	attempts := 0
 	freshStart := false
+	var prevCall *coord.LastCall
+	if sess.GetSessionID() != "" {
+		prevCall = h.trace.LastCall(sess.Persona().AgentID, sess.ID)
+	}
 	for {
 		textMu.Lock()
 		turnText.Reset()
@@ -1145,6 +1149,8 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 		llmSpan = turnSpan.Child(h.llm.Name(), coord.RunTypeLLM)
 		call := llmSpan
 		callTrace = trace.NewTurn(call)
+		callTrace.Follows(prevCall)
+		prevCall = nil // only the turn's first call follows an idle stretch
 		thisCall := callTrace
 		spanMu.Unlock()
 		call.SetInputs(currentText)
@@ -1176,6 +1182,9 @@ func (h *Handler) runClaude(ctx context.Context, sess *session.Session, chatID i
 			sess.Reset()
 			h.sessions.MarkDirty()
 			currentMemory = h.NewSessionContext(sess)
+			if p := sess.FreshPrompt(); p != "" && attempts == 0 {
+				currentText = p
+			}
 			note := "_↻ phiên trước không còn ở phía model — mở phiên mới, mang theo memory và các tin gần nhất_\n\n"
 			streamer.Write(note)
 			textMu.Lock()

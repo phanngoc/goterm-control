@@ -140,6 +140,7 @@ export interface TracesSessionResult { turns: TraceSummary[] }
 export interface Percentiles { p50: number; p95: number; n: number }
 export interface ToolStat { name: string; calls: number; total_ms: number; avg_ms: number; p95_ms: number; errors: number }
 export interface CacheStat { agent_id: string; hit_rate: number; cache_read: number; input: number }
+export interface CacheMissStat { cause: string; count: number; cache_write: number; cost_usd: number }
 export interface CostDay { day: string; model: string; cost_usd: number }
 export interface FlaggedTrace { trace_id: string; name: string; agent_id: string; started_at: string; findings: number; top: string }
 /** traces.stats {since, agent_id} */
@@ -154,6 +155,8 @@ export interface TracesStats {
   cost_by_day: CostDay[]
   top_tools: ToolStat[]
   cache: CacheStat[]
+  /** absent from a gateway older than coord v48 */
+  cache_misses?: CacheMissStat[]
   flagged: FlaggedTrace[]
 }
 

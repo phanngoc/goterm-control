@@ -158,6 +158,22 @@ func (r *Recorder) droppedCount() int {
 	return r.dropped
 }
 
+// LastCall is the latest finished model call of a session, "" meaning this
+// recorder's own agent. nil when there is none or it cannot be read.
+func (r *Recorder) LastCall(agentID, sessionID string) *coord.LastCall {
+	if r == nil {
+		return nil
+	}
+	if agentID == "" {
+		agentID = r.agentID
+	}
+	c, err := r.db.LastCallOf(agentID, sessionID)
+	if err != nil {
+		log.Printf("trace: %v", err)
+	}
+	return c
+}
+
 // Meta is the context a trace is opened with.
 type Meta struct {
 	SessionID string

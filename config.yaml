@@ -133,6 +133,12 @@ claude:
   # every agent turn. "user,project,local" restores the CLI default.
   # setting_sources: "project,local"
   effort: "medium"                 # --effort: low | medium | high | xhigh | max (empty = CLI default)
+  # What keeps a conversation's context, and so its cost, small
+  # (docs/token-economy.md). The defaults are shown.
+  # disallowed_tools: [Workflow, ScheduleWakeup, ReportFindings, ListAgents, ShareOnboardingGuide]  # [] = all of the CLI's
+  # bash_output_max_chars: 10000   # longer command output goes to a file; -1 = the CLI's own limit
+  # idle_compact_minutes: 50       # one /compact before the 60-minute cache expires; -1 = never
+  # idle_compact_tokens: 200000    # only conversations at least this big
   system_prompt: |
     You are an AI assistant with full control over a Mac M1 computer. You help the user accomplish any task by:
     - Running shell commands and scripts (bash, python, node, etc.)

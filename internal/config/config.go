@@ -501,7 +501,25 @@ type ClaudeConfig struct {
 	// through the user settings, silently; with those out of the turn it has
 	// to be said here.
 	Effort string `yaml:"effort"`
+	// DisallowedTools are the CLI's own tools a turn is not offered. Default
+	// DefaultDisallowedTools; an empty list ([]) offers them all.
+	DisallowedTools []string `yaml:"disallowed_tools"`
+	// BashOutputMaxChars is how much of a command's output goes into the
+	// conversation; the CLI writes the whole of a longer one to a file and
+	// names it. Default 10000, negative = the CLI's own limit.
+	BashOutputMaxChars int `yaml:"bash_output_max_chars"`
+	// IdleCompactMinutes and IdleCompactTokens: a conversation idle that long
+	// and at least that big is compacted, once, before the provider's prompt
+	// cache expires at 60 minutes (gateway/idlecompact.go). Default 50 and
+	// 200000; negative minutes = never.
+	IdleCompactMinutes int `yaml:"idle_compact_minutes"`
+	IdleCompactTokens  int `yaml:"idle_compact_tokens"`
 }
+
+// DefaultDisallowedTools are the CLI tools an agent here has no use for: the
+// gateway has its own ways to schedule, hand over and report. Their
+// descriptions were 5k of the 19k tokens every conversation begins with.
+var DefaultDisallowedTools = []string{"Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "ShareOnboardingGuide"}
 
 // ModelsConfig defines available models and custom providers.
 type ModelsConfig struct {
@@ -746,6 +764,18 @@ func Load(path string) (*Config, error) {
 	}
 	if strings.TrimSpace(cfg.Claude.SettingSources) == "" {
 		cfg.Claude.SettingSources = "project,local"
+	}
+	if cfg.Claude.DisallowedTools == nil {
+		cfg.Claude.DisallowedTools = DefaultDisallowedTools
+	}
+	if cfg.Claude.BashOutputMaxChars == 0 {
+		cfg.Claude.BashOutputMaxChars = 10000
+	}
+	if cfg.Claude.IdleCompactMinutes == 0 {
+		cfg.Claude.IdleCompactMinutes = 50
+	}
+	if cfg.Claude.IdleCompactTokens <= 0 {
+		cfg.Claude.IdleCompactTokens = 200000
 	}
 	if cfg.Tools.ShellTimeout == 0 {
 		cfg.Tools.ShellTimeout = 60

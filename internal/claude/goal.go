@@ -66,13 +66,13 @@ func goalFeedback(text string) (string, bool) {
 
 // judgeUsage is what a call's per-model usage adds up to beyond the agent's
 // own usage: the calls the CLI made on its own account, which on a goal turn
-// is the judge.
+// is the judge. models is nil when the call's share is not known (ledger.go).
 func judgeUsage(models map[string]cliModelUsage, own *cliUsage) (in, out int) {
 	for _, m := range models {
 		in += m.InputTokens + m.CacheReadInputTokens + m.CacheCreationInputTokens
 		out += m.OutputTokens
 	}
-	if own != nil {
+	if len(models) > 0 && own != nil {
 		in -= own.contextTokens()
 		out -= own.OutputTokens
 	}
@@ -86,6 +86,11 @@ func (c *Client) GoalCommand(ctx context.Context, sess *session.Session, modelID
 	if sid == "" {
 		return "", nil
 	}
+	leave, err := gate.enter(ctx, sid)
+	if err != nil {
+		return "", err
+	}
+	defer leave()
 	acct, err := c.account(sess)
 	if err != nil {
 		return "", err
@@ -95,6 +100,7 @@ func (c *Client) GoalCommand(ctx context.Context, sess *session.Session, modelID
 		args = dropFlag(args, "--model")
 	}
 	args = append(args, isolationArgs(c.settingSources, c.effort)...)
+	args = append(args, economyArgs(c.disallowed)...)
 
 	cmd := fsguard.CommandContext(ctx, claudeBin, args...)
 	execution.Detach(cmd)
