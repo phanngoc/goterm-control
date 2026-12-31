@@ -31,6 +31,7 @@ func TestPriceForPrefixAndProvider(t *testing.T) {
 		"claude-opus-5-5":             4,
 		"claude-opus-5-6":             4,
 		"anthropic/claude-sonnet-5-5": 2,
+		"claude-sonnet-5-6":           2,
 		"CLAUDE-HAIKU-5-5":            0.10,
 		"claude-haiku-4-5-20251001":   1,
 	} {

@@ -44,7 +44,7 @@ func TestLedgerChargesTheDifference(t *testing.T) {
 
 func TestCompactionAndTurnsKeepOutOfEachOther(t *testing.T) {
 	g := &sessionGate{turns: map[string]int{}, compacting: map[string]chan struct{}{}}
-	leave, err := g.enter(context.Background(), "s")
+	leave, _, err := g.enter(context.Background(), "s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,20 +59,23 @@ func TestCompactionAndTurnsKeepOutOfEachOther(t *testing.T) {
 	if _, ok := g.tryCompact("s"); ok {
 		t.Fatal("two compactions at once")
 	}
-	if other, err := g.enter(context.Background(), "other"); err != nil {
+	if other, _, err := g.enter(context.Background(), "other"); err != nil {
 		t.Fatal(err)
 	} else {
 		other()
 	}
 	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := g.enter(short, "s"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := g.enter(short, "s"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a stopped turn kept waiting: %v", err)
 	}
 	in := make(chan struct{})
 	go func() {
-		leave, _ := g.enter(context.Background(), "s")
+		leave, waited, _ := g.enter(context.Background(), "s")
 		leave()
+		if !waited {
+			t.Error("the turn was not told it had waited")
+		}
 		close(in)
 	}()
 	select {

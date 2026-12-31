@@ -54,11 +54,11 @@ func TestContextEconomyDefaults(t *testing.T) {
 	}
 	c := load("telegram:\n  token: x\n").Claude
 	if len(c.DisallowedTools) != len(DefaultDisallowedTools) || c.BashOutputMaxChars != 10000 ||
-		c.IdleCompactMinutes != 50 || c.IdleCompactTokens != 200000 {
+		c.IdleCompactMinutes != 50 || c.IdleCompactTokens != 200000 || c.ExploreModel != DefaultExploreModel {
 		t.Errorf("defaults: %+v", c)
 	}
-	c = load("telegram:\n  token: x\nclaude:\n  disallowed_tools: []\n  bash_output_max_chars: -1\n  idle_compact_minutes: -1\n").Claude
-	if len(c.DisallowedTools) != 0 || c.BashOutputMaxChars != -1 || c.IdleCompactMinutes != -1 {
+	c = load("telegram:\n  token: x\nclaude:\n  disallowed_tools: []\n  bash_output_max_chars: -1\n  idle_compact_minutes: -1\n  explore_model: inherit\n").Claude
+	if len(c.DisallowedTools) != 0 || c.BashOutputMaxChars != -1 || c.IdleCompactMinutes != -1 || c.ExploreModel != "inherit" {
 		t.Errorf("switched off: %+v", c)
 	}
 }

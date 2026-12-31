@@ -86,7 +86,7 @@ func (c *Client) GoalCommand(ctx context.Context, sess *session.Session, modelID
 	if sid == "" {
 		return "", nil
 	}
-	leave, err := gate.enter(ctx, sid)
+	leave, _, err := gate.enter(ctx, sid)
 	if err != nil {
 		return "", err
 	}

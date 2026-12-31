@@ -60,6 +60,9 @@ type Deps struct {
 	// small; see config.ClaudeConfig. Other backends ignore them.
 	DisallowedTools    []string
 	BashOutputMaxChars int
+	// ExploreModel is what the claude CLI's Explore subagent runs on; see
+	// config.ClaudeConfig.
+	ExploreModel string
 }
 
 var (

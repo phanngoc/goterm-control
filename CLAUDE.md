@@ -130,6 +130,9 @@ cache lasts an hour from its last use. Design: `docs/token-economy.md`.
 - The prompt cache belongs to the credential's organization. A turn that
   resumes a conversation picks its account with `Pool.PickFor`, never `Pick`:
   rotating a warm conversation to another subscription writes all of it again.
+- Wide reading goes to the `Explore` subagent on Haiku (`explore_model`,
+  `internal/claude/explore.go`). Every other subagent and every turn stay on the
+  conversation's model.
 - A changed default model reaches a conversation once its cache has expired
   (`coord.WarmModel`); `/model` in a chat still switches at once.
 

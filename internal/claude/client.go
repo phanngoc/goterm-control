@@ -58,6 +58,7 @@ type Client struct {
 	effort         string
 	// disallowed and bashOutputMax: see SetEconomy.
 	disallowed    []string
+	exploreModel  string // see SetExploreModel
 	bashOutputMax int
 	// live maps a session id to its turn in flight, for Steer (steer.go).
 	live sync.Map
@@ -132,6 +133,10 @@ func (c *Client) SetEconomy(disallowedTools []string, bashOutputMaxChars int) {
 	c.disallowed = disallowedTools
 	c.bashOutputMax = bashOutputMaxChars
 }
+
+// SetExploreModel sets the model the Explore subagent reads on (explore.go);
+// "" or "inherit" leaves the CLI's own Explore.
+func (c *Client) SetExploreModel(model string) { c.exploreModel = strings.TrimSpace(model) }
 
 // economyArgs leaves the disallowed tools out of the request altogether: a
 // denied tool's description is not sent. Measured against CLI 2.1.357, the
@@ -376,11 +381,18 @@ func (c *Client) SendMessage(ctx context.Context, sess *session.Session, modelID
 		return err
 	}
 	// Not while the conversation is being compacted (gate.go).
-	leave, err := gate.enter(ctx, sess.GetSessionID())
+	leave, waited, err := gate.enter(ctx, sess.GetSessionID())
 	if err != nil {
 		return err
 	}
 	defer leave()
+	if waited {
+		// The prompt was written for the conversation as it was before: what
+		// it leaves out as already said may not have survived the summary.
+		if p := sess.FreshPrompt(); p != "" {
+			userText = p
+		}
+	}
 	prompt := userText
 	retriedCrash := false
 	for attempt := 0; ; attempt++ {
@@ -522,6 +534,9 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	var systemPrompt string
 	if !sandboxed {
 		systemPrompt = c.prompt(chat.WorkspaceFor(sess, c.workspace)) + fsGuardPrompt + toolOutputPrompt
+		if exploreCheaper(c.exploreModel, modelID) {
+			systemPrompt += delegatePrompt
+		}
 	} else {
 		// The operator's system_prompt is about his machine; a customer's
 		// turn gets its own (chat.CustomerSystemPrompt) and the skills.
@@ -554,6 +569,9 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	}
 	args = append(args, isolationArgs(c.settingSources, effort)...)
 	args = append(args, economyArgs(c.disallowed)...)
+	if !sandboxed {
+		args = append(args, exploreArgs(c.exploreModel, modelID)...)
+	}
 	// A turn that sets a goal is the one turn the CLI's slash commands are
 	// let through (goal.go). A goal already set keeps running on later turns
 	// with the flag back on: the Stop hook lives in the session, not in the
@@ -1241,6 +1259,7 @@ func init() {
 		c.SetSystemExtra(d.SystemExtra)
 		c.SetIsolation(d.SettingSources, d.Effort)
 		c.SetEconomy(d.DisallowedTools, d.BashOutputMaxChars)
+		c.SetExploreModel(d.ExploreModel)
 		c.plugins = d.Plugins
 		return c
 	})

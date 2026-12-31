@@ -514,7 +514,14 @@ type ClaudeConfig struct {
 	// 200000; negative minutes = never.
 	IdleCompactMinutes int `yaml:"idle_compact_minutes"`
 	IdleCompactTokens  int `yaml:"idle_compact_tokens"`
+	// ExploreModel is the model the read-only Explore subagent runs on, in the
+	// operator's own turns. Default DefaultExploreModel; "inherit" = the
+	// conversation's. Never used where it would cost more than that one.
+	ExploreModel string `yaml:"explore_model"`
 }
+
+// DefaultExploreModel: see internal/claude/explore.go for what was measured.
+const DefaultExploreModel = "claude-haiku-5-5"
 
 // DefaultDisallowedTools are the CLI tools an agent here has no use for: the
 // gateway has its own ways to schedule, hand over and report. Their
@@ -776,6 +783,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Claude.IdleCompactTokens <= 0 {
 		cfg.Claude.IdleCompactTokens = 200000
+	}
+	if strings.TrimSpace(cfg.Claude.ExploreModel) == "" {
+		cfg.Claude.ExploreModel = DefaultExploreModel
 	}
 	if cfg.Tools.ShellTimeout == 0 {
 		cfg.Tools.ShellTimeout = 60

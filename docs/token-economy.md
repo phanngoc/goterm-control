@@ -16,6 +16,7 @@ not writing the same thing twice.
 | The room prompt's standing sections are said once | `internal/gateway/brief.go` | |
 | A warm conversation stays on its token | `credentials.Pool.PickFor` | |
 | A new default model waits for a cold cache | `coord.WarmModel` | |
+| Wide reading goes to a cheaper model | `internal/claude/explore.go` | `claude.explore_model` |
 | A cache miss says why | `coord.CacheMiss`, Trace → Tối ưu | |
 
 ## Cost of a call
@@ -57,8 +58,43 @@ session it was said to, and forgotten when that conversation is compacted, or a
 turn fails or is resumed after a restart. Should the conversation turn out to
 be gone, the new one is sent the full prompt (`Session.FreshPrompt`).
 
+## Reading through a subagent
+
+In the two weeks to 31/12, subagents were 3% of the spend and read-only
+stretches of five steps or more in the main conversations about 17%. So the
+model a subagent runs on matters less than whether the reading leaves the main
+conversation at all.
+
+The CLI has the agent for it (`Explore`: read-only, returns a conclusion), as
+opencode does (`explore`); in both it inherits the conversation's model. A
+definition with the same name on `--agents` replaces the built-in, model
+included. An existing conversation gets it on its next resume without losing its
+cache; the instruction to use it is in the system prompt, so that part arrives
+with the next compaction.
+
+One request, two questions that each cross about ten files, Opus 5.6 medium as
+the main agent, a new conversation:
+
+| Who reads | Cost | Time | Left in the conversation |
+|---|---|---|---|
+| Opus itself | $0.96 | 53 s | 110k |
+| Explore on Sonnet 5.6, medium | $1.41 | 156 s | 48k |
+| Explore on Haiku 5.5, high | $0.54, $0.58 | 303 s, 323 s | 53k, 56k |
+| Explore on Haiku 5.5, medium, told to be brief (shipped) | $0.42, $0.46 | 180 s, 150 s | 58k, 62k |
+
+- With a mild instruction ("when it takes more than five files") Opus never
+  called it. The CLI's own text says not to spawn when in doubt.
+- A one-line lookup and a small diagnosis were still done in place.
+- Asked one question each, the three models agreed on lists. Haiku left out one
+  step of the longest chain in one run; the later runs had it. Hence "open the
+  lines a decision rests on".
+- Explore has no web tools and does not run for customers' turns, nor where it
+  would cost more than the conversation's own model.
+- Read-only is an instruction, not a fence: it has Bash, inside the same sandbox
+  and approval hooks as the turn.
+
+`claude.explore_model: inherit` goes back to the CLI's own.
+
 ## Looked at and left out
 
 - A filter for test and CI logs: 3.6% of tool output, not worth a hook.
-- Sonnet for subagents: not decided by the owner; everything stays on Opus 5.6
-  medium.

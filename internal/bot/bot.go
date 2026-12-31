@@ -215,6 +215,7 @@ func NewChatClientWithPool(cfg *config.Config, executor *tools.Executor, pool *c
 
 		DisallowedTools:    cfg.Claude.DisallowedTools,
 		BashOutputMaxChars: cfg.Claude.BashOutputMaxChars,
+		ExploreModel:       cfg.Claude.ExploreModel,
 	})
 	if err != nil {
 		// Unreachable through config, which validates against the same

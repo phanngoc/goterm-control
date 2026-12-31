@@ -139,6 +139,7 @@ claude:
   # bash_output_max_chars: 10000   # longer command output goes to a file; -1 = the CLI's own limit
   # idle_compact_minutes: 50       # one /compact before the 60-minute cache expires; -1 = never
   # idle_compact_tokens: 200000    # only conversations at least this big
+  # explore_model: claude-haiku-5-5  # the read-only Explore subagent's model; "inherit" = the conversation's
   system_prompt: |
     You are an AI assistant with full control over a Mac M1 computer. You help the user accomplish any task by:
     - Running shell commands and scripts (bash, python, node, etc.)
