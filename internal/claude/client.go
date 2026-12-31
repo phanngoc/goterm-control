@@ -88,7 +88,7 @@ func (c *Client) account(sess *session.Session) (credentials.Account, error) {
 		return credentials.Account{}, nil
 	}
 	pinned := sess.GetAccount()
-	acct, err := c.pool.Pick(pinned)
+	acct, err := c.pool.PickFor(pinned, sess.GetSessionID())
 	if err != nil {
 		return credentials.Account{}, err
 	}
@@ -603,6 +603,10 @@ func (c *Client) sendOnce(ctx context.Context, sess *session.Session, modelID st
 	// then let the chosen account override that: an API-key account puts one
 	// back, an OAuth account points CLAUDE_CONFIG_DIR at its own login.
 	cmd.Env = credentials.ApplyEnv(filteredEnv(envVarsToRemove), acct)
+	// Where this conversation's prompt cache is: noted before the turn, for one
+	// that a restart cuts off, and after it, since the hour runs from there.
+	c.pool.Served(sessionID, acct)
+	defer func() { c.pool.Served(sess.GetSessionID(), acct) }()
 	// Whatever this particular run needs the CLI to know — the task it is
 	// inside, and the project that task belongs to. Appended last so a
 	// session's own value wins over the gateway's.

@@ -127,8 +127,11 @@ How it behaves:
   (usually none, which means the default store).
 - **The cost: prompt cache.** The API cache is kept per organization, so the
   first turn on a new subscription re-reads the whole conversation without a
-  cache hit. Rotating every 5 turns means one uncached turn in five. A larger
-  `rotate_every` trades evenness for cache.
+  cache hit, at 40 times the price of one. So a Claude conversation stays with
+  the token that served it last while its cache is warm (one hour), whatever
+  the rotation is at, and across restarts (`Pool.PickFor`). It moves when that
+  token is cooling down or removed. New conversations and ones gone cold take
+  the rotation's current token.
 - **Precedence.** An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in the
   environment outranks a setup-token in the CLI, so both are removed for token
   turns. A config-dir login likewise never sees an ambient

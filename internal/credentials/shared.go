@@ -69,7 +69,12 @@ CREATE TABLE IF NOT EXISTS turns (
   at    INTEGER NOT NULL,
   agent TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS turns_key_at ON turns(key, at);`); err != nil {
+CREATE INDEX IF NOT EXISTS turns_key_at ON turns(key, at);
+CREATE TABLE IF NOT EXISTS warm (
+  conversation TEXT PRIMARY KEY,
+  key          TEXT NOT NULL,
+  at           INTEGER NOT NULL
+);`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("credential state %s: %w", path, err)
 	}
@@ -154,6 +159,29 @@ func (s *Shared) RecordTurn(key string, at time.Time) {
 	if at.Unix()%17 == 0 {
 		_, _ = s.db.Exec(`DELETE FROM turns WHERE at < ?`, at.Add(-HistoryKeep).Unix())
 	}
+}
+
+// keepWarm notes that conversation was last served by key at at.
+func (s *Shared) keepWarm(conversation, key string, at time.Time) {
+	if s == nil {
+		return
+	}
+	if _, err := s.db.Exec(`INSERT INTO warm(conversation, key, at) VALUES(?, ?, ?)
+		ON CONFLICT(conversation) DO UPDATE SET key = excluded.key, at = excluded.at`, conversation, key, at.Unix()); err != nil {
+		log.Printf("credentials: shared warm: %v", err)
+		return
+	}
+	_, _ = s.db.Exec(`DELETE FROM warm WHERE at < ?`, at.Add(-WarmFor).Unix())
+}
+
+// warmKey is the credential that served conversation since since, "" for none.
+func (s *Shared) warmKey(conversation string, since time.Time) string {
+	if s == nil {
+		return ""
+	}
+	var key string
+	_ = s.db.QueryRow(`SELECT key FROM warm WHERE conversation = ? AND at > ?`, conversation, since.Unix()).Scan(&key)
+	return key
 }
 
 // UsagePoint is the turns one agent ran on one credential in one bucket.

@@ -131,3 +131,59 @@ func TestKeysIdentifyTheCredential(t *testing.T) {
 		t.Fatalf("key leaks the secret: %s", a.Key())
 	}
 }
+
+// A conversation stays with the token that holds its prompt cache, on every
+// agent and across a restart, whatever the rotation is at.
+func TestAWarmConversationStaysOnItsToken(t *testing.T) {
+	a, b := sharedPools(t)
+	for _, p := range []*Pool{a, b} {
+		p.SetRotateEvery(1) // the next pick would move
+	}
+	first, err := a.PickFor(GroupPin, "conv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Served("conv", first)
+	for i := 0; i < 4; i++ {
+		if _, err := a.Pick(GroupPin); err != nil { // others keep rotating
+			t.Fatal(err)
+		}
+		if got, _ := a.PickFor(GroupPin, "conv"); got.Name != first.Name {
+			t.Fatalf("moved from %s to %s while warm", first.Name, got.Name)
+		}
+	}
+	// b knows it only through the shared state, as a restarted gateway does.
+	if got, _ := b.PickFor(GroupPin, "conv"); got.Key() != first.Key() {
+		t.Errorf("after a restart: %s, want %s", got.Name, first.Name)
+	}
+
+	// Capped: it moves, and stays where it moved to.
+	a.MarkFailure(first.Name, errors.New("You've hit your limit"))
+	next, _ := a.PickFor(GroupPin, "conv")
+	if next.Name == first.Name {
+		t.Fatal("stayed on a capped token")
+	}
+
+	// Cold: back to the rotation.
+	a.Served("old", first)
+	a.warm["old"] = warmUse{key: first.Key(), at: time.Now().Add(-2 * WarmFor)}
+	if _, err := a.shared.db.Exec(`UPDATE warm SET at = at - 7200 WHERE conversation = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.stay(GroupPin, "old"); ok {
+		t.Error("held a conversation whose cache has expired")
+	}
+	if _, ok := a.stay(GroupPin, "never seen"); ok {
+		t.Error("held an unknown conversation")
+	}
+}
+
+func TestAConversationDoesNotStayOnABilledKey(t *testing.T) {
+	billed := tok("billed", "k-billed")
+	billed.Failover = true
+	p := tokenPool(t, 5, tok("sub", "k-sub"), billed)
+	p.Served("conv", billed)
+	if got, _ := p.PickFor(GroupPin, "conv"); got.Name != "sub" {
+		t.Errorf("stayed on %s", got.Name)
+	}
+}
