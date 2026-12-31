@@ -215,7 +215,7 @@ const hostTail = 4 << 20
 
 var (
 	hostStamp = regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d)(?:\.\d+)? `)
-	hostBad   = regexp.MustCompile(`(?i)\b(error|errors|fail|failed|failure|panic|fatal|conflict|refused|reset by peer|timed? ?out)\b`)
+	hostBad   = regexp.MustCompile(`(?i)\b(error|errors|fail|failed|failure|panic|fatal|conflict|refused|reset by peer|timed out)\b|\btimeout(?:[^=\w]|$)`)
 )
 
 // AppLogs reads the recipe's log files.
