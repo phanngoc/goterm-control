@@ -37,7 +37,9 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
   const p = st?.prod
   const prod = prodState(st)
   const pv = prodVersion(st)
-  const behind = (st?.dev_ahead ?? 0) > 0
+  const dev = st?.development
+  const ahead = dev ? dev.ahead : st?.dev_ahead ?? 0
+  const behind = ahead > 0
   const live = !!p?.deployed
 
   // Close on a click outside or Escape.
@@ -83,7 +85,7 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
     if (!dryRun && withDB && !confirm('Tải database local lên sẽ THAY THẾ toàn bộ bảng trên PROD. Tiếp tục?')) return
     setBusy(true); setMsg(null)
     try {
-      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB })
+      await call('env.deploy', { channel_id: channelID, dry_run: dryRun, with_db: withDB, commit: st?.development?.commit })
       await reload()
     } catch (e: any) {
       setMsg({ ok: false, text: String(e?.message ?? e) })
@@ -166,7 +168,13 @@ export default function PublishButton({ call, channelID, onDetails, compact, row
                 <div className="text-xs text-gray-500">{p?.connected ? 'Chưa có địa chỉ public — chưa publish lần nào.' : '—'}</div>
               )}
               {p?.deployed_at && <div className="text-[12px] text-gray-500">Publish gần nhất {ago(p.deployed_at)}{p.discovered_from ? ' · deploy ngoài dashboard' : ''}</div>}
-              {behind && <div className="text-[12px] text-amber-300">DEV mới hơn PROD {st?.dev_ahead} commit — chưa publish</div>}
+              {behind && <div className="text-[12px] text-amber-300">DEV mới hơn PROD {ahead} commit — chưa publish</div>}
+              {dev?.deployed && (
+                <div className="text-[12px] text-gray-400">
+                  Sẽ đưa lên: <span className="font-mono text-gray-200">{dev.commit?.slice(0, 7)}</span> đã qua DEV
+                  {dev.url && <> · <a href={dev.url} target="_blank" rel="noopener noreferrer" className="text-indigo-300 hover:underline">xem trên DEV ↗</a></>}
+                </div>
+              )}
               {p?.want_domain && !(p.domains ?? []).includes(p.want_domain) && (
                 <div className="text-[12px] text-amber-300">{p.want_domain} sẽ được gắn ở lần publish tới</div>
               )}

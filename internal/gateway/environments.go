@@ -26,7 +26,10 @@ type EnvStatus struct {
 	Spec       *deploy.Spec      `json:"spec,omitempty"`
 	Dev        EnvDev            `json:"dev"`
 	Prod       deploy.ProdStatus `json:"prod"`
-	Deploy     *DeployJobView    `json:"deploy,omitempty"`
+	// Development is DEV as deployed (environments.development): Dev above is
+	// the folder being worked in.
+	Development *EnvDevelopment `json:"development,omitempty"`
+	Deploy      *DeployJobView  `json:"deploy,omitempty"`
 	// DevAhead is how many commits DEV has that PROD does not run: 0 when
 	// PROD runs DEV's HEAD, -1 when it cannot be told (PROD's commit unknown).
 	DevAhead int `json:"dev_ahead"`
@@ -75,6 +78,11 @@ func (m *EnvManager) resolve(channelID string) (*coord.Channel, *deploy.Spec, er
 		// This machine's processes are the operator's, whatever a
 		// customer's project file says.
 		return c, nil, fmt.Errorf("deploy.target %q is not available in this workspace", s.Target)
+	}
+	if s != nil && s.Development != nil && !operatorRoom(c) {
+		// DEV runs a project's own code on this machine, outside any
+		// sandbox: not a customer's.
+		s.Development = nil
 	}
 	return c, s, err
 }
@@ -141,6 +149,9 @@ func (m *EnvManager) Status(ctx context.Context, channelID string) EnvStatus {
 			dir = filepath.Join(dir, st.Spec.Cwd)
 		}
 		st.DevAhead = deploy.CommitsSince(ctx, dir, v.Commit)
+		if dev := st.Development; dev != nil {
+			dev.Ahead = deploy.CommitsBetween(ctx, st.ProjectDir, v.Commit, dev.Commit)
+		}
 	}
 	return st
 }
@@ -174,6 +185,7 @@ func (m *EnvManager) status(ctx context.Context, channelID string) EnvStatus {
 		return st
 	}
 	st.Declared, st.Spec = true, spec
+	st.Development = m.development(ctx, c, spec)
 	if st.Dev.Git == nil && spec.Cwd != "" {
 		// The checkout is a folder inside the project's.
 		st.Dev.Git = deploy.Git(ctx, filepath.Join(c.Workspace, spec.Cwd))

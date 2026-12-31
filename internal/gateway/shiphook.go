@@ -226,6 +226,10 @@ func (m *EnvManager) HandleGitHub(ctx context.Context, event string, body []byte
 					did = append(did, c.ID+": wiki: "+msg)
 				}
 			}
+			if spec.Development != nil && operatorRoom(&c) {
+				did = append(did, c.ID+": "+m.pushToDev(&c, spec, ev.Ref, ev.After, ev.Repository.DefaultBranch, repo, ev.Deleted, by))
+				continue
+			}
 			if spec.Auto == nil {
 				did = append(did, c.ID+": auto-deploy is off")
 				continue

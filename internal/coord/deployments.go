@@ -94,8 +94,9 @@ var deploySchema = []string{
 type Deployment struct {
 	ID        string `json:"id"`
 	ChannelID string `json:"channel_id"`
-	// Slot is which copy of the project this is: "" is PROD, "pr-12" the
-	// preview of pull request 12.
+	// Slot is which copy of the project this is: "" is PROD, "dev" the
+	// project's DEV on this machine (DevSlot), "pr-12" the preview of pull
+	// request 12.
 	Slot     string `json:"slot,omitempty"`
 	Kind     string `json:"kind"`
 	Status   string `json:"status"`
@@ -119,11 +120,15 @@ type Deployment struct {
 	AllowDirty bool   `json:"allow_dirty,omitempty"`
 	// TargetID is the deployment a rollback goes back to.
 	TargetID string `json:"target_id,omitempty"`
-	PR       int    `json:"pr,omitempty"`
-	Repo     string `json:"repo,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Name     string `json:"name,omitempty"`
-	URL      string `json:"url,omitempty"`
+	// SkipDev publishes a commit DEV has not passed: a hotfix, when the
+	// person said so. ReleaseID is the DEV deployment PROD's version passed as.
+	SkipDev   bool   `json:"skip_dev,omitempty"`
+	ReleaseID string `json:"release_id,omitempty"`
+	PR        int    `json:"pr,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	Name      string `json:"name,omitempty"`
+	URL       string `json:"url,omitempty"`
 	// VersionID is the provider's own name for what went live, which is what
 	// a rollback hands back to it.
 	VersionID string `json:"version_id,omitempty"`
@@ -143,13 +148,15 @@ func (d *Deployment) Done() bool {
 
 const deployCols = `id, channel_id, slot, kind, status, priority, trigger, actor_kind, actor_id,
 	commit_sha, branch, subject, source, dirty, with_db, dry_run, allow_dirty, target_id, pr, repo,
-	provider, name, url, version_id, health, error, cancel, worker, created_at, started_at, finished_at`
+	provider, name, url, version_id, health, error, cancel, worker, created_at, started_at, finished_at,
+	skip_dev, release_id`
 
 func scanDeployment(row interface{ Scan(...any) error }) (*Deployment, error) {
 	var d Deployment
 	err := row.Scan(&d.ID, &d.ChannelID, &d.Slot, &d.Kind, &d.Status, &d.Priority, &d.Trigger, &d.ActorKind, &d.ActorID,
 		&d.Commit, &d.Branch, &d.Subject, &d.Source, &d.Dirty, &d.WithDB, &d.DryRun, &d.AllowDirty, &d.TargetID, &d.PR, &d.Repo,
-		&d.Provider, &d.Name, &d.URL, &d.VersionID, &d.Health, &d.Error, &d.Cancel, &d.Worker, &d.Created, &d.Started, &d.Finished)
+		&d.Provider, &d.Name, &d.URL, &d.VersionID, &d.Health, &d.Error, &d.Cancel, &d.Worker, &d.Created, &d.Started, &d.Finished,
+		&d.SkipDev, &d.ReleaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -176,10 +183,10 @@ func (db *DB) EnqueueDeployment(d Deployment) (*Deployment, error) {
 	d.ID, d.Status, d.Created = newDeployID(), DeployQueued, deployNow()
 	_, err := db.conn.Exec(`INSERT INTO deployments
 		(id, channel_id, slot, kind, status, priority, trigger, actor_kind, actor_id, commit_sha, branch,
-		 with_db, dry_run, allow_dirty, target_id, pr, repo, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 with_db, dry_run, allow_dirty, target_id, pr, repo, created_at, skip_dev)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.ChannelID, d.Slot, d.Kind, d.Status, d.Priority, d.Trigger, d.ActorKind, d.ActorID, d.Commit, d.Branch,
-		d.WithDB, d.DryRun, d.AllowDirty, d.TargetID, d.PR, d.Repo, d.Created)
+		d.WithDB, d.DryRun, d.AllowDirty, d.TargetID, d.PR, d.Repo, d.Created, d.SkipDev)
 	if err != nil {
 		return nil, err
 	}

@@ -73,7 +73,7 @@ const triggerLabel: Record<string, string> = {
 }
 
 function what(d: Deployment): string {
-  const where = d.slot ? `preview ${d.slot}` : 'PROD'
+  const where = d.slot === 'dev' ? 'DEV' : d.slot ? `preview ${d.slot}` : 'PROD'
   if (d.kind === 'rollback') return `Rollback ${where}`
   if (d.kind === 'destroy') return `Xoá ${where}`
   return d.dry_run ? `Dry run ${where}` : `Publish ${where}`

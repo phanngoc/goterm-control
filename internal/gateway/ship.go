@@ -49,6 +49,9 @@ type EnvManager struct {
 	// way deploy.Isolation says. It returns ctx unchanged for the operator's
 	// own projects.
 	Isolate func(ctx context.Context, c *coord.Channel) (context.Context, error)
+	// Dev serves the projects' DEV. Set in the dashboard process only: DEV's
+	// processes live as long as what proxies them.
+	Dev *DevHost
 
 	worker   string
 	isWorker atomic.Bool
@@ -113,7 +116,7 @@ func NewEnvManager(cdb *coord.DB, previews *PreviewManager) *EnvManager {
 // ShipRequest is one thing asked of the engine.
 type ShipRequest struct {
 	ChannelID string
-	// Slot is "" for PROD, "pr-12" for a pull request's preview.
+	// Slot is "" for PROD, "dev" for DEV, "pr-12" for a pull request's preview.
 	Slot string
 	// Kind is deploy (default), rollback or destroy.
 	Kind string
@@ -126,6 +129,9 @@ type ShipRequest struct {
 	// AllowDirty publishes the project folder as it is, uncommitted files
 	// included, instead of a clean checkout.
 	AllowDirty bool
+	// SkipDev publishes a commit DEV has not passed. Only when the person
+	// asked for that.
+	SkipDev bool
 	// TargetID is the deployment a rollback returns to; "" is the one
 	// before what is live.
 	TargetID string
@@ -157,6 +163,9 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 	if spec == nil {
 		return nil, fmt.Errorf("%s declares no PROD environment — add \"deploy\" to %s (bomclaw env init)", req.ChannelID, deploy.Manifest)
 	}
+	if req.Slot == coord.DevSlot {
+		return m.enqueueDev(c, spec, req)
+	}
 	prov, err := m.Provider(spec.Target)
 	if err != nil {
 		return nil, err
@@ -175,6 +184,9 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 	}
 	if req.By.ID == "" {
 		req.By = coord.Member{Kind: coord.MemberUser, ID: coord.OwnerUserID}
+	}
+	if spec.Development != nil && req.Slot == "" && req.AllowDirty && !req.SkipDev {
+		return nil, fmt.Errorf("dự án này lên PROD từ commit đã qua DEV; publish cả file chưa commit thì phải nói rõ là bỏ qua DEV (skip_dev)")
 	}
 	if err := m.prodGate(c, req); err != nil {
 		return nil, err
@@ -206,11 +218,18 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 		ChannelID: c.ID, Slot: req.Slot, Kind: req.Kind, Trigger: req.Trigger, Priority: req.Priority,
 		ActorKind: req.By.Kind, ActorID: req.By.ID, Commit: req.Commit, Branch: req.Branch,
 		WithDB: req.WithDB, DryRun: req.DryRun, AllowDirty: req.AllowDirty,
-		TargetID: req.TargetID, PR: req.PR, Repo: req.Repo,
+		TargetID: req.TargetID, PR: req.PR, Repo: req.Repo, SkipDev: req.SkipDev,
 	})
 	if err != nil {
 		return nil, err
 	}
+	m.queued(d)
+	return d, nil
+}
+
+// queued wakes whoever serves the queue, and serves the row here when nobody
+// does.
+func (m *EnvManager) queued(d *coord.Deployment) {
 	select {
 	case m.wake <- struct{}{}:
 	default:
@@ -221,7 +240,6 @@ func (m *EnvManager) Enqueue(req ShipRequest) (*coord.Deployment, error) {
 		defer cancel()
 		_, _ = m.Await(ctx, d.ID)
 	}()
-	return d, nil
 }
 
 // rollbackTarget is the deployment a rollback returns to: the named one, or
@@ -331,6 +349,7 @@ func (m *EnvManager) Work(ctx context.Context) {
 		case <-m.wake:
 		}
 		_ = m.coord.ShipWorkerBeat(m.worker)
+		m.answerWaits()
 		if n, err := m.coord.ReapDeployments(90 * time.Second); err == nil && n > 0 {
 			log.Printf("ship: %d deployment(s) had lost their process; marked failed", n)
 		}
@@ -357,6 +376,7 @@ func (m *EnvManager) Work(ctx context.Context) {
 		if time.Since(lastMonitor) >= monitorEvery {
 			lastMonitor = time.Now()
 			go m.monitor(ctx)
+			go m.followBranches(ctx)
 		}
 		if time.Since(lastHousekeeping) >= time.Hour {
 			lastHousekeeping = time.Now()
@@ -488,6 +508,11 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 	if spec == nil {
 		return failed(fmt.Errorf("%s no longer declares a PROD environment", d.ChannelID))
 	}
+	if d.Slot == coord.DevSlot {
+		out = m.runDev(ctx, c, spec, d, run)
+		out.spec = spec
+		return out
+	}
 	prov, err := m.Provider(spec.Target)
 	if err != nil {
 		return failed(err)
@@ -548,6 +573,18 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 		d.Commit = target.Commit
 	}
 
+	// A project with a DEV publishes what DEV passed.
+	var release *DevRelease
+	if d.Kind == coord.DeployKindDeploy && d.Slot == "" && spec.Development != nil {
+		var rerr error
+		release, rerr = m.throughDev(ctx, c, spec, d, step)
+		progress.Commit, progress.Branch = d.Commit, d.Branch
+		save()
+		if rerr != nil {
+			return failed(rerr)
+		}
+	}
+
 	// Build from the commit, unless the project or the request says the
 	// folder as it is.
 	// What a clean checkout is expected to lack: the database (data, taken
@@ -576,6 +613,9 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 		return failed(err)
 	}
 	out.note = src.Note
+	if d.SkipDev && spec.Development != nil && d.Kind == coord.DeployKindDeploy {
+		out.note = strings.TrimPrefix(out.note+"; bỏ qua DEV theo yêu cầu", "; ")
+	}
 	built := spec
 	if src.Mode == deploy.SourceCommit {
 		// The commit's own bomclaw.json says how that commit is published.
@@ -620,6 +660,9 @@ func (m *EnvManager) run(ctx context.Context, d *coord.Deployment, run *shipRun)
 			return failed(fmt.Errorf("BomClaw hosts customer projects on Cloudflare; target %q is not available for this workspace", prov.Name()))
 		}
 		ctx = ictx
+	}
+	if release != nil {
+		m.takeRelease(ctx, &r, release, step)
 	}
 	if src.Mode == deploy.SourceCommit && !d.DryRun {
 		if err := deploy.Install(ctx, r, nil, logw); err != nil {
@@ -722,6 +765,10 @@ func (m *EnvManager) fetchArgs(ctx context.Context, dir string, d *coord.Deploym
 // where they talk about the project. Rehearsals and previews stay quiet:
 // a preview's address goes to its pull request.
 func (m *EnvManager) announce(d *coord.Deployment, out shipOutcome) {
+	if m.coord != nil && d.Slot == coord.DevSlot {
+		m.announceDev(d)
+		return
+	}
 	if m.coord == nil || d.DryRun || d.Slot != "" || d.Status == coord.DeployCancelled {
 		return
 	}

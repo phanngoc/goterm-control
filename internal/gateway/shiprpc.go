@@ -22,6 +22,10 @@ type envParams struct {
 	AllowDirty bool `json:"allow_dirty,omitempty"`
 	// Commit publishes that commit instead of HEAD.
 	Commit string `json:"commit,omitempty"`
+	// Env is "development" for DEV; "" or "production" is PROD. SkipDev
+	// publishes a commit DEV has not passed.
+	Env     string `json:"env,omitempty"`
+	SkipDev bool   `json:"skip_dev,omitempty"`
 	// ID names a deployment (env.logs, env.rollback, env.cancel).
 	ID    string `json:"id,omitempty"`
 	Limit int    `json:"limit,omitempty"`
@@ -59,6 +63,17 @@ func humanActor(ctx context.Context) projectvars.Actor {
 	return projectvars.Actor{Kind: projectvars.ActorHuman, ID: caller(ctx).ID}
 }
 
+// EnvSlot is the ledger's slot for an environment's name.
+func EnvSlot(env string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case "", "production", "prod":
+		return "", nil
+	case "development", "dev":
+		return coord.DevSlot, nil
+	}
+	return "", fmt.Errorf("%q is not an environment: development or production", env)
+}
+
 func caller(ctx context.Context) coord.Member {
 	if id := auth.IdentityFrom(ctx); id != nil && id.AccountID != "" {
 		return coord.Member{Kind: coord.MemberUser, ID: id.AccountID}
@@ -93,8 +108,12 @@ func handleEnv(ctx context.Context, deps Deps, method string, params json.RawMes
 	case "env.status":
 		return json.Marshal(m.Status(ctx, p.ChannelID))
 	case "env.deploy":
-		d, err := m.Enqueue(ShipRequest{ChannelID: p.ChannelID, By: caller(ctx), Trigger: "button",
-			WithDB: p.WithDB, DryRun: p.DryRun, AllowDirty: p.AllowDirty, Commit: strings.TrimSpace(p.Commit)})
+		slot, err := EnvSlot(p.Env)
+		if err != nil {
+			return nil, err
+		}
+		d, err := m.Enqueue(ShipRequest{ChannelID: p.ChannelID, Slot: slot, By: caller(ctx), Trigger: "button",
+			WithDB: p.WithDB, DryRun: p.DryRun, AllowDirty: p.AllowDirty, SkipDev: p.SkipDev, Commit: strings.TrimSpace(p.Commit)})
 		if err != nil {
 			return nil, err
 		}

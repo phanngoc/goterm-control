@@ -1,7 +1,7 @@
 # Bundled with bomclaw. Seeded once; this agent's copy is its own to revise.
 name: environments
-version: 1.0.0
-description: Look at a project's running PROD — status, the app's logs, metrics — as MCP tools. Changes nothing.
+version: 1.1.0
+description: A project's DEV and PROD as MCP tools — status, the app's logs, metrics, deploy, rollback.
 provides: [environments]
 # Loads by itself in a project whose bomclaw.json declares "deploy"; no entry
 # in "plugins" is needed. MCP only: the server's instructions teach it.

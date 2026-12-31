@@ -234,7 +234,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 				"only when the person asked for it. dry_run builds and checks without publishing. What is published is the " +
 				"last COMMIT (a clean checkout), not uncommitted edits — commit first, or pass include_uncommitted. If the " +
 				"project declares a health check and the new version fails it, PROD is returned to the previous version " +
-				"and this reports the failure. Deployments queue: one at a time per project, across people and agents.",
+				"and this reports the failure. A project with a DEV gets the commit deployed there first. Deployments queue: one at a time per project, across people and agents.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"project":       projectArg,
 				"dry_run":       map[string]any{"type": "boolean", "description": "Build and check only; nothing is published"},
@@ -261,6 +261,9 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 					TaskID: turnTask(sc), Thread: turnThread(sc)})
 				if err != nil {
 					return "", err
+				}
+				if sc == nil {
+					return awaitOrLeave(ctx, db, envs, d, "Published")
 				}
 				return awaitDeployment(ctx, envs, d, "Published")
 			},
@@ -429,6 +432,12 @@ func awaitDeployment(ctx context.Context, envs *gateway.EnvManager, d *coord.Dep
 	default:
 		head += " (announced in the room)."
 	}
+	if final.ReleaseID != "" {
+		head += "\nPassed DEV as " + final.ReleaseID + "."
+	}
+	if final.Slot != "" {
+		head = strings.Replace(head, " (announced in the room).", " (behind the dashboard login).", 1)
+	}
 	if final.Health != "" {
 		head += "\nHealth check: " + final.Health
 	}
@@ -447,6 +456,9 @@ func describeDeployment(d *coord.Deployment) string {
 	what := d.Kind
 	if d.Slot != "" {
 		what += " " + d.Slot
+	}
+	if d.SkipDev {
+		what += " (DEV skipped)"
 	}
 	if d.DryRun {
 		what += " (dry run)"

@@ -142,6 +142,9 @@ func runDashboard(args []string) {
 	// The ship engine: this process serves the deploy queue, watches PROD
 	// and answers GitHub. Others (an agent's tool, the CLI) only enqueue.
 	envs := gateway.NewEnvManager(coordDB, previews)
+	envs.Dev = gateway.NewDevHost(envs.DataDir)
+	envs.Dev.Env = envs.DevEnv
+	defer envs.Dev.StopAll()
 	envs.OnFinish = append(envs.OnFinish, envs.CommentPreview, gateway.WikiOnDeploy(coordDB))
 
 	// Customer workspaces: their connections, BomClaw's hosting of their
@@ -243,6 +246,9 @@ func runDashboard(args []string) {
 	srv.Handle(gateway.TerminalPath, gateway.TerminalHandler(coordDB, authMgr))
 	// Project dev servers, proxied — see internal/gateway/preview.go.
 	srv.Handle(gateway.PreviewPrefix, previews.Handler(authMgr))
+	// DEV, as deployed — see internal/gateway/devhost.go.
+	srv.Handle(gateway.DevPrefix, envs.Dev.Handler(authMgr))
+	srv.Wrap(gateway.DevLinks)
 	// Google sign-in for the Google connectors (Gmail, Drive, Sheets…).
 	oauth := gateway.ConnectorsOAuthHandler(deps, authMgr)
 	srv.Handle(connectors.StartPath, oauth)
