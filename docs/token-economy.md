@@ -14,6 +14,7 @@ not writing the same thing twice.
 | Agents are told to search before they read | `toolOutputPrompt` | |
 | Long idle conversations are compacted once | `internal/gateway/idlecompact.go` | `claude.idle_compact_minutes`, `claude.idle_compact_tokens` |
 | The room prompt's standing sections are said once | `internal/gateway/brief.go` | |
+| A warm conversation stays on its token | `credentials.Pool.PickFor` | |
 | A new default model waits for a cold cache | `coord.WarmModel` | |
 | A cache miss says why | `coord.CacheMiss`, Trace → Tối ưu | |
 

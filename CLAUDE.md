@@ -127,6 +127,9 @@ cache lasts an hour from its last use. Design: `docs/token-economy.md`.
   does not change from turn to turn belongs in `standing`; what is about this
   turn belongs in `promptHead`. Nothing that changes by the minute may be part
   of a section's stamp.
+- The prompt cache belongs to the credential's organization. A turn that
+  resumes a conversation picks its account with `Pool.PickFor`, never `Pick`:
+  rotating a warm conversation to another subscription writes all of it again.
 - A changed default model reaches a conversation once its cache has expired
   (`coord.WarmModel`); `/model` in a chat still switches at once.
 

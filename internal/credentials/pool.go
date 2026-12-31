@@ -279,6 +279,9 @@ type Pool struct {
 	// cooldowns and recent load per credential. Nil runs on local state only.
 	shared *Shared
 
+	// warm is which credential last served each conversation; see PickFor.
+	warm map[string]warmUse
+
 	// The token store, when attached: re-read when its version changes.
 	store        *TokenStore
 	storeVersion int64
@@ -613,6 +616,100 @@ func (p *Pool) Names() []string {
 		out = append(out, s.acct.Name)
 	}
 	return out
+}
+
+// WarmFor is how long the provider keeps a conversation's prompt cache after
+// its last use.
+const WarmFor = time.Hour
+
+type warmUse struct {
+	key string
+	at  time.Time
+}
+
+// PickFor is Pick for a turn that resumes conversation, the CLI's id for it.
+//
+// The prompt cache belongs to the subscription's organization: on another one
+// the whole conversation is written again, at 40 times the price of reading it
+// (about $2 for 280k tokens). So while the cache is warm a conversation on the
+// rotation stays with the token that served it last, across restarts too. It
+// moves when that token is cooling down or gone, and takes whatever the
+// rotation gives once the cache has expired, when moving costs nothing more.
+func (p *Pool) PickFor(pinned, conversation string) (Account, error) {
+	if a, ok := p.stay(pinned, conversation); ok {
+		return a, nil
+	}
+	return p.Pick(pinned)
+}
+
+func (p *Pool) stay(pinned, conversation string) (Account, bool) {
+	if p == nil || pinned == "" || conversation == "" {
+		return Account{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	p.syncLocked()
+	p.syncSharedLocked(now)
+	if p.rotateEvery <= 0 {
+		return Account{}, false
+	}
+	key := ""
+	if w := p.warm[conversation]; now.Sub(w.at) < WarmFor {
+		key = w.key
+	}
+	if key == "" {
+		key = p.shared.warmKey(conversation, now.Add(-WarmFor))
+	}
+	if key == "" {
+		return Account{}, false
+	}
+	store := "" // where a conversation pinned to the rotation lives
+	if pinned != GroupPin {
+		found := false
+		for _, s := range p.accts {
+			if s.acct.Name == pinned && s.acct.rotates() {
+				store, found = s.acct.store(), true
+			}
+		}
+		if !found {
+			return Account{}, false // pinned to one login: Pick keeps it there
+		}
+	}
+	for _, s := range p.accts {
+		// Never to stay on a failover key: it is billed per token, and the
+		// subscriptions take over as soon as one is back.
+		if s.acct.Key() != key || !s.acct.rotates() || s.acct.Failover || s.acct.store() != store ||
+			!s.acct.usable() || now.Before(s.coolUntil) {
+			continue
+		}
+		s.lastUsed = now
+		s.turns++
+		p.shared.RecordTurn(key, now)
+		return s.acct, true
+	}
+	return Account{}, false
+}
+
+// Served notes that acct has just served conversation, whose prompt cache is
+// there for WarmFor from now.
+func (p *Pool) Served(conversation string, acct Account) {
+	if p == nil || conversation == "" || acct.Name == "" || !acct.rotates() {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if p.warm == nil {
+		p.warm = map[string]warmUse{}
+	}
+	for c, w := range p.warm {
+		if now.Sub(w.at) >= WarmFor {
+			delete(p.warm, c)
+		}
+	}
+	p.warm[conversation] = warmUse{key: acct.Key(), at: now}
+	p.shared.keepWarm(conversation, acct.Key(), now)
 }
 
 // Pick returns the account a session should run under.
