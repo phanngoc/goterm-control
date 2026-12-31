@@ -56,6 +56,10 @@ type Deps struct {
 	// --effort; see config.ClaudeConfig. Other backends ignore them.
 	SettingSources string
 	Effort         string
+	// DisallowedTools and BashOutputMaxChars keep the claude CLI's context
+	// small; see config.ClaudeConfig. Other backends ignore them.
+	DisallowedTools    []string
+	BashOutputMaxChars int
 }
 
 var (

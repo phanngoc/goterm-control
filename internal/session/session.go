@@ -87,6 +87,15 @@ type Session struct {
 	// flush simply re-arms on the next turn.
 	lastContextTokens int `json:"-"`
 
+	// compactions counts how often the CLI compacted this conversation while
+	// this process watched, and lastCompaction is the latest. In-memory only:
+	// a caller compares the count before and after its turn.
+	compactions    int
+	lastCompaction Compaction
+
+	// freshPrompt: see SetFreshPrompt.
+	freshPrompt string
+
 	// Live run state (not persisted) — populated while a request is executing
 	// so /status can report what the agent is currently doing.
 	runningSince time.Time `json:"-"`
@@ -131,6 +140,9 @@ type SessionSnapshot struct {
 // namespaces those sessions away from real Telegram chats (any int64, group
 // chats negative) and from task sessions (-1).
 const ChannelChatID int64 = -2
+
+// TaskChatID is the chat task sessions are filed under.
+const TaskChatID int64 = -1
 
 // LaneKey names the conversation this session belongs to: the turn engine
 // runs one turn at a time per lane, and lanes side by side.
@@ -550,6 +562,49 @@ func (s *Session) LastContextTokens() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastContextTokens
+}
+
+// Compaction is one compaction of a conversation: its size before and after,
+// in tokens.
+type Compaction struct{ Before, After int }
+
+// NoteCompaction records that the CLI compacted this conversation, by itself or
+// asked to. What earlier turns said is now only what its summary kept.
+func (s *Session) NoteCompaction(before, after int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.compactions++
+	s.lastCompaction = Compaction{Before: before, After: after}
+}
+
+// Compactions is how many compactions this session has seen.
+func (s *Session) Compactions() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.compactions
+}
+
+// LastCompaction is the latest of them.
+func (s *Session) LastCompaction() Compaction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastCompaction
+}
+
+// SetFreshPrompt leaves the prompt a turn needs should its conversation turn
+// out to be gone and a new one start: the turn's own prompt may lean on what
+// the old conversation held. "" when it does not.
+func (s *Session) SetFreshPrompt(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.freshPrompt = p
+}
+
+// FreshPrompt is what SetFreshPrompt left.
+func (s *Session) FreshPrompt() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.freshPrompt
 }
 
 // MarkMemoryFlushed records that the threshold-triggered memory flush ran,

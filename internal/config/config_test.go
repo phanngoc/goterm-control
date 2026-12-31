@@ -38,3 +38,27 @@ func TestNoTimeLimitsByDefault(t *testing.T) {
 		t.Errorf("turns.room_parallel default = %d, want %d", got, DefaultRoomParallel)
 	}
 }
+
+func TestContextEconomyDefaults(t *testing.T) {
+	load := func(body string) *Config {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c := load("telegram:\n  token: x\n").Claude
+	if len(c.DisallowedTools) != len(DefaultDisallowedTools) || c.BashOutputMaxChars != 10000 ||
+		c.IdleCompactMinutes != 50 || c.IdleCompactTokens != 200000 {
+		t.Errorf("defaults: %+v", c)
+	}
+	c = load("telegram:\n  token: x\nclaude:\n  disallowed_tools: []\n  bash_output_max_chars: -1\n  idle_compact_minutes: -1\n").Claude
+	if len(c.DisallowedTools) != 0 || c.BashOutputMaxChars != -1 || c.IdleCompactMinutes != -1 {
+		t.Errorf("switched off: %+v", c)
+	}
+}

@@ -149,6 +149,18 @@ func (g *genTracker) assistant(scope string, msg *cliMessage, fallbackModel stri
 	}
 }
 
+// messageDelta is the end of the response in scope, with its final usage. It
+// comes after the response's last "assistant" line, whose output count was
+// taken when the response began.
+func (g *genTracker) messageDelta(scope string, u *cliUsage) {
+	if g == nil || u == nil {
+		return
+	}
+	if cur := g.open[scope]; cur != nil && u.OutputTokens > cur.usage.Output {
+		cur.usage.Output = u.OutputTokens
+	}
+}
+
 // toolStart is a tool_use block of the current response in scope.
 func (g *genTracker) toolStart(scope, id, name, input string, at time.Time) {
 	if g == nil {

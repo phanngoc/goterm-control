@@ -680,11 +680,12 @@ func runGateway(args []string) {
 	var runner *taskrunner.Runner
 	if coordDB != nil && cfg.Tasks.AutoClaim {
 		runner = taskrunner.New(coordDB, bot.NewChatClientWithPool(cfg, nil, credPool), gwTrace, taskrunner.Config{
-			AgentID:  cfg.Agent.ID,
-			Model:    resolver.Default(),
-			Billing:  planner,
-			Interval: time.Duration(cfg.Tasks.PollIntervalSeconds) * time.Second,
-			Timeout:  time.Duration(cfg.Tasks.TimeoutMinutes) * time.Minute,
+			AgentID:    cfg.Agent.ID,
+			Model:      resolver.Default(),
+			ModelKnown: func(m string) bool { return resolver.Lookup(m) != nil },
+			Billing:    planner,
+			Interval:   time.Duration(cfg.Tasks.PollIntervalSeconds) * time.Second,
+			Timeout:    time.Duration(cfg.Tasks.TimeoutMinutes) * time.Minute,
 			// P3: how many tasks this agent runs side by side. Chat keeps its
 			// own lane; this only stops a long task from blocking a short one.
 			Concurrency: cfg.Tasks.Concurrency,
@@ -1004,6 +1005,9 @@ func runGateway(args []string) {
 		return out
 	}
 	mentions.Start(ctx)
+	if cfg.Provider == "claude" {
+		gateway.NewIdleCompactor(deps, time.Duration(cfg.Claude.IdleCompactMinutes)*time.Minute, cfg.Claude.IdleCompactTokens).Start(ctx)
+	}
 	// The workspaces' own agents (coord/hostedagents.go). Their turns are
 	// customer turns, which run sandboxed or not at all, and every ready core
 	// is Claude Code — so only a Claude gateway with the sandbox on carries

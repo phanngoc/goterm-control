@@ -1080,7 +1080,7 @@ func TestAChannelTurnAsksForCriteriaWhenItOpensWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := w.prompt(*m, &coord.ThreadSession{}, m.ID)
+	p := fullPrompt(w, *m, m.ID)
 
 	if !strings.Contains(p, "--acceptance") {
 		t.Fatal("a request in a room opens a task with no bar on it, so it finishes when\n" +
@@ -1122,7 +1122,7 @@ func TestAThreadWhoseTaskIsBlockedTellsTheAgentToUnblockIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := w.prompt(*reply, &coord.ThreadSession{}, root.ID); strings.Contains(p, "task unblock") {
+	if p := fullPrompt(w, *reply, root.ID); strings.Contains(p, "task unblock") {
 		t.Fatal("a running task was offered up to be unblocked")
 	}
 
@@ -1134,7 +1134,7 @@ func TestAThreadWhoseTaskIsBlockedTellsTheAgentToUnblockIt(t *testing.T) {
 	if err := cdb.BlockTask(c.ID, "bomclaw2", c.Attempts, coord.BlockedOnHuman, "dùng domain nào?"); err != nil {
 		t.Fatal(err)
 	}
-	p := w.prompt(*reply, &coord.ThreadSession{}, root.ID)
+	p := fullPrompt(w, *reply, root.ID)
 	if !strings.Contains(p, "task unblock") {
 		t.Fatal("the agent answering a stuck goal's thread was never told it could free it —\n" +
 			"so the only way through is a terminal, and the notification that reached a phone\n" +
@@ -1511,4 +1511,10 @@ func TestTheRosterSaysWhoIsBusy(t *testing.T) {
 	if !strings.Contains(turn.prompts[0], "busy: dựng landing page") {
 		t.Fatalf("the roster does not say bomclaw is busy:\n%s", turn.prompts[0])
 	}
+}
+
+// fullPrompt is the prompt of a conversation that holds nothing yet.
+func fullPrompt(w *MentionWatcher, m coord.ChannelMessage, key string) string {
+	p, _, _ := w.compose(m, &coord.ThreadSession{}, key, nil)
+	return p
 }
