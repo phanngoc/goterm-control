@@ -70,6 +70,21 @@ func TestHostStatus(t *testing.T) {
 	}
 }
 
+func TestHostErrorWords(t *testing.T) {
+	for line, want := range map[string]bool{
+		"bot: listening for updates (timeout=60s)...": false,
+		"scheduler: ok in 12ms":                       false,
+		"dial tcp: i/o timeout":                       true,
+		"request timed out after 30s":                 true,
+		"build failed: exit 1":                        true,
+		"error=boom":                                  true,
+	} {
+		if hostBad.MatchString(line) != want {
+			t.Errorf("%q: error = %v, want %v", line, !want, want)
+		}
+	}
+}
+
 func TestHostLogs(t *testing.T) {
 	home := t.TempDir()
 	now := time.Now()
