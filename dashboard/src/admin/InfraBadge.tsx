@@ -40,6 +40,10 @@ export interface EnvStatus {
     account?: InfraAccount
     discovered_from?: string
     services?: string[]
+    /** How this PROD is deployed when it is not published from here. */
+    manual?: string
+    /** What a PROD on this machine runs. */
+    processes?: { name: string; port?: number; up: boolean; error?: string; commit?: string; started_at?: string; mem_bytes?: number }[]
   }
   deploy?: { running: boolean; started: string; finished?: string; with_db: boolean; dry_run: boolean; error?: string; result?: { url?: string } }
   /** Commits DEV has that PROD does not run; -1 when it cannot be told. */

@@ -90,6 +90,9 @@ func (m *EnvManager) Cloud(ctx context.Context, fresh bool) (*CloudStatus, error
 		if err != nil {
 			continue
 		}
+		if _, ok := prov.(deploy.Manual); ok {
+			continue // this machine, not a cloud: it has its own tab
+		}
 		ok, hint := prov.Connected()
 		cp := &CloudProvider{Name: name, Title: prov.Title(), Built: true, Connected: ok, Projects: []CloudProject{}}
 		if !ok {

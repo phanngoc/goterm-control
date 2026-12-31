@@ -43,6 +43,31 @@ const ScopedEnv = "BOMCLAW_PLUGINS_PROJECT_SCOPED"
 // owner's browser, writing a plugin — which any turn may need, a DM included.
 var core = []string{"artifacts", "browser", "channels", "plugins", "projects", "wiki"}
 
+// prodPlugin looks at a running PROD: a turn loads it in a project that
+// declares one ("deploy" in bomclaw.json), without a word in "plugins", and
+// nowhere else — its tools would have nothing to look at.
+const prodPlugin = "environments"
+
+// LoadsWithProd says name is loaded because dir's project declares a PROD.
+func LoadsWithProd(name, dir string) bool {
+	if name != prodPlugin {
+		return false
+	}
+	d := findProjectFile(dir)
+	return d != "" && declaresProd(d)
+}
+
+func declaresProd(projectDir string) bool {
+	raw, err := ReadProjectFile(projectDir)
+	if err != nil {
+		return false
+	}
+	var mf struct {
+		Deploy map[string]json.RawMessage `json:"deploy"`
+	}
+	return json.Unmarshal(raw, &mf) == nil && len(mf.Deploy) > 0
+}
+
 // Core lists the core plugins.
 func Core() []string { return append([]string(nil), core...) }
 
@@ -386,6 +411,8 @@ type projectScope struct {
 	// conflict says, by name, why the library's folder of a declared
 	// name@ref is not used (fromLibrary).
 	conflict map[string]string
+	// prod: the project declares a PROD (prodPlugin).
+	prod bool
 }
 
 // scopeFor reads the turn's project declaration. Problems go to errs and
@@ -404,6 +431,7 @@ func scopeFor(turn string, pt *ProjectTrust, errs *[]string) *projectScope {
 	if sc.ref == "" {
 		sc.ref = sc.dir
 	}
+	sc.prod = declaresProd(sc.dir)
 	list, err := ProjectPlugins(sc.dir)
 	if err != nil {
 		*errs = append(*errs, fmt.Sprintf("plugins: %s: %v — declaring none", filepath.Join(sc.dir, ProjectFile), err))
@@ -461,6 +489,8 @@ func (p *Plugin) InProjectRepo() bool { return p.Scope == ScopeProject && p.inTu
 func (sc *projectScope) leftOut(p *Plugin, st State) string {
 	switch {
 	case IsCore(p.Name):
+		return ""
+	case p.Name == prodPlugin && sc.prod:
 		return ""
 	case p.Scope == ScopeProject && p.inTurnFolder:
 		return "" // the project's repo brought it: being there is opting in

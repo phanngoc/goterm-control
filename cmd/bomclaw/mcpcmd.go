@@ -40,6 +40,9 @@ bomclaw mcp bop serves the Business Object Platform to an agent:
   bop_schema, bop_query, bop_context, bop_search, bop_create, bop_update,
   bop_transition, bop_note, bop_list, bop_runs
 
+bomclaw mcp env looks at a project's running PROD, changing nothing:
+  env_status, env_logs, env_metrics
+
 bomclaw mcp wiki serves the room's wiki:
   wiki_list, wiki_search, wiki_read, wiki_write, wiki_backlinks
 
@@ -78,6 +81,10 @@ $BOMCLAW_TASK_CHANNEL, or the project whose folder the agent is in.`)
 			gw = nil
 		}
 		srv = &mcpserver.Server{Name: "bomclaw-connectors", Version: "1", Tools: connectionTools(db, gw, sc, publicOrigin(db))}
+	}
+	if len(args) > 0 && args[0] == "env" {
+		srv = &mcpserver.Server{Name: "bomclaw-env", Version: "1", Instructions: envInstructions,
+			Tools: envTools(db, gateway.NewEnvManager(db, nil))}
 	}
 	if len(args) > 0 && args[0] == "wiki" {
 		srv = &mcpserver.Server{Name: "bomclaw-wiki", Version: "1", Instructions: wikiInstructions, Tools: wikiTools(db, nil)}
@@ -149,7 +156,7 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 				"spa":      map[string]any{"type": "boolean", "description": "Serve index.html for unknown paths (client-side router)"},
 				"database": map[string]any{"type": "string", "description": "Local SQLite file to host as D1, relative to the project"},
 				"main":     map[string]any{"type": "string", "description": "Optional Worker script (an API in front of the files)"},
-				"provider": map[string]any{"type": "string", "enum": deploy.Available(),
+				"provider": map[string]any{"type": "string", "enum": publishTargets(),
 					"description": "Where PROD lives: cloudflare (default; sites, Workers, D1), fly (Docker apps), aws (static on S3+CloudFront, or a Dockerfile on ECS Fargate), vercel (built folder, or a framework Vercel builds)"},
 				"dockerfile": map[string]any{"type": "string", "description": "fly / aws: the project's Dockerfile, for an app that runs a server"},
 				"port":       map[string]any{"type": "integer", "description": "fly / aws: the port the image listens on (default 8080)"},
@@ -250,7 +257,8 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 				_ = json.Unmarshal(raw, &a)
 				by := mcpActor(agent)
 				d, err := envs.Enqueue(gateway.ShipRequest{ChannelID: c.ID, By: by, Trigger: "agent",
-					DryRun: a.DryRun, WithDB: a.WithDatabase, AllowDirty: a.IncludeUncommitted, Commit: strings.TrimSpace(a.Commit)})
+					DryRun: a.DryRun, WithDB: a.WithDatabase, AllowDirty: a.IncludeUncommitted, Commit: strings.TrimSpace(a.Commit),
+					TaskID: turnTask(sc), Thread: turnThread(sc)})
 				if err != nil {
 					return "", err
 				}
@@ -348,7 +356,8 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 				}
 				_ = json.Unmarshal(raw, &a)
 				d, err := envs.Enqueue(gateway.ShipRequest{ChannelID: c.ID, Kind: coord.DeployKindRollback,
-					By: mcpActor(agent), Trigger: "agent", TargetID: strings.TrimSpace(a.ID)})
+					By: mcpActor(agent), Trigger: "agent", TargetID: strings.TrimSpace(a.ID),
+					TaskID: turnTask(sc), Thread: turnThread(sc)})
 				if err != nil {
 					return "", err
 				}
@@ -356,6 +365,35 @@ func publishTools(db *coord.DB, envs *gateway.EnvManager, sc *coord.Scope) []mcp
 			},
 		},
 	}
+}
+
+// turnTask and turnThread are where the turn is, so the outcome of what it
+// publishes is said there and not as a new message in the room. The process
+// environment is the turn's only on the operator's stdio server; for a
+// customer's turn (sc) this is the gateway's own.
+func turnTask(sc *coord.Scope) string {
+	if sc != nil {
+		return sc.Task
+	}
+	return os.Getenv("BOMCLAW_TASK_ID")
+}
+
+func turnThread(sc *coord.Scope) string {
+	if sc != nil {
+		return ""
+	}
+	return os.Getenv("BOMCLAW_MENTION_ID")
+}
+
+// publishTargets are the providers bomclaw publishes to.
+func publishTargets() []string {
+	var out []string
+	for _, n := range deploy.Available() {
+		if n != deploy.HostTarget {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func mcpActor(agent string) coord.Member {

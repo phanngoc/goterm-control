@@ -22,9 +22,13 @@ var (
 	monitorFails = 3
 )
 
-// monitor checks every project that declares a health check and has a
-// version live through bomclaw, and says in its room when PROD stops
-// answering and when it answers again.
+// monitor checks every project that declares a health check and has a PROD,
+// and says in its room when PROD stops answering and when it answers again.
+//
+// PROD is what bomclaw last published, or — for a site that went out another
+// way, or runs on this machine — the domain the project declares. That one is
+// only watched for going down once it has been seen up: a declared domain may
+// never have been published at all.
 func (m *EnvManager) monitor(ctx context.Context) {
 	chans, err := m.coord.ListChannels("", "")
 	if err != nil {
@@ -43,10 +47,23 @@ func (m *EnvManager) monitor(ctx context.Context) {
 			continue
 		}
 		live, _ := m.coord.LastGoodDeployment(c.ID, "", "")
-		if live == nil || live.URL == "" {
+		if live != nil && live.URL != "" {
+			m.checkOne(ctx, c.ID, live.URL, spec)
 			continue
 		}
-		m.checkOne(ctx, c.ID, live.URL, spec)
+		if spec.Domain == "" || !operatorRoom(&c) {
+			continue // a customer's site is never on the domain it names
+		}
+		url := "https://" + spec.Domain
+		if m.coord.GetDeployHealth(c.ID).Status == "" {
+			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := deploy.Probe(pctx, url, spec.Health)
+			cancel()
+			if err != nil {
+				continue
+			}
+		}
+		m.checkOne(ctx, c.ID, url, spec)
 	}
 }
 

@@ -768,3 +768,13 @@ func cut(s string, n int) string {
 	}
 	return s[:n] + "…"
 }
+
+// Machine is the host's load, memory and disk alone, without the rest of a
+// Snapshot.
+func (in *Infra) Machine(ctx context.Context) Host { return in.host(ctx) }
+
+// RuntimeUp is nil when the app supervisor answers.
+func (in *Infra) RuntimeUp() error {
+	_, err := in.apps()
+	return err
+}

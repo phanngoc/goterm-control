@@ -48,7 +48,7 @@ func runEnv(args []string) {
 		spa := fs.Bool("spa", false, "Serve index.html for unknown paths (client-side router)")
 		dbFile := fs.String("database", "", "Local SQLite file to host as Cloudflare D1, relative to the project")
 		main := fs.String("main", "", "Optional Worker script (an API in front of the files)")
-		target := fs.String("provider", deploy.DefaultTarget, "Where PROD lives: "+strings.Join(deploy.Available(), ", "))
+		target := fs.String("provider", deploy.DefaultTarget, "Where PROD lives: "+strings.Join(publishTargets(), ", "))
 		dockerfile := fs.String("dockerfile", "", "Fly.io / AWS (ECS): the project's Dockerfile, for an app that runs a server")
 		port := fs.Int("port", 0, "Fly.io / AWS (ECS): the port the image listens on (default 8080)")
 		region := fs.String("region", "", "Fly.io region (default $FLY_REGION or sin) or AWS region (default $AWS_REGION or ap-southeast-1)")
@@ -112,6 +112,20 @@ func runEnv(args []string) {
 			By: cliActor(), TargetID: *to, TaskID: os.Getenv("BOMCLAW_TASK_ID"), Thread: os.Getenv("BOMCLAW_MENTION_ID")})
 		envFollow(m, d, err, "env rollback")
 
+	case "metrics":
+		fs := flag.NewFlagSet("env metrics", flag.ExitOnError)
+		dbPath := dbFlag(fs)
+		window := fs.Duration("window", 24*time.Hour, "Over how long")
+		id, _ := parseLeading(fs, rest)
+		c, m, done := envEngine(*dbPath, id)
+		defer done()
+		pm, err := m.Metrics(context.Background(), c.ID, *window)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "env metrics: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Print(describeMetrics(c.ID, pm))
+
 	case "history":
 		fs := flag.NewFlagSet("env history", flag.ExitOnError)
 		dbPath := dbFlag(fs)
@@ -143,7 +157,24 @@ func runEnv(args []string) {
 		fs := flag.NewFlagSet("env logs", flag.ExitOnError)
 		dbPath := dbFlag(fs)
 		dep := fs.String("id", "", "Deployment (dep_…); default: the newest")
+		app := fs.Bool("app", false, "What the running PROD logged, not a deployment's output")
+		since := fs.Duration("since", deploy.DefaultLogSince, "--app: how far back (30m, 6h; at most 168h)")
+		onlyErr := fs.Bool("errors", false, "--app: only errors")
+		grep := fs.String("grep", "", "--app: only lines holding this text")
+		service := fs.String("service", "", "--app, PROD on this machine: one process (gateway-1)")
+		n := fs.Int("n", deploy.DefaultLogLimit, "--app: how many of the newest lines")
 		id, _ := parseLeading(fs, rest)
+		if *app {
+			c, m, done := envEngine(*dbPath, id)
+			defer done()
+			logs, err := m.AppLogs(context.Background(), c.ID, deploy.LogQuery{Since: *since, Errors: *onlyErr, Contains: *grep, Service: *service, Limit: *n})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "env logs: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Print(describeLogs(c.ID, logs))
+			return
+		}
 		c, m, done := envEngine(*dbPath, id)
 		defer done()
 		if *dep == "" {
@@ -541,6 +572,9 @@ func envStatus(c *coord.Channel, asJSON bool) {
 	if d := p.Database; d != nil {
 		fmt.Printf("  database: %s\n", describeDB(d))
 	}
+	for _, pr := range p.Processes {
+		fmt.Println("  " + describeProcess(pr))
+	}
 }
 
 func describeDB(d *deploy.DBStatus) string {
@@ -647,6 +681,10 @@ Cloudflare DNS when the Cloudflare token can edit it.
                               PROD tables (after backing PROD's up) — never implied.
   history <channel>           Every publish, rollback and preview, newest first
   logs    <channel> [--id]    A deployment's output
+  logs    <channel> --app     What the running PROD logged: --since 1h --errors
+                              --grep text [--service gateway-1] [-n 100]
+  metrics <channel>           The running PROD: requests and errors, or the
+                              machine and its processes [--window 24h]
   rollback <channel> [--to]   Return PROD to the version before, or to a deployment
   cancel  <channel> --id      Stop a queued or running deployment
   vars | set | unset          The project's own variables per environment:
